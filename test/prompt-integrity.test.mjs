@@ -224,3 +224,33 @@ test('widget generation sends only the selected configuration with user input ke
   assert.doesNotMatch(seen[0][0].content,/github_repo|prompt_shortcut|summer trip/);
   assert.equal(JSON.parse(seen[0][1].content).request,prompt);
 });
+
+test('Plan mode suppresses automatic UI implementation prompts in all layouts', () => {
+  for (const nativePrefixStable of [false,true]) {
+    for (const planMode of [false,true]) {
+      const ctx = { task:{...task,objective:'Design a dashboard',planMode}, nativePrefixStable, tools:[] };
+      for (const system of [compileInstructions(ctx),buildCatalogSystemPrompt(ctx)]) {
+        assert.equal(system.includes('Live Preview Canvas:'),!planMode);
+      }
+    }
+  }
+});
+
+test('only one unambiguous approval can authorize an action', async () => {
+  const allow = '{"decision":"allow","riskLevel":"low","reason":"Routine."}';
+  const fenced = ['\x60\x60\x60json', allow, '\x60\x60\x60'].join('\n');
+  const deny = '{"decision":"deny","riskLevel":"critical"}';
+  for (const [text, expected] of [[allow,'allow'],[fenced,'allow'],[fenced+'\n'+deny,'ask'],[deny+'\n'+fenced,'ask'],
+    ['{"decision":"deny","decision":"allow","riskLevel":"low"}','ask']]) {
+    const judge = {...provider({}),draft:async()=>({type:'message',text})};
+    assert.equal((await judgePermissionRisk({provider:judge,toolName:'repo.read',args:{path:'a'}})).decision,expected);
+  }
+});
+
+test('visualizer file activity excludes unsuccessful operations', async () => {
+  const events = [['repo.read','read.md',true],['repo.write','rejected.md',false],['repo.patch','done.md',true]]
+    .map(([name,path,ok])=>({type:'tool.completed',data:{name,args:{path},result:{ok}}}));
+  const payload = await buildVisualizerPayload(task,events);
+  assert.deepEqual(payload.touchedFiles,['read.md','done.md']);
+  assert.match(buildFallbackVisualizerHtml(payload), /Files Accessed/);
+});

@@ -735,7 +735,7 @@ async function synthesizeVerdict({ runtime, task, mission, mode, formationName, 
         res = await provider.draft(messages, signal, 6144, generation, { ...outbound, onDelta });
       } else {
         res = await provider.turn({
-          task: { ...task, generation, objective: `${systemPrompt}\n\n${userPrompt}`, followups: [], planMode: false },
+          task: { ...task, generation, objective: `${messages[0].content}\n\n${userPrompt}`, followups: [], planMode: false },
           files: [],
           history: [],
           tools: [],

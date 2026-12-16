@@ -147,7 +147,7 @@ export function extractProjectGuidance(files = []) {
 export const VISUAL_PREVIEW_PATTERN = /\b(?:html5?|css|svg|canvas|webgl|three\.?js|web\s*page|webpage|website|landing\s*page|web\s*app|webapp|dashboard|ui\b|ux\b|frontend|front-end|browser\s*game|video\s*game|playable|arcade|tetris|snake|pong|chess|game\b|chart|graph|plot|diagram|mermaid|visualiz\w*|graphic|animation|shader|slide\s*deck|presentation|mockup|prototype|interactive\s+(?:app|demo|sim\w*|tool|page)|preview\s*canvas)\b/i;
 
 export function promptWantsLivePreview(task) {
-  if (!task || typeof task !== 'object') return false;
+  if (!task || task.planMode || typeof task !== 'object') return false;
   const parts = [task.objective, ...(Array.isArray(task.followups) ? task.followups.map(f => f?.message) : [])]
     .filter(s => typeof s === 'string' && s.trim());
   if (!parts.length) return false;
@@ -545,7 +545,7 @@ export function compileInstructionBlocks(context = {}) {
   const hasCustomPreview = Boolean(transparency?.prompts && Object.hasOwn(transparency.prompts, 'livePreviewHint'));
   // Under nativePrefixStable, inspect ONLY the immutable initial objective (never later follow-ups)
   // so `staticPrefix` never mutates mid-conversation and busts KV-cache!
-  const previewScopeTask = context.nativePrefixStable ? { objective: context.task?.objective || '', followups: [] } : context.task;
+  const previewScopeTask = context.nativePrefixStable ? { planMode: context.task?.planMode, objective: context.task?.objective || '', followups: [] } : context.task;
   const previewText = hasCustomPreview
     ? String(transparency.prompts.livePreviewHint || '').trim()
     : (promptWantsLivePreview(previewScopeTask) ? DEFAULT_LIVE_PREVIEW_HINT : '');

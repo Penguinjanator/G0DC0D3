@@ -722,9 +722,10 @@ export class ConversationAutopilotManager {
       }
       if (latest.autopilot.steeringNote !== ap.steeringNote) return { skipped: true, reason: 'steered_during_prompt' };
 
-      const failedCheck = ap.stopCommand && !stopCmdResult?.ok && decision.action === 'stop';
+      const failedCheck = decision.action === 'stop' && ((ap.stopCommand && !stopCmdResult?.ok)
+        || (latest.checks?.length && latest.verification?.status === 'fail'));
       if (failedCheck || decision.action === 'pause') {
-        const reason = failedCheck ? 'The stop check did not pass. Review the result before resuming.' : decision.reason;
+        const reason = failedCheck ? 'A required check did not pass. Review the result before resuming.' : decision.reason;
         this.pause(task.id, reason);
         return { stopped: true, status: 'paused', reason };
       }

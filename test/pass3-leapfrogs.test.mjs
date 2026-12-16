@@ -94,6 +94,28 @@ test('Auto permission preset & Overseer AI risk judge auto-approve safe calls an
   runtime.updateOverseer({ enabled: false });
   assert.equal(runtime._autoPermissionCache.size, 0);
 
+  // Ambiguous reviews cannot execute or seed the approval cache.
+  const ambiguousWorkspace = path.join(dataDir, 'ambiguous');
+  await mkdir(ambiguousWorkspace);
+  await writeFile(path.join(ambiguousWorkspace, 'hello.txt'), 'hi');
+  worker.turn = makeStub('worker', [
+    { type: 'tool', calls: [{ id: 'pending', name: 'repo.delete', args: { path: 'hello.txt', expectedHash: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4' } }] }
+  ]).turn;
+  safeJudge.turn = async () => ({
+    type:'message', finish:'done',
+    text: ['```json','{"decision":"allow","riskLevel":"low"}','```','{"decision":"deny","riskLevel":"critical"}'].join('\n')
+  });
+  runtime.updateOverseer({ enabled: true, providerId: 'overseer-safe' });
+  const ambiguous = await runtime.createTask({
+    objective:'Remove hello.txt', workspace:ambiguousWorkspace, workspaceKind:'conversation',
+    providers:['worker'], permissionRules:[...PERMISSION_PRESETS.auto], acceptance:{mode:'owner'}
+  });
+  const held = await runtime.run(ambiguous.id);
+  assert.ok(held.pendingApproval);
+  assert.equal(runtime._autoPermissionCache.get(ambiguous.id)?.size || 0,0);
+  assert.equal(runtime.getEvents(ambiguous.id).some(e=>e.type==='permission.auto_approved'),false);
+  assert.equal(await readFile(path.join(ambiguousWorkspace,'hello.txt'),'utf8'),'hi');
+
   // A decision that arrives after a settings change must not authorize the pending call.
   const secondWorkspace = path.join(dataDir, 'second');
   await mkdir(secondWorkspace);

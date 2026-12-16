@@ -88,7 +88,7 @@ export async function buildVisualizerPayload(task, events = [], files = []) {
   for (const ev of recentEvents) {
     if (ev.type === 'tool.completed' && ev.tool) {
       toolCounts[ev.tool] = (toolCounts[ev.tool] || 0) + 1;
-      if (ev.path) touchedFiles.add(ev.path);
+      if (ev.ok && ev.path) touchedFiles.add(ev.path);
     }
   }
 
@@ -212,12 +212,12 @@ export function buildFallbackVisualizerHtml(payload) {
 <div class="grid">
   <div class="stat"><div class="stat-k">Model Turns</div><div class="stat-v" id="v-calls">0</div></div>
   <div class="stat"><div class="stat-k">Tool Ops</div><div class="stat-v" id="v-tools">0</div></div>
-  <div class="stat"><div class="stat-k">Files Touched</div><div class="stat-v" id="v-files">0</div></div>
+  <div class="stat"><div class="stat-k">Files Accessed</div><div class="stat-v" id="v-files">0</div></div>
   <div class="stat"><div class="stat-k">Verification</div><div class="stat-v" id="v-verif">—</div></div>
 </div>
 <div class="card"><h3>Tool Activity Breakdown</h3><div class="bars" id="v-bars"></div></div>
 <div class="card" id="v-metrics-card" hidden><h3>Live Domain Metrics</h3><pre class="mono" id="v-metrics" style="white-space:pre-wrap;margin:0;font-size:11px;"></pre></div>
-<div class="card"><h3>Touched Workspace Files</h3><div class="chips" id="v-chips"></div></div>
+<div class="card"><h3>Files Accessed</h3><div class="chips" id="v-chips"></div></div>
 <div class="card"><h3>Live Event Stream</h3><ul class="timeline" id="v-events"></ul></div>
 <script>
 const INITIAL = ${safeJson};
@@ -246,7 +246,7 @@ function render(data){
     ? Object.entries(counts).sort((a,b)=>(Number(b[1])||0)-(Number(a[1])||0)).map(([k,v])=>{const n=Math.max(0,Number(v)||0);const pct=Math.max(0,Math.min(100,Math.round((n/maxC)*100)));return '<div class="bar-row"><span class="mono">'+esc(k)+'</span><div class="bar-track"><div class="bar-fill" style="width:'+pct+'%"></div></div><span class="muted">'+esc(String(n))+'</span></div>';}).join('')
     : '<div class="muted">Waiting for tool activity…</div>';
   const chips=document.getElementById('v-chips');
-  chips.innerHTML=touched.length ? touched.map(f=>'<span class="chip">'+esc(f)+'</span>').join('') : '<span class="muted">No files modified yet</span>';
+  chips.innerHTML=touched.length ? touched.map(f=>'<span class="chip">'+esc(f)+'</span>').join('') : '<span class="muted">No files accessed yet</span>';
   const mc=document.getElementById('v-metrics-card');
   if(data.metrics){ mc.hidden=false; document.getElementById('v-metrics').textContent=JSON.stringify(data.metrics,null,2); }
   else { mc.hidden=true; }

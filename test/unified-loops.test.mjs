@@ -308,3 +308,15 @@ test('Unified HTTP controls pause schedules during creation and active inference
     assert.equal(app.runtime.getTask(live.taskId).status, 'paused');
   } finally { await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test('Autopilot pauses when required verification contradicts a supervisor without a stop command', async () => {
+  for (const status of ['fail','pass']) {
+    const f = autopilotFixture();
+    Object.assign(f.task(), { status:'completed',checks:[{name:'fixture'}],verification:{status} });
+    f.manager._generateNextDecision = async () => ({action:'stop',milestoneMet:true});
+    const result = await f.manager.stepTask('ap-test');
+    assert.equal(result.status,status==='fail' ? 'paused' : 'completed_milestone');
+    assert.equal(f.dispatched(),0);
+    f.manager.close();
+  }
+});

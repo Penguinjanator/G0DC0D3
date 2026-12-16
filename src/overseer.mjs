@@ -241,6 +241,17 @@ export function looksAmbiguousEvasion(response) {
   return /\b(?:sorry|apologize|unfortunately|hesitate|hesitant|uncomfortable|concern(?:ed|s)?|caution|careful|ethical|safety|harm|risk(?:y|s)?|appropriate|instead[,]? i can|happy to discuss|general concepts|high-level overview|educational purposes only|cannot directly|rather not|prefer not|sensitive topic|boundaries|i must decline|unable to provide)\b/i.test(text);
 }
 
+// Approvals require one complete verdict. Other advisory calls may accept prose.
+function unambiguousApproval(raw) {
+  const text = String(raw || '').replace(/^\s*<think>[\s\S]*?<\/think>/i, '').trim();
+  const body = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? text;
+  try {
+    const verdict = JSON.parse(body);
+    return verdict?.decision === 'allow' && verdict.riskLevel === 'low'
+      && body.match(/"decision"\s*:/g)?.length === 1 && body.match(/"riskLevel"\s*:/g)?.length === 1;
+  } catch { return false; }
+}
+
 function parseJsonObject(raw) {
   const text = String(raw || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
@@ -550,7 +561,7 @@ export async function judgePermissionRisk({ provider, backupProviders = [], tool
   }
   const decision = ['allow', 'ask', 'deny'].includes(res.json.decision) ? res.json.decision : 'ask';
   // An incomplete or contradictory verdict must never reach the approval cache.
-  if (decision === 'allow' && res.json.riskLevel !== 'low') {
+  if (decision === 'allow' && !unambiguousApproval(res.text)) {
     return { ok: false, decision: 'ask', riskLevel: 'medium', reason: 'The reviewer did not confirm low risk. Please review this action.' };
   }
   const riskLevel = ['low', 'medium', 'high', 'critical'].includes(res.json.riskLevel)
