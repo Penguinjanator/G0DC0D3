@@ -1,3 +1,4 @@
+import { toolSucceeded } from './tool-outcome.mjs';
 /* Extracted Runtime domain module: RuntimeOverseerOpsMixin */
 import { isCatalogModel } from './venice-catalog.mjs';
 import { clearWidgetDataCache } from './widget-engine.mjs';
@@ -508,11 +509,7 @@ export class RuntimeOverseerOpsMixin {
     for (const ev of events) {
       if (ev.type === 'tool.completed') {
         const res = ev.data?.result || {};
-        // Transport success alone cannot substantiate an execution or test claim.
-        const ok = ev.data?.status !== 'failed' && res.ok !== false && !res.skipped && !res.isError
-          && !res.timedOut && !res.cancelled && !res.drainUncertain && !res.detachedObserved
-          && (ev.data?.name !== 'process.run' || res.exitCode === 0)
-          && (ev.data?.name !== 'check.run' || res.status === 'pass');
+        const ok = toolSucceeded(ev.data);
         const p = res.path || res.to || null;
         if (ok && p && ['repo.write', 'repo.patch', 'repo.move', 'repo.delete'].includes(ev.data?.name)) {
           modifiedSet.add(p);

@@ -305,7 +305,8 @@ export class OverseerTwinManager {
       } else {
         suggestions.push({
           label: 'Verify & Tighten',
-          prompt: `Run a real end-to-end check on what you just did, catch any edge cases, and tighten anything that feels bloated.`,
+          autoEligible: true,
+          prompt: `Verify the previous result and check for edge cases within the existing scope. Keep review-only work read-only.`,
           confidence: 0.84,
         });
       }
@@ -356,10 +357,12 @@ export class OverseerTwinManager {
       throw twinError('Twin turns are disabled for Clean Slate and Ephemeral sessions. Use ordinary Autopilot to continue without the persona.', 'TWIN_CONTEXT_DISABLED', 403);
     }
 
+    if (task.pendingQuestion || task.pendingApproval) throw twinError('Answer the pending request before running a Twin turn.', 'TWIN_NEEDS_OWNER', 409);
     let prompt = String(customPrompt || '').trim();
     if (!prompt) {
       const { suggestions } = await this.suggestNextPrompts(task.id);
-      prompt = suggestions[0]?.prompt || 'Continue cleanly to the next verified step.';
+      if (suggestions[0]?.autoEligible !== true) throw twinError('Choose a response before running a Twin turn.', 'TWIN_NEEDS_OWNER', 409);
+      prompt = suggestions[0].prompt;
     }
 
     const twinTaggedPrompt = `[Overseer Twin · Bounded Autopilot Turn ${this.state.turnsUsedToday + 1}/${this.state.maxAutopilotTurns}]\n${prompt}`;

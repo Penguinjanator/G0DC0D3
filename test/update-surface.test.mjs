@@ -42,11 +42,14 @@ test('Updater shows actionable states, preserves verification and recovers from 
       }
       return fetch(url, opts);
     };
+    window.readyFixture = { ...fixture };
     await openSettings('general');
     await pollUpdateStatus();
   })()`);
   const show = extra => evaluate(`(() => {
-    renderUpdateStatus({...fixture, ...${JSON.stringify(extra)}});
+    // Serve the displayed state to scheduled polls, including the startup refresh.
+    window.fixture = {...readyFixture, ...${JSON.stringify(extra)}};
+    renderUpdateStatus(fixture);
     return document.getElementById('settings-update-result').innerText;
   })()`);
   const ready = await show({});
@@ -59,6 +62,7 @@ test('Updater shows actionable states, preserves verification and recovers from 
   assert.match(await show({ state: 'available' }), /no SHA-256 checksum/);
   assert.equal(await evaluate("document.querySelector('#settings-download-update-btn').offsetWidth"), 0);
   assert.match(await show({ localOnly: true }), /Updates paused/);
+  await evaluate('pollUpdateStatus()'); // A background refresh can run between these assertions.
   assert.equal(await evaluate("document.querySelector('#settings-check-updates').disabled"), true);
   assert.match(await show({state: 'downloading', progress: {totalBytes: 123, percent: 120}}), /100%/);
   await show({state: 'downloading'});
@@ -66,18 +70,20 @@ test('Updater shows actionable states, preserves verification and recovers from 
   assert.match(await show({ state: 'installing' }), /Opening Finder/);
   assert.match(await show({ manualMacInstall: false, canAutoInstall: true }), /Install and restart/);
   await show({});
-  await evaluate('installStagedUpdate()');
   const text = () => evaluate("document.querySelector('#settings-update-result').innerText");
-  assert.match(await text(), /Update unavailable/);
+  const installText = () => evaluate(`(async () => {
+    await installStagedUpdate();
+    return document.querySelector('#settings-update-result').innerText;
+  })()`);
+  assert.match(await installText(), /Update unavailable/);
   assert.equal(await evaluate("document.querySelector('#settings-check-updates').disabled"), false);
   await evaluate('pollUpdateStatus()');
   await evaluate('window.retry = true');
-  await evaluate('installStagedUpdate()');
-  assert.match(await text(), /Finish installing.*Finder/);
-  assert.match(await text(), /Quit G0DM0D3.*Applications.*Replace/);
+  const manual = await installText();
+  assert.match(manual, /Finish installing.*Finder/);
+  assert.match(manual, /Quit G0DM0D3.*Applications.*Replace/);
   await show({ manualMacInstall: false, canAutoInstall: true });
-  await evaluate('installStagedUpdate()');
-  assert.match(await text(), /Open the desktop app/);
+  assert.match(await installText(), /Open the desktop app/);
   await evaluate(`(() => {
     window.auto = true;
     window.quitMessages = [];

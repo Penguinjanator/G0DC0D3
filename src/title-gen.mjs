@@ -20,8 +20,11 @@ const TITLE_SYSTEM_PROMPT = [
 const FILLER_OPENERS_RE = /^(?:(?:hey|hi|hello|yo|sup|ok|okay|alright|so|well|um|uh|yeh|yeah|yep|pls|please|plz)\b[\s,!.?-]*)+/i;
 const POLITE_LEADIN_RE = /^(?:(?:fren|friend|dude|bro|man|there)\b[\s,!.?-]*|(?:can|could|would|will)\s+(?:you|u|we)\s+(?:please\s+)?|(?:let'?s|lets)\s+|i\s+(?:want|need|would\s+like)\s+(?:you\s+)?to\s+|help\s+me\s+(?:to\s+)?)+/i;
 
-export function cleanInstantTitle(rawText = '', fallback = 'New conversation') {
-  let s = String(rawText || '')
+export function cleanInstantTitle(rawText = '', fallback = 'New conversation', extraSecrets = []) {
+  // Redact before capitalization, truncation or line folding can hide a match.
+  const safe = redactOutboundText(String(rawText || ''), extraSecrets);
+  if (safe.count) return fallback;
+  let s = safe.text
     .replace(/<attached_file\b[^>]*>[\s\S]*?<\/attached_file>/gi, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/[\r\n\t]+/g, ' ')
@@ -144,7 +147,7 @@ export async function generateWittyChatTitle({
   const rawObjective = task.routing?.originalObjective || task.objective || task.title || '';
   const providers = selectFastTitleProviders(runtime, task, privacy);
   if (!providers.length) {
-    const instant = cleanInstantTitle(rawObjective);
+    const instant = cleanInstantTitle(rawObjective, 'New conversation', extraSecrets);
     return { ok: true, title: instant, source: 'heuristic', providerId: null };
   }
 
@@ -159,13 +162,13 @@ export async function generateWittyChatTitle({
     && e.data.response.text.trim()
   );
   const firstReply = validReplies.at(-1) || null;
-  const objectiveClean = redactOutboundText(String(rawObjective).slice(0, 900), extraSecrets).text;
+  const objectiveClean = redactOutboundText(String(rawObjective), extraSecrets).text.slice(0, 900);
   const replySnippet = firstReply
-    ? redactOutboundText(String(firstReply.data.response.text || '').slice(0, 500), extraSecrets).text
+    ? redactOutboundText(String(firstReply.data.response.text || ''), extraSecrets).text.slice(0, 500)
     : '';
   const followupSnippets = (task.followups || [])
     .slice(0, 2)
-    .map(f => redactOutboundText(String(f?.message || '').slice(0, 200), extraSecrets).text)
+    .map(f => redactOutboundText(String(f?.message || ''), extraSecrets).text.slice(0, 200))
     .filter(Boolean);
 
   const userPayload = JSON.stringify({
@@ -203,6 +206,6 @@ export async function generateWittyChatTitle({
     };
   }
 
-  const instant = cleanInstantTitle(rawObjective);
+  const instant = cleanInstantTitle(rawObjective, 'New conversation', extraSecrets);
   return { ok: true, title: instant, source: 'heuristic', providerId: null };
 }

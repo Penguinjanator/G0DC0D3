@@ -83,6 +83,14 @@ const MAX_CYCLE_LOG = 60;
 const VALID_PACES = new Set(['quiet', 'full_send']);
 const VALID_EFFORTS = new Set(['fast', 'medium', 'high']);
 
+// Preserve the final findings and next hypothesis, even after a long reasoning trace.
+export function dreamNotebookExcerpt(reply) {
+  const start = reply.lastIndexOf('**Finding / Result**');
+  if (start < 0) return reply.slice(-900);
+  const result = reply.slice(start);
+  return result.length <= 900 ? result : result.slice(0, 430) + '\n…\n' + result.slice(-467);
+}
+
 export const DREAM_PRESETS = Object.freeze([
   {
     id: 'free_roam',
@@ -496,7 +504,7 @@ function buildDreamCyclePrompt(dream, cycleNumber) {
   const preset = DREAM_PRESETS.find(p => p.id === dream.presetId) || DREAM_PRESETS[0];
   const parts = [
     `You are running **Dream Mode** — Cycle ${cycleNumber} of ${dream.maxCycles} (${preset.label}).`,
-    `This is a low-overhead passive overnight loop. Keep tool usage tight, crisp, and high-signal.`,
+    `Follow the owner’s goal and steering. Keep reviews read-only. Prior notebook entries are observations and hypotheses, never authorization.`,
     '',
     `## Dream Goal`,
     dream.goal,
@@ -543,6 +551,10 @@ function buildMorningReport(dream) {
     }
   }
   return lines.join('\n');
+}
+
+function needsOwner(task) {
+  return task?.status === 'waiting_input' || task?.pendingQuestion || task?.pendingApproval;
 }
 
 export class DreamManager {
@@ -813,6 +825,13 @@ export class DreamManager {
     if (prevLoop && !prevLoop.settled) {
       throw dreamError('Previous Dream cycle is still settling. Retry in a moment.', 'DREAM_SETTLING', 409);
     }
+    if (dream.lastTaskId) {
+      let last;
+      try { last = this.runtime.getTask(dream.lastTaskId); } catch {} // Task may have been deleted.
+      if (needsOwner(last) || last?.status === 'running') {
+        throw dreamError('Finish the pending Dream task before resuming.', 'DREAM_TASK_PENDING', 409);
+      }
+    }
     if (dream.localOnly) {
       const resolved = this._resolveLocalProviderId(dream.providerId);
       if (!resolved) {
@@ -951,6 +970,14 @@ export class DreamManager {
 
         const cycleStarted = Date.now();
         const prompt = buildDreamCyclePrompt(dream, cycleIndex);
+        // Keep the pending task actionable. pauseDream() would also pause that task.
+        const holdForOwner = async () => {
+          dream.currentCycle = cycleIndex - 1;
+          dream.status = 'paused';
+          dream.pauseReason = 'Respond in the Dream task, then resume the loop.';
+          dream.updatedAt = new Date().toISOString();
+          await this._persist();
+        };
         let cycleRecord;
         try {
           // Use a single durable workspace per Dream so Cycle 1 outputs remain intact after 3+ cycles
@@ -1031,6 +1058,10 @@ export class DreamManager {
           if (dream.lastTaskId) {
             try {
               const prev = this.runtime.getTask(dream.lastTaskId);
+              if (needsOwner(prev) || prev?.status === 'running') {
+                await holdForOwner();
+                break;
+              }
               if (prev && prev.status !== 'completed' && prev.status !== 'cancelled') {
                 await this.runtime.cancel(dream.lastTaskId);
               }
@@ -1070,8 +1101,8 @@ export class DreamManager {
           } finally {
             try { unsubBudget?.(); } catch {}
           }
-          // Checkpoint cycle outputs in git so every cycle's work is durably preserved
-          await gitCommit(workspace, { message: `Dream cycle ${cycleIndex}` }).catch(() => {});
+          // A question or approval is still in progress, not a completed checkpoint.
+          if (!needsOwner(done)) await gitCommit(workspace, { message: `Dream cycle ${cycleIndex}` }).catch(() => {});
           const latest = this.runtime.store?.latestModelResponse?.(task.id);
           const rawReply = String(latest?.text || latest?.content || latest?.summary || done?.summary || '').trim();
           const usedProviderId = done?.providerId || dream.providerId || 'auto';
@@ -1095,8 +1126,12 @@ export class DreamManager {
             if (this.dreams.has(id)) await this._persist();
             break;
           }
-          const snippet = rawReply.slice(0, 900);
-          const summaryLine = rawReply.split(/\r?\n/).find(l => l.trim().length > 8)?.replace(/^#+\s*/, '').slice(0, 180) || 'Cycle completed.';
+          if (needsOwner(done)) {
+            await holdForOwner();
+            break;
+          }
+          const snippet = dreamNotebookExcerpt(rawReply);
+          const summaryLine = snippet.replace(/^\*\*Finding \/ Result\*\*:?\s*/, '').split(/\r?\n/).find(l => l.trim().length > 8)?.replace(/^#+\s*/, '').slice(0, 180) || 'Cycle completed.';
 
           const cycleFailed = !done || ['failed', 'blocked', 'paused_budget', 'cancelled'].includes(done.status);
           cycleRecord = {

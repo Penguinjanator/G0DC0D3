@@ -92,13 +92,17 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
     const taskId = task.id;
     app.runtime.store.updateTask(taskId, c => { c.status = 'waiting_input'; return c; });
 
+    // The synchronous journal burst can outlive a pooled loopback connection on Windows.
+    // Use a fresh socket for each request without retrying any state changes.
+    const request = (url, opts = {}) => fetch(url, { ...opts, headers: { ...opts.headers, connection: 'close' } });
+
     // Audit #5: Set Tight autonomy + margin note, then append 310 unrelated events — controls must survive!
-    await fetch(`${root}/api/tasks/${taskId}/conclave/autonomy`, {
+    await request(`${root}/api/tasks/${taskId}/conclave/autonomy`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
       body: JSON.stringify({ level: 'tight' }),
     });
-    await fetch(`${root}/api/tasks/${taskId}/conclave/margin-note`, {
+    await request(`${root}/api/tasks/${taskId}/conclave/margin-note`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
       body: JSON.stringify({ sectionId: 'sec-1', workerId: 'explore', text: 'Preserve zero-dep invariant.' }),
@@ -109,7 +113,7 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
     const dirAfterNoise = collectHumanDirectives(app.runtime, taskId);
     assert.equal(dirAfterNoise.autonomy, 'tight', 'Tight autonomy must survive >300 unrelated events');
     assert.ok(dirAfterNoise.block.includes('Preserve zero-dep invariant.'), 'Margin note must survive >300 unrelated events');
-    const stateAfterNoise = await fetch(`${root}/api/tasks/${taskId}/conclave`).then(r => r.json());
+    const stateAfterNoise = await request(`${root}/api/tasks/${taskId}/conclave`).then(r => r.json());
     assert.equal(stateAfterNoise.chamber.autonomy, 'tight');
     assert.equal(stateAfterNoise.chamber.marginNotes.length, 1);
 
@@ -140,9 +144,9 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
     assert.equal((app.runtime.getTask(taskId).pendingMessages || []).length, 0, 'Nudge must not leak into pendingMessages');
 
     // Audit #7: Idempotent set/unset endorsement
-    const secId = (await fetch(`${root}/api/tasks/${taskId}/conclave`).then(r => r.json())).chamber.livingArtifact[0]?.id;
+    const secId = (await request(`${root}/api/tasks/${taskId}/conclave`).then(r => r.json())).chamber.livingArtifact[0]?.id;
     assert.ok(secId);
-    let endState = await fetch(`${root}/api/tasks/${taskId}/conclave/endorse`, {
+    let endState = await request(`${root}/api/tasks/${taskId}/conclave/endorse`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
       body: JSON.stringify({ sectionId: secId, workerId: 'explore', endorsed: true }),
@@ -150,7 +154,7 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
     assert.equal(endState.conclave.chamber.livingArtifact.find(s => s.id === secId)?.locked, true);
     assert.ok(collectHumanDirectives(app.runtime, taskId).block.includes('Endorsed as ground truth'));
 
-    endState = await fetch(`${root}/api/tasks/${taskId}/conclave/endorse`, {
+    endState = await request(`${root}/api/tasks/${taskId}/conclave/endorse`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
       body: JSON.stringify({ sectionId: secId, workerId: 'explore', endorsed: false }),
@@ -161,13 +165,13 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
     // Resolve fork 1 and resume via HTTP POST /api/tasks/:id/resume (Audit #4)
     const fork1 = endState.conclave.chamber.decisions.find(d => d.title === 'Durability mode');
     assert.ok(fork1 && fork1.id.includes(gated.conclaveRunId), 'Fork ID must include conclaveRunId');
-    await fetch(`${root}/api/tasks/${taskId}/conclave/decide`, {
+    await request(`${root}/api/tasks/${taskId}/conclave/decide`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
       body: JSON.stringify({ decisionId: fork1.id, choice: 'Old choice A' }),
     });
 
-    const resumeHttp = await fetch(`${root}/api/tasks/${taskId}/resume`, {
+    const resumeHttp = await request(`${root}/api/tasks/${taskId}/resume`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
       body: JSON.stringify({}),
@@ -187,8 +191,15 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
     assert.ok(lastSynthPrompt.includes('prioritize offline recovery'), 'Live nudge must be retained through final Synthesis (Audit P2)');
     assert.ok(lastSynthPrompt.includes('Autonomy Mode: TIGHT') && lastSynthPrompt.includes('Missing WAL fsync invariant'), 'Tight autonomy and STOP evidence must reach synthesis');
 
+    for (const prompt of [...r2Prompts, lastSynthPrompt]) {
+      const [evidence, owner] = prompt.split('HUMAN EDITOR DIRECTIVES');
+      assert.match(evidence, /Missing WAL fsync invariant/);
+      assert.match(owner, /prioritize offline recovery/);
+      assert.doesNotMatch(owner, /Missing WAL fsync invariant/);
+    }
+
     // Audit #6: Run a SECOND Conclave in the same chat — its fork must NOT be pre-resolved as "Old choice A"
-    await fetch(`${root}/api/tasks/${taskId}/conclave/autonomy`, {
+    await request(`${root}/api/tasks/${taskId}/conclave/autonomy`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
       body: JSON.stringify({ level: 'sovereign' }),
@@ -202,7 +213,7 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
       recordUserMessage: true,
     });
     assert.notEqual(run2.conclaveRunId, gated.conclaveRunId);
-    const state2 = await fetch(`${root}/api/tasks/${taskId}/conclave`).then(r => r.json());
+    const state2 = await request(`${root}/api/tasks/${taskId}/conclave`).then(r => r.json());
     const fork2 = state2.chamber.decisions.find(d => d.title === 'Durability mode');
     assert.ok(fork2, 'Second council must have its own fork');
     assert.notEqual(fork2.id, fork1.id, 'Second council fork ID must be distinct');

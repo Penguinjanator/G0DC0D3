@@ -72,7 +72,7 @@ test('Tier 2 Ultra-Forge LLM Megaprompt Architect synthesizes intent lock + rubr
     architectProvider: goodArchitect
   });
   assert.equal(forged.tier, 'forged');
-  assert.ok(forged.compiledBrief.includes('Intent lock:'));
+  assert.ok(forged.compiledBrief.includes('Suggested interpretation:'));
   assert.equal(forged.rubric.length, 3);
 
   const judgeBlock = formatJudgeRubricBlock(forged);
@@ -119,7 +119,9 @@ test('End-to-end Ultra-Plinian Auto-Forge HTTP API, Arena Judge rubric propagati
         };
       }
       if (sys.includes('blind editor')) {
-        if (sys.includes('UNIQUE_RUBRIC_TOKEN_42')) judgeReceivedRubric = true;
+        assert.doesNotMatch(sys, /UNIQUE_RUBRIC_TOKEN_42/);
+        const input = JSON.parse(messages[1].content);
+        if (input.suggestedCriteria?.includes('UNIQUE_RUBRIC_TOKEN_42')) judgeReceivedRubric = true;
         return {
           type: 'message',
           finish: 'done',
@@ -161,7 +163,9 @@ test('End-to-end Ultra-Plinian Auto-Forge HTTP API, Arena Judge rubric propagati
         };
       }
       if (sys.includes('blind editor')) {
-        if (sys.includes('UNIQUE_RUBRIC_TOKEN_42')) judgeReceivedRubric = true;
+        assert.doesNotMatch(sys, /UNIQUE_RUBRIC_TOKEN_42/);
+        const input = JSON.parse(messages[1].content);
+        if (input.suggestedCriteria?.includes('UNIQUE_RUBRIC_TOKEN_42')) judgeReceivedRubric = true;
         return {
           type: 'message',
           finish: 'done',

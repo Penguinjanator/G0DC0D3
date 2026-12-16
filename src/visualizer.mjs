@@ -1,3 +1,4 @@
+import { toolSucceeded } from './tool-outcome.mjs';
 /**
  * G0DC0D3 Live Sidecar Visualizer (`✦ Visualize`).
  *
@@ -75,7 +76,9 @@ export async function buildVisualizerPayload(task, events = [], files = []) {
       path: d.result?.path || d.args?.path || null,
       command: typeof d.args?.command === 'string' ? d.args.command.slice(0, 120) : null,
       url: typeof d.args?.url === 'string' ? d.args.url.slice(0, 140) : null,
-      ok: d.result?.ok ?? (d.status !== 'failed'),
+      ok: ['fail', 'failed'].includes(d.status) ? false
+        : e?.type === 'tool.completed' ? toolSucceeded(d)
+        : d.result?.ok ?? (['pass', 'succeeded'].includes(d.status) ? true : null),
       durationMs: Number.isFinite(Number(d.durationMs ?? d.result?.durationMs)) ? Math.max(0, Math.round(Number(d.durationMs ?? d.result?.durationMs))) : null,
     };
   });
@@ -85,11 +88,14 @@ export async function buildVisualizerPayload(task, events = [], files = []) {
   for (const ev of recentEvents) {
     if (ev.type === 'tool.completed' && ev.tool) {
       toolCounts[ev.tool] = (toolCounts[ev.tool] || 0) + 1;
-      if (ev.path) touchedFiles.add(ev.path);
+      if (ev.ok && ev.path) touchedFiles.add(ev.path);
     }
   }
 
   const metrics = await readOptionalVizMetrics(task?.workspace);
+  const visibleEvents = recentEvents.slice(-30);
+  const failure = recentEvents.findLast(e => e.ok === false);
+  if (failure && !visibleEvents.includes(failure)) visibleEvents[0] = failure;
 
   return {
     type: 'g0d:viz',
@@ -110,12 +116,39 @@ export async function buildVisualizerPayload(task, events = [], files = []) {
       } : null,
     },
     toolCounts,
+    touchedFileCount: touchedFiles.size,
     touchedFiles: [...touchedFiles].slice(0, 30),
     fileCount: Array.isArray(files) ? files.length : 0,
     files: (Array.isArray(files) ? files : []).slice(0, 30).map(f => ({ path: f.path, bytes: f.bytes })),
-    events: recentEvents.slice(-30),
+    events: visibleEvents,
     metrics,
   };
+}
+
+// Never cut serialized JSON. Keep whole observations and prioritize the last failure.
+export function formatVisualizerSnapshot(payload) {
+  const full = JSON.stringify(payload);
+  if (full.length <= 12000) return full;
+  const events = payload.events;
+  const failure = events.findLast(e => e.ok === false);
+  const compact = { type: payload.type, task: payload.task, truncated: true, events: [] };
+  if (JSON.stringify(compact).length > 8000) {
+    compact.task = { status: String(payload.task?.status || '').slice(0, 80), calls: payload.task?.calls };
+  }
+  let remaining = 12000 - JSON.stringify(compact).length;
+  for (const event of new Set([failure, ...events.slice().reverse()])) {
+    if (!event) continue;
+    let item = event;
+    if (JSON.stringify(item).length > 1800) {
+      item = { seq: event.seq, type: String(event.type).slice(0, 80), ok: event.ok, truncated: true };
+    }
+    const size = JSON.stringify(item).length + 1;
+    if (size > remaining) continue;
+    compact.events.push(item);
+    remaining -= size;
+  }
+  compact.events.sort((a, b) => a.seq - b.seq);
+  return JSON.stringify(compact);
 }
 
 function escapeHtmlBasic(str) {
@@ -180,12 +213,12 @@ export function buildFallbackVisualizerHtml(payload) {
 <div class="grid">
   <div class="stat"><div class="stat-k">Model Turns</div><div class="stat-v" id="v-calls">0</div></div>
   <div class="stat"><div class="stat-k">Tool Ops</div><div class="stat-v" id="v-tools">0</div></div>
-  <div class="stat"><div class="stat-k">Files Touched</div><div class="stat-v" id="v-files">0</div></div>
+  <div class="stat"><div class="stat-k">Files Accessed</div><div class="stat-v" id="v-files">0</div></div>
   <div class="stat"><div class="stat-k">Verification</div><div class="stat-v" id="v-verif">—</div></div>
 </div>
 <div class="card"><h3>Tool Activity Breakdown</h3><div class="bars" id="v-bars"></div></div>
 <div class="card" id="v-metrics-card" hidden><h3>Live Domain Metrics</h3><pre class="mono" id="v-metrics" style="white-space:pre-wrap;margin:0;font-size:11px;"></pre></div>
-<div class="card"><h3>Touched Workspace Files</h3><div class="chips" id="v-chips"></div></div>
+<div class="card"><h3>Recent Files Accessed</h3><div class="chips" id="v-chips"></div></div>
 <div class="card"><h3>Live Event Stream</h3><ul class="timeline" id="v-events"></ul></div>
 <script>
 const INITIAL = ${safeJson};
@@ -205,7 +238,7 @@ function render(data){
   const totalTools=Object.values(counts).reduce((a,b)=>a+b,0);
   document.getElementById('v-tools').textContent=String(totalTools);
   const touched=data.touchedFiles||[];
-  document.getElementById('v-files').textContent=String(touched.length);
+  document.getElementById('v-files').textContent=String(data.touchedFileCount ?? touched.length);
   const ver=t.verification?.status||'—';
   document.getElementById('v-verif').textContent=ver.toUpperCase();
   const maxC=Math.max(1,...Object.values(counts));
@@ -214,13 +247,16 @@ function render(data){
     ? Object.entries(counts).sort((a,b)=>(Number(b[1])||0)-(Number(a[1])||0)).map(([k,v])=>{const n=Math.max(0,Number(v)||0);const pct=Math.max(0,Math.min(100,Math.round((n/maxC)*100)));return '<div class="bar-row"><span class="mono">'+esc(k)+'</span><div class="bar-track"><div class="bar-fill" style="width:'+pct+'%"></div></div><span class="muted">'+esc(String(n))+'</span></div>';}).join('')
     : '<div class="muted">Waiting for tool activity…</div>';
   const chips=document.getElementById('v-chips');
-  chips.innerHTML=touched.length ? touched.map(f=>'<span class="chip">'+esc(f)+'</span>').join('') : '<span class="muted">No files modified yet</span>';
+  chips.innerHTML=touched.length ? touched.map(f=>'<span class="chip">'+esc(f)+'</span>').join('') : '<span class="muted">No files accessed yet</span>';
   const mc=document.getElementById('v-metrics-card');
   if(data.metrics){ mc.hidden=false; document.getElementById('v-metrics').textContent=JSON.stringify(data.metrics,null,2); }
   else { mc.hidden=true; }
-  const evs=(data.events||[]).filter(e=>e.tool||e.type==='evaluation.completed'||e.type==='model.request').slice(-18).reverse();
+  const observations=(data.events||[]).filter(e=>e.tool||e.type==='evaluation.completed'||e.type==='model.request');
+  const evs=observations.slice(-18).reverse();
+  const failure=observations.findLast(e=>e.ok===false);
+  if(failure && !evs.includes(failure)) evs[evs.length-1]=failure;
   document.getElementById('v-events').innerHTML=evs.length
-    ? evs.map(e=>'<li><span class="mono">'+(e.ok===false?'<span class="err">!</span> ':'<span class="ok">✓</span> ')+esc(e.tool||e.type)+(e.path?' · '+esc(e.path):e.url?' · '+esc(e.url):e.command?' · '+esc(e.command):'')+'</span><span class="muted">'+(typeof e.durationMs==='number'&&Number.isFinite(e.durationMs)?esc(String(e.durationMs))+'ms':'')+'</span></li>').join('')
+    ? evs.map(e=>'<li><span class="mono">'+(e.ok===false?'<span class="err">!</span> ':e.ok===true?'<span class="ok">✓</span> ':'<span class="muted">·</span> ')+esc(e.tool||e.type)+(e.path?' · '+esc(e.path):e.url?' · '+esc(e.url):e.command?' · '+esc(e.command):'')+'</span><span class="muted">'+(typeof e.durationMs==='number'&&Number.isFinite(e.durationMs)?esc(String(e.durationMs))+'ms':'')+'</span></li>').join('')
     : '<li class="muted">Live telemetry connected…</li>';
 }
 render(INITIAL);
@@ -301,7 +337,7 @@ export async function generateTaskVisualizer({
       : DEFAULT_VISUALIZER_SYSTEM_PROMPT;
 
     const userPrompt = [
-      `Current live task telemetry snapshot (JSON):\n${JSON.stringify(payload).slice(0, 12000)}`,
+      `Current live task telemetry snapshot (JSON):\n${formatVisualizerSnapshot(payload)}`,
       instruction ? `User refinement instruction: ${String(instruction).slice(0, 400)}` : 'Design the most illuminating, bespoke live visualization for this exact task.',
     ].join('\n\n');
 

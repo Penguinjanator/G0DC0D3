@@ -878,6 +878,27 @@ function extractJsonObject(raw) {
   throw new Error('No valid JSON object in widget response');
 }
 
+const WIDGET_CONFIG_HINTS = {
+  weather: '{"city":"user-provided city","unit":"F|C","forecastDays":3} — current modeled weather plus 1–14 daily forecasts. Never infer a user location.',
+  crypto: '{"symbols":["BTC","ETH"]} — real live crypto prices & 24h change (1-3 ticker symbols).',
+  stock: '{"symbols":["NVDA","SPY"]} — real live stock/ETF prices & day change (1-3 ticker symbols).',
+  fx: '{"base":"USD","target":"EUR","amount":1} — real live currency exchange rate.',
+  github_repo: '{"repo":"owner/name"} — real live GitHub repo stars, forks, open issues.',
+  feed: '{"source":"hn","query":"optional topic","limit":3} — real live Hacker News stories (optional topic like "AI", "security", "Rust").',
+  checklist: '{"items":[{"text":"Concrete actionable step","done":false},...]} — interactive clickable checkboxes (3-6 thoughtful domain items).',
+  habit: '{"habit":"Gym","days":[]} — 7-day interactive habit streak tracker with clickable day dots.',
+  pomodoro: '{"minutes":25} — countdown focus/sprint timer with progress bar.',
+  stopwatch: '{"elapsedMs":0} — count-up elapsed stopwatch with lap & reset.',
+  breathing: '{"phases":[{"label":"Inhale","seconds":4},{"label":"Hold","seconds":4},{"label":"Exhale","seconds":4},{"label":"Hold","seconds":4}]} — animated visual breathing pacer.',
+  countdown: '{"targetIso":"YYYY-MM-DDT00:00:00Z"} — exact date calculated from today (Christmas = Dec 25).',
+  world_clock: '{"zones":[{"label":"NYC","timeZone":"America/New_York"},{"label":"Tokyo","timeZone":"Asia/Tokyo"}]} — 1 to 3 live IANA timezones in one card.',
+  counter: '{"count":0,"unit":"glasses","goal":8} — +/- tally tracker with progress bar when goal is set.',
+  converter: '{"preset":"temp","fromUnit":"°F","toUnit":"°C","input":72} OR {"fromUnit":"km","toUnit":"mi","factor":0.621371,"input":10} — live interactive unit converter.',
+  quote: '{"quotes":[{"text":"Short real quote <=90 chars","author":"Name"},...]} — 3-5 cycling quotes.',
+  prompt_shortcut: '{"prompt":"complete actionable prompt"} — ONLY for AI/agent workflow launchers (e.g. code audit, !SMOKE, git diff review).',
+  note: '{"text":"Pinned note text"} — editable pinned note (only if nothing more specialized fits).',
+};
+
 export async function generateHomeWidget(providers, body, outboundOpts = {}) {
   const rawPrompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
   if (!rawPrompt || rawPrompt.length > 800) {
@@ -907,39 +928,18 @@ export async function generateHomeWidget(providers, body, outboundOpts = {}) {
   }
   const todayIso = new Date().toISOString().slice(0, 10);
   const systemPrompt = [
-    `You are GODMODƎ's Widget Architect (today is ${todayIso}).`,
-    'Infer the user\'s TRUE intent and design ONE genuinely working, interactive home-screen widget — never a fake placeholder or a lazy composer shortcut when a real interactive or live-data widget fits.',
-    'Return ONLY raw valid JSON (no markdown fences, no commentary) with shape:',
-    '{"title":"2-3 crisp words","kind":"<one of the 18 kinds below>","icon":"1 minimal unicode glyph","value":"short initial display","sub":"short hint","config":{...}}',
-    'LIVE DATA WIDGETS (the app fetches REAL live data for these automatically — ALWAYS use them for live info, NEVER prompt_shortcut!):',
-    '1. weather: {"city":"user-provided city","unit":"F|C","forecastDays":3} — current modeled weather plus 1–14 daily forecasts. Never infer a user location.',
-    '2. crypto: {"symbols":["BTC","ETH"]} — real live crypto prices & 24h change (1-3 ticker symbols).',
-    '3. stock: {"symbols":["NVDA","SPY"]} — real live stock/ETF prices & day change (1-3 ticker symbols).',
-    '4. fx: {"base":"USD","target":"EUR","amount":1} — real live currency exchange rate.',
-    '5. github_repo: {"repo":"owner/name"} — real live GitHub repo stars, forks, open issues.',
-    '6. feed: {"source":"hn","query":"optional topic","limit":3} — real live Hacker News stories (optional topic like "AI", "security", "Rust").',
-    'INTERACTIVE LOCAL WIDGETS:',
-    '7. checklist: {"items":[{"text":"Concrete actionable step","done":false},...]} — interactive clickable checkboxes (3-6 thoughtful domain items).',
-    '8. habit: {"habit":"Gym","days":[]} — 7-day interactive habit streak tracker with clickable day dots.',
-    '9. pomodoro: {"minutes":25} — countdown focus/sprint timer with progress bar.',
-    '10. stopwatch: {"elapsedMs":0} — count-up elapsed stopwatch with lap & reset.',
-    '11. breathing: {"phases":[{"label":"Inhale","seconds":4},{"label":"Hold","seconds":4},{"label":"Exhale","seconds":4},{"label":"Hold","seconds":4}]} — animated visual breathing pacer.',
-    '12. countdown: {"targetIso":"YYYY-MM-DDT00:00:00Z"} — exact date calculated from today (Christmas = Dec 25).',
-    '13. world_clock: {"zones":[{"label":"NYC","timeZone":"America/New_York"},{"label":"Tokyo","timeZone":"Asia/Tokyo"}]} — 1 to 3 live IANA timezones in one card.',
-    '14. counter: {"count":0,"unit":"glasses","goal":8} — +/- tally tracker with progress bar when goal is set.',
-    '15. converter: {"preset":"temp","fromUnit":"°F","toUnit":"°C","input":72} OR {"fromUnit":"km","toUnit":"mi","factor":0.621371,"input":10} — live interactive unit converter.',
-    '16. quote: {"quotes":[{"text":"Short real quote <=90 chars","author":"Name"},...]} — 3-5 cycling quotes.',
-    '17. prompt_shortcut: {"prompt":"complete actionable prompt"} — ONLY for AI/agent workflow launchers (e.g. code audit, !SMOKE, git diff review).',
-    '18. note: {"text":"Pinned note text"} — editable pinned note (only if nothing more specialized fits).',
+    `Configure one ${plan.kind} widget. Today is ${todayIso}. Preserve the validated fields in the request.`,
+    `Return only JSON: {"status":"ready","title":"2–3 words","kind":"${plan.kind}","icon":"one glyph","value":"short display","sub":"short hint","config":{...}}`,
+    `Config: ${WIDGET_CONFIG_HINTS[plan.kind]}`,
     WIDGET_CAPABILITY_INSTRUCTIONS,
-    `Validated request: ${JSON.stringify({ kind: plan.kind, requiredConfig: plan.config })}. Preserve these fields.`,
   ].join('\n');
+  const request = JSON.stringify({ request: rawPrompt, requiredConfig: plan.config });
 
   for (const provider of candidates) {
     const signal = AbortSignal.timeout(25000);
     try {
       assertCurrent();
-      const result = await callWidgetProvider(provider, systemPrompt, rawPrompt, {
+      const result = await callWidgetProvider(provider, systemPrompt, request, {
         maxTokens: 1600,
         signal,
         outboundOpts,

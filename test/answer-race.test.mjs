@@ -154,3 +154,45 @@ test('a Venice follow-up receives scoped worktree facts in conversation order', 
   assert.ok(answers.every(e=>e.data.response.text==='Complete answer.' && e.data.scorecard.status==='single_completion'));
   assert.ok(answers[0].data.scorecard.outcomes.some(outcome=>outcome.status==='VENICE_OUTPUT_LIMIT'));
 });
+
+test('tied anonymous drafts can be displayed without awarding a preference win', async t => {
+  const {app,api,create,intercept}=await harness(t);
+  const ratings=[];
+  t.mock.method(app.runtime.store,'recordDomainOutcome',value=>ratings.push(value));
+  let winner;
+  intercept(async body=>body.model==='editor'
+    ? response(JSON.stringify({winner,grades:['A','B'].map(id=>({id,fidelity:5,completeness:4,clarity:4,reason:'Equal.'}))}))
+    : response(body.model==='swift'?'Saved.':'Draft saved.'));
+  for(winner of ['A','B']){
+    const {task}=await create();
+    await app.runtime.run(task.id);
+    const detail=await api('/api/tasks/'+task.id);
+    assert.equal(detail.task.status,'completed');
+    assert.equal(detail.events.find(e=>e.type==='model.response').data.scorecard.grades.length,2);
+  }
+  assert.deepEqual(ratings,[]);
+});
+
+test('a writer serving as judge is disclosed and cannot train model preferences', async t => {
+  const {app,api,create,intercept}=await harness(t);
+  const ratings=[];
+  t.mock.method(app.runtime.store,'recordDomainOutcome',value=>ratings.push(value));
+  intercept(async body=>{
+    if (!body.messages[1].content.includes('"drafts"')) return response(body.model==='swift'?'Saved.':'Draft saved.');
+    const {drafts}=JSON.parse(body.messages[1].content);
+    const grades=drafts.map(d=>({id:d.id,fidelity:5,completeness:d.text==='Saved.'?5:2,clarity:4,reason:'Concise.'}));
+    return response(JSON.stringify({winner:grades.find(g=>g.completeness===5).id,grades}));
+  });
+  for (const judge of ['swift','editor']) {
+    const {task}=await create(6,{...config,judge:id(judge)});
+    await app.runtime.run(task.id);
+    const detail=await api('/api/tasks/'+task.id);
+    assert.equal(detail.task.status,'completed');
+    const score=detail.events.find(e=>e.type==='model.response').data.scorecard;
+    assert.equal(score.winnerId,id('swift'));
+    if(judge==='swift'){
+      assert.match(score.note,/also wrote a draft/);
+      assert.deepEqual(ratings,[]);
+    } else assert.equal(ratings[0].outcome,'race_win');
+  }
+});
