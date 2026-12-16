@@ -116,6 +116,7 @@ export async function buildVisualizerPayload(task, events = [], files = []) {
       } : null,
     },
     toolCounts,
+    touchedFileCount: touchedFiles.size,
     touchedFiles: [...touchedFiles].slice(0, 30),
     fileCount: Array.isArray(files) ? files.length : 0,
     files: (Array.isArray(files) ? files : []).slice(0, 30).map(f => ({ path: f.path, bytes: f.bytes })),
@@ -217,7 +218,7 @@ export function buildFallbackVisualizerHtml(payload) {
 </div>
 <div class="card"><h3>Tool Activity Breakdown</h3><div class="bars" id="v-bars"></div></div>
 <div class="card" id="v-metrics-card" hidden><h3>Live Domain Metrics</h3><pre class="mono" id="v-metrics" style="white-space:pre-wrap;margin:0;font-size:11px;"></pre></div>
-<div class="card"><h3>Files Accessed</h3><div class="chips" id="v-chips"></div></div>
+<div class="card"><h3>Recent Files Accessed</h3><div class="chips" id="v-chips"></div></div>
 <div class="card"><h3>Live Event Stream</h3><ul class="timeline" id="v-events"></ul></div>
 <script>
 const INITIAL = ${safeJson};
@@ -237,7 +238,7 @@ function render(data){
   const totalTools=Object.values(counts).reduce((a,b)=>a+b,0);
   document.getElementById('v-tools').textContent=String(totalTools);
   const touched=data.touchedFiles||[];
-  document.getElementById('v-files').textContent=String(touched.length);
+  document.getElementById('v-files').textContent=String(data.touchedFileCount ?? touched.length);
   const ver=t.verification?.status||'—';
   document.getElementById('v-verif').textContent=ver.toUpperCase();
   const maxC=Math.max(1,...Object.values(counts));

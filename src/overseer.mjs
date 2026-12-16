@@ -247,8 +247,9 @@ function unambiguousApproval(raw) {
   const body = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? text;
   try {
     const verdict = JSON.parse(body);
-    return verdict?.decision === 'allow' && verdict.riskLevel === 'low'
-      && body.match(/"decision"\s*:/g)?.length === 1 && body.match(/"riskLevel"\s*:/g)?.length === 1;
+    // JSON.parse otherwise keeps the last duplicate, including escaped spellings.
+    const keys = [...body.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(m => JSON.parse(m[1]));
+    return verdict?.decision === 'allow' && verdict.riskLevel === 'low' && keys.length === new Set(keys).size;
   } catch { return false; }
 }
 

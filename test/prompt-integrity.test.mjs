@@ -241,6 +241,7 @@ test('only one unambiguous approval can authorize an action', async () => {
   const fenced = ['\x60\x60\x60json', allow, '\x60\x60\x60'].join('\n');
   const deny = '{"decision":"deny","riskLevel":"critical"}';
   for (const [text, expected] of [[allow,'allow'],[fenced,'allow'],[fenced+'\n'+deny,'ask'],[deny+'\n'+fenced,'ask'],
+    ['{"deci\\u0073ion":"deny","decision":"allow","riskLevel":"low"}','ask'],
     ['{"decision":"deny","decision":"allow","riskLevel":"low"}','ask']]) {
     const judge = {...provider({}),draft:async()=>({type:'message',text})};
     assert.equal((await judgePermissionRisk({provider:judge,toolName:'repo.read',args:{path:'a'}})).decision,expected);
@@ -253,4 +254,9 @@ test('visualizer file activity excludes unsuccessful operations', async () => {
   const payload = await buildVisualizerPayload(task,events);
   assert.deepEqual(payload.touchedFiles,['read.md','done.md']);
   assert.match(buildFallbackVisualizerHtml(payload), /Files Accessed/);
+  const many = await buildVisualizerPayload(task,Array.from({length:40},(_,i)=>({
+    type:'tool.completed',data:{name:'repo.read',result:{ok:true,path:'file-'+i}}
+  })));
+  assert.equal(many.touchedFileCount,40);
+  assert.equal(many.touchedFiles.length,30);
 });

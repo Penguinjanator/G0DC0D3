@@ -139,7 +139,7 @@ test('local catalog keeps images and tool pairs intact, then rejoins adjacent tu
       { id: 'read-2', name: 'repo.read', args: { path: 'missing.txt' } },
     ] } } },
     { seq: 2, type: 'tool.completed', data: { callId: 'read-1', result: { ok: true, content: 'EVIDENCE_MARK SECRET_MARK ' + 'x'.repeat(3000) + 'TAIL_MARK' } } },
-    { seq: 3, type: 'tool.completed', data: { callId: 'read-2', result: { ok: true, content: 'FAILURE_MARK' + 'z'.repeat(3000), isError: true, actionDispatched: true, observationWarning: 'OBSERVATION_MARK' } } },
+    { seq: 3, type: 'tool.completed', data: { callId: 'read-2', result: { ok: true, content: 'FAILURE_MARK' + 'z'.repeat(3000), isError: true, actionDispatched: true, observationWarning: {code:'SCREENSHOT_ERROR',message:'OBSERVATION_MARK'}, drainUncertain:true, detachedObserved:true } } },
   ];
   assert.equal((await choice.turn(ctx, { extraSecrets: ['SECRET_MARK'] })).type, 'message');
   assert.deepEqual(bodies[0].messages.map(m => m.role), ['system', 'user']);
@@ -151,7 +151,7 @@ test('local catalog keeps images and tool pairs intact, then rejoins adjacent tu
   assert.deepEqual(bodies.at(-1).messages.map(m => m.role), ['system', 'user']);
   const retry = JSON.stringify(bodies.at(-1).messages[1].content);
   for (const marker of ['EVIDENCE_MARK', 'FAILURE_MARK']) assert.equal(retry.split(marker).length, 2, marker);
-  assert.match(retry, /EVIDENCE_MARK.*redacted secret.*truncated.*FAILURE_MARK.*isError.*true.*actionDispatched.*true.*OBSERVATION_MARK.*REPAIR_MARK/);
+  assert.match(retry, /EVIDENCE_MARK.*redacted secret.*truncated.*FAILURE_MARK.*isError.*true.*drainUncertain.*true.*detachedObserved.*true.*actionDispatched.*true.*OBSERVATION_MARK.*REPAIR_MARK/);
   assert.doesNotMatch(retry, /SECRET_MARK|TAIL_MARK|tool_calls|tool_call_id/);
   assert.doesNotMatch(bodies.at(-1).messages[0].content, /EVIDENCE_MARK|FAILURE_MARK/);
   for (const { messages } of bodies) {
@@ -166,6 +166,8 @@ test('local catalog keeps images and tool pairs intact, then rejoins adjacent tu
   const text = JSON.stringify(continuation.messages);
   assert.match(text,/EVIDENCE_MARK.*FAILURE_MARK.*isError.*true.*OBSERVATION_MARK.*Partial answer/);
   assert.doesNotMatch(text,/SECRET_MARK|TAIL_MARK|tool_call_id/);
+  for (const marker of ['QUJD','REVG']) assert.equal(text.split(marker).length,2);
+  assert.ok(text.indexOf('QUJD') < text.indexOf('REVG'));
 });
 
 test('plan mode with shell grants exposes only planning tools on direct and catalog requests', async t => {
