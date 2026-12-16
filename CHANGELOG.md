@@ -2,7 +2,14 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
-## 0.4.5 (unreleased)
+## 0.4.6 (unreleased)
+
+- Attach videos up to 1 GiB each on compatible Venice models. Godmode compresses large clips locally and shows the prepared size before sending.
+- Keep preview controls on one row. Choose a device from the picker and find exports, Console and Auto-QA under More.
+- Find Conclave in the sidebar or in the header when the sidebar is hidden. Keep clicks and keyboard focus intact while models refresh.
+- Distinguish Split view from the right panel and show toolbar labels on hover or keyboard focus.
+
+## [0.4.5](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.5) — 2026-12-16
 
 - Make update progress, verification and recovery clear. On ad-hoc Mac builds, **Show in Finder** reveals the verified app for manual replacement. Report a running older version when it prevents launch.
 - Search and select Venice models from Settings or the chat picker. Retry a failed catalog load and choose an outage backup separately.

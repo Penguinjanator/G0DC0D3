@@ -1561,7 +1561,7 @@ function renderSchedulesList() {
   }
 
   const providerLabel = id => {
-    if (!id) return 'Ultra-Plinian Auto';
+    if (!id) return 'Auto (Smart Router)';
     const found = (state.providers || []).find(p => p.id === id);
     return found?.label || id;
   };

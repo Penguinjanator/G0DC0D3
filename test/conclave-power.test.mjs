@@ -510,3 +510,17 @@ test('Audit regression: HttpProvider Anthropic/Responses draft(), supportsFuncti
   assert.equal(sentParams.properties.note.nullable, true);
   assert.equal('additionalProperties' in sentParams, false);
 });
+
+test('External workers receive owner constraints and redacted role guidance over stdin', async () => {
+  const secret = 'synthetic-credential-for-conclave-test';
+  const result = await runExternalHarnessSubagent({
+    instructions: 'Review layouts. ' + 'a'.repeat(1600) + ' ROLE_END',
+    prompt: `Compare both designs. ${secret} ${'x'.repeat(8300)} MISSION_END ${'y'.repeat(2100)} OWNER_END`,
+    outbound: { extraSecrets: [secret] },
+    _overrideSpawnSpec: { binPath: process.execPath, args: ['-e', 'process.stdin.pipe(process.stdout)'] },
+  });
+  assert.equal(result.ok, true);
+  assert.match(result.output, /ROLE_END[\s\S]*STRICTLY READ-ONLY[\s\S]*Compare both designs[\s\S]*MISSION_END[\s\S]*OWNER_END$/);
+  assert.ok(!result.output.includes(secret));
+  assert.ok(result.output.split('Task: ')[1].length <= 8000);
+});

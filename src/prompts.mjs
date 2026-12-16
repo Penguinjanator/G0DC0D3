@@ -147,7 +147,7 @@ export function extractProjectGuidance(files = []) {
 export const VISUAL_PREVIEW_PATTERN = /\b(?:html5?|css|svg|canvas|webgl|three\.?js|web\s*page|webpage|website|landing\s*page|web\s*app|webapp|dashboard|ui\b|ux\b|frontend|front-end|browser\s*game|video\s*game|playable|arcade|tetris|snake|pong|chess|game\b|chart|graph|plot|diagram|mermaid|visualiz\w*|graphic|animation|shader|slide\s*deck|presentation|mockup|prototype|interactive\s+(?:app|demo|sim\w*|tool|page)|preview\s*canvas)\b/i;
 
 export function promptWantsLivePreview(task) {
-  if (!task || typeof task !== 'object') return false;
+  if (!task || task.planMode || typeof task !== 'object') return false;
   const parts = [task.objective, ...(Array.isArray(task.followups) ? task.followups.map(f => f?.message) : [])]
     .filter(s => typeof s === 'string' && s.trim());
   if (!parts.length) return false;
@@ -217,7 +217,7 @@ export function formatUnifiedContextBlock(unifiedContext = null, { contextMode =
       const proj = c.project ? ` [${c.project}]` : '';
       const digest = typeof c.digest === 'string' && c.digest.trim() ? ` — ${c.digest.trim().slice(0, 220)}` : '';
       const excerpt = typeof c.excerpt === 'string' && c.excerpt.trim() ? `\n    Excerpt: ${c.excerpt.trim().slice(0, 480)}` : '';
-      lines.push(`  - "${title}"${proj}${age}${digest}${excerpt}`);
+      lines.push(`  - "${title}"${proj}${age}${c.id ? " [chat " + c.id + "]" : ""}${digest}${excerpt}`);
     }
   }
   if (recents.length) {
@@ -286,7 +286,7 @@ export const DEFAULT_CONVERSATION_CONTRACT = `You are a high-agency assistant wi
 
 export const DEFAULT_CONVERSATION_INSTRUCTIONS = 'Conversation-first workspace (no project imported): answer greetings, questions, analysis, and planning requests directly without inventing files, checks, or a coding task. Lead with the clearest answer and match length to complexity — tight for quick asks, thorough for deep ones. When asked to browse a webpage, test a localhost app, verify live info, or edit workspace files, proactively call your advertised browser.* / web.search / web.fetch / repo.* / task.todo tools instead of guessing. Return complete text answers directly (recorded as answered, not independently verified), and never claim unobserved results or unavailable capabilities.';
 
-export const DEFAULT_PLAN_MODE_INSTRUCTIONS = 'Plan Mode (read-only): Do NOT edit files, run shell commands, or mutate the workspace. Inspect real files first with read-only tools (repo.list, repo.glob, repo.symbols, repo.search, repo.read, git.diff, git.log, task.history, memory.search, mcp.list, process.logs, web.search, web.fetch, browser.open, browser.snapshot, browser.screenshot, browser.close) so every path and symbol is grounded in observed code, then return a crisp, build-ready plan:\n1. Design thesis & key tradeoffs (root cause and why this approach wins)\n2. Exact files & symbols to create, modify, or remove\n3. Ordered implementation steps (smallest verifiable increments)\n4. Invariants, edge cases, risks, and interface compatibility\n5. Exact verification commands and pass criteria for Build Mode';
+export const DEFAULT_PLAN_MODE_INSTRUCTIONS = 'Plan Mode (read-only): Do NOT edit files, run shell commands, or mutate the workspace. Inspect real files first with the advertised read-only tools so every path and symbol is grounded in observed code, then return a crisp, build-ready plan:\n1. Design thesis & key tradeoffs (root cause and why this approach wins)\n2. Exact files & symbols to create, modify, or remove\n3. Ordered implementation steps (smallest verifiable increments)\n4. Invariants, edge cases, risks, and interface compatibility\n5. Exact verification commands and pass criteria for Build Mode';
 
 function promptBlockValue(transparency, key, fallback) {
   const custom = transparency?.prompts;
@@ -322,7 +322,18 @@ export function effortInstructions(effort = 'medium', transparency = null) {
   return text ? `\n\n${text}` : '';
 }
 
-export function buildSessionEnvironmentBlock(task = null) {
+export function shellAvailable(task, tools = []) {
+  return task?.execution?.enabled === true && !task.planMode && tools.some(t => (t?.name ?? t) === 'process.run');
+}
+
+function workspaceScope(task) {
+  if (task.workspaceMode === 'live_ro' || task.workspaceMode === 'live_rw') {
+    return task.planMode || task.workspaceMode === 'live_ro' ? 'live-folder-read-only' : 'live-folder-editable';
+  }
+  return task.planMode ? 'task-copy-read-only' : 'task-copy';
+}
+
+export function buildSessionEnvironmentBlock(task = null, tools = []) {
   if (!task || task.fixtureId) return '';
   const platformLabel = process.platform === 'darwin'
     ? 'macOS (darwin)'
@@ -332,21 +343,19 @@ export function buildSessionEnvironmentBlock(task = null) {
         ? 'Linux'
         : process.platform;
   const today = new Date().toISOString().slice(0, 10);
-  const mode = task.workspaceKind === 'conversation' && !task.sourcePath && !task.workspaceMode
-    ? 'isolated chat workspace'
-    : task.workspaceMode === 'live_ro'
-      ? 'live folder (read-only — writes blocked)'
-      : task.workspaceMode === 'live_rw'
-        ? 'live folder (editable — writes land directly on disk)'
-        : 'isolated project copy';
+  const scope = workspaceScope(task);
+  const mode = scope === 'live-folder-read-only' ? 'live folder (read-only — writes blocked)'
+    : scope === 'live-folder-editable' ? 'live folder (editable — writes land directly on disk)'
+    : task.planMode ? 'read-only workspace'
+    : task.workspaceKind === 'conversation' && !task.sourcePath ? 'isolated chat workspace' : 'isolated project copy';
   const extras = Array.isArray(task.extraDirectories) && task.extraDirectories.length
-    ? task.extraDirectories.map(g => `${g.path} (${g.access}, @extra/${g.alias})`).join('; ')
+    ? task.extraDirectories.map(g => `${g.path} (${task.planMode ? 'read-only' : g.access}, @extra/${g.alias})`).join('; ')
     : null;
-  const execEnabled = task.execution?.enabled === true;
+  const execEnabled = shellAvailable(task, tools);
   const netEnabled = execEnabled && task.execution?.network === true;
   const execLine = execEnabled
     ? `Commands: enabled (network: ${netEnabled ? 'on' : 'off'}; shell commands and deletes may pause for inline owner approval)`
-    : 'Commands: disabled by default (tell the owner they can enable shell commands in Inspect boundaries / Permissions if needed)';
+    : 'Commands: disabled for this turn. Use only advertised tools.';
   const parts = [
     `Runtime: ${platformLabel} · Date: ${today}`,
     `Workspace: ${mode}${extras ? ` · Granted extra folders: ${extras}` : ''}`,
@@ -354,6 +363,8 @@ export function buildSessionEnvironmentBlock(task = null) {
   ];
   return `\n\n[Session Environment]\n${parts.map(p => `- ${p}`).join('\n')}`;
 }
+
+const HISTORY_GUIDANCE = '- History recall (task.history): query earlier snippets. Check truncated before quoting. If hasMore, pass nextAfterSeq as afterSeq for later events. Refine query for missing details.';
 
 export function buildCompactFastPlaybook(tools = []) {
   const set = new Set(tools);
@@ -367,8 +378,11 @@ export function buildCompactFastPlaybook(tools = []) {
   if (set.has('artifact.render')) {
     lines.push('- Visual Render & PDF Export (artifact.render): render any @artifacts/ or workspace HTML/SVG/Markdown file to a real PDF and/or full-page PNG screenshot in isolated offline Chromium (works even when shell commands are off) and inspect the attached PNG directly.');
   }
+  if (set.has('browser.act')) {
+    lines.push('- Browser: actionDispatched only confirms input. Verify the result with a fresh observation and refresh stale refs before retrying.');
+  }
   if (set.has('task.history')) {
-    lines.push('- History recall (task.history): if earlier turns were compacted, query task.history({ query }) for exact prior messages or tool outputs.');
+    lines.push(HISTORY_GUIDANCE);
   }
   lines.push('- Use only advertised tools. Treat exitCode, isError, and observationWarning as evidence; ok:true alone does not prove the task succeeded. Inspect state before repeating an action after a lost observation.');
   return `\n${lines.join('\n')}`;
@@ -395,10 +409,12 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
     lines.push('- UI Viewer (ui.open): call ui.open({ target: "file"|"viewer"|"link", path|url }) to open files, launch self-contained interactive HTML/SVG/Markdown/PDF/image artifacts in the live viewer, or open http(s) links.');
   }
   if (set.has('artifact.render')) {
-    lines.push('- Visual Render & PDF Export (artifact.render): write self-contained HTML, SVG, or Markdown to @artifacts/... and call artifact.render({ path, format: "png"|"pdf"|"both", openInViewer: true }) to export publication-grade PDFs (Page.printToPDF) and receive real rendered PNG screenshots directly in your visual observations — works even when shell commands are disabled and in Local-Only mode (never spawn a worktree builder just to bypass disabled commands).');
+    if (readOnly || !set.has('repo.write')) {
+      lines.push('- Visual Render & PDF Export (artifact.render): render an existing HTML, SVG or Markdown file to PDF or PNG.');
+    } else lines.push('- Visual Render & PDF Export (artifact.render): write self-contained HTML, SVG, or Markdown to @artifacts/... and call artifact.render({ path, format: "png"|"pdf"|"both", openInViewer: true }) to export publication-grade PDFs (Page.printToPDF) and receive real rendered PNG screenshots directly in your visual observations — works even when shell commands are disabled and in Local-Only mode (never spawn a worktree builder just to bypass disabled commands).');
   }
   if (set.has('task.history')) {
-    lines.push('- History recall (task.history): after compaction, query task.history({ query }) to retrieve exact earlier messages or tool outputs from SQLite.');
+    lines.push(HISTORY_GUIDANCE);
   }
   if (set.has('browser.open')) {
     const canAct = set.has('browser.act');
@@ -443,7 +459,7 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   if (execEnabled && set.has('process.run')) {
     const netNote = networkEnabled ? 'shell network is enabled subject to destination rules' : 'shell network is off; other advertised tools have their own destination rules';
     const names = ['process.run', 'process.start', 'process.logs', 'process.stop'].filter(n => set.has(n));
-    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} When you finish building a runnable app, web page, or previewable file, always end with the clickable URL or exact file path so the owner can try it immediately (and leave any local dev server running).`);
+    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} For runnable work, share the verified file path and restart command. Local servers stop when the task ends.`);
   }
   if (set.has('mcp.list') && set.has('mcp.call')) {
     lines.push(
@@ -461,21 +477,16 @@ function buildRealWorldInstructions(context = {}) {
   const stack = Array.isArray(context.detectedStack) && context.detectedStack.length
     ? context.detectedStack
     : detectWorkspaceStack(files);
-  const execEnabled = task.execution?.enabled === true;
+  const execEnabled = shellAvailable(task, tools);
   const netEnabled = execEnabled && task.execution?.network === true;
   const execLine = execEnabled
     ? `process.run enabled (network: ${netEnabled ? 'enabled' : 'disabled'}, timeout: ${task.execution?.timeoutMs ?? 30000}ms)`
     : 'shell commands disabled; use only advertised tools';
   const isNativeReplay = context.nativePrefixStable === true;
-  const wsModeLabel = task.workspaceMode === 'live_ro'
-    ? 'live-folder-read-only'
-    : task.workspaceMode === 'live_rw'
-      ? 'live-folder-editable'
-      : task.workspaceKind === 'conversation'
-        ? 'conversation'
-        : 'project-copy';
+  const scope = workspaceScope(task);
+  const wsModeLabel = scope !== 'task-copy' ? scope : task.workspaceKind === 'conversation' ? 'conversation' : 'project-copy';
   const extrasLabel = Array.isArray(task.extraDirectories) && task.extraDirectories.length
-    ? task.extraDirectories.map(g => `${g.path} (${g.access}, @extra/${g.alias})`).join('; ')
+    ? task.extraDirectories.map(g => `${g.path} (${task.planMode ? 'read-only' : g.access}, @extra/${g.alias})`).join('; ')
     : null;
   const platformLabel = process.platform === 'darwin'
     ? 'macOS (darwin)'
@@ -501,12 +512,12 @@ function buildRealWorldInstructions(context = {}) {
   const hasCustomPlaybook = Boolean(transparency?.prompts && Object.hasOwn(transparency.prompts, 'toolPlaybook'));
   const toolPlaybook = isFastPlainChat && !hasCustomPlaybook
     ? (tools.length ? `\n\nTool Playbook:${buildCompactFastPlaybook(tools)}` : '')
-    : buildToolPlaybook(tools, { execEnabled, networkEnabled: Boolean(task.execution?.network), readOnly: task.workspaceMode === 'live_ro', transparency });
+    : buildToolPlaybook(tools, { execEnabled, networkEnabled: Boolean(task.execution?.network), readOnly: task.planMode || task.workspaceMode === 'live_ro', transparency });
   const effortBlock = effortInstructions(task.effort, transparency);
   const defaultContract = isPlainConversation
     ? `${DEFAULT_CONVERSATION_CONTRACT}${tools.includes('browser.open') ? '\n- Live browsing: when asked to browse a webpage or test a localhost app, proactively call your advertised browser.* tools instead of guessing.' : ''}`
     : DEFAULT_AGENT_CONTRACT;
-  const contractBody = promptBlockValue(transparency, 'agentContract', defaultContract).trim();
+  const contractBody = promptBlockValue(transparency, isPlainConversation ? 'conversationContract' : 'agentContract', defaultContract).trim();
   // Prefix-cache-first ordering: 100% static instructions + voice come FIRST so file additions/deletions,
   // detected stack shifts, or updated memories never invalidate Anthropic/OpenAI/Gemini prompt caching.
   // In native multi-turn replay mode, volatile file counts, project guidance, and persistent memories are
@@ -534,7 +545,7 @@ export function compileInstructionBlocks(context = {}) {
   const hasCustomPreview = Boolean(transparency?.prompts && Object.hasOwn(transparency.prompts, 'livePreviewHint'));
   // Under nativePrefixStable, inspect ONLY the immutable initial objective (never later follow-ups)
   // so `staticPrefix` never mutates mid-conversation and busts KV-cache!
-  const previewScopeTask = context.nativePrefixStable ? { objective: context.task?.objective || '', followups: [] } : context.task;
+  const previewScopeTask = context.nativePrefixStable ? { planMode: context.task?.planMode, objective: context.task?.objective || '', followups: [] } : context.task;
   const previewText = hasCustomPreview
     ? String(transparency.prompts.livePreviewHint || '').trim()
     : (promptWantsLivePreview(previewScopeTask) ? DEFAULT_LIVE_PREVIEW_HINT : '');
@@ -601,6 +612,7 @@ export function compileInstructions(context = {}) {
 export function taskContextData(context) {
   const { task, files = [], history = [], strategy } = context;
   const learning = context.learning;
+  const execEnabled = shellAvailable(task, context.tools);
   // Prefix-stable ordering for implicit prompt caching (Gemini / OpenAI / Anthropic):
   // immutable & append-only fields come first; per-turn volatile counters/snapshots come last.
   return {
@@ -611,8 +623,8 @@ export function taskContextData(context) {
     ...(task.codeWorkspace ? { codeWorkspace: { repository: task.codeWorkspace.repository, branch: task.codeWorkspace.branch,
       access: 'The owner selects files, reviews patches and runs checks in the workspace UI. Chat tools operate only in the separate conversation folder.' } } : {}),
     permissions: {
-      scope: task.workspaceMode === 'live_ro' ? 'live-folder-read-only' : task.workspaceMode === 'live_rw' ? 'live-folder-editable' : 'task-copy',
-      execution: { enabled: task.execution?.enabled === true, network: task.execution?.enabled === true && task.execution?.network === true, timeoutMs: task.execution?.timeoutMs ?? null },
+      scope: workspaceScope(task),
+      execution: { enabled: execEnabled, network: execEnabled && task.execution?.network === true, timeoutMs: task.execution?.timeoutMs ?? null },
       webAccess: {
         enabled: (context.tools || []).some(t => t.name === 'web.search' || t.name === 'web.fetch' || t.name === 'browser.open'),
         note: 'Advertised web/browser tools are independent of shell execution.network and remain subject to owner destination/privacy rules.',
@@ -675,7 +687,7 @@ export function formatCompactTurnContext(context) {
   const { task, files = [], memories = [] } = context || {};
   if (!task) return '';
   const parts = [];
-  const execEnabled = task.execution?.enabled === true;
+  const execEnabled = shellAvailable(task, context.tools);
   const shellNet = execEnabled && task.execution?.network === true;
   const hasWeb = (context.tools || []).some(t => t.name === 'web.search' || t.name === 'web.fetch' || t.name === 'browser.open');
   parts.push(`<environment>\nworkspace_kind: ${task.workspaceKind || 'project'}\nplan_mode: ${Boolean(task.planMode)}\nshell_commands: ${execEnabled ? 'enabled' : 'disabled'}\nshell_network: ${shellNet ? 'enabled' : 'disabled'}\nweb_and_browser_tools: ${hasWeb ? 'enabled' : 'disabled'}\n</environment>`);

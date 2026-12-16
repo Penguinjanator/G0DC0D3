@@ -11,6 +11,7 @@ import {
 } from './providers.mjs';
 import { loadBenchmarkMatrix, matchBenchmarkEntry, ROUTER_DOMAINS } from './ultra-router.mjs';
 import { providerDomainStats } from './learning.mjs';
+import { clipMiddle } from './prompt-text.mjs';
 
 const VALID_DOMAINS = new Set(ROUTER_DOMAINS.map(d => d.id));
 const VALID_AUTONOMY = new Set(['read_only', 'workspace_builder', 'external_harness']);
@@ -329,7 +330,7 @@ export function normalizeRosterAgent(input = {}, existing = null) {
   const secondarySpecialty = VALID_DOMAINS.has(input.secondarySpecialty) ? input.secondarySpecialty : (existing?.secondarySpecialty || 'math_reasoning');
   const autonomy = VALID_AUTONOMY.has(input.autonomy) ? input.autonomy : (existing?.autonomy || 'read_only');
   const effort = VALID_EFFORTS.has(input.effort) ? input.effort : (existing?.effort || 'high');
-  const instructions = String(input.instructions ?? existing?.instructions ?? '').trim().slice(0, 4000) || `You are ${name}, a specialist focused on ${primarySpecialty.replace(/_/g, ' ')}.`;
+  const instructions = clipMiddle(String(input.instructions ?? existing?.instructions ?? '').trim(), 4000) || `You are ${name}, a specialist focused on ${primarySpecialty.replace(/_/g, ' ')}.`;
   const description = String(input.description ?? existing?.description ?? '').trim().slice(0, 240)
     || `${primarySpecialty.replace(/_/g, ' ')} & ${secondarySpecialty.replace(/_/g, ' ')} specialist`;
   const now = new Date().toISOString();
@@ -620,9 +621,9 @@ export async function runExternalHarnessSubagent({
   };
 
   const fullPrompt = [
-    instructions ? `Role instructions: ${clean(String(instructions).slice(0, 1500))}` : '',
+    instructions ? `Role instructions: ${clipMiddle(clean(instructions), 1500)}` : '',
     'Operating mode: STRICTLY READ-ONLY advisory specialist. Do not edit files or run destructive commands. Return a concise technical brief.',
-    `Task: ${clean(String(prompt || '').slice(0, 4000))}`
+    `Task: ${clipMiddle(clean(prompt), 8000)}`
   ].filter(Boolean).join('\n\n');
 
   let binPath = null;
@@ -634,7 +635,7 @@ export async function runExternalHarnessSubagent({
   if (_overrideSpawnSpec && typeof _overrideSpawnSpec.binPath === 'string' && Array.isArray(_overrideSpawnSpec.args)) {
     binPath = _overrideSpawnSpec.binPath;
     args = _overrideSpawnSpec.args;
-    stdinText = _overrideSpawnSpec.stdinText || '';
+    stdinText = _overrideSpawnSpec.stdinText ?? fullPrompt;
     harnessLabel = _overrideSpawnSpec.label || 'CLI Harness';
   } else {
     const inv = buildHarnessInvocation(harnessId, harnessCommand, fullPrompt);
@@ -760,7 +761,7 @@ export async function runExternalHarnessSubagent({
       const durationMs = Date.now() - started;
       const trimmed = stdout.trim();
       if (code === 0 && trimmed) {
-        finish({ ok: true, output: trimmed.slice(0, 12000), harnessLabel, binName: path.basename(binPath), durationMs });
+        finish({ ok: true, output: clipMiddle(trimmed, 12000), harnessLabel, binName: path.basename(binPath), durationMs });
       } else {
         finish({ ok: false, code: 'HARNESS_EXIT_NONZERO', error: (stderr.trim() || trimmed || `${harnessLabel} exited with code ${code}`).slice(0, 400), harnessLabel, durationMs });
       }

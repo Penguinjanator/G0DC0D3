@@ -1048,9 +1048,14 @@ async function executeSlashCommand(raw) {
   }
   if (cmd === '/help') {
     clearInput();
-    toast('Commands: /plan, /build, /compact, /diff, /undo, /fork, /export, /remember, /memory, /skill, /model, /review, /test, /harness, /help');
+    toast('Commands: /plan, /build, /compact, /diff, /undo, /fork, /export, /remember, /memory, /skill, /model, /router, /review, /test, /harness, /help');
     dismissDrawers();
     if (!$('#shortcuts-dialog')?.open) $('#shortcuts-dialog')?.showModal();
+    return { handled: true };
+  }
+  if (cmd === '/router') {
+    clearInput();
+    await toggleUltraPopover(true);
     return { handled: true };
   }
   if (cmd === '/ultra') {
@@ -1347,8 +1352,7 @@ function closeAllPopovers(exceptId = null) {
     $('#overseer-toggle')?.setAttribute('aria-expanded', 'false');
   }
   if (exceptId !== 'ultra-popover') {
-    $('#ultra-popover')?.classList.add('hidden');
-    $('#composer-race')?.setAttribute('aria-expanded', 'false');
+    closeUltraPopover();
   }
   if (exceptId !== 'effort-popover') {
     $('#effort-popover')?.classList.add('hidden');

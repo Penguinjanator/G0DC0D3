@@ -112,10 +112,10 @@
       // Showcase Head-to-Head Conclave Race mode on cycle 5!
       return {
         taskId: 'demo',
-        title: 'Conclave Preview · Ultra-Plinian Race',
+        title: 'Conclave Preview · Smart Router Race',
         status: 'completed',
         mode: 'arena',
-        orchestrator: { modelLabel: 'Ultra-Plinian Router', status: 'completed', calls: 3, maxCalls: 250, recoveries: 0 },
+        orchestrator: { modelLabel: 'Smart Router', status: 'completed', calls: 3, maxCalls: 250, recoveries: 0 },
         workers: [],
         arena: {
           raceId: 'demo-race-1',
@@ -1027,7 +1027,7 @@
     ctx.fillStyle = pal.muted;
     ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(`ULTRA-PLINIAN ${n}-WAY CONCLAVE RACE`, leftX, 24);
+    ctx.fillText(`Smart Router ${n}-WAY CONCLAVE RACE`, leftX, 24);
     ctx.restore();
 
     contenders.forEach((c, idx) => {

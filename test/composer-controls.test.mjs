@@ -42,7 +42,17 @@ test('composer uses actual routing, effort and permission state and only approve
     reason: 'Approved "npm test" for this task' });
   assert.equal(await read(`permissionSummary(${JSON.stringify(withGrants)})`), 'Ask Shell & Deletes · Web blocked · 2 grants');
   assert.match(await read(`permissionSummary([{ tool: '*', action: 'allow' }, ...state.permissions.presets.safe])`), /^Custom/);
+  assert.equal(await read("$('#composer-race').getAttribute('aria-label')"), 'Smart Router');
+  await run("executeSlashCommand('/router').then(result => result.handled)");
+  assert.equal(await read("$('#ultra-popover').checkVisibility()"), true);
+  assert.equal(await read("$('.ultra-popover-head strong', $('#ultra-popover')).textContent"), 'Smart Router');
+  assert.equal(await read("$('[data-ultra-pop-mode=auto_route] strong').textContent"), 'Auto');
+  assert.equal(runtime.getRouterSettings().mode, 'off');
+  await run("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); true");
+  assert.equal(await read("$('#ultra-popover').checkVisibility()"), false);
+  assert.equal(await read("document.activeElement.id"), 'composer-input');
   await click('#composer-model');
+  assert.equal(await read("$('#model-picker-auto-route strong').textContent"), 'Auto');
   await click('[data-picker-effort="max"]');
   assert.match(await read("$('#composer-model-label').textContent"), /Max$/);
   for (const mode of ['auto_route', 'off']) {
@@ -54,7 +64,10 @@ test('composer uses actual routing, effort and permission state and only approve
   await run("$('#model-picker').close(); window.G0DConclave.open({launchpad:true});");
   await click('#conclave-race-btn');
   assert.equal(await read("$('#ultra-popover').checkVisibility()"), true);
-  await run("closeUltraPopover(); window.G0DConclave.close();");
+  assert.equal(await read("$('#conclave-race-btn').getAttribute('aria-expanded')"), 'true');
+  await click('[data-close-ultra-popover]');
+  assert.equal(await read("$('#conclave-race-btn').getAttribute('aria-expanded')"), 'false');
+  await run("window.G0DConclave.close();");
   const task = await runtime.createTask({ objective: 'Test permissions', workspace: await mkdtemp(join(dir, 'chat-')), workspaceKind: 'conversation',
     providers: [provider.id], acceptance: {mode: 'owner'}, execution: {enabled: false} });
   await run(`selectTask(${JSON.stringify(task.id)}).then(() => true)`);

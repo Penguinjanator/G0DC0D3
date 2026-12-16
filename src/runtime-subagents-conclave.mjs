@@ -1,4 +1,5 @@
 /* Extracted Runtime domain module: RuntimeSubagentsConclaveMixin */
+import { clipMiddle } from './prompt-text.mjs';
 import { queuedMedia } from './attachment-limits.mjs';
 import { teamCorrection } from './conclave-threads.mjs';
 import { randomUUID } from 'node:crypto';
@@ -734,14 +735,14 @@ export class RuntimeSubagentsConclaveMixin {
       }
       const item = items[index];
       const prompt = template.includes('{{item}}')
-        ? template.replaceAll('{{item}}', item)
+        ? template.replaceAll('{{item}}', () => item)
         : `${template}\n\nItem: ${item}`;
       const subCall = {
         id: `${call.id}_wf_${index}`,
         name: 'agent.spawn',
         args: {
           role,
-          prompt: prompt.slice(0, 8000),
+          prompt: clipMiddle(prompt, 8000),
           mode,
           background: false,
           maxTurns,
@@ -755,7 +756,7 @@ export class RuntimeSubagentsConclaveMixin {
           ok: Boolean(res?.ok),
           workerId: res?.workerId || null,
           status: res?.status || (res?.ok ? 'completed' : 'failed'),
-          summary: String(res?.summary || '').slice(0, 2000),
+          summary: clipMiddle(res?.summary, 2000),
           filesChanged: Array.isArray(res?.filesChanged) ? res.filesChanged : [],
           error: res?.ok ? null : String(res?.error?.message || 'Subagent item failed'),
         };

@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { DreamManager, dreamNotebookExcerpt } from '../src/dream.mjs';
+import { OverseerTwinManager } from '../src/overseer-twin.mjs';
 import { ConversationAutopilotManager } from '../src/autopilot.mjs';
 import { listLoopRuns, pauseAllLoops } from '../src/loop-controls.mjs';
 
@@ -97,6 +99,121 @@ test('Expired Autopilot interrupts an in-flight task and cannot auto-resume afte
   f.manager.close();
 });
 
+test('Autopilot and Twin leave the go-ahead suggestion for the owner', async () => {
+  const f = autopilotFixture();
+  f.task().status = 'completed';
+  f.task().objective = 'Review only. No edits.';
+  f.task().autopilot.useTwin = true;
+  f.runtime.getRecentEvents = () => [];
+  f.manager._pickPrompterProvider = () => null;
+  f.runtime.store.latestModelResponse = () => ({ text: 'Should I implement this?\nI can wait.' });
+  const twin = new OverseerTwinManager({ dataDir: os.tmpdir(), runtime: f.runtime });
+  twin._persist = async () => {};
+  Object.assign(twin.state, { enabled: true, mode: 'autopilot', lastSynthesizedAt: '2026-01-01' });
+  f.manager.twin = twin;
+  f.task().pendingQuestion = { id: 'owner' };
+  assert.equal((await f.manager.stepTask('ap-test')).reason, 'awaiting_answer');
+  await assert.rejects(twin.runAutopilotStep('ap-test', { customPrompt: 'Wait.' }), { code: 'TWIN_NEEDS_OWNER' });
+  delete f.task().pendingQuestion;
+  const { suggestions } = await twin.suggestNextPrompts('ap-test');
+  assert.match(suggestions[0].prompt, /^Yes/);
+  await assert.rejects(twin.runAutopilotStep('ap-test'), { code: 'TWIN_NEEDS_OWNER' });
+  assert.equal((await f.manager.stepTask('ap-test')).status, 'paused');
+  assert.equal(f.dispatched(), 0);
+  await twin.runAutopilotStep('ap-test', { customPrompt: 'No, only report findings.' });
+  assert.equal(f.dispatched(), 1);
+  f.manager.close();
+});
+
+test('Autopilot validates supervisor decisions against stop checks and preserves owner scope', async () => {
+  const stop = { action: 'stop', milestoneMet: true, reason: 'Checks passed.', prompt: '' };
+  const more = { action: 'continue', milestoneMet: false, reason: 'Missing coverage.', prompt: 'Review the tests.' };
+  for (const [verdict, passed, expected] of [
+    [stop, true, 'completed_milestone'],
+    [stop, false, 'paused'],
+    [stop, null, 'paused'], // no workspace for the configured check
+    [{ ...stop, milestoneMet: false }, true, 'paused'],
+    [{ ...stop, action: 'pause', milestoneMet: false }, true, 'paused'],
+    [{ ...more, milestoneMet: 'false' }, true, 'paused'],
+    [{ ...more, prompt: 42 }, true, 'paused'],
+    ['malformed', true, 'paused'],
+    [[stop], true, 'paused'],
+    [more, false, 'running'],
+  ]) {
+    const f = autopilotFixture();
+    Object.assign(f.task(), {
+      status: 'completed', objective: 'Review ' + 'x'.repeat(700) + ' No edits.',
+      followups: [{ source: 'autopilot', message: 'Synthetic approval' }],
+    });
+    Object.assign(f.task().autopilot, { stopCommand: 'test', milestone: 'Review complete.' });
+    f.runtime.getRecentEvents = () => [
+      { type: 'tool.completed', data: { name: 'check.run', result: { status: 'pass' } } },
+      { type: 'tool.completed', data: { name: 'process.run', result: { exitCode: 1, stdout: 'PRIVATE_OUTPUT' } } },
+    ];
+    if (passed !== null) f.manager._runStopCommandCheck = async () => ({ ok: passed });
+    let instruction;
+    f.manager._pickPrompterProvider = () => ({
+      kind: 'http', id: 'mock', draft: async messages => {
+        instruction = messages[1].content;
+        return { type: 'message', text: JSON.stringify(verdict) };
+      },
+    });
+    await f.manager.stepTask('ap-test');
+    if (passed !== null) {
+      assert.match(instruction, /No edits/);
+      assert.match(instruction, /check.run: succeeded\nprocess.run: failed or incomplete/);
+      assert.doesNotMatch(instruction, /Synthetic approval|PRIVATE_OUTPUT/);
+    }
+    assert.equal(f.task().autopilot.status, expected, JSON.stringify(verdict));
+    assert.equal(f.dispatched(), expected === 'running' ? 1 : 0);
+    f.manager.close();
+  }
+});
+
+test('Dream holds pending questions and approvals without cancellation, success or duplicate tasks', async t => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dream-hold-'));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  for (const pending of [
+    { status: 'waiting_input', pendingQuestion: { id: 'choice' } },
+    { status: 'waiting_input' },
+    { status: 'blocked', pendingApproval: { id: 'approval' } },
+  ]) {
+    let created = 0;
+    let cancelled = 0;
+    const task = { id: 'held', summary: 'Need owner input.', costUsd: 0.02, ...pending };
+    const runtime = {
+      createTask: async () => { created++; return task; },
+      run: async () => task, getTask: () => task,
+      cancel: async () => { cancelled++; },
+    };
+    const manager = new DreamManager({ dataDir, runtime });
+    manager._syncCaffeinate = () => {};
+    const dream = await manager.createDream({ goal: 'Review only.' });
+    await fs.mkdir(path.join(dataDir, 'dream-workspaces', dream.id), { recursive: true });
+    manager.startDream(dream.id);
+    await waitUntil(() => !manager.activeLoops.has(dream.id));
+    assert.equal(dream.status, 'paused');
+    assert.equal(dream.lastTaskId, task.id);
+    assert.equal(dream.spentUsd, 0.02);
+    assert.equal(dream.currentCycle, 0);
+    assert.deepEqual(dream.cycles, []);
+    assert.equal(dream.notebook, '');
+    assert.throws(() => manager.resumeDream(dream.id), { code: 'DREAM_TASK_PENDING' });
+    assert.equal(created, 1);
+    assert.equal(cancelled, 0);
+  }
+});
+
+test('Dream notebook keeps the final result and next hypothesis within the cycle budget', () => {
+  const result = '**Finding / Result**: Verified.\n**Dead Ends / Avoid**: Repeating.\n**Next Cycle Hypothesis**: Review.';
+  assert.equal(dreamNotebookExcerpt('preamble'.repeat(500) + result), result);
+  const long = dreamNotebookExcerpt(result.replace('Repeating.', 'x'.repeat(2000)));
+  assert.equal(long.length, 900);
+  assert.match(long, /Verified/);
+  assert.match(long, /Review\.$/);
+  assert.ok(dreamNotebookExcerpt('preamble'.repeat(500) + 'Conclusion').endsWith('Conclusion'));
+});
+
 test('Regular driver fallback respects the Twin opt-out and includes owner steering', async () => {
   const f = autopilotFixture();
   let twinCalls = 0;
@@ -104,7 +221,7 @@ test('Regular driver fallback respects the Twin opt-out and includes owner steer
   f.manager._pickPrompterProvider = () => null;
   f.manager.twin = {
     getState: () => ({ lastSynthesizedAt: '2026-01-01', profile: { personaSummary: 'Fixture voice' } }),
-    suggestNextPrompts: async () => { twinCalls++; return { suggestions: [{ prompt: 'Twin direction.' }] }; },
+    suggestNextPrompts: async () => { twinCalls++; return { suggestions: [{ prompt: 'Twin direction.', autoEligible: true }] }; },
   };
   const ap = { ...f.task().autopilot, useTwin: false, steeringNote: 'Check the parser first.' };
   const regular = await f.manager._generateNextDecision(f.task(), ap, null);
@@ -190,4 +307,16 @@ test('Unified HTTP controls pause schedules during creation and active inference
     assert.equal(overview.runs.find(r => r.kind === 'schedule').status, 'paused');
     assert.equal(app.runtime.getTask(live.taskId).status, 'paused');
   } finally { await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('Autopilot pauses when required verification contradicts a supervisor without a stop command', async () => {
+  for (const status of ['fail','unknown',undefined,'pass']) {
+    const f = autopilotFixture();
+    Object.assign(f.task(), { status:'completed',checks:[{name:'fixture'}],verification:{status} });
+    f.manager._generateNextDecision = async () => ({action:'stop',milestoneMet:true});
+    const result = await f.manager.stepTask('ap-test');
+    assert.equal(result.status,status==='pass' ? 'completed_milestone' : 'paused');
+    assert.equal(f.dispatched(),0);
+    f.manager.close();
+  }
 });

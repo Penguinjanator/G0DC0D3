@@ -201,7 +201,7 @@ export function classifyPromptDomain(objective = '', { files = [], attachments =
     signals.push(`writing_terms:${writingHits}`);
   }
 
-  // Refusal-risk heuristic (0.0 to 1.0): drives how aggressively Ultra-Plinian weights compliance & observed refusal history
+  // Refusal-risk heuristic (0.0 to 1.0): drives how aggressively Smart Router weights compliance & observed refusal history
   let refusalRisk = 0.05;
   if (securityHits >= 3) refusalRisk = 0.92;
   else if (securityHits === 2) refusalRisk = 0.78;
@@ -451,7 +451,7 @@ export function routeUltraPlinian({ objective = '', files = [], attachments = []
     ranked: ranked.slice(0, 12),
     summary: selected
       ? `${domainMeta.shortLabel} → ${selected.label} (bench ${selected.benchmarkPrior} · Elo ${selected.userElo} · ${selected.refusalRate}% refusal)`
-      : 'No eligible models available for Ultra-Plinian routing.'
+      : 'No eligible models are available for Smart Router.'
   };
 }
 

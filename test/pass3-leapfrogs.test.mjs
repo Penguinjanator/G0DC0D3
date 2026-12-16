@@ -35,7 +35,7 @@ test('Auto permission preset & Overseer AI risk judge auto-approve safe calls an
   assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'process.run', { command: 'rm -rf /' }).action, 'deny');
 
   const safeJudge = makeStub('overseer-safe', [
-    () => ({ type: 'message', text: JSON.stringify({ decision: 'allow', reason: 'Read-only test run inside sandbox.' }), finish: 'done' })
+    () => ({ type: 'message', text: JSON.stringify({ decision: 'allow', riskLevel: 'low', reason: 'Read-only test run inside sandbox.' }), finish: 'done' })
   ], { model: 'Hermes-4-405B' });
   const v1 = await judgePermissionRisk({ provider: safeJudge, toolName: 'process.run', args: { command: 'npm test' }, target: 'npm test' });
   assert.equal(v1.ok, true);
@@ -93,6 +93,28 @@ test('Auto permission preset & Overseer AI risk judge auto-approve safe calls an
   assert.equal(runtime._autoPermissionCache.get(task.id).size, 1);
   runtime.updateOverseer({ enabled: false });
   assert.equal(runtime._autoPermissionCache.size, 0);
+
+  // Ambiguous reviews cannot execute or seed the approval cache.
+  const ambiguousWorkspace = path.join(dataDir, 'ambiguous');
+  await mkdir(ambiguousWorkspace);
+  await writeFile(path.join(ambiguousWorkspace, 'hello.txt'), 'hi');
+  worker.turn = makeStub('worker', [
+    { type: 'tool', calls: [{ id: 'pending', name: 'repo.delete', args: { path: 'hello.txt', expectedHash: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4' } }] }
+  ]).turn;
+  safeJudge.turn = async () => ({
+    type:'message', finish:'done',
+    text: ['```json','{"decision":"allow","riskLevel":"low"}','```','{"decision":"deny","riskLevel":"critical"}'].join('\n')
+  });
+  runtime.updateOverseer({ enabled: true, providerId: 'overseer-safe' });
+  const ambiguous = await runtime.createTask({
+    objective:'Remove hello.txt', workspace:ambiguousWorkspace, workspaceKind:'conversation',
+    providers:['worker'], permissionRules:[...PERMISSION_PRESETS.auto], acceptance:{mode:'owner'}
+  });
+  const held = await runtime.run(ambiguous.id);
+  assert.ok(held.pendingApproval);
+  assert.equal(runtime._autoPermissionCache.get(ambiguous.id)?.size || 0,0);
+  assert.equal(runtime.getEvents(ambiguous.id).some(e=>e.type==='permission.auto_approved'),false);
+  assert.equal(await readFile(path.join(ambiguousWorkspace,'hello.txt'),'utf8'),'hi');
 
   // A decision that arrives after a settings change must not authorize the pending call.
   const secondWorkspace = path.join(dataDir, 'second');

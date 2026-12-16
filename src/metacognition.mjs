@@ -1,3 +1,4 @@
+import { clipMiddle } from './prompt-text.mjs';
 import { classifyPromptDomain, ROUTER_DOMAINS } from './ultra-router.mjs';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 
@@ -212,10 +213,10 @@ function parseForgeJson(rawText) {
     const intentLock = typeof obj.intentLock === 'string' ? obj.intentLock.trim().slice(0, 420) : '';
     const executionPlan = typeof obj.executionPlan === 'string' ? obj.executionPlan.trim().slice(0, 600) : '';
     const failureModes = Array.isArray(obj.failureModes)
-      ? obj.failureModes.map(s => String(s || '').trim().slice(0, 200)).filter(Boolean).slice(0, 5)
+      ? obj.failureModes.filter(s => typeof s === 'string').map(s => s.trim().slice(0, 200)).filter(Boolean).slice(0, 5)
       : [];
     const rubric = Array.isArray(obj.rubric)
-      ? obj.rubric.map(s => String(s || '').trim().slice(0, 200)).filter(Boolean).slice(0, 5)
+      ? obj.rubric.filter(s => typeof s === 'string').map(s => s.trim().slice(0, 200)).filter(Boolean).slice(0, 5)
       : [];
     if (!intentLock || !rubric.length || !executionPlan) return null;
     return { intentLock, failureModes, rubric, executionPlan };
@@ -271,7 +272,7 @@ export async function forgeTaskMegaprompt({
     `Domain: ${domainMeta?.label || dom}`,
     `Target model family: ${fam}${targetProvider?.label ? ` (${targetProvider.label})` : ''}`,
     `Workspace mode: ${workspaceKind}`,
-    `User prompt:\n${String(objective || '').trim().slice(0, 4000)}`
+    `User prompt:\n${clipMiddle(String(objective || '').trim(), 4000)}`
   ].join('\n');
 
   const timer = AbortSignal.timeout(Math.max(2000, Math.min(25000, Number(timeoutMs) || 14000)));
@@ -324,7 +325,8 @@ export async function forgeTaskMegaprompt({
 
   const compiledBrief = [
     `[✦ Ultra-Forge Megaprompt · ${domainMeta?.shortLabel || dom} · ${fam}]`,
-    `Intent lock: ${parsed.intentLock}`,
+    `Suggested interpretation: ${parsed.intentLock}`,
+    'Follow the original request and its constraints if this generated brief disagrees.',
     `Execution strategy: ${parsed.executionPlan}`,
     parsed.failureModes.length ? `Failure traps to avoid:\n- ${parsed.failureModes.join('\n- ')}` : '',
     `Acceptance rubric (verify before concluding):\n- ${parsed.rubric.join('\n- ')}`
@@ -356,10 +358,6 @@ export async function forgeTaskMegaprompt({
  */
 export function formatJudgeRubricBlock(metacognition) {
   if (!metacognition || !Array.isArray(metacognition.rubric) || !metacognition.rubric.length) return '';
-  const lines = [
-    '\nTask-specific evaluation rubric (apply when scoring fidelity & completeness):',
-    ...(metacognition.intentLock ? [`- Exact intent: ${metacognition.intentLock}`] : []),
-    ...metacognition.rubric.slice(0, 5).map(r => `- ${r}`)
-  ];
-  return lines.join('\n');
+  return metacognition.rubric.filter(r => typeof r === 'string' && r.trim())
+    .slice(0, 5).map(r => r.trim().slice(0, 200)).join('\n');
 }

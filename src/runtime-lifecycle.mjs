@@ -1,3 +1,4 @@
+import { toolSucceeded } from './tool-outcome.mjs';
 /* Extracted Runtime domain module: RuntimeLifecycleMixin */
 import { validateAnswerRace } from './answer-race.mjs';
 import { generateWittyChatTitle } from './title-gen.mjs';
@@ -148,7 +149,7 @@ export class RuntimeLifecycleMixin {
       const lastModelMsg = recentEvents.findLast(e => e.type === 'model.response' && e.data?.response?.type === 'message' && e.data.response.text)?.data?.response?.text?.slice(0, 400) || null;
       const recentTools = recentEvents.filter(e => e.type === 'tool.completed').slice(-6).map(e => ({
         name: e.data?.name,
-        ok: e.data?.result?.ok !== false && e.data?.status !== 'failed'
+        ok: toolSucceeded(e.data)
       }));
       const ensuredSource = this._ensureLiveProviderTask(source);
       const liveSourceProviders = (ensuredSource.providers || []).filter(pid => {
@@ -338,7 +339,7 @@ export class RuntimeLifecycleMixin {
       .slice(-10)
       .map(event => ({
         name: String(event.data?.name || ''),
-        ok: event.data?.result?.ok !== false && event.data?.status !== 'failed',
+        ok: toolSucceeded(event.data),
         ...(event.data?.result?.path ? { path: String(event.data.result.path).slice(0, 200) } : {}),
         ...(event.data?.result?.error?.code ? { errorCode: String(event.data.result.error.code).slice(0, 80) } : {})
       }));
@@ -1012,7 +1013,7 @@ export class RuntimeLifecycleMixin {
   }
   setAnswerRace(id, value) {
     const task=this._assertOwnerSettingsIdle(id);
-    if (task.workspaceKind !== 'conversation') throw fault('INVALID_TASK','Ultra-Plinian compares written answers in a chat.');
+    if (task.workspaceKind !== 'conversation') throw fault('INVALID_TASK','Smart Router compares written answers in a chat.');
     const answerRace=validateAnswerRace(value,this.catalog,task.workspaceKind,this.providers);
     for (const id of answerRace?.models || []) parametersFor(this.selectedProvider(id, task.workspaceKind), task.generation);
     return this.store.updateTask(id,current=>{current.answerRace=answerRace;return current;},'race.configured',{answerRace});
