@@ -1012,7 +1012,7 @@ export class RuntimeLifecycleMixin {
   }
   setAnswerRace(id, value) {
     const task=this._assertOwnerSettingsIdle(id);
-    if (task.workspaceKind !== 'conversation') throw fault('INVALID_TASK','Ultra-Plinian compares written answers in a chat.');
+    if (task.workspaceKind !== 'conversation') throw fault('INVALID_TASK','Smart Router compares written answers in a chat.');
     const answerRace=validateAnswerRace(value,this.catalog,task.workspaceKind,this.providers);
     for (const id of answerRace?.models || []) parametersFor(this.selectedProvider(id, task.workspaceKind), task.generation);
     return this.store.updateTask(id,current=>{current.answerRace=answerRace;return current;},'race.configured',{answerRace});

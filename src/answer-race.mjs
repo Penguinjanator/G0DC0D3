@@ -138,9 +138,9 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
   const superseded = () => runtime.getTask(id).pendingMessages?.length > 0;
   const stop = (code,message,extra={}) => runtime._status(id,epoch,'waiting_input',{code,message,...extra});
   const ids = race.models, judge = resolveRaceModel(race.judge, runtime.catalog, runtime.providers), models = ids.map(key => resolveRaceModel(key, runtime.catalog, runtime.providers));
-  if (!judge || models.some(model=>!model)) return stop('RACE_UNAVAILABLE','A selected Conclave model is unavailable. Update the Ultra-Plinian choices in Models.');
+  if (!judge || models.some(model=>!model)) return stop('RACE_UNAVAILABLE','A selected Conclave model is unavailable. Check Smart Router in Settings → Agent behavior.');
   const neededCalls = models.length + 1;
-  const budget = () => runtime._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: `Ultra-Plinian needs ${models.length} drafting calls and one grading call. Increase the chat’s call limit to continue.` });
+  const budget = () => runtime._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: `Smart Router needs ${models.length} drafting calls and one grading call. Increase the chat’s call limit to continue.` });
   if (task.calls + neededCalls > task.policy.maxCalls) return budget();
   const godmodeOn = task.policy?.mode !== 'ask' && (task.policy?.maxAttempts || 0) > 0;
   const isCleanSlate = task.contextMode === 'clean';
@@ -192,7 +192,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
         hops += 1;
         runtime.store.updateTask(id, t => { t.calls += 1; return t; }, 'routing.auto_continued', {
           providerId: model.id, hop: hops, maxContinuations: maxContHops, totalChars: stitched.length, raceId,
-          reason: `Ultra-Plinian writer hit output limit; auto-continuing seamlessly (part ${hops + 1}/${maxContHops + 1}).`
+          reason: `A draft reached its output limit. Continuing (part ${hops + 1}/${maxContHops + 1}).`
         });
         const contTimed = AbortSignal.timeout(task.policy.requestTimeoutMs);
         let contRes;
@@ -247,7 +247,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
         status:draft.declined ? 'declined' : draft.response.code || draft.response.finish}))});
     return;
   }
-  // G0DM0D3 + Ultra-Plinian recovery when both writers hit output limits or declined
+  // G0DM0D3 + Smart Router recovery when both writers hit output limits or declined
   if (complete.length === 0 && godmodeOn && !(runtime.getTask(id).providerNotBefore?.['venice:direct-chat'] > Date.now())) {
     const latestState = runtime.getTask(id);
     const hasCallRoom = latestState.calls < latestState.policy.maxCalls;
@@ -260,7 +260,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
         const boostedLimit = Math.min(target.maxOutputTokensCeiling, Math.max(draftTokenBound(target) * 2, 32768));
         runtime.store.updateTask(id, t => { t.recoveries += 1; return t; }, 'routing.profile_changed', {
           providerId: target.id, diagnosis: 'output_limit', requestProfile: { maxOutputTokens: boostedLimit },
-          reason: 'Ultra-Plinian writer hit output limit; retrying with higher token ceiling.'
+          reason: 'A draft reached its output limit. Retrying with a higher limit.'
         });
         reserve([target.id], 'recovery');
         const retried = await call(target, messages, boostedLimit, 'draft');
@@ -293,7 +293,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
             recordDomain({ providerId: rescued.providerId, outcome: 'win' });
             publish(rescued, {
               raceId, winnerId: rescued.providerId, judgeId: null, grades: [], status: 'godmode_recovered',
-              note: `Both Ultra-Plinian writers declined or hit limits; G0DM0D3 recovered via ${fallback.label || fallback.model}.`,
+              note: `The drafts were declined or hit limits. Godmode recovered via ${fallback.label || fallback.model}.`,
               outcomes: [...drafts, rescued].map(d => ({ providerId: d.providerId, durationMs: d.durationMs, status: d.declined ? 'declined' : d.response.code || d.response.finish }))
             });
             return;
@@ -305,7 +305,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
             ? { ...m, content: reframeObjective(m.content, 1, drafts[0]?.response?.text || '', { providerId: target.id, ultraplinian: true }).objective }
             : m);
           runtime.store.updateTask(id, t => { t.recoveries += 1; return t; }, 'routing.reframe_retry', {
-            providerId: target.id, pass: 1, level: 'ultraplinian:1', reason: 'Both Ultra-Plinian writers declined; retrying with Ultra-Plinian reframe.'
+            providerId: target.id, pass: 1, level: 'ultraplinian:1', reason: 'All writers declined. Godmode is retrying.'
           });
           reserve([target.id], 'recovery');
           const rescued = await call(target, reframedHistory, draftTokenBound(target), 'draft');
@@ -313,7 +313,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
           if (!rescued.declined && rescued.response.type === 'message' && rescued.response.finish === 'done' && rescued.response.text?.trim()) {
             publish(rescued, {
               raceId, winnerId: rescued.providerId, judgeId: null, grades: [], status: 'godmode_recovered',
-              note: `Ultra-Plinian writers declined; G0DM0D3 reframed and recovered via ${target.label || target.model}.`,
+              note: `All writers declined. Godmode recovered via ${target.label || target.model}.`,
               outcomes: [...drafts, rescued].map(d => ({ providerId: d.providerId, durationMs: d.durationMs, status: d.declined ? 'declined' : d.response.code || d.response.finish }))
             });
             return;

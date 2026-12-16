@@ -132,8 +132,8 @@ export const SYSTEM_PROMPT_CATALOG = Object.freeze([
   {
     id: 'raceJudge',
     group: 'Specialists & Engines',
-    title: 'Ultra-Plinian · Blind Tastemaker Judge',
-    description: 'Scoring rubric and anti-slop rules used by the blind judge to crown Ultra-Plinian winners.',
+    title: 'Smart Router · Answer judge',
+    description: 'How the judge scores anonymous drafts and chooses an answer.',
     defaultValue: () => DEFAULT_RACE_JUDGE_PROMPT,
   },
   {

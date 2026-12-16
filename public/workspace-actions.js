@@ -652,8 +652,7 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    closeUltraPopover();
-    ($('#conclave-race-btn')?.getClientRects().length ? $('#conclave-race-btn') : $('#ultra-mode-strip'))?.focus();
+    closeUltraPopover(true);
   }
 });
 $('#composer-connect').addEventListener('click', async () => {
@@ -1024,7 +1023,7 @@ $('#ultra-router-section')?.addEventListener('click', async event => {
   const modeBtn = event.target.closest('[data-router-mode]');
   if (modeBtn) {
     const mode = modeBtn.dataset.routerMode;
-    const modeLabels = { off: 'Off', auto_route: 'Auto-Route', auto_arena: 'Auto-Conclave', manual_arena: 'Custom Conclave' };
+    const modeLabels = { off: 'Off', auto_route: 'Auto', auto_arena: 'Conclave Race', manual_arena: 'Custom Conclave' };
     if (mode !== 'manual_arena') {
       await applyUltraCustomArena(null, settingsTask()).catch(() => {});
       if ($('#race-enabled')) $('#race-enabled').checked = false;
@@ -1033,7 +1032,7 @@ $('#ultra-router-section')?.addEventListener('click', async event => {
       $('#race-enabled').checked = true;
       if (typeof syncRaceControls === 'function') syncRaceControls();
     }
-    await updateUltraRouter({ mode }, `Ultra-Plinian mode set to ${modeLabels[mode] || mode.replace(/_/g, ' ')}.`);
+    await updateUltraRouter({ mode }, `Smart Router set to ${modeLabels[mode] || mode.replace(/_/g, ' ')}.`);
     if (typeof renderRaceOptions === 'function') renderRaceOptions(settingsTask());
     if (mode === 'manual_arena') {
       const raceEl = $('#race-options');
@@ -1083,7 +1082,7 @@ $('#ultra-router-section')?.addEventListener('change', event => {
   $$('#ultra-router-section [data-router-weight]').forEach(el => {
     weights[el.dataset.routerWeight] = Number(el.value) / 100;
   });
-  updateUltraRouter({ weights }, 'Updated Ultra-Plinian routing objective weights.');
+  updateUltraRouter({ weights }, 'Smart Router weights updated.');
 });
 $('#panel-changes')?.addEventListener('input', event => {
   if (!event.target.matches('[data-diff-file-filter]')) return;

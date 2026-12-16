@@ -170,7 +170,7 @@
           </div>
         </div>
         <div class="conclave-header-controls">
-          <button type="button" class="button button-quiet" id="conclave-race-btn" aria-controls="ultra-popover" aria-expanded="false" aria-haspopup="dialog" title="Configure multi-model Answer Race &amp; Ultra-Plinian routing">Race</button>
+          <button type="button" class="button button-quiet" id="conclave-race-btn" aria-controls="ultra-popover" aria-expanded="false" aria-haspopup="dialog" title="Open Smart Router to compare answers">Race</button>
           <button type="button" class="button button-quiet hidden" id="conclave-new-mission-btn" title="Configure and launch another Conclave mission">+ New</button>
           <button type="button" class="button button-quiet conclave-demo-toggle" id="conclave-demo-btn" title="Preview an interactive multi-agent constellation">Preview</button>
           <button type="button" class="icon-button conclave-expand-btn" id="conclave-expand" title="Expand or restore Conclave" aria-label="Expand Conclave" aria-pressed="false">${EXPAND_SVG}</button>
