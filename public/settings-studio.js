@@ -1916,7 +1916,8 @@ function renderUpdateStatus(status, errorMessage = '') {
   check.textContent = phase === 'checking' ? 'Checking…' : 'Check for updates';
   const available = phase === 'available' && result?.updateAvailable;
   const canDownload = Boolean(result?.downloadAsset?.url && result?.checksumAsset?.url);
-  const ready = phase === 'ready';
+  const retryInstall = phase === 'error' && status?.state === 'ready' && status.stagedFile?.verifiedSha256;
+  const ready = phase === 'ready' || retryInstall;
   const manual = status?.manualMacInstall;
   const inFinder = manual && status.installerShown;
   const progress = phase === 'downloading';
@@ -1928,7 +1929,7 @@ function renderUpdateStatus(status, errorMessage = '') {
   download.textContent = updateDownloadBusy ? 'Downloading…' : 'Download';
   install.classList.toggle('hidden', !ready);
   install.disabled = updateInstallBusy;
-  install.textContent = status?.canAutoInstall ? 'Install and restart' : manual ? 'Show in Finder' : 'Open installer';
+  install.textContent = status?.canAutoInstall ? 'Install and restart' : manual ? 'Show in Finder' : status?.showsFolder ? 'Show in folder' : 'Open installer';
   bar.classList.toggle('hidden', !progress);
   let title = '', detail = '';
   if (paused) {
@@ -1948,13 +1949,14 @@ function renderUpdateStatus(status, errorMessage = '') {
   } else if (phase === 'verifying') {
     title = `Verifying ${tag}…`;
   } else if (phase === 'installing') {
-    title = status.canAutoInstall ? `Installing ${tag}…` : manual ? 'Opening Finder…' : 'Opening installer…';
+    title = status.canAutoInstall ? `Installing ${tag}…` : manual ? 'Opening Finder…' : status.showsFolder ? 'Opening folder…' : 'Opening installer…';
     detail = 'Checking the downloaded file. This may take a moment.';
   } else if (ready) {
     title = inFinder ? `Finish installing ${tag} in Finder` : `${tag} is ready`;
     const hint = inFinder ? 'Quit G0DM0D3. Drag the app to Applications, choose Replace, then reopen it from Applications.' :
       manual ? 'This Mac build needs a manual install in Finder.' :
-      status.canAutoInstall ? 'Save your work before restarting.' : '';
+      status.canAutoInstall ? 'Save your work before restarting.' :
+      status.showsFolder ? 'Open the downloaded package to finish installing.' : '';
     detail = [status.stagedFile?.verifiedSha256 && 'SHA-256 verified.', hint].filter(Boolean).join(' ');
   } else if (available) {
     title = `${tag} is available`;
@@ -2046,6 +2048,8 @@ async function installStagedUpdate() {
     if (res?.manualMacInstall) {
       updateStatusCache = { ...updateStatusCache, manualMacInstall: true, installerShown: true, canAutoInstall: false };
       toast('Finish installing in Finder. Quit G0DM0D3 before replacing it.');
+    } else if (res?.showsFolder) {
+      toast('Open the downloaded package to finish installing.');
     } else {
       toast(res?.notice || `Opened the installer for v${res?.version || ''}.`);
     }

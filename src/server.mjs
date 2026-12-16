@@ -332,6 +332,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
     dataDir,
     currentVersion: APP_VERSION,
     getPrivacy: () => runtime.getPrivacy().settings,
+    getPolicySignal: () => runtime._privacyController.signal,
     initialDelayMs: startScheduler ? 12000 : 0,
   });
   await updateManager.start();

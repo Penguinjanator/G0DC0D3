@@ -2598,6 +2598,7 @@ async function refresh() {
 
 function updateFixtureHelp() {
   const fixture = state.fixtures.find((item) => item.id === $('#create-fixture').value);
+  $('#create-fixture').title = fixture?.title ?? '';
   setText('#create-fixture-help', fixture?.description ?? '');
   if (createSource === 'fixture') { $('#create-task-title').placeholder = fixture?.title ?? 'Use the fixture name'; $('#create-objective').value = fixture?.objective ?? ''; }
   updateCreateAvailability();

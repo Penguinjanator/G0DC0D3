@@ -3357,6 +3357,9 @@ dialog.modal {
 #settings-dialog :is(.mcp-header-actions, .setting-row-controls, .permission-gate-header) { min-width: 0; max-width: 100%; flex-wrap: wrap; }
 #settings-dialog :is(.setting-row, .settings-card, .setting-row > *, .settings-card > *) { min-width: 0; }
 #settings-dialog :is(.settings-card, .setting-row) :is(button, select, input:not([type="checkbox"])) { max-width: 100%; }
+@media (min-width: 781px) and (max-width: 980px) {
+  #settings-dialog .setting-row > .button { flex-shrink: 0; white-space: normal; }
+}
 #settings-dialog .settings-search-box input { padding-inline-end: 2.8rem; }
 #settings-dialog .settings-search-box:has(input:not(:placeholder-shown)) kbd { display: none; }
 #settings-dialog .settings-search-box input:not(:placeholder-shown) { padding-inline-end: .55rem; }
