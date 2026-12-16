@@ -1,3 +1,4 @@
+import { toolSucceeded } from './tool-outcome.mjs';
 /**
  * G0DC0D3 Live Sidecar Visualizer (`✦ Visualize`).
  *
@@ -75,7 +76,9 @@ export async function buildVisualizerPayload(task, events = [], files = []) {
       path: d.result?.path || d.args?.path || null,
       command: typeof d.args?.command === 'string' ? d.args.command.slice(0, 120) : null,
       url: typeof d.args?.url === 'string' ? d.args.url.slice(0, 140) : null,
-      ok: d.result?.ok ?? (d.status !== 'failed'),
+      ok: ['fail', 'failed'].includes(d.status) ? false
+        : e?.type === 'tool.completed' ? toolSucceeded(d)
+        : d.result?.ok ?? (['pass', 'succeeded'].includes(d.status) ? true : null),
       durationMs: Number.isFinite(Number(d.durationMs ?? d.result?.durationMs)) ? Math.max(0, Math.round(Number(d.durationMs ?? d.result?.durationMs))) : null,
     };
   });
@@ -247,9 +250,12 @@ function render(data){
   const mc=document.getElementById('v-metrics-card');
   if(data.metrics){ mc.hidden=false; document.getElementById('v-metrics').textContent=JSON.stringify(data.metrics,null,2); }
   else { mc.hidden=true; }
-  const evs=(data.events||[]).filter(e=>e.tool||e.type==='evaluation.completed'||e.type==='model.request').slice(-18).reverse();
+  const observations=(data.events||[]).filter(e=>e.tool||e.type==='evaluation.completed'||e.type==='model.request');
+  const evs=observations.slice(-18).reverse();
+  const failure=observations.findLast(e=>e.ok===false);
+  if(failure && !evs.includes(failure)) evs[evs.length-1]=failure;
   document.getElementById('v-events').innerHTML=evs.length
-    ? evs.map(e=>'<li><span class="mono">'+(e.ok===false?'<span class="err">!</span> ':'<span class="ok">✓</span> ')+esc(e.tool||e.type)+(e.path?' · '+esc(e.path):e.url?' · '+esc(e.url):e.command?' · '+esc(e.command):'')+'</span><span class="muted">'+(typeof e.durationMs==='number'&&Number.isFinite(e.durationMs)?esc(String(e.durationMs))+'ms':'')+'</span></li>').join('')
+    ? evs.map(e=>'<li><span class="mono">'+(e.ok===false?'<span class="err">!</span> ':e.ok===true?'<span class="ok">✓</span> ':'<span class="muted">·</span> ')+esc(e.tool||e.type)+(e.path?' · '+esc(e.path):e.url?' · '+esc(e.url):e.command?' · '+esc(e.command):'')+'</span><span class="muted">'+(typeof e.durationMs==='number'&&Number.isFinite(e.durationMs)?esc(String(e.durationMs))+'ms':'')+'</span></li>').join('')
     : '<li class="muted">Live telemetry connected…</li>';
 }
 render(INITIAL);

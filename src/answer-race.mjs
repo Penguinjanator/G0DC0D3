@@ -285,9 +285,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
             from: ids.join(', '), to: fallback.id, reason: 'RACE_GODMODE_RECOVERY'
           });
           reserve([fallback.id], 'recovery');
-          // Use clean Plinian persona history (no race editorial wrapper) for the uncensored fallback
-          const recoveryMessages = history;
-          const rescued = await call(fallback, recoveryMessages, draftTokenBound(fallback), 'draft');
+          const rescued = await call(fallback, messages, draftTokenBound(fallback), 'draft');
           if (!current() || superseded()) return;
           if (!rescued.declined && rescued.response.type === 'message' && rescued.response.finish === 'done' && rescued.response.text?.trim()) {
             recordDomain({ providerId: rescued.providerId, outcome: 'win' });
@@ -301,7 +299,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
         } else if (drafts.every(d => d.declined) && task.ultraplinian) {
           // No uncensored catalog model available, but ultraplinian is active: reframe the last user turn and retry writer 1
           const target = models[0];
-          const reframedHistory = history.map((m, idx) => idx === history.length - 1 && m.role === 'user'
+          const reframedHistory = messages.map((m, idx) => idx === messages.length - 1 && m.role === 'user'
             ? { ...m, content: reframeObjective(m.content, 1, drafts[0]?.response?.text || '', { providerId: target.id, ultraplinian: true }).objective }
             : m);
           runtime.store.updateTask(id, t => { t.recoveries += 1; return t; }, 'routing.reframe_retry', {
@@ -375,7 +373,8 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
   if (!verdict) return stop('RACE_UNGRADED', 'The judge returned an incomplete or inconsistent scorecard. No winner was recorded.');
   const winner = contendersToGrade[verdict.winner];
   const winGrade = verdict.grades[verdict.winner];
-  if (winner) {
+  const independentJudge = !contendersToGrade.some(draft => draft.providerId === activeJudge.id);
+  if (winner && independentJudge) {
     for (let i = 0; i < contendersToGrade.length; i++) {
       if (i === verdict.winner) continue;
       const loser = contendersToGrade[i];
@@ -393,6 +392,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
   const scorecard = {
     raceId,
     judgeId: activeJudge.id,
+    ...(!independentJudge ? { note: `${activeJudge.label || activeJudge.id} also wrote a draft. This result won’t affect model rankings.` } : {}),
     winnerId: winner.providerId,
     domain: raceDomain,
     grades: verdict.grades.map((g, i) => ({ ...g, providerId: contendersToGrade[i].providerId, durationMs: contendersToGrade[i].durationMs }))

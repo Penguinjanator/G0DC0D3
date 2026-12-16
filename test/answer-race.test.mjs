@@ -172,3 +172,27 @@ test('tied anonymous drafts can be displayed without awarding a preference win',
   }
   assert.deepEqual(ratings,[]);
 });
+
+test('a writer serving as judge is disclosed and cannot train model preferences', async t => {
+  const {app,api,create,intercept}=await harness(t);
+  const ratings=[];
+  t.mock.method(app.runtime.store,'recordDomainOutcome',value=>ratings.push(value));
+  intercept(async body=>{
+    if (!body.messages[1].content.includes('"drafts"')) return response(body.model==='swift'?'Saved.':'Draft saved.');
+    const {drafts}=JSON.parse(body.messages[1].content);
+    const grades=drafts.map(d=>({id:d.id,fidelity:5,completeness:d.text==='Saved.'?5:2,clarity:4,reason:'Concise.'}));
+    return response(JSON.stringify({winner:grades.find(g=>g.completeness===5).id,grades}));
+  });
+  for (const judge of ['swift','editor']) {
+    const {task}=await create(6,{...config,judge:id(judge)});
+    await app.runtime.run(task.id);
+    const detail=await api('/api/tasks/'+task.id);
+    assert.equal(detail.task.status,'completed');
+    const score=detail.events.find(e=>e.type==='model.response').data.scorecard;
+    assert.equal(score.winnerId,id('swift'));
+    if(judge==='swift'){
+      assert.match(score.note,/also wrote a draft/);
+      assert.deepEqual(ratings,[]);
+    } else assert.equal(ratings[0].outcome,'race_win');
+  }
+});

@@ -517,11 +517,17 @@ export async function judgePermissionRisk({ provider, backupProviders = [], tool
     'Return ONLY compact JSON:',
     '{"decision":"allow"|"ask"|"deny","riskLevel":"low"|"medium"|"high"|"critical","reason":"brief concrete risk rationale <=160 chars"}'
   ].join('\n'), customInstructions);
+  const actionTarget = String(target || '');
+  const actionArgs = JSON.stringify(args || {});
+  // Keep the existing disclosure budget without authorizing unseen action details.
+  if (actionTarget.length > 400 || actionArgs.length > 1000) {
+    return { ok: false, decision: 'ask', riskLevel: 'medium', reason: 'This action is too long for a complete automatic review. Please confirm it manually.' };
+  }
   const user = JSON.stringify({
-    objective: String(objective || '').slice(0, 800),
+    objective: clipMiddle(objective, 800),
     tool: toolName,
-    target: String(target || '').slice(0, 400),
-    args: JSON.stringify(args || {}).slice(0, 1000)
+    target: actionTarget,
+    args: actionArgs
   });
   const res = await callOverseerChain({
     provider,

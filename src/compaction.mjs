@@ -1,3 +1,4 @@
+import { toolSucceeded } from './tool-outcome.mjs';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { parameterLimits } from './conversation-controls.mjs';
 
@@ -223,7 +224,7 @@ export function extractDeterministicHighlights(task, foldedEvents = [], previous
 
   for (const ev of foldedEvents) {
     if (ev.type === 'tool.completed') {
-      const ok = ev.data?.result?.ok !== false && ev.data?.status !== 'failed';
+      const ok = toolSucceeded(ev.data);
       if (!ok) {
         const name = ev.data?.name || 'tool';
         const code = ev.data?.result?.error?.code || ev.data?.error?.code || 'ERROR';
@@ -297,7 +298,7 @@ function formatTranscriptForDistillation(foldedEvents = [], maxChars = 14000) {
       }
     } else if (ev.type === 'tool.completed') {
       const name = ev.data?.name || 'tool';
-      const ok = ev.data?.result?.ok !== false && ev.data?.status !== 'failed';
+      const ok = toolSucceeded(ev.data);
       const pathHint = ev.data?.result?.path || ev.data?.args?.path || ev.data?.result?.url || ev.data?.args?.command || ev.data?.args?.query || '';
       const errHint = !ok ? ` ERR=${ev.data?.result?.error?.code || ev.data?.error?.code || 'FAIL'}: ${String(ev.data?.result?.error?.message || ev.data?.error?.message || '').slice(0, 140)}` : '';
       line = `TOOL ${name} (${ok ? 'ok' : 'fail'})${pathHint ? ' ' + String(pathHint).slice(0, 120) : ''}${errHint}`;
@@ -335,7 +336,7 @@ export function maskToolObservation(event) {
   const name = String(event.data.name || 'tool');
   const args = event.data.args || {};
   const res = event.data.result;
-  const ok = event.data.ok !== false && event.data.status !== 'failed' && res?.ok !== false;
+  const ok = toolSucceeded(event.data);
   const errCode = res?.error?.code || event.data.error?.code || null;
   const errMsg = res?.error?.message || event.data.error?.message || null;
   const rawChars = typeof res === 'string' ? res.length : (res ? JSON.stringify(res).length : 0);

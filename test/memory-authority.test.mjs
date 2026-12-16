@@ -134,17 +134,26 @@ test('local catalog keeps images and tool pairs intact, then rejoins adjacent tu
   assert.deepEqual(catalogMessages(ctx, { enableTools: true }).map(m => m.role), ['system', 'user']);
   assert.equal((await choice.turn(ctx)).type, 'message');
   ctx.history = [
-    { seq: 1, type: 'model.response', data: { response: { type: 'tool', calls: [{ id: 'read-1', name: 'repo.read', args: { path: 'doc.txt' } }] } } },
-    { seq: 2, type: 'tool.completed', data: { callId: 'read-1', result: { ok: true, content: 'EVIDENCE_MARK' } } },
+    { seq: 1, type: 'model.response', data: { response: { type: 'tool', calls: [
+      { id: 'read-1', name: 'repo.read', args: { path: 'doc.txt' } },
+      { id: 'read-2', name: 'repo.read', args: { path: 'missing.txt' } },
+    ] } } },
+    { seq: 2, type: 'tool.completed', data: { callId: 'read-1', result: { ok: true, content: 'EVIDENCE_MARK SECRET_MARK ' + 'x'.repeat(3000) + 'TAIL_MARK' } } },
+    { seq: 3, type: 'tool.completed', data: { callId: 'read-2', result: { ok: false, error: 'FAILURE_MARK' } } },
   ];
-  assert.equal((await choice.turn(ctx)).type, 'message');
+  assert.equal((await choice.turn(ctx, { extraSecrets: ['SECRET_MARK'] })).type, 'message');
   assert.deepEqual(bodies[0].messages.map(m => m.role), ['system', 'user']);
-  assert.deepEqual(bodies[1].messages.map(m => m.role), ['system', 'user', 'assistant', 'tool', 'user']);
+  assert.deepEqual(bodies[1].messages.map(m => m.role), ['system', 'user', 'assistant', 'tool', 'tool', 'user']);
   assert.equal(bodies[1].messages[2].tool_calls[0].id, 'read-1');
   assert.equal(bodies[1].messages[3].tool_call_id, 'read-1');
   assert.match(bodies[1].messages[3].content, /EVIDENCE_MARK/);
   assert.equal(bodies.at(-1).tools, undefined);
   assert.deepEqual(bodies.at(-1).messages.map(m => m.role), ['system', 'user']);
+  const retry = JSON.stringify(bodies.at(-1).messages[1].content);
+  for (const marker of ['EVIDENCE_MARK', 'FAILURE_MARK']) assert.equal(retry.split(marker).length, 2, marker);
+  assert.match(retry, /EVIDENCE_MARK.*redacted secret.*truncated.*false.*FAILURE_MARK.*REPAIR_MARK/);
+  assert.doesNotMatch(retry, /SECRET_MARK|TAIL_MARK|tool_calls|tool_call_id/);
+  assert.doesNotMatch(bodies.at(-1).messages[0].content, /EVIDENCE_MARK|FAILURE_MARK/);
   for (const { messages } of bodies) {
     const data = JSON.stringify(messages.filter(m => m.role === 'user'));
     for (const marker of ['OWNER_OBJECTIVE_CANARY', 'REPAIR_MARK', 'QUJD', 'REVG']) assert.equal(data.split(marker).length, 2, marker);

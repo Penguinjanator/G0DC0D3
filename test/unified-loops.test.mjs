@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
-import { dreamNotebookExcerpt } from '../src/dream.mjs';
+import { DreamManager, dreamNotebookExcerpt } from '../src/dream.mjs';
 import { OverseerTwinManager } from '../src/overseer-twin.mjs';
 import { ConversationAutopilotManager } from '../src/autopilot.mjs';
 import { listLoopRuns, pauseAllLoops } from '../src/loop-controls.mjs';
@@ -146,7 +146,10 @@ test('Autopilot validates supervisor decisions against stop checks and preserves
       followups: [{ source: 'autopilot', message: 'Synthetic approval' }],
     });
     Object.assign(f.task().autopilot, { stopCommand: 'test', milestone: 'Review complete.' });
-    f.runtime.getRecentEvents = () => [];
+    f.runtime.getRecentEvents = () => [
+      { type: 'tool.completed', data: { name: 'check.run', result: { status: 'pass' } } },
+      { type: 'tool.completed', data: { name: 'process.run', result: { exitCode: 1, stdout: 'PRIVATE_OUTPUT' } } },
+    ];
     if (passed !== null) f.manager._runStopCommandCheck = async () => ({ ok: passed });
     let instruction;
     f.manager._pickPrompterProvider = () => ({
@@ -158,11 +161,46 @@ test('Autopilot validates supervisor decisions against stop checks and preserves
     await f.manager.stepTask('ap-test');
     if (passed !== null) {
       assert.match(instruction, /No edits/);
-      assert.doesNotMatch(instruction, /Synthetic approval/);
+      assert.match(instruction, /check.run: succeeded\nprocess.run: failed or incomplete/);
+      assert.doesNotMatch(instruction, /Synthetic approval|PRIVATE_OUTPUT/);
     }
     assert.equal(f.task().autopilot.status, expected, JSON.stringify(verdict));
     assert.equal(f.dispatched(), expected === 'running' ? 1 : 0);
     f.manager.close();
+  }
+});
+
+test('Dream holds pending questions and approvals without cancellation, success or duplicate tasks', async t => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dream-hold-'));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  for (const pending of [
+    { status: 'waiting_input', pendingQuestion: { id: 'choice' } },
+    { status: 'waiting_input' },
+    { status: 'blocked', pendingApproval: { id: 'approval' } },
+  ]) {
+    let created = 0;
+    let cancelled = 0;
+    const task = { id: 'held', summary: 'Need owner input.', costUsd: 0.02, ...pending };
+    const runtime = {
+      createTask: async () => { created++; return task; },
+      run: async () => task, getTask: () => task,
+      cancel: async () => { cancelled++; },
+    };
+    const manager = new DreamManager({ dataDir, runtime });
+    manager._syncCaffeinate = () => {};
+    const dream = await manager.createDream({ goal: 'Review only.' });
+    await fs.mkdir(path.join(dataDir, 'dream-workspaces', dream.id), { recursive: true });
+    manager.startDream(dream.id);
+    await waitUntil(() => !manager.activeLoops.has(dream.id));
+    assert.equal(dream.status, 'paused');
+    assert.equal(dream.lastTaskId, task.id);
+    assert.equal(dream.spentUsd, 0.02);
+    assert.equal(dream.currentCycle, 0);
+    assert.deepEqual(dream.cycles, []);
+    assert.equal(dream.notebook, '');
+    assert.throws(() => manager.resumeDream(dream.id), { code: 'DREAM_TASK_PENDING' });
+    assert.equal(created, 1);
+    assert.equal(cancelled, 0);
   }
 });
 

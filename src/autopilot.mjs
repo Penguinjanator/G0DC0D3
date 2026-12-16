@@ -1,6 +1,7 @@
 import { checkProviderPrivacyAllowed, allowsMemoryContext } from './privacy.mjs';
 import { runCommand } from './runner.mjs';
 import { evaluatePermission, HARD_DENY_SHELL_RULES } from './permissions.mjs';
+import { toolSucceeded } from './tool-outcome.mjs';
 import { parameterLimits } from './conversation-controls.mjs';
 
 export const AUTOPILOT_PRESETS_MIN = Object.freeze([5, 15, 30, 60]);
@@ -500,6 +501,8 @@ export class ConversationAutopilotManager {
       .slice(-2)
       .map(e => String(e.data?.response?.text || e.data?.response?.summary || '').trim().slice(-2400))
       .filter(Boolean);
+    const outcomes = events.filter(e => e.type === 'tool.completed' && e.data?.name).slice(-6)
+      .map(e => `${String(e.data.name).replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64)}: ${toolSucceeded(e.data) ? 'succeeded' : 'failed or incomplete'}`);
     const recentUserMsgs = [
       task.objective,
       ...(Array.isArray(task.followups) ? task.followups.filter(f => f.source !== 'autopilot').slice(-3).map(f => f.message) : []),
@@ -534,6 +537,7 @@ export class ConversationAutopilotManager {
         stopCmdResult ? `- Stop Command (${ap.stopCommand}): exit=${stopCmdResult.exitCode} ok=${stopCmdResult.ok} output=${stopCmdResult.summary}` : '',
         '## Original Objective & Recent Prompts',
         recentUserMsgs.map((m, i) => `[${i + 1}] ${m}`).join('\n'),
+        outcomes.length ? '## Recent tool outcomes (oldest first)\n' + outcomes.join('\n') : '',
         '## Latest Agent Output',
         recentResponses.length ? recentResponses.join('\n---\n') : '(No assistant response yet.)',
         '## Output Contract (STRICT JSON ONLY)',

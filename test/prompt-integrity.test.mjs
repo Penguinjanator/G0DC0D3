@@ -6,7 +6,12 @@ import { buildCatalogSystemPrompt } from '../src/prompt-transparency.mjs';
 import { judgePermissionRisk } from '../src/overseer.mjs';
 import { evaluateOverseerConsensus } from '../src/overseer-consensus.mjs';
 import { cleanInstantTitle, generateWittyChatTitle } from '../src/title-gen.mjs';
-import { buildVisualizerPayload, formatVisualizerSnapshot } from '../src/visualizer.mjs';
+import { runInNewContext } from 'node:vm';
+import { TOOLS } from '../src/tool-schema.mjs';
+import { selectProgressiveTools, catalogMessages } from '../src/providers-http.mjs';
+import { extractDeterministicHighlights, maskToolObservation } from '../src/compaction.mjs';
+import { generateHomeWidget } from '../src/widget-engine.mjs';
+import { buildVisualizerPayload, formatVisualizerSnapshot, buildFallbackVisualizerHtml } from '../src/visualizer.mjs';
 import { forgeTaskMegaprompt, formatJudgeRubricBlock } from '../src/metacognition.mjs';
 import { reframe } from '../src/reframe.mjs';
 
@@ -138,4 +143,84 @@ test('Forge preserves the final language instruction, filters malformed criteria
   const retry = reframe('Write a playful haiku.', 2, '', {isConversation:true});
   assert.match(retry.objective, /tone.*language[\s\S]*playful haiku/);
   assert.doesNotMatch(retry.objective, /academic|technical research/);
+});
+
+test('live folder access follows Build → Plan → Build without mutating the grant', () => {
+  const live = {...task, workspaceKind:'project', workspaceMode:'live_rw', extraDirectories:[{path:'notes',access:'write',alias:'n'}]};
+  for (const planMode of [false, true, false]) {
+    const ctx = {task:{...live,planMode},tools:[{name:'repo.read'}]};
+    const scope = planMode ? 'live-folder-read-only' : 'live-folder-editable';
+    assert.equal(taskContextData(ctx).permissions.scope, scope);
+    assert.ok(compileInstructions(ctx).includes(scope));
+    const catalog = buildCatalogSystemPrompt(ctx);
+    assert.equal(catalog.includes('writes land directly on disk'), !planMode);
+    assert.equal(catalog.includes('notes (write,'), !planMode);
+  }
+});
+
+test('compaction advertises permitted history on local and standard routes', () => {
+  for (const tier of ['local','standard']) {
+    for (const ctx of [{task:{...task,workingSummary:{compactedBeforeSeq:6}}}, {task,manifest:{compactedBeforeSeq:6}}]) {
+      const tools = selectProgressiveTools(TOOLS,ctx,{tier});
+      assert.ok(tools.some(t => t.name === 'task.history'));
+      assert.match(buildCatalogSystemPrompt({...ctx,tools}), /nextAfterSeq/);
+      const restricted = selectProgressiveTools(TOOLS.filter(t => t.name !== 'task.history'),ctx,{tier});
+      assert.ok(!restricted.some(t => t.name === 'task.history'));
+    }
+  }
+});
+
+test('failed operations stay failed through masking, folding and provider handoff', () => {
+  const events = [['mcp.call',{isError:true}],['process.run',{exitCode:1}],['check.run',{status:'fail'}]]
+    .map(([name,result],i) => ({seq:i+1,type:'tool.completed',data:{name,result:{ok:true,...result}}}));
+  const workingSummary = extractDeterministicHighlights(task,events);
+  const wire = JSON.stringify(catalogMessages({task:{...task,workingSummary},tools:[],history:[]}));
+  for (const event of events) {
+    assert.equal(maskToolObservation(event).data.ok,false);
+    assert.ok(wire.includes(event.data.name+' failed'));
+  }
+  const passed = {type:'tool.completed',data:{name:'process.run',result:{ok:true,exitCode:0}}};
+  assert.equal(maskToolObservation(passed).data.ok,true);
+  assert.deepEqual(extractDeterministicHighlights(task,[maskToolObservation(passed)]).failedApproaches,[]);
+});
+
+test('a partial action cannot receive a low-risk verdict', async () => {
+  const seen = [];
+  const reviewer = provider({decision:'allow',riskLevel:'low'},seen);
+  const args = {command:'x'.repeat(980)};
+  for (const tail of ['a','b']) {
+    for (const [target,action] of [['run',{command:'x'.repeat(1000)+tail}],['x'.repeat(400)+tail,args]]) {
+      const verdict = await judgePermissionRisk({provider:reviewer,toolName:'process.run',target,args:action});
+      assert.equal(verdict.decision,'ask');
+      assert.equal(verdict.ok,false);
+    }
+  }
+  assert.equal(seen.length,0);
+  assert.equal((await judgePermissionRisk({provider:reviewer,toolName:'process.run',target:'run',args})).decision,'allow');
+});
+
+test('a failed evaluation survives more than 30 later events and pending work is neutral', async () => {
+  const events = Array.from({length:36},(_,i)=>({seq:i+1,type:'evaluation.completed',data:{status:i?'pass':'fail'}}));
+  events.push({seq:37,type:'model.request',data:{}});
+  const payload = await buildVisualizerPayload(task,events);
+  assert.equal(JSON.parse(formatVisualizerSnapshot(payload)).events[0].ok,false);
+  assert.equal(payload.events.at(-1).ok,null);
+  const elements = {};
+  const script = buildFallbackVisualizerHtml(payload).match(/<script>([\s\S]*?)<\/script>/)[1];
+  runInNewContext(script,{document:{getElementById:id=>elements[id]??={}},window:{addEventListener(){}}});
+  const html = elements['v-events'].innerHTML;
+  assert.match(html,/class="err">!<\/span> evaluation.completed/);
+  assert.match(html,/class="muted">·<\/span> model.request/);
+  assert.match(html,/class="ok">✓<\/span> evaluation.completed/);
+});
+
+test('widget generation sends only the selected configuration with user input kept in user data', async () => {
+  const seen = [];
+  const writer = provider({kind:'checklist',title:'Packing',config:{items:[{text:'Shoes',done:false}]}},seen);
+  const prompt = 'Create a packing checklist for my summer trip';
+  const result = await generateHomeWidget(new Map([[writer.id,writer]]),{prompt});
+  assert.equal(result.widget.kind,'checklist');
+  assert.match(seen[0][0].content,/"items"/);
+  assert.doesNotMatch(seen[0][0].content,/github_repo|prompt_shortcut|summer trip/);
+  assert.equal(JSON.parse(seen[0][1].content).request,prompt);
 });

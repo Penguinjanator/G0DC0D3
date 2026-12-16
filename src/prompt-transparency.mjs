@@ -561,7 +561,7 @@ export function buildCatalogSystemPrompt(context, { enableTools = true } = {}) {
     const includeFullPlaybook = effort !== 'fast' || taskNeedsFullPlaybookInFastMode(context?.task)
       || Boolean(transparency?.prompts && Object.hasOwn(transparency.prompts, 'toolPlaybook'));
     const playbook = includeFullPlaybook
-      ? buildToolPlaybook(toolNames, { execEnabled: shellAvailable(context.task, toolNames), networkEnabled: context.task?.execution?.network === true, readOnly: context.task?.workspaceMode === 'live_ro', transparency })
+      ? buildToolPlaybook(toolNames, { execEnabled: shellAvailable(context.task, toolNames), networkEnabled: context.task?.execution?.network === true, readOnly: context.task?.planMode || context.task?.workspaceMode === 'live_ro', transparency })
       : buildCompactFastPlaybook(toolNames);
     systemContent += `${effortInstructions(effort, transparency)}${toolsHeader ? `\n\n${toolsHeader}` : ''}${playbook}`;
   } else if (effort !== 'medium' || Object.hasOwn(transparency?.prompts || {}, 'effortMedium')) {

@@ -553,6 +553,10 @@ function buildMorningReport(dream) {
   return lines.join('\n');
 }
 
+function needsOwner(task) {
+  return task?.status === 'waiting_input' || task?.pendingQuestion || task?.pendingApproval;
+}
+
 export class DreamManager {
   constructor({ dataDir, runtime, localProviders = null, providers = null, spawnImpl = spawn } = {}) {
     this.dataDir = dataDir;
@@ -821,6 +825,13 @@ export class DreamManager {
     if (prevLoop && !prevLoop.settled) {
       throw dreamError('Previous Dream cycle is still settling. Retry in a moment.', 'DREAM_SETTLING', 409);
     }
+    if (dream.lastTaskId) {
+      let last;
+      try { last = this.runtime.getTask(dream.lastTaskId); } catch {} // Task may have been deleted.
+      if (needsOwner(last) || last?.status === 'running') {
+        throw dreamError('Finish the pending Dream task before resuming.', 'DREAM_TASK_PENDING', 409);
+      }
+    }
     if (dream.localOnly) {
       const resolved = this._resolveLocalProviderId(dream.providerId);
       if (!resolved) {
@@ -959,6 +970,14 @@ export class DreamManager {
 
         const cycleStarted = Date.now();
         const prompt = buildDreamCyclePrompt(dream, cycleIndex);
+        // Keep the pending task actionable. pauseDream() would also pause that task.
+        const holdForOwner = async () => {
+          dream.currentCycle = cycleIndex - 1;
+          dream.status = 'paused';
+          dream.pauseReason = 'Respond in the Dream task, then resume the loop.';
+          dream.updatedAt = new Date().toISOString();
+          await this._persist();
+        };
         let cycleRecord;
         try {
           // Use a single durable workspace per Dream so Cycle 1 outputs remain intact after 3+ cycles
@@ -1039,6 +1058,10 @@ export class DreamManager {
           if (dream.lastTaskId) {
             try {
               const prev = this.runtime.getTask(dream.lastTaskId);
+              if (needsOwner(prev) || prev?.status === 'running') {
+                await holdForOwner();
+                break;
+              }
               if (prev && prev.status !== 'completed' && prev.status !== 'cancelled') {
                 await this.runtime.cancel(dream.lastTaskId);
               }
@@ -1078,8 +1101,8 @@ export class DreamManager {
           } finally {
             try { unsubBudget?.(); } catch {}
           }
-          // Checkpoint cycle outputs in git so every cycle's work is durably preserved
-          await gitCommit(workspace, { message: `Dream cycle ${cycleIndex}` }).catch(() => {});
+          // A question or approval is still in progress, not a completed checkpoint.
+          if (!needsOwner(done)) await gitCommit(workspace, { message: `Dream cycle ${cycleIndex}` }).catch(() => {});
           const latest = this.runtime.store?.latestModelResponse?.(task.id);
           const rawReply = String(latest?.text || latest?.content || latest?.summary || done?.summary || '').trim();
           const usedProviderId = done?.providerId || dream.providerId || 'auto';
@@ -1101,6 +1124,10 @@ export class DreamManager {
           if (controller.abort || dream.status !== 'running') {
             dream.currentCycle = Math.max(0, cycleIndex - 1);
             if (this.dreams.has(id)) await this._persist();
+            break;
+          }
+          if (needsOwner(done)) {
+            await holdForOwner();
             break;
           }
           const snippet = dreamNotebookExcerpt(rawReply);

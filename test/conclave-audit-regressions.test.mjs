@@ -187,6 +187,13 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
     assert.ok(lastSynthPrompt.includes('prioritize offline recovery'), 'Live nudge must be retained through final Synthesis (Audit P2)');
     assert.ok(lastSynthPrompt.includes('Autonomy Mode: TIGHT') && lastSynthPrompt.includes('Missing WAL fsync invariant'), 'Tight autonomy and STOP evidence must reach synthesis');
 
+    for (const prompt of [...r2Prompts, lastSynthPrompt]) {
+      const [evidence, owner] = prompt.split('HUMAN EDITOR DIRECTIVES');
+      assert.match(evidence, /Missing WAL fsync invariant/);
+      assert.match(owner, /prioritize offline recovery/);
+      assert.doesNotMatch(owner, /Missing WAL fsync invariant/);
+    }
+
     // Audit #6: Run a SECOND Conclave in the same chat — its fork must NOT be pre-resolved as "Old choice A"
     await fetch(`${root}/api/tasks/${taskId}/conclave/autonomy`, {
       method: 'POST',

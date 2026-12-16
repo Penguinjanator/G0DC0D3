@@ -326,6 +326,13 @@ export function shellAvailable(task, tools = []) {
   return task?.execution?.enabled === true && !task.planMode && tools.some(t => (t?.name ?? t) === 'process.run');
 }
 
+function workspaceScope(task) {
+  if (task.workspaceMode === 'live_ro' || task.workspaceMode === 'live_rw') {
+    return task.planMode || task.workspaceMode === 'live_ro' ? 'live-folder-read-only' : 'live-folder-editable';
+  }
+  return task.planMode ? 'task-copy-read-only' : 'task-copy';
+}
+
 export function buildSessionEnvironmentBlock(task = null, tools = []) {
   if (!task || task.fixtureId) return '';
   const platformLabel = process.platform === 'darwin'
@@ -336,15 +343,13 @@ export function buildSessionEnvironmentBlock(task = null, tools = []) {
         ? 'Linux'
         : process.platform;
   const today = new Date().toISOString().slice(0, 10);
-  const mode = task.workspaceKind === 'conversation' && !task.sourcePath && !task.workspaceMode
-    ? 'isolated chat workspace'
-    : task.workspaceMode === 'live_ro'
-      ? 'live folder (read-only — writes blocked)'
-      : task.workspaceMode === 'live_rw'
-        ? 'live folder (editable — writes land directly on disk)'
-        : 'isolated project copy';
+  const scope = workspaceScope(task);
+  const mode = scope === 'live-folder-read-only' ? 'live folder (read-only — writes blocked)'
+    : scope === 'live-folder-editable' ? 'live folder (editable — writes land directly on disk)'
+    : task.planMode ? 'read-only workspace'
+    : task.workspaceKind === 'conversation' && !task.sourcePath ? 'isolated chat workspace' : 'isolated project copy';
   const extras = Array.isArray(task.extraDirectories) && task.extraDirectories.length
-    ? task.extraDirectories.map(g => `${g.path} (${g.access}, @extra/${g.alias})`).join('; ')
+    ? task.extraDirectories.map(g => `${g.path} (${task.planMode ? 'read-only' : g.access}, @extra/${g.alias})`).join('; ')
     : null;
   const execEnabled = shellAvailable(task, tools);
   const netEnabled = execEnabled && task.execution?.network === true;
@@ -478,15 +483,10 @@ function buildRealWorldInstructions(context = {}) {
     ? `process.run enabled (network: ${netEnabled ? 'enabled' : 'disabled'}, timeout: ${task.execution?.timeoutMs ?? 30000}ms)`
     : 'shell commands disabled; use only advertised tools';
   const isNativeReplay = context.nativePrefixStable === true;
-  const wsModeLabel = task.workspaceMode === 'live_ro'
-    ? 'live-folder-read-only'
-    : task.workspaceMode === 'live_rw'
-      ? 'live-folder-editable'
-      : task.workspaceKind === 'conversation'
-        ? 'conversation'
-        : 'project-copy';
+  const scope = workspaceScope(task);
+  const wsModeLabel = scope !== 'task-copy' ? scope : task.workspaceKind === 'conversation' ? 'conversation' : 'project-copy';
   const extrasLabel = Array.isArray(task.extraDirectories) && task.extraDirectories.length
-    ? task.extraDirectories.map(g => `${g.path} (${g.access}, @extra/${g.alias})`).join('; ')
+    ? task.extraDirectories.map(g => `${g.path} (${task.planMode ? 'read-only' : g.access}, @extra/${g.alias})`).join('; ')
     : null;
   const platformLabel = process.platform === 'darwin'
     ? 'macOS (darwin)'
@@ -512,7 +512,7 @@ function buildRealWorldInstructions(context = {}) {
   const hasCustomPlaybook = Boolean(transparency?.prompts && Object.hasOwn(transparency.prompts, 'toolPlaybook'));
   const toolPlaybook = isFastPlainChat && !hasCustomPlaybook
     ? (tools.length ? `\n\nTool Playbook:${buildCompactFastPlaybook(tools)}` : '')
-    : buildToolPlaybook(tools, { execEnabled, networkEnabled: Boolean(task.execution?.network), readOnly: task.workspaceMode === 'live_ro', transparency });
+    : buildToolPlaybook(tools, { execEnabled, networkEnabled: Boolean(task.execution?.network), readOnly: task.planMode || task.workspaceMode === 'live_ro', transparency });
   const effortBlock = effortInstructions(task.effort, transparency);
   const defaultContract = isPlainConversation
     ? `${DEFAULT_CONVERSATION_CONTRACT}${tools.includes('browser.open') ? '\n- Live browsing: when asked to browse a webpage or test a localhost app, proactively call your advertised browser.* tools instead of guessing.' : ''}`
@@ -623,7 +623,7 @@ export function taskContextData(context) {
     ...(task.codeWorkspace ? { codeWorkspace: { repository: task.codeWorkspace.repository, branch: task.codeWorkspace.branch,
       access: 'The owner selects files, reviews patches and runs checks in the workspace UI. Chat tools operate only in the separate conversation folder.' } } : {}),
     permissions: {
-      scope: task.workspaceMode === 'live_ro' ? 'live-folder-read-only' : task.workspaceMode === 'live_rw' ? 'live-folder-editable' : 'task-copy',
+      scope: workspaceScope(task),
       execution: { enabled: execEnabled, network: execEnabled && task.execution?.network === true, timeoutMs: task.execution?.timeoutMs ?? null },
       webAccess: {
         enabled: (context.tools || []).some(t => t.name === 'web.search' || t.name === 'web.fetch' || t.name === 'browser.open'),

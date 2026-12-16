@@ -1,3 +1,4 @@
+import { toolSucceeded } from './tool-outcome.mjs';
 import { fitAttachmentExcerpts } from './attachment-limits.mjs';
 import { isToolUnconditionallyDenied } from './permissions.mjs';
 import { activeHistory } from './conversation-controls.mjs';
@@ -227,7 +228,7 @@ export function formatTranscript({ task, events = [], operations = [], diffStat 
       timelineEntries++;
       const op = opsById.get(d.operationId);
       const res = d.result;
-      const ok = res?.ok !== false && d.status !== 'failed';
+      const ok = toolSucceeded(d);
       const detail = !ok
         ? `ERROR \`${res?.error?.code || 'TOOL_ERROR'}\`: ${String(res?.error?.message || '').slice(0, 300)}`
         : res?.path ? `path=\`${res.path}\`` : res?.summary ? String(res.summary).slice(0, 200) : 'ok';
