@@ -102,3 +102,9 @@ jobs:
       - name: Build & verify macOS Hardened Runtime app
         if: runner.os == 'macOS'
         run: npm run desktop:build
+
+      - name: Build and verify the macOS installer without release credentials
+        if: runner.os == 'macOS'
+        env:
+          G0D_CODESIGN_IDENTITY: '-'
+        run: sh scripts/package-macos.sh
