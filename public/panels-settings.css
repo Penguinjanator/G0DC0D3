@@ -3359,6 +3359,7 @@ dialog.modal {
 #settings-dialog :is(.settings-card, .setting-row) :is(button, select, input:not([type="checkbox"])) { max-width: 100%; }
 @media (min-width: 781px) and (max-width: 980px) {
   #settings-dialog .setting-row > .button { flex-shrink: 0; white-space: normal; }
+  #settings-dialog .setting-row:has(> .setting-row-controls) { flex-wrap: wrap; gap: .65rem; }
 }
 #settings-dialog .settings-search-box input { padding-inline-end: 2.8rem; }
 #settings-dialog .settings-search-box:has(input:not(:placeholder-shown)) kbd { display: none; }

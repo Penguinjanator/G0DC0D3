@@ -711,11 +711,11 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <div id="settings-section-advanced" class="settings-subsection">
         <div class="settings-card">
           <div class="settings-card-head">
-            <h4>Workspace &amp; Config Backup</h4>
-            <p>Export or import zero-secret preferences JSON (never includes API keys or chats), or reset layout widths.</p>
+            <h4>Workspace and backups</h4>
+            <p>Preference backups exclude API keys and chats.</p>
           </div>
-          <div class="setting-row"><div><h3>Export / Import preferences JSON</h3><p>Download a backup file, import from JSON, or copy to clipboard (theme, QoL, and default recovery policy).</p></div><div class="setting-row-controls"><button type="button" class="button button-secondary" id="qol-export-prefs">Export JSON</button><button type="button" class="button button-secondary" id="qol-import-prefs">Import JSON</button><button type="button" class="button button-quiet" id="qol-copy-prefs">Copy</button><input type="file" id="qol-import-file" accept=".json,application/json" hidden></div></div>
-          <div class="setting-row"><div><h3>Reset panel sizes &amp; splitters</h3><p>Restore sidebar, preview canvas, file tree, inspector, and composer heights to default widths.</p></div><button type="button" class="button button-secondary" id="qol-reset-layout">Reset layout</button></div>
+          <div class="setting-row"><div><h3>Back up preferences</h3><p>Save or restore your theme, text size, editor settings and recovery defaults.</p></div><div class="setting-row-controls"><button type="button" class="button button-secondary" id="qol-export-prefs">Export JSON</button><button type="button" class="button button-secondary" id="qol-import-prefs">Import JSON</button><button type="button" class="button button-quiet" id="qol-copy-prefs">Copy</button><input type="file" id="qol-import-file" accept=".json,application/json" hidden></div></div>
+          <div class="setting-row"><div><h3>Reset panel sizes</h3><p>Restore the default widths and heights of workspace panels.</p></div><button type="button" class="button button-secondary" id="qol-reset-layout">Reset layout</button></div>
           <div class="setting-row"><div><h3>Clear recent models</h3><p>Remove your recently picked model shortcuts from the quick model switcher.</p></div><button type="button" class="button button-quiet" id="qol-clear-recent">Clear recents</button></div>
         </div>
 
