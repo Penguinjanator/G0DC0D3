@@ -186,6 +186,7 @@ export async function checkForUpdates({
   platform = process.platform,
   arch = process.arch,
   etag = null,
+  signal,
 } = {}) {
   if (networkLocked(privacy)) {
     throw Object.assign(
@@ -204,10 +205,11 @@ export async function checkForUpdates({
   }
   let response;
   try {
+    const timeout = AbortSignal.timeout(Math.max(1000, Math.min(20000, Number(timeoutMs) || 8000)));
     response = await fetchImpl(RELEASES_API_URL, {
       method: 'GET',
       redirect: 'error',
-      signal: AbortSignal.timeout(Math.max(1000, Math.min(20000, Number(timeoutMs) || 8000))),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: reqHeaders,
     });
   } catch (error) {
@@ -473,6 +475,7 @@ export function createUpdateManager({
   dataDir,
   currentVersion = APP_VERSION,
   getPrivacy = () => ({ localOnly: false }),
+  getPolicySignal = () => null,
   platform = process.platform,
   arch = process.arch,
   env = process.env,
@@ -499,10 +502,14 @@ export function createUpdateManager({
   let activeCheckPromise = null;
   let activeDownloadPromise = null;
   let installing = false;
-  let downloadAbort = null;
+  const lifetime = new AbortController();
+  function requestSignal() {
+    const policy = getPolicySignal();
+    return policy ? AbortSignal.any([lifetime.signal, policy]) : lifetime.signal;
+  }
   let initialTimer = null;
   let intervalTimer = null;
-  let closed = false;
+  let pendingPrefs = Promise.resolve();
 
   async function inspectBundle() {
     const info = await detectAppBundlePath({ env, platform });
@@ -526,11 +533,11 @@ export function createUpdateManager({
     } catch {}
   }
 
-  async function savePrefs() {
+  async function savePrefs(next) {
     if (!prefsPath) return;
     await fs.mkdir(path.dirname(prefsPath), { recursive: true });
     const tmp = `${prefsPath}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(prefs, null, 2) + '\n', { mode: 0o600 });
+    await fs.writeFile(tmp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
     await fs.rename(tmp, prefsPath);
   }
 
@@ -552,22 +559,31 @@ export function createUpdateManager({
       canAutoInstall: Boolean(bundleInfo.canAutoInstall),
       manualMacInstall: Boolean(bundleInfo.bundlePath && !bundleInfo.canAutoInstall),
       installerShown: Boolean(finder && finder.receipt === stagedFile),
+      showsFolder: platform !== 'darwin',
       installMode: bundleInfo.canAutoInstall ? 'auto_relaunch' : 'open_installer',
       error,
     };
   }
 
-  async function updatePrefs(patch = {}) {
-    if (typeof patch.autoCheck === 'boolean') prefs.autoCheck = patch.autoCheck;
-    if (typeof patch.autoDownload === 'boolean') prefs.autoDownload = patch.autoDownload;
-    if (patch.skippedVersion === null || typeof patch.skippedVersion === 'string') {
-      prefs.skippedVersion = patch.skippedVersion ? String(patch.skippedVersion).trim().replace(/^v/i, '').slice(0, 40) : null;
-    }
-    await savePrefs();
-    return getStatus();
+  // Commit patches in order. A failed write must not change the live settings.
+  function updatePrefs(patch = {}) {
+    const save = pendingPrefs.then(async () => {
+      const next = { ...prefs };
+      if (typeof patch.autoCheck === 'boolean') next.autoCheck = patch.autoCheck;
+      if (typeof patch.autoDownload === 'boolean') next.autoDownload = patch.autoDownload;
+      if (patch.skippedVersion === null || typeof patch.skippedVersion === 'string') {
+        next.skippedVersion = patch.skippedVersion ? patch.skippedVersion.trim().replace(/^v/i, '').slice(0, 40) : null;
+      }
+      await savePrefs(next);
+      prefs = next;
+      return getStatus();
+    });
+    pendingPrefs = save.catch(() => {});
+    return save;
   }
 
   async function check({ manual = false } = {}) {
+    if (lifetime.signal.aborted || (!manual && !prefs.autoCheck)) return getStatus();
     if (isLocalOnly()) {
       const err = Object.assign(
         new Error('Update checks are disabled while Local-Only privacy mode is enabled.'),
@@ -580,6 +596,8 @@ export function createUpdateManager({
     if (activeDownloadPromise || installing) return { ...latest, manager: getStatus() };
     if (activeCheckPromise) return activeCheckPromise;
     activeCheckPromise = (async () => {
+      const previous = state;
+      const signal = requestSignal();
       state = 'checking';
       error = null;
       try {
@@ -590,7 +608,9 @@ export function createUpdateManager({
           platform,
           arch,
           etag: manual ? null : lastEtag,
+          signal,
         });
+        signal.throwIfAborted();
         if (activeDownloadPromise || installing) return { ...latest, manager: getStatus() };
         lastCheckedAt = checked.checkedAt || new Date().toISOString();
         // A 304 reuses the release metadata, but preferences or download
@@ -604,7 +624,7 @@ export function createUpdateManager({
         if (res.updateAvailable) {
           state = stagedFile ? 'ready' : 'available';
           // Auto-download in background if enabled and not skipped
-          if (!manual && prefs.autoDownload && prefs.skippedVersion !== res.latestVersion && res.downloadAsset && res.checksumAsset && state === 'available' && updatesDir) {
+          if (!manual && prefs.autoCheck && prefs.autoDownload && prefs.skippedVersion !== res.latestVersion && res.downloadAsset && res.checksumAsset && state === 'available' && updatesDir) {
             void download().catch(() => {});
           }
         } else {
@@ -612,6 +632,11 @@ export function createUpdateManager({
         }
         return { ...res, manager: getStatus() };
       } catch (err) {
+        if (signal.aborted) {
+          if (state === 'checking') state = previous;
+          if (!manual) return getStatus();
+          throw Object.assign(new Error('Update check cancelled.'), { status: 409, code: 'UPDATE_CANCELLED' });
+        }
         error = err?.message || 'Update check failed.';
         if (state === 'checking') state = 'error';
         if (manual) throw err;
@@ -624,6 +649,7 @@ export function createUpdateManager({
   }
 
   async function download() {
+    lifetime.signal.throwIfAborted();
     if (isLocalOnly()) {
       throw Object.assign(
         new Error('Update downloads are disabled while Local-Only privacy mode is enabled.'),
@@ -648,8 +674,7 @@ export function createUpdateManager({
       error = null;
       state = 'downloading';
       progress = { bytesDownloaded: 0, totalBytes: Number(asset.size) || 0, percent: 0 };
-      const controller = new AbortController();
-      downloadAbort = controller;
+      const signal = requestSignal();
       try {
         await fs.mkdir(versionDir, { recursive: true });
 
@@ -660,12 +685,13 @@ export function createUpdateManager({
         }
         let sumText;
         try {
-          const sumRes = await fetchAllowlistedDownload(checksumAsset.url, { fetchImpl, timeoutMs: 15000, signal: controller.signal, isLocalOnly });
+          const sumRes = await fetchAllowlistedDownload(checksumAsset.url, { fetchImpl, timeoutMs: 15000, signal, isLocalOnly });
           sumText = await readBoundedText(sumRes, MAX_CHECKSUM_BYTES);
         } catch (err) {
           if (err?.code === 'PRIVACY_LOCAL_ONLY') throw err;
           throw Object.assign(new Error('Could not fetch release SHA256 checksum to verify download integrity.'), { status: 502, code: 'UPDATE_CHECKSUM_FETCH_FAILED' });
         }
+        signal.throwIfAborted();
         const expectedSha256 = parseChecksumForAsset(sumText, asset.name);
         if (!expectedSha256) {
           throw Object.assign(new Error(`Release checksum file does not contain a valid SHA-256 entry for ${asset.name}.`), { status: 502, code: 'UPDATE_CHECKSUM_MISSING' });
@@ -686,7 +712,7 @@ export function createUpdateManager({
           }
         } catch {}
 
-        const res = await fetchAllowlistedDownload(asset.url, { fetchImpl, timeoutMs: 180000, signal: controller.signal, isLocalOnly });
+        const res = await fetchAllowlistedDownload(asset.url, { fetchImpl, timeoutMs: 180000, signal, isLocalOnly });
         const headerLen = Number(res.headers?.get?.('content-length')) || Number(asset.size) || 0;
         if (headerLen > MAX_DOWNLOAD_BYTES) {
           await res.body?.cancel?.().catch(() => {});
@@ -708,6 +734,7 @@ export function createUpdateManager({
           if (res.body && typeof res.body.getReader === 'function') {
             const reader = res.body.getReader();
             while (true) {
+              signal.throwIfAborted();
               if (streamError) throw streamError;
               if (isLocalOnly()) {
                 await reader.cancel().catch(() => {});
@@ -788,11 +815,15 @@ export function createUpdateManager({
         state = 'ready';
         return getStatus();
       } catch (err) {
+        if (signal.aborted) {
+          state = stagedFile ? 'ready' : 'available';
+          if (lifetime.signal.aborted) throw lifetime.signal.reason;
+          throw Object.assign(new Error('Update download cancelled because privacy settings changed.'), { status: 403, code: 'PRIVACY_LOCAL_ONLY' });
+        }
         error = err?.message || 'Update download failed.';
         state = 'error';
         throw err;
       } finally {
-        downloadAbort = null;
         activeDownloadPromise = null;
       }
     })();
@@ -953,32 +984,44 @@ export function createUpdateManager({
       }
     }
 
-    // Fallback: open the verified installer in OS default handler / file manager
-    const opener = platform === 'darwin'
-      ? ['open', [targetPath], {}]
-      : platform === 'win32'
-        ? ['explorer.exe', [`/select,"${String(targetPath).replace(/"/g, '')}"`], { windowsVerbatimArguments: true }]
-        : ['xdg-open', [path.dirname(targetPath)], {}];
-    const openChild = spawnImpl(opener[0], opener[1], { detached: true, stdio: 'ignore', ...opener[2] });
-    openChild.on('error', () => {});
-    openChild.unref();
-    return { ok: true, mode: 'open_installer', version, stagedPath: targetPath };
+    // Explorer is long-lived. Wait for launch, but not for the window to close.
+    try {
+      if (platform === 'win32') {
+        const child = spawnImpl('explorer.exe', [`/select,"${String(targetPath).replace(/"/g, '')}"`], {
+          detached: true, stdio: 'ignore', windowsVerbatimArguments: true,
+        });
+        await new Promise((resolve, reject) => {
+          child.once('error', reject);
+          child.once('spawn', resolve);
+        });
+        child.unref();
+      } else if (platform === 'darwin') {
+        await execFileImpl('/usr/bin/open', [targetPath], { timeout: 15000 });
+      } else {
+        await execFileImpl('xdg-open', [path.dirname(targetPath)], { timeout: 15000 });
+      }
+    } catch {
+      throw Object.assign(new Error('Could not open the update. Try again or download it from Release notes.'), {
+        status: 500, code: 'UPDATE_INSTALL_FAILED',
+      });
+    }
+    return { ok: true, mode: 'open_installer', version, stagedPath: targetPath, showsFolder: platform !== 'darwin' };
   }
 
   async function start() {
     await loadPrefs();
     bundleInfo = await inspectBundle().catch(() => ({ canAutoInstall: false }));
-    if (closed || initialDelayMs <= 0) return;
+    if (lifetime.signal.aborted || initialDelayMs <= 0) return;
     initialTimer = setTimeout(() => {
       initialTimer = null;
-      if (!closed && prefs.autoCheck && !isLocalOnly()) {
+      if (!lifetime.signal.aborted && prefs.autoCheck && !isLocalOnly()) {
         void check({ manual: false }).catch(() => {});
       }
     }, initialDelayMs);
     initialTimer.unref?.();
     if (checkIntervalMs > 0) {
       intervalTimer = setInterval(() => {
-        if (!closed && prefs.autoCheck && !isLocalOnly()) {
+        if (!lifetime.signal.aborted && prefs.autoCheck && !isLocalOnly()) {
           void check({ manual: false }).catch(() => {});
         }
       }, checkIntervalMs);
@@ -987,10 +1030,9 @@ export function createUpdateManager({
   }
 
   function close() {
-    closed = true;
+    lifetime.abort();
     if (initialTimer) { clearTimeout(initialTimer); initialTimer = null; }
     if (intervalTimer) { clearInterval(intervalTimer); intervalTimer = null; }
-    if (downloadAbort) { try { downloadAbort.abort(); } catch {} downloadAbort = null; }
   }
 
   return {

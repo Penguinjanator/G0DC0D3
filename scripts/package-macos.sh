@@ -169,7 +169,15 @@ mkdir -p "$dmg_root"
 ditto "$app" "$dmg_root/G0DM0D3.app"
 ln -s /Applications "$dmg_root/Applications"
 rm -f "$dmg"
-hdiutil create -volname "G0DM0D3" -srcfolder "$dmg_root" -ov -format UDZO "$dmg"
+# Size the writable volume from logical bytes, including cloned files. The
+# default estimate can fill the volume while copying Node on APFS runners.
+# Allow 128 MiB for filesystem metadata and temporary copies before compression.
+payload=$(du -Ask "$dmg_root")
+payload_kib=${payload%%[[:space:]]*}
+volume_mib=$(( (payload_kib + 1023) / 1024 + 128 ))
+echo "Creating ${volume_mib} MiB installer volume for ${payload_kib} KiB of files"
+hdiutil create -volname "G0DM0D3" -size "${volume_mib}m" -srcfolder "$dmg_root" -ov -format UDZO "$dmg"
+hdiutil verify "$dmg"
 
 if [ "$sign_identity" != "-" ]; then
   codesign --force --timestamp --sign "$sign_identity" "$dmg"

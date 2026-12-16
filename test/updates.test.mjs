@@ -211,11 +211,10 @@ test('updates: UpdateManager downloads, SHA-256 verifies, rejects tampered paylo
       fetchImpl: mockFetch,
       initialDelayMs: 0,
       env: {},
-      spawnImpl: (program, args) => {
-        assert.equal(program, 'open');
+      execFileImpl: async (program, args) => {
+        assert.equal(program, '/usr/bin/open');
         assert.equal(args.length, 1);
         openedPath = args[0];
-        return { on() {}, unref() {} };
       },
     });
     await mgr.start();
@@ -313,6 +312,7 @@ test('Windows update opener invokes explorer.exe with verbatim /select,"<path>" 
     };
 
     let spawnCall = null;
+    let failLaunch = true;
     const mgr = createUpdateManager({
       dataDir: dir,
       currentVersion: '0.4.0',
@@ -323,13 +323,20 @@ test('Windows update opener invokes explorer.exe with verbatim /select,"<path>" 
       env: {},
       spawnImpl: (program, args, opts) => {
         spawnCall = { program, args, opts };
-        return { on() {}, unref() {} };
+        const child = new EventEmitter();
+        child.unref = () => {};
+        queueMicrotask(() => failLaunch ? child.emit('error', new Error('missing Explorer')) : child.emit('spawn'));
+        return child;
       },
     });
     await mgr.start();
     await mgr.check({ manual: true });
     await mgr.download();
+    await assert.rejects(mgr.install(), { code: 'UPDATE_INSTALL_FAILED' });
+    assert.equal(mgr.getStatus().state, 'ready');
+    failLaunch = false;
     const installed = await mgr.install();
+    assert.equal(installed.showsFolder, true);
     try {
       assert.equal(installed.mode, 'open_installer');
       assert.equal(spawnCall?.program, 'explorer.exe');
@@ -355,15 +362,16 @@ test('stable updater ignores development tags even when release metadata disagre
   }
 });
 
-async function updateFixture(t, { onManifest = () => {}, onRedirect = null, version = () => '1.2.3', getPrivacy = () => ({}) } = {}) {
+async function updateFixture(t, { onManifest = () => {}, onRedirect = null, version = () => '1.2.3', getPrivacy = () => ({}), onFetch, ...options } = {}) {
   const dataDir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-update-prefs-'));
   const name = 'G0DM0D3-1.2.3-macos-arm64.dmg';
   const payload = Buffer.from('test data');
   const hash = createHash('sha256').update(payload).digest('hex');
   const requests = [];
   const mgr = createUpdateManager({
-    dataDir, currentVersion: '1.2.2', initialDelayMs: 0, platform: 'darwin', arch: 'arm64', env: {}, getPrivacy,
+    dataDir, currentVersion: '1.2.2', initialDelayMs: 0, platform: 'darwin', arch: 'arm64', env: {}, getPrivacy, ...options,
     fetchImpl: async (url, opts) => {
+      if (onFetch) await onFetch(url, opts.signal);
       if (url.endsWith('/latest')) {
         if (opts.headers['If-None-Match'] === '"cached"') return new Response(null, { status: 304 });
         const assets = [name.replace('1.2.3', version()), 'SHA256SUMS.txt'].map(file => ({
@@ -386,8 +394,82 @@ async function updateFixture(t, { onManifest = () => {}, onRedirect = null, vers
   t.after(async () => { mgr.close(); await fs.rm(dataDir, { recursive: true, force: true }); });
   await mgr.start();
   await mgr.check({ manual: true });
-  return { mgr, requests, name };
+  return { mgr, requests, name, dataDir };
 }
+
+test('rapid update preferences persist in order, recover from a failed save and survive restart', async t => {
+  const { mgr, dataDir } = await updateFixture(t);
+  const temp = path.join(dataDir, 'update-prefs.json.tmp');
+  await fs.mkdir(temp);
+  await assert.rejects(mgr.updatePrefs({ autoDownload: false }));
+  assert.equal(mgr.getStatus().prefs.autoDownload, true);
+  await fs.rmdir(temp);
+  const changes = Array.from({ length: 32 }, (_, i) => ({ skippedVersion: 'v1.2.' + i }));
+  changes.push({ autoCheck: false }, { autoDownload: false });
+  const results = await Promise.all(changes.map(patch => mgr.updatePrefs(patch)));
+  assert.equal(results[0].prefs.skippedVersion, '1.2.0');
+  mgr.close();
+  const restarted = createUpdateManager({ dataDir, initialDelayMs: 0, env: {} });
+  t.after(() => restarted.close());
+  await restarted.start();
+  assert.deepEqual(restarted.getStatus().prefs, { skippedVersion: '1.2.31', autoDownload: false, autoCheck: false });
+});
+
+for (const action of ['shutdown', 'disable auto-check', 'tighten privacy']) {
+  test('pending background update respects ' + action, async t => {
+    let pending;
+    const policy = new AbortController();
+    const gate = Promise.withResolvers();
+    const { mgr, requests } = await updateFixture(t, {
+      getPolicySignal: () => policy.signal,
+      onFetch: (url, signal) => {
+        if (pending) { pending.signal = signal; return gate.promise; }
+      },
+    });
+    pending = {};
+    const check = mgr.check();
+    if (action === 'shutdown') mgr.close();
+    else if (action === 'tighten privacy') policy.abort();
+    else await mgr.updatePrefs({ autoCheck: false });
+    gate.resolve();
+    await check;
+    if (action !== 'disable auto-check') assert.equal(pending.signal.aborted, true);
+    assert.equal(mgr.getStatus().state, 'available');
+    assert.deepEqual(requests, []);
+  });
+}
+
+test('tightening privacy cancels the active checksum request and prevents the next fetch', async t => {
+  const policy = new AbortController();
+  const { mgr, requests } = await updateFixture(t, {
+    getPolicySignal: () => policy.signal,
+    onFetch: (url, signal) => {
+      if (!url.endsWith('.txt')) return;
+      policy.abort();
+      signal.throwIfAborted();
+    },
+  });
+  await assert.rejects(mgr.download(), { code: 'PRIVACY_LOCAL_ONLY' });
+  assert.deepEqual(requests, []);
+  assert.equal(mgr.getStatus().stagedFile, null);
+});
+
+test('failed desktop handoff removes its snapshot and allows retry without downloading again', async t => {
+  let failedCopy;
+  const { mgr, requests } = await updateFixture(t, {
+    execFileImpl: async (_, [file]) => {
+      if (!failedCopy) { failedCopy = file; throw new Error('no handler'); }
+    },
+  });
+  await mgr.download();
+  await assert.rejects(mgr.install(), { code: 'UPDATE_INSTALL_FAILED' });
+  await assert.rejects(fs.access(failedCopy), { code: 'ENOENT' });
+  assert.equal(mgr.getStatus().state, 'ready');
+  const retry = await mgr.install();
+  t.after(() => fs.rm(path.dirname(retry.stagedPath), { recursive: true, force: true }));
+  assert.notEqual(retry.stagedPath, failedCopy);
+  assert.equal(requests.length, 2);
+});
 
 test('a cached release honors the current auto-download and skip preferences', async t => {
   const { mgr, requests, name } = await updateFixture(t);

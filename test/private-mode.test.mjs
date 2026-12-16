@@ -10,6 +10,7 @@ import { safeWebFetch, safeWebSearch } from '../src/web-fetch.mjs';
 import { HttpProvider } from '../src/providers-http.mjs';
 import { checkProviderPrivacyAllowed, classifyProviderZdr, privateRoute } from '../src/privacy.mjs';
 import { createVeniceCatalog, veniceEndpoint } from '../src/venice-catalog.mjs';
+import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
 import { waitFor } from './helpers/wait-for.mjs';
 
 const privacy = { privateOnly: true };
@@ -95,13 +96,24 @@ test('top bar switches the whole app, filters the picker and restores other pref
     fetchCatalog: async () => Response.json(models()) });
   const pool = new BrowserPool(), id = 'private-mode';
   t.after(async () => { await pool.closeAll(); await app.close(); await rm(dataDir, { recursive: true, force: true, maxRetries: 4 }); });
+  // Exercise the toolbar in a returning session. A first-run dialog can open
+  // after the catalog loads and cover the shield while the browser is clicking.
+  createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
   const before = app.runtime.getPrivacy().settings;
   const original = app.runtime.outboundOptions().policySignal;
   const evaluate = async expression => JSON.parse((await pool.evaluate(id, { expression: 'JSON.stringify(' + expression + ')' })).result);
-  const click = selector => pool.act(id, { action: 'click', selector, waitMs: 80 });
+  const click = async selector => {
+    await waitFor(() => evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el || el.disabled || !el.getClientRects().length) return false;
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })()`), selector + ' is ready for a pointer click');
+    await pool.act(id, { action: 'click', selector, waitMs: 0 });
+  };
   await pool.open(id, { url: await app.listen(0), viewport: { width: 1200, height: 800 } });
   await waitFor(() => evaluate("Boolean(window.G0DApp && !refreshing && veniceCatalog.models.length === 3)"), 'catalog loaded');
-  await evaluate("(() => {document.querySelectorAll('dialog[open]').forEach(d=>d.close());return true})()");
+  assert.equal(await evaluate("state.setup.status"), 'deferred');
   const toolbar = await evaluate(`(() => {
     const shield = document.getElementById('header-airgap-pill');
     const label = document.getElementById('header-network-label');
@@ -128,6 +140,6 @@ test('top bar switches the whole app, filters the picker and restores other pref
   assert.equal(await evaluate("document.getElementById('header-airgap-pill').dataset.hint"), 'Privacy · Private mode on');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.private-check')).display !== 'none'"), true);
   await click('#net-pop-private');
-  await waitFor(() => evaluate("!state.privacy.settings.privateOnly && veniceCatalog.models.length === 3"), 'restored other models');
+  await waitFor(() => evaluate("!state.privacy.settings.privateOnly && !refreshing && veniceCatalog.models.length === 3"), 'restored other models');
   assert.deepEqual(app.runtime.getPrivacy().settings, before);
 });

@@ -188,6 +188,7 @@ input[type="checkbox"] { appearance: auto; width: 18px; height: 18px; min-height
 .modal-footer:has(> button):not(:has(> :not(button))) { justify-content: flex-end; gap: .6rem; flex-wrap: wrap; }
 #create-form > .modal-footer { position: sticky; bottom: 0; background: var(--panel-raised); padding-block: .75rem; box-shadow: 0 26px var(--panel-raised); z-index: 2; }
 #create-dialog { scroll-padding-bottom: 6rem; }
+#create-fixture { text-overflow: ellipsis; }
 .modal-footer > span { color: var(--muted); font-size: .8125rem; line-height: 1.6; }
 .modal .inline-error { margin: 14px 0 0; }
 .provider-fieldset { padding: 0; border: 0; margin: 20px 0 0; }

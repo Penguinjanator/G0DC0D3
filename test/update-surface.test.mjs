@@ -68,6 +68,16 @@ test('Updater shows actionable states, preserves verification and recovers from 
   await show({state: 'downloading'});
   assert.equal(await evaluate("document.querySelector('#settings-update-result progress').hasAttribute('value')"), false);
   assert.match(await show({ state: 'installing' }), /Opening Finder/);
+  assert.deepEqual(await evaluate(`(() => {
+    const folder = { ...fixture, state: 'ready', manualMacInstall: false, showsFolder: true };
+    const visible = () => document.querySelector('#settings-update-result').innerText.includes('Show in folder');
+    renderUpdateStatus(folder);
+    const ready = visible();
+    renderUpdateStatus(folder, 'Could not open the update.');
+    const retry = visible();
+    renderUpdateStatus({ ...folder, stagedFile: null }, 'Download again.');
+    return [ready, retry, visible()];
+  })()`), [true, true, false]);
   assert.match(await show({ manualMacInstall: false, canAutoInstall: true }), /Install and restart/);
   await show({});
   const text = () => evaluate("document.querySelector('#settings-update-result').innerText");
