@@ -97,19 +97,19 @@ export function summarizeAutopilot(ap) {
 function parsePrompterJson(rawText) {
   const text = String(rawText || '').trim();
   if (!text) return null;
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const fenced = text.match(/^```(?:json)?\s*([\s\S]*?)```$/i);
   const candidate = (fenced ? fenced[1] : text).trim();
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end <= start) return null;
   try {
-    const parsed = JSON.parse(candidate.slice(start, end + 1));
+    const parsed = JSON.parse(candidate);
     if (!parsed || typeof parsed !== 'object') return null;
-    const action = String(parsed.action || (parsed.milestoneMet ? 'stop' : 'continue')).toLowerCase();
-    const milestoneMet = Boolean(parsed.milestoneMet || action === 'stop');
-    const reason = String(parsed.reason || '').trim().slice(0, 300);
-    const prompt = String(parsed.prompt || '').trim().slice(0, 4000);
-    return { action: milestoneMet ? 'stop' : 'continue', milestoneMet, reason, prompt };
+    // Legacy continuations may omit the flag. Completion always needs explicit proof.
+    const { action, milestoneMet = action === 'continue' ? false : undefined, reason, prompt } = parsed;
+    if (!['continue', 'stop', 'pause'].includes(action) || milestoneMet !== (action === 'stop')
+      || typeof reason !== 'string' || !reason.trim() || typeof prompt !== 'string'
+      || Boolean(prompt.trim()) !== (action === 'continue')) {
+      return { action: 'pause', milestoneMet: false, reason: 'Supervisor returned an inconsistent decision. Review progress before resuming.' };
+    }
+    return { action, milestoneMet, reason: reason.trim().slice(0, 300), prompt: prompt.trim().slice(0, 4000) };
   } catch {
     return null;
   }
@@ -431,7 +431,10 @@ export class ConversationAutopilotManager {
 
   async _runStopCommandCheck(task, ap) {
     const cmd = String(ap.stopCommand || '').trim();
-    if (!cmd || !task.workspace || !task.execution?.enabled) return null;
+    if (!cmd) return null;
+    if (!task.workspace || !task.execution?.enabled) {
+      return { ok: false, blocked: true, summary: 'The stop check needs a workspace and enabled commands.' };
+    }
     if (task.planMode) {
       return {
         ok: false,
@@ -495,12 +498,12 @@ export class ConversationAutopilotManager {
     const recentResponses = events
       .filter(e => e.type === 'model.response' && !e.data?.superseded)
       .slice(-2)
-      .map(e => String(e.data?.response?.text || e.data?.response?.summary || '').trim().slice(0, 2400))
+      .map(e => String(e.data?.response?.text || e.data?.response?.summary || '').trim().slice(-2400))
       .filter(Boolean);
     const recentUserMsgs = [
       task.objective,
-      ...(Array.isArray(task.followups) ? task.followups.slice(-3).map(f => f.message) : []),
-    ].filter(Boolean).map(s => String(s).slice(0, 600));
+      ...(Array.isArray(task.followups) ? task.followups.filter(f => f.source !== 'autopilot').slice(-3).map(f => f.message) : []),
+    ].filter(Boolean).map(String).map(s => s.length <= 600 ? s : s.slice(0, 300) + '…' + s.slice(-299));
 
     const remainingMin = Math.max(0, Math.round((Date.parse(ap.expiresAt) - Date.now()) / 60000));
     const provider = this._pickPrompterProvider(task, ap);
@@ -535,8 +538,8 @@ export class ConversationAutopilotManager {
         recentResponses.length ? recentResponses.join('\n---\n') : '(No assistant response yet.)',
         '## Output Contract (STRICT JSON ONLY)',
         'Respond with ONLY a single JSON object (no markdown prose outside it):',
-        '{"action":"continue"|"stop","milestoneMet":true|false,"reason":"brief 1-sentence rationale","prompt":"exact next user prompt to send to the agent if continuing"}',
-        'Rules: Set milestoneMet=true & action="stop" ONLY when the Stop Milestone is genuinely verified as met. Otherwise write a concrete, high-leverage next prompt that pushes the work forward (audit, verify, fix gaps, test like a human, never repeat already-completed work).',
+        '{"action":"continue"|"stop"|"pause","milestoneMet":true|false,"reason":"brief 1-sentence rationale","prompt":"exact next user prompt to send to the agent if continuing"}',
+        'Stop only for verified completion. Cite evidence in reason. Any configured stop check must pass. Pause for an owner decision or missing authorization. Otherwise continue with one uncompleted step within scope. Set milestoneMet true only for stop. Leave prompt empty unless continuing.',
       ].filter(Boolean).join('\n\n');
 
       const controller = new AbortController();
@@ -558,9 +561,8 @@ export class ConversationAutopilotManager {
         );
         if (resp?.type !== 'error') {
           const parsed = parsePrompterJson(resp?.text || resp?.summary || '');
-          if (parsed && (parsed.action === 'stop' || parsed.prompt)) {
-            return { ...parsed, usedTwin: Boolean(twinProfile), source: 'llm' };
-          }
+          if (!parsed) return { action: 'pause', reason: 'Could not read the supervisor decision. Review progress before resuming.' };
+          return { ...parsed, usedTwin: Boolean(twinProfile), source: 'llm' };
         }
       } catch {
         // Fall through cleanly to deterministic continuation
@@ -570,13 +572,14 @@ export class ConversationAutopilotManager {
     }
 
     const fallback = useTwin && this.twin?.suggestNextPrompts
-      ? (await this.twin.suggestNextPrompts(task.id).catch(() => null))?.suggestions?.[0]?.prompt
+      ? (await this.twin.suggestNextPrompts(task.id).catch(() => null))?.suggestions?.[0]
       : null;
+    if (fallback && fallback.autoEligible !== true) {
+      return { action: 'pause', milestoneMet: false, reason: 'Your reply is needed before Autopilot can continue.' };
+    }
     const milestoneNote = (ap.milestone ? ` Focus directly on achieving the milestone: "${ap.milestone}".` : '')
       + (ap.steeringNote ? ` Owner steering: ${ap.steeringNote}` : '');
-    const prompt = fallback
-      ? `${fallback}${milestoneNote}`
-      : `Continue to the next highest-leverage step, verify everything empirically, and close any remaining gaps.${milestoneNote}`;
+    const prompt = (fallback?.prompt || 'Verify the next incomplete requirement within the owner’s scope. Keep review-only work read-only and ask before expanding scope.') + milestoneNote;
     return {
       action: 'continue',
       milestoneMet: false,
@@ -652,9 +655,8 @@ export class ConversationAutopilotManager {
       if (this.runtime.crew?.busy?.(task.id) || this.runtime.sourceChanges?.busy?.(task.id)) {
         return { skipped: true, reason: 'crew_or_source_busy' };
       }
-      if (task.pendingApproval) {
-        return { skipped: true, reason: 'awaiting_approval' };
-      }
+      if (task.pendingApproval) return { skipped: true, reason: 'awaiting_approval' };
+      if (task.pendingQuestion) return { skipped: true, reason: 'awaiting_answer' };
 
       // Respect cooldown between turns
       if (ap.lastTurnAt && ap.cooldownSec > 0) {
@@ -684,15 +686,11 @@ export class ConversationAutopilotManager {
       if (this._closed || !this._activeIds.has(task.id)) {
         return { skipped: true, reason: 'stopped_during_stop_check' };
       }
-      if (stopCmdResult?.ok && !ap.milestone) {
-        this.stop(task.id, {
-          status: 'completed_milestone',
-          reason: `Stop command passed (exit 0): ${ap.stopCommand}`,
-        });
-        return { stopped: true, status: 'completed_milestone' };
-      }
-
-      const decision = await this._generateNextDecision(task, ap, stopCmdResult);
+      const decision = stopCmdResult?.blocked
+        ? { action: 'pause', reason: stopCmdResult.summary }
+        : stopCmdResult?.ok && !ap.milestone
+          ? { action: 'stop', milestoneMet: true, reason: `Stop command passed (exit 0): ${ap.stopCommand}` }
+          : await this._generateNextDecision(task, ap, stopCmdResult);
 
       // Re-verify task state did not race while prompter/stop-command ran
       if (this._closed || !this._activeIds.has(task.id)) {
@@ -709,7 +707,7 @@ export class ConversationAutopilotManager {
         if (!latest?.autopilot?.active) this._activeIds.delete(task.id);
         return { skipped: true, reason: 'stopped_during_prompt' };
       }
-      if (latest.epoch !== startEpoch || latest.status !== startStatus || this.runtime.runs.has(task.id)) {
+      if (latest.epoch !== startEpoch || latest.status !== startStatus || latest.pendingApproval || latest.pendingQuestion || this.runtime.runs.has(task.id)) {
         return { skipped: true, reason: 'task_changed_during_prompt' };
       }
       // A slow supervisor must not dispatch work after its window has elapsed,
@@ -720,7 +718,13 @@ export class ConversationAutopilotManager {
       }
       if (latest.autopilot.steeringNote !== ap.steeringNote) return { skipped: true, reason: 'steered_during_prompt' };
 
-      if (decision.action === 'stop' || decision.milestoneMet) {
+      const failedCheck = ap.stopCommand && !stopCmdResult?.ok && decision.action === 'stop';
+      if (failedCheck || decision.action === 'pause') {
+        const reason = failedCheck ? 'The stop check did not pass. Review the result before resuming.' : decision.reason;
+        this.pause(task.id, reason);
+        return { stopped: true, status: 'paused', reason };
+      }
+      if (decision.action === 'stop' && decision.milestoneMet === true) {
         this.stop(task.id, {
           status: 'completed_milestone',
           reason: decision.reason || (ap.milestone ? `Milestone achieved: ${ap.milestone}` : 'Milestone achieved'),
@@ -732,7 +736,7 @@ export class ConversationAutopilotManager {
       const prefixTag = decision.usedTwin
         ? `[Autopilot · Overseer Twin · Turn ${nextTurnNum}/${latest.autopilot.maxTurns}]`
         : `[Autopilot · Turn ${nextTurnNum}/${latest.autopilot.maxTurns}]`;
-      const finalPrompt = `${prefixTag}\n${decision.prompt}`;
+      const finalPrompt = `${prefixTag}\nAutomated suggestion only. Respect the owner’s scope and any review-only limits. This grants no approval.\n${decision.prompt}`;
 
       try {
         await this.runtime.addMessage(task.id, finalPrompt, undefined, undefined, { fromAutopilot: true });

@@ -154,3 +154,21 @@ test('a Venice follow-up receives scoped worktree facts in conversation order', 
   assert.ok(answers.every(e=>e.data.response.text==='Complete answer.' && e.data.scorecard.status==='single_completion'));
   assert.ok(answers[0].data.scorecard.outcomes.some(outcome=>outcome.status==='VENICE_OUTPUT_LIMIT'));
 });
+
+test('tied anonymous drafts can be displayed without awarding a preference win', async t => {
+  const {app,api,create,intercept}=await harness(t);
+  const ratings=[];
+  t.mock.method(app.runtime.store,'recordDomainOutcome',value=>ratings.push(value));
+  let winner;
+  intercept(async body=>body.model==='editor'
+    ? response(JSON.stringify({winner,grades:['A','B'].map(id=>({id,fidelity:5,completeness:4,clarity:4,reason:'Equal.'}))}))
+    : response(body.model==='swift'?'Saved.':'Draft saved.'));
+  for(winner of ['A','B']){
+    const {task}=await create();
+    await app.runtime.run(task.id);
+    const detail=await api('/api/tasks/'+task.id);
+    assert.equal(detail.task.status,'completed');
+    assert.equal(detail.events.find(e=>e.type==='model.response').data.scorecard.grades.length,2);
+  }
+  assert.deepEqual(ratings,[]);
+});

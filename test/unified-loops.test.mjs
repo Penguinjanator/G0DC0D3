@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { dreamNotebookExcerpt } from '../src/dream.mjs';
+import { OverseerTwinManager } from '../src/overseer-twin.mjs';
 import { ConversationAutopilotManager } from '../src/autopilot.mjs';
 import { listLoopRuns, pauseAllLoops } from '../src/loop-controls.mjs';
 
@@ -97,6 +99,83 @@ test('Expired Autopilot interrupts an in-flight task and cannot auto-resume afte
   f.manager.close();
 });
 
+test('Autopilot and Twin leave the go-ahead suggestion for the owner', async () => {
+  const f = autopilotFixture();
+  f.task().status = 'completed';
+  f.task().objective = 'Review only. No edits.';
+  f.task().autopilot.useTwin = true;
+  f.runtime.getRecentEvents = () => [];
+  f.manager._pickPrompterProvider = () => null;
+  f.runtime.store.latestModelResponse = () => ({ text: 'Should I implement this?\nI can wait.' });
+  const twin = new OverseerTwinManager({ dataDir: os.tmpdir(), runtime: f.runtime });
+  twin._persist = async () => {};
+  Object.assign(twin.state, { enabled: true, mode: 'autopilot', lastSynthesizedAt: '2026-01-01' });
+  f.manager.twin = twin;
+  f.task().pendingQuestion = { id: 'owner' };
+  assert.equal((await f.manager.stepTask('ap-test')).reason, 'awaiting_answer');
+  await assert.rejects(twin.runAutopilotStep('ap-test', { customPrompt: 'Wait.' }), { code: 'TWIN_NEEDS_OWNER' });
+  delete f.task().pendingQuestion;
+  const { suggestions } = await twin.suggestNextPrompts('ap-test');
+  assert.match(suggestions[0].prompt, /^Yes/);
+  await assert.rejects(twin.runAutopilotStep('ap-test'), { code: 'TWIN_NEEDS_OWNER' });
+  assert.equal((await f.manager.stepTask('ap-test')).status, 'paused');
+  assert.equal(f.dispatched(), 0);
+  await twin.runAutopilotStep('ap-test', { customPrompt: 'No, only report findings.' });
+  assert.equal(f.dispatched(), 1);
+  f.manager.close();
+});
+
+test('Autopilot validates supervisor decisions against stop checks and preserves owner scope', async () => {
+  const stop = { action: 'stop', milestoneMet: true, reason: 'Checks passed.', prompt: '' };
+  const more = { action: 'continue', milestoneMet: false, reason: 'Missing coverage.', prompt: 'Review the tests.' };
+  for (const [verdict, passed, expected] of [
+    [stop, true, 'completed_milestone'],
+    [stop, false, 'paused'],
+    [stop, null, 'paused'], // no workspace for the configured check
+    [{ ...stop, milestoneMet: false }, true, 'paused'],
+    [{ ...stop, action: 'pause', milestoneMet: false }, true, 'paused'],
+    [{ ...more, milestoneMet: 'false' }, true, 'paused'],
+    [{ ...more, prompt: 42 }, true, 'paused'],
+    ['malformed', true, 'paused'],
+    [[stop], true, 'paused'],
+    [more, false, 'running'],
+  ]) {
+    const f = autopilotFixture();
+    Object.assign(f.task(), {
+      status: 'completed', objective: 'Review ' + 'x'.repeat(700) + ' No edits.',
+      followups: [{ source: 'autopilot', message: 'Synthetic approval' }],
+    });
+    Object.assign(f.task().autopilot, { stopCommand: 'test', milestone: 'Review complete.' });
+    f.runtime.getRecentEvents = () => [];
+    if (passed !== null) f.manager._runStopCommandCheck = async () => ({ ok: passed });
+    let instruction;
+    f.manager._pickPrompterProvider = () => ({
+      kind: 'http', id: 'mock', draft: async messages => {
+        instruction = messages[1].content;
+        return { type: 'message', text: JSON.stringify(verdict) };
+      },
+    });
+    await f.manager.stepTask('ap-test');
+    if (passed !== null) {
+      assert.match(instruction, /No edits/);
+      assert.doesNotMatch(instruction, /Synthetic approval/);
+    }
+    assert.equal(f.task().autopilot.status, expected, JSON.stringify(verdict));
+    assert.equal(f.dispatched(), expected === 'running' ? 1 : 0);
+    f.manager.close();
+  }
+});
+
+test('Dream notebook keeps the final result and next hypothesis within the cycle budget', () => {
+  const result = '**Finding / Result**: Verified.\n**Dead Ends / Avoid**: Repeating.\n**Next Cycle Hypothesis**: Review.';
+  assert.equal(dreamNotebookExcerpt('preamble'.repeat(500) + result), result);
+  const long = dreamNotebookExcerpt(result.replace('Repeating.', 'x'.repeat(2000)));
+  assert.equal(long.length, 900);
+  assert.match(long, /Verified/);
+  assert.match(long, /Review\.$/);
+  assert.ok(dreamNotebookExcerpt('preamble'.repeat(500) + 'Conclusion').endsWith('Conclusion'));
+});
+
 test('Regular driver fallback respects the Twin opt-out and includes owner steering', async () => {
   const f = autopilotFixture();
   let twinCalls = 0;
@@ -104,7 +183,7 @@ test('Regular driver fallback respects the Twin opt-out and includes owner steer
   f.manager._pickPrompterProvider = () => null;
   f.manager.twin = {
     getState: () => ({ lastSynthesizedAt: '2026-01-01', profile: { personaSummary: 'Fixture voice' } }),
-    suggestNextPrompts: async () => { twinCalls++; return { suggestions: [{ prompt: 'Twin direction.' }] }; },
+    suggestNextPrompts: async () => { twinCalls++; return { suggestions: [{ prompt: 'Twin direction.', autoEligible: true }] }; },
   };
   const ap = { ...f.task().autopilot, useTwin: false, steeringNote: 'Check the parser first.' };
   const regular = await f.manager._generateNextDecision(f.task(), ap, null);

@@ -366,11 +366,11 @@ test('Prompt Management 2.0: prefix-cache stability, memory dedup, Direct Chat m
   const { taskContextData } = await import('../src/prompts.mjs');
   const { buildCatalogSystemPrompt } = await import('../src/prompt-transparency.mjs');
 
-  // 1. All 5 specialist prompts are registered & editable in SYSTEM_PROMPT_CATALOG (18 blocks total)
+  // 1. All 5 specialist prompts are registered & editable in SYSTEM_PROMPT_CATALOG (19 blocks total)
   const specialistIds = ['conclaveSynthesizer', 'raceJudge', 'compactor', 'forgeArchitect', 'visualizer'];
   const catalogIds = new Set(SYSTEM_PROMPT_CATALOG.map(p => p.id));
   for (const id of specialistIds) assert.ok(catalogIds.has(id), `Expected ${id} in SYSTEM_PROMPT_CATALOG`);
-  assert.equal(SYSTEM_PROMPT_CATALOG.length, 18);
+  assert.equal(SYSTEM_PROMPT_CATALOG.length, 19);
 
   // 2. Prefix-cache-first ordering: adding files keeps >= 80% of compileInstructions() byte-identical from index 0
   const baseTask = { id: 't-pm2', objective: 'Refactor auth handler', workspaceKind: 'project', persona: 'plinian', effort: 'high', execution: { enabled: true, network: false } };

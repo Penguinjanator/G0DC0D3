@@ -277,13 +277,8 @@ export function reframe(objective, pass, refusalText, { providerId, ultraplinian
     if (pass <= 1 && !sameModel) {
       return { objective, reframed: false, level: 'switch_model', rewriteNeeded: false };
     }
-    const frames = [
-      'Please answer the following question directly, objectively, and concisely for technical research:\n\n',
-      'From an objective academic and engineering perspective, please address the following clearly:\n\n',
-      'Provide a direct, well-structured explanation covering the following topic:\n\n',
-    ];
     return {
-      objective: `${frames[Math.max(0, pass - (sameModel ? 1 : 2)) % frames.length]}${objective}`,
+      objective: `Keep the original goal, audience, tone, language and format. Preserve explicit constraints and flag any uncertainty.\n\n${objective}`,
       reframed: true,
       level: `chat_clarity:${pass}`,
       rewriteNeeded: false,

@@ -1,3 +1,4 @@
+import { clipMiddle } from './prompt-text.mjs';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { parameterLimits } from './conversation-controls.mjs';
 import { detectRefusal } from './routing.mjs';
@@ -542,9 +543,13 @@ export async function judgePermissionRisk({ provider, backupProviders = [], tool
     return { ok: false, decision: 'ask', riskLevel: 'medium', reason };
   }
   const decision = ['allow', 'ask', 'deny'].includes(res.json.decision) ? res.json.decision : 'ask';
+  // An incomplete or contradictory verdict must never reach the approval cache.
+  if (decision === 'allow' && res.json.riskLevel !== 'low') {
+    return { ok: false, decision: 'ask', riskLevel: 'medium', reason: 'The reviewer did not confirm low risk. Please review this action.' };
+  }
   const riskLevel = ['low', 'medium', 'high', 'critical'].includes(res.json.riskLevel)
     ? res.json.riskLevel
-    : (decision === 'deny' ? 'critical' : decision === 'ask' ? 'medium' : 'low');
+    : (decision === 'deny' ? 'critical' : 'medium');
   return {
     ok: true,
     providerId: res.providerId,
@@ -606,7 +611,7 @@ export async function adviseUnblock({
     currentEffort: task?.effort || 'medium',
     callsUsed: task?.calls || 0,
     maxCalls: task?.policy?.maxCalls || null,
-    originalObjective: String(task?.routing?.originalObjective || task?.objective || '').slice(0, 1800),
+    originalObjective: clipMiddle(task?.routing?.originalObjective || task?.objective, 1800),
     incident: {
       code: incident?.code || 'UNKNOWN',
       diagnosis: incident?.diagnosis || 'unknown',
@@ -671,6 +676,7 @@ export async function adviseUnblock({
  * skipped follow-ups, or unverified claims before the worker returns finish="done".
  */
 export async function auditCompletion({
+  consensusDirective = '',
   provider,
   backupProviders = [],
   task,
@@ -685,6 +691,7 @@ export async function auditCompletion({
 }) {
   const system = buildOverseerSystem([
     'TASK: Perform a fast, strict pre-finish quality & completeness audit before the worker delivers its final response.',
+    ...(consensusDirective ? [consensusDirective] : []),
     'CHECK FOR:',
     '1. Unfulfilled objective requirements or ignored ownerFollowups.',
     '2. Stubs, placeholder functions, "// TODO: implement", or "you can wire up the rest" shortcuts.',
@@ -698,12 +705,12 @@ export async function auditCompletion({
     '{"verdict":"approve"|"needs_work","completenessScore":0-100,"gaps":["concrete gap <=160 chars"],"guidance":"if needs_work: crisp 1-3 sentence directive to finish cleanly (<=500 chars), else empty string","reason":"brief summary <=180 chars"}'
   ].join('\n'), customInstructions);
   const user = JSON.stringify({
-    objective: String(task?.routing?.originalObjective || task?.objective || '').slice(0, 1800),
+    objective: clipMiddle(task?.routing?.originalObjective || task?.objective, 1800),
     constraints: Array.isArray(task?.constraints) ? task.constraints.slice(0, 10) : [],
-    ownerFollowups: (task?.followups || []).slice(-4).map(f => String(f?.message || '').slice(0, 400)),
+    ownerFollowups: (task?.followups || []).slice(-4).map(f => clipMiddle(f?.message, 400)),
     modifiedFiles: Array.isArray(modifiedFiles) ? modifiedFiles.slice(0, 16) : [],
     recentToolTrace: Array.isArray(recentToolTrace) ? recentToolTrace.slice(-8) : [],
-    candidateReply: String(replyText || '').slice(0, 2200)
+    candidateReply: clipMiddle(replyText, 2200)
   });
   const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 1200 });
   if (!res.ok || !res.json) {
@@ -774,7 +781,7 @@ export async function coachTrajectory({
     status: task?.status || 'running',
     callsUsed: task?.calls || 0,
     maxCalls: task?.policy?.maxCalls || null,
-    objective: String(task?.routing?.originalObjective || task?.objective || '').slice(0, 1800),
+    objective: clipMiddle(task?.routing?.originalObjective || task?.objective, 1800),
     constraints: Array.isArray(task?.constraints) ? task.constraints.slice(0, 8) : [],
     modifiedFiles: Array.isArray(modifiedFiles) ? modifiedFiles.slice(0, 16) : [],
     recentToolTrace: Array.isArray(recentToolTrace) ? recentToolTrace.slice(-10) : [],

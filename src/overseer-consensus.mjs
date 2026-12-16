@@ -91,10 +91,7 @@ export async function evaluateOverseerConsensus({
     };
   }
 
-  const consensusDirective = [
-    customInstructions ? String(customInstructions).trim() : '',
-    `Consensus Gate Round ${round}/${maxRounds} (${effectiveQuorum}): Inspect the work rigorously. Approve ONLY if all requirements are genuinely satisfied with verified evidence and zero stubs/broken paths; otherwise return verdict="needs_work" with specific, actionable fixes.`,
-  ].filter(Boolean).join('\n\n');
+  const consensusDirective = `Consensus Gate Round ${round}/${maxRounds} (${effectiveQuorum}). Approve only when evidence supports every requirement. Otherwise return needs_work with specific fixes.`;
 
   const settled = await Promise.all(uniqueReviewers.map(async (reviewer) => {
     try {
@@ -105,7 +102,7 @@ export async function evaluateOverseerConsensus({
         replyText,
         modifiedFiles,
         recentToolTrace,
-        customInstructions: consensusDirective,
+        customInstructions, consensusDirective,
         privacy,
         onOutbound,
         extraSecrets,

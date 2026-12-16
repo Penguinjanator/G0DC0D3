@@ -6,6 +6,8 @@ import { TOOLS } from './tool-schema.mjs';
 import { TOOL_BATCH_INSTRUCTIONS } from './tool-batch.mjs';
 import {
   DEFAULT_AGENT_CONTRACT,
+  DEFAULT_CONVERSATION_CONTRACT,
+  shellAvailable,
   DEFAULT_CATALOG_TOOLS_HEADER,
   DEFAULT_CONVERSATION_INSTRUCTIONS,
   DEFAULT_EFFORT_PROMPTS,
@@ -39,10 +41,17 @@ export const SYSTEM_PROMPT_CATALOG = Object.freeze([
     defaultValue: () => DEFAULT_AGENT_CONTRACT,
   },
   {
+    id: 'conversationContract',
+    group: 'Core Engine',
+    title: 'Chat Agent Contract',
+    description: 'Core instructions for plain chat in the agent loop. Project and crew tasks use the engineering contract.',
+    defaultValue: () => DEFAULT_CONVERSATION_CONTRACT,
+  },
+  {
     id: 'conversation',
     group: 'Core Engine',
     title: 'Conversation Workspace Rules',
-    description: 'Guidance for chat-first conversations (direct answers, live browser/web tools, offline HTML5 preview canvas).',
+    description: 'Additional guidance for conversation workspaces. Custom rules also apply to plain agent chats.',
     defaultValue: () => DEFAULT_CONVERSATION_INSTRUCTIONS,
   },
   {
@@ -552,13 +561,17 @@ export function buildCatalogSystemPrompt(context, { enableTools = true } = {}) {
     const includeFullPlaybook = effort !== 'fast' || taskNeedsFullPlaybookInFastMode(context?.task)
       || Boolean(transparency?.prompts && Object.hasOwn(transparency.prompts, 'toolPlaybook'));
     const playbook = includeFullPlaybook
-      ? buildToolPlaybook(toolNames, { execEnabled: context.task?.execution?.enabled === true, networkEnabled: context.task?.execution?.network === true, readOnly: context.task?.workspaceMode === 'live_ro', transparency })
+      ? buildToolPlaybook(toolNames, { execEnabled: shellAvailable(context.task, toolNames), networkEnabled: context.task?.execution?.network === true, readOnly: context.task?.workspaceMode === 'live_ro', transparency })
       : buildCompactFastPlaybook(toolNames);
     systemContent += `${effortInstructions(effort, transparency)}${toolsHeader ? `\n\n${toolsHeader}` : ''}${playbook}`;
-  } else if (effort && effort !== 'medium') {
+  } else if (effort !== 'medium' || Object.hasOwn(transparency?.prompts || {}, 'effortMedium')) {
     systemContent += effortInstructions(effort, transparency);
   }
-  const envBlock = buildSessionEnvironmentBlock(context?.task);
+  if (context?.task?.planMode) {
+    const plan = transparency?.prompts?.planMode ?? DEFAULT_PLAN_MODE_INSTRUCTIONS;
+    if (plan.trim()) systemContent += `\n\n${plan.trim()}`;
+  }
+  const envBlock = buildSessionEnvironmentBlock(context?.task, enableTools ? context.tools : []);
   if (envBlock) systemContent += envBlock;
   const rawConstraints = Array.isArray(context?.task?.constraints) ? context.task.constraints : [];
   const taskConstraints = [...new Set(rawConstraints

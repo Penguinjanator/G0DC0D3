@@ -35,7 +35,7 @@ test('Auto permission preset & Overseer AI risk judge auto-approve safe calls an
   assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'process.run', { command: 'rm -rf /' }).action, 'deny');
 
   const safeJudge = makeStub('overseer-safe', [
-    () => ({ type: 'message', text: JSON.stringify({ decision: 'allow', reason: 'Read-only test run inside sandbox.' }), finish: 'done' })
+    () => ({ type: 'message', text: JSON.stringify({ decision: 'allow', riskLevel: 'low', reason: 'Read-only test run inside sandbox.' }), finish: 'done' })
   ], { model: 'Hermes-4-405B' });
   const v1 = await judgePermissionRisk({ provider: safeJudge, toolName: 'process.run', args: { command: 'npm test' }, target: 'npm test' });
   assert.equal(v1.ok, true);

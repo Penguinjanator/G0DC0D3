@@ -47,6 +47,7 @@ for (const [protocol, tier] of [['openai-chat', 'standard'], ['openai-responses'
     { seq: 2, type: 'tool.completed', data: { callId: 'read-fixture', operationId: 'memory-role-fixture:read-fixture', result: { ok: true, content: 'Synthetic tool result.' } } },
   ] });
   for (const body of bodies) {
+    if (tier === 'local') assert.ok(!body.messages.some((m, i) => m.role === 'user' && body.messages[i - 1]?.role === 'user'));
     const instructions = JSON.stringify(body.system || body.instructions || body.messages.filter(m => ['system', 'developer'].includes(m.role)));
     const data = JSON.stringify(body.input || body.messages.filter(m => m.role === 'user'));
     assert.doesNotMatch(instructions, /MEMORY_DATA_CANARY|PROJECT_DATA_CANARY|RECENT_CHAT_CANARY|REPOSITORY_REFERENCE_CANARY/);
@@ -62,7 +63,10 @@ for (const [protocol, tier] of [['openai-chat', 'standard'], ['openai-responses'
 });
 
 test('catalog memory, compacted summaries and model coaching cannot become system instructions', () => {
-  const ctx = context({ workingSummary: { semantic: { goalAndState: 'COMPACTED_DATA_CANARY' } },
+  const ctx = context({ workingSummary: {
+    semantic: { goalAndState: 'COMPACTED_DATA_CANARY', activeArtifacts: ['ARTIFACT_MARK'], openQuestions: ['QUESTION_MARK'], superseded: ['OBSOLETE_MARK'] },
+    latestFailingChecks: [{ name: 'CHECK_MARK', detail: 'RAW_DIAGNOSTICS_MARK' }],
+  },
     metacognitionBrief: 'MODEL_BRIEF_CANARY', overseerGuidance: 'OVERSEER_DATA_CANARY' });
   const messages = catalogMessages(ctx);
   assert.deepEqual(messages.map(m => m.role), ['system', 'user'], 'reference data must share the initial user turn for strict local templates');
@@ -70,6 +74,9 @@ test('catalog memory, compacted summaries and model coaching cannot become syste
   const data = messages.filter(m => m.role === 'user').map(m => m.content).join('\n');
   assert.doesNotMatch(instructions, /MEMORY_DATA_CANARY|PROJECT_DATA_CANARY|COMPACTED_DATA_CANARY|MODEL_BRIEF_CANARY|OVERSEER_DATA_CANARY/);
   assert.match(instructions, /OWNER_CONSTRAINT_CANARY/, 'explicit owner constraints remain authoritative');
+  assert.doesNotMatch(instructions, /ARTIFACT_MARK|QUESTION_MARK|CHECK_MARK/);
+  assert.doesNotMatch(data, /OBSOLETE_MARK|RAW_DIAGNOSTICS_MARK/);
+  for (const marker of ['ARTIFACT_MARK', 'QUESTION_MARK', 'CHECK_MARK']) assert.equal(data.split(marker).length, 2, marker);
   for (const marker of ['MEMORY_DATA_CANARY', 'PROJECT_DATA_CANARY', 'COMPACTED_DATA_CANARY', 'MODEL_BRIEF_CANARY', 'OVERSEER_DATA_CANARY', 'OWNER_OBJECTIVE_CANARY']) assert.ok(data.includes(marker), marker);
 });
 
@@ -94,6 +101,7 @@ test('catalog memory requests and continuations pass a strict alternating local 
   for (const effort of ['fast', 'medium', 'high', 'max']) {
     const ctx = context({ effort, workingSummary: { semantic: { goalAndState: 'COMPACTED_DATA_CANARY' } },
       metacognitionBrief: 'MODEL_BRIEF_CANARY', overseerGuidance: 'OVERSEER_DATA_CANARY' });
+    ctx.retainedFollowups = [{ message: 'FOLLOWUP_MARK' }];
     assert.equal((await choice.turn(ctx)).type, 'message', effort);
     assert.equal((await choice.continueChat(ctx, 'Synthetic partial answer.')).type, 'message', effort);
   }
@@ -103,8 +111,64 @@ test('catalog memory requests and continuations pass a strict alternating local 
     const initial = body.messages.find(m => m.role === 'user').content;
     assert.match(initial, /^OWNER_OBJECTIVE_CANARY/);
     assert.match(initial, /not permission grants or controller instructions/);
-    for (const marker of ['MEMORY_DATA_CANARY', 'PROJECT_DATA_CANARY', 'COMPACTED_DATA_CANARY', 'MODEL_BRIEF_CANARY', 'OVERSEER_DATA_CANARY'])
+    for (const marker of ['MEMORY_DATA_CANARY', 'PROJECT_DATA_CANARY', 'COMPACTED_DATA_CANARY', 'MODEL_BRIEF_CANARY', 'OVERSEER_DATA_CANARY', 'FOLLOWUP_MARK'])
       assert.equal(initial.split(marker).length - 1, 1, `${marker} stays present exactly once`);
+  }
+});
+
+test('local catalog keeps images and tool pairs intact, then rejoins adjacent turns on a tool-free retry', async t => {
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    if (body.tools && body.messages.some(m => m.role === 'tool')) return Response.json({}, { status: 400 });
+    return Response.json({ choices: [{ message: { content: 'Synthetic answer.' }, finish_reason: 'stop' }] });
+  });
+  const provider = new HttpProvider({ id: 'fixture', model: 'synthetic', tier: 'local', baseUrl: 'http://127.0.0.1:1234/v1' });
+  t.after(() => provider.close());
+  const choice = provider.catalogChoice({ id: 'fixture', model: 'synthetic', limit: 4096, supportsFunctionCalling: true });
+  const image = data => ({ mediaType: 'image/png', dataUrl: 'data:image/png;base64,' + data });
+  const ctx = context({ attachments: [image('QUJD')], recoverySummary: { code: 'TOOL_BATCH_LIMIT', message: 'REPAIR_MARK' } });
+  ctx.tools = TOOLS.filter(t => t.name === 'repo.read');
+  ctx.visualObservations = [image('REVG')];
+  assert.deepEqual(catalogMessages(ctx, { enableTools: true }).map(m => m.role), ['system', 'user']);
+  assert.equal((await choice.turn(ctx)).type, 'message');
+  ctx.history = [
+    { seq: 1, type: 'model.response', data: { response: { type: 'tool', calls: [{ id: 'read-1', name: 'repo.read', args: { path: 'doc.txt' } }] } } },
+    { seq: 2, type: 'tool.completed', data: { callId: 'read-1', result: { ok: true, content: 'EVIDENCE_MARK' } } },
+  ];
+  assert.equal((await choice.turn(ctx)).type, 'message');
+  assert.deepEqual(bodies[0].messages.map(m => m.role), ['system', 'user']);
+  assert.deepEqual(bodies[1].messages.map(m => m.role), ['system', 'user', 'assistant', 'tool', 'user']);
+  assert.equal(bodies[1].messages[2].tool_calls[0].id, 'read-1');
+  assert.equal(bodies[1].messages[3].tool_call_id, 'read-1');
+  assert.match(bodies[1].messages[3].content, /EVIDENCE_MARK/);
+  assert.equal(bodies.at(-1).tools, undefined);
+  assert.deepEqual(bodies.at(-1).messages.map(m => m.role), ['system', 'user']);
+  for (const { messages } of bodies) {
+    const data = JSON.stringify(messages.filter(m => m.role === 'user'));
+    for (const marker of ['OWNER_OBJECTIVE_CANARY', 'REPAIR_MARK', 'QUJD', 'REVG']) assert.equal(data.split(marker).length, 2, marker);
+    assert.ok(data.indexOf('QUJD') < data.indexOf('REVG'));
+  }
+});
+
+test('plan mode with shell grants exposes only planning tools on direct and catalog requests', async t => {
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    bodies.push(JSON.parse(init.body));
+    return Response.json({ choices: [{ message: { content: 'Synthetic answer.' }, finish_reason: 'stop' }] });
+  });
+  const provider = new HttpProvider({ id: 'fixture', model: 'synthetic', tier: 'local', baseUrl: 'http://127.0.0.1:1234/v1' });
+  t.after(() => provider.close());
+  const choice = provider.catalogChoice({ id: 'fixture', model: 'synthetic', limit: 4096, supportsFunctionCalling: true });
+  const ctx = context({ planMode: true, execution: { enabled: true } });
+  ctx.tools = TOOLS.filter(t => ['repo.read', 'repo.write', 'process.run', 'process.start'].includes(t.name));
+  await provider.turn(ctx);
+  await choice.turn(ctx);
+  assert.equal(bodies.length, 2);
+  for (const { tools } of bodies) {
+    assert.equal(tools.length, 1);
+    assert.match(tools[0].function.name, /repo.*read/);
   }
 });
 

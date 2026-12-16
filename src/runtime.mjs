@@ -276,7 +276,7 @@ export class Runtime {
       : null;
     const extraDirectories = Array.isArray(input.extraDirectories) ? input.extraDirectories.map(g => ({ ...g })) : [];
     const task = {
-      id: randomUUID(), title: explicitTitle || cleanInstantTitle(input.objective), titleSource: explicitTitle ? 'explicit' : 'auto_draft', objective: input.objective,
+      id: randomUUID(), title: explicitTitle || cleanInstantTitle(input.objective, 'New conversation', this.outboundSecrets()), titleSource: explicitTitle ? 'explicit' : 'auto_draft', objective: input.objective,
       constraints, workspace, status: 'queued', providers: [...new Set(providerIds)], providerId: providerIds[0], providerIndex: 0,
       epoch: 0, step: 0, calls: 0, recoveries: 0, policy: normalizePolicy(input.policy), strategy: 'continue',
       fixtureId: input.fixtureId || null, scenario: input.scenario || null, acceptance: input.acceptance || null,

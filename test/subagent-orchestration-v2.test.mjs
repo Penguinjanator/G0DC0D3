@@ -268,3 +268,27 @@ test('Tech debt shared utilities: loadDotEnv and injectIntoHtmlHead', async () =
   const html = '<!-- <head> --><!doctype html><html><head><title>X</title></head><body>ok</body></html>';
   assert.ok(injectIntoHtmlHead(html, '<meta name="x">').startsWith('<!-- <head> --><!doctype html><html><head><meta name="x">'));
 });
+
+test('Workflow expansion preserves literal items, final constraints and summary caveats', async () => {
+  let prompt;
+  const runtime = {
+    getTask: () => ({}),
+    _recordSubagentOp() {},
+    _emitStream() {},
+    async _executeAgentSpawn(id, epoch, call) {
+      prompt = call.args.prompt;
+      return { ok: true, summary: 'Findings: ' + 'x'.repeat(2200) + ' Tests not run.' };
+    },
+  };
+  const item = '$&-' + 'x'.repeat(570);
+  const call = { id: 'fanout', args: {
+    items: [item], promptTemplate: 'Review ' + '{{item}} '.repeat(16) + 'Do not modify files.',
+  } };
+  const result = await Runtime.prototype._executeWorkflowRun.call(runtime, 'parent', 1, call);
+  assert.equal(result.succeeded, 1);
+  assert.ok(prompt.startsWith('Review ' + item));
+  assert.ok(prompt.endsWith('Do not modify files.'));
+  assert.ok(prompt.length <= 8000);
+  assert.match(result.results[0].summary, /^Findings:[\s\S]*Tests not run\.$/);
+  assert.ok(result.results[0].summary.length <= 2000);
+});

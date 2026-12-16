@@ -90,6 +90,9 @@ export async function buildVisualizerPayload(task, events = [], files = []) {
   }
 
   const metrics = await readOptionalVizMetrics(task?.workspace);
+  const visibleEvents = recentEvents.slice(-30);
+  const failure = recentEvents.findLast(e => e.ok === false);
+  if (failure && !visibleEvents.includes(failure)) visibleEvents[0] = failure;
 
   return {
     type: 'g0d:viz',
@@ -113,9 +116,35 @@ export async function buildVisualizerPayload(task, events = [], files = []) {
     touchedFiles: [...touchedFiles].slice(0, 30),
     fileCount: Array.isArray(files) ? files.length : 0,
     files: (Array.isArray(files) ? files : []).slice(0, 30).map(f => ({ path: f.path, bytes: f.bytes })),
-    events: recentEvents.slice(-30),
+    events: visibleEvents,
     metrics,
   };
+}
+
+// Never cut serialized JSON. Keep whole observations and prioritize the last failure.
+export function formatVisualizerSnapshot(payload) {
+  const full = JSON.stringify(payload);
+  if (full.length <= 12000) return full;
+  const events = payload.events;
+  const failure = events.findLast(e => e.ok === false);
+  const compact = { type: payload.type, task: payload.task, truncated: true, events: [] };
+  if (JSON.stringify(compact).length > 8000) {
+    compact.task = { status: String(payload.task?.status || '').slice(0, 80), calls: payload.task?.calls };
+  }
+  let remaining = 12000 - JSON.stringify(compact).length;
+  for (const event of new Set([failure, ...events.slice().reverse()])) {
+    if (!event) continue;
+    let item = event;
+    if (JSON.stringify(item).length > 1800) {
+      item = { seq: event.seq, type: String(event.type).slice(0, 80), ok: event.ok, truncated: true };
+    }
+    const size = JSON.stringify(item).length + 1;
+    if (size > remaining) continue;
+    compact.events.push(item);
+    remaining -= size;
+  }
+  compact.events.sort((a, b) => a.seq - b.seq);
+  return JSON.stringify(compact);
 }
 
 function escapeHtmlBasic(str) {
@@ -301,7 +330,7 @@ export async function generateTaskVisualizer({
       : DEFAULT_VISUALIZER_SYSTEM_PROMPT;
 
     const userPrompt = [
-      `Current live task telemetry snapshot (JSON):\n${JSON.stringify(payload).slice(0, 12000)}`,
+      `Current live task telemetry snapshot (JSON):\n${formatVisualizerSnapshot(payload)}`,
       instruction ? `User refinement instruction: ${String(instruction).slice(0, 400)}` : 'Design the most illuminating, bespoke live visualization for this exact task.',
     ].join('\n\n');
 
