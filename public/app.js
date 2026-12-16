@@ -958,7 +958,7 @@ function renderComposer() {
     : pendingNextLabel
       ? `Next: ${pendingNextLabel}`
       : ultraAutoSingle
-        ? 'Auto · Ultra-Plinian'
+        ? 'Auto'
         : currentModelLabel;
   setText('#composer-model-label', !race && effortTag && baseModelDisplay !== 'Choose model' && baseModelDisplay !== 'Connect model' ? `${baseModelDisplay} · ${effortTag}` : baseModelDisplay);
   $('#composer-model').classList.toggle('is-queued-model', Boolean(pendingNextLabel && !race));
@@ -995,7 +995,7 @@ function renderComposer() {
     const activeFlags = [];
     if (ultraOn) activeFlags.push('GODMODƎ On');
     const routerMode = state.router?.mode || ultraRouterData?.settings?.mode || '';
-    if (race || ['auto_route', 'auto_arena'].includes(routerMode)) activeFlags.push('Ultra-Plinian');
+    if (race || ['auto_route', 'auto_arena'].includes(routerMode)) activeFlags.push('Smart Router');
     if (planOn) activeFlags.push('Plan Mode');
     optToggle.classList.toggle('has-active-modes', activeFlags.length > 0);
     optToggle.title = activeFlags.length
@@ -1052,12 +1052,12 @@ function renderRecoveryControl(task, loading = false) {
     ? 'off'
     : (racing ? 'manual_arena' : (routerMode === 'auto_route' || routerMode === 'auto_arena' ? routerMode : 'off'));
   const raceLabel = activeUltraForm === 'auto_route'
-    ? 'Auto-Route'
+    ? 'Auto'
     : activeUltraForm === 'auto_arena'
       ? `Conclave ${arenaN}×`
       : activeUltraForm === 'manual_arena'
         ? `Custom ${arenaN}×`
-        : 'Ultra-Plinian';
+        : 'Smart Router';
   const raceLabelEl = $('#composer-race-label');
   if (raceLabelEl) raceLabelEl.textContent = raceLabel;
   else $('#composer-race').textContent = `${raceLabel} ⌄`;
@@ -1080,11 +1080,11 @@ function renderRecoveryControl(task, loading = false) {
       let leftHtml = '';
       let rightHtml = '';
       if (activeUltraForm === 'auto_route') {
-        leftHtml = '<span class="ultra-strip-title">ULTRA-PLINIAN</span><span class="ultra-strip-sep" aria-hidden="true">·</span><span class="ultra-strip-mode">Auto-Route</span>';
-        rightHtml = `${metaBadge}<span class="ultra-strip-detail">Live Elo routing</span>`;
+        leftHtml = '<span class="ultra-strip-title">Smart Router</span><span class="ultra-strip-sep" aria-hidden="true">·</span><span class="ultra-strip-mode">Auto</span>';
+        rightHtml = `${metaBadge}<span class="ultra-strip-detail">Local ratings</span>`;
       } else if (activeUltraForm === 'auto_arena') {
         const pips = Array.from({ length: arenaN }, () => '<span class="ultra-pip" aria-hidden="true"></span>').join('');
-        leftHtml = `<span class="ultra-strip-title">ULTRA-PLINIAN</span><span class="ultra-strip-sep" aria-hidden="true">·</span><span class="ultra-strip-mode">${arenaN}× Conclave Race</span>`;
+        leftHtml = `<span class="ultra-strip-title">Smart Router</span><span class="ultra-strip-sep" aria-hidden="true">·</span><span class="ultra-strip-mode">${arenaN}× Conclave Race</span>`;
         rightHtml = `${metaBadge}<span class="ultra-strip-pips" aria-hidden="true">${pips}<span class="ultra-strip-arrow">→</span><span class="ultra-strip-judge">Judge</span></span>`;
       } else {
         const writerIds = Array.isArray(racing?.models) ? racing.models : [];
@@ -1092,7 +1092,7 @@ function renderRecoveryControl(task, loading = false) {
           const p = providerById(id) || id;
           return window.G0DModelIcons ? `<span class="ultra-writer-ico">${window.G0DModelIcons.svg(p, { size: 12 })}</span>` : '<span class="ultra-pip"></span>';
         }).join('');
-        leftHtml = `<span class="ultra-strip-sigil" aria-hidden="true">◈</span><span class="ultra-strip-title">ULTRA-PLINIAN</span><span class="ultra-strip-sep" aria-hidden="true">·</span><span class="ultra-strip-mode">Custom ${writerIds.length || arenaN}×</span>`;
+        leftHtml = `<span class="ultra-strip-sigil" aria-hidden="true">◈</span><span class="ultra-strip-title">Smart Router</span><span class="ultra-strip-sep" aria-hidden="true">·</span><span class="ultra-strip-mode">Custom ${writerIds.length || arenaN}×</span>`;
         rightHtml = `${metaBadge}<span class="ultra-strip-pips">${icons}<span class="ultra-strip-arrow" aria-hidden="true">→</span><span class="ultra-strip-judge">◈ Judge</span></span>`;
       }
       const nextHtml = `<span class="ultra-strip-left">${leftHtml}</span><span class="ultra-strip-right">${rightHtml}</span>`;
@@ -1104,10 +1104,10 @@ function renderRecoveryControl(task, loading = false) {
     }
   }
   $('#composer-race').title = routerMode === 'auto_route' && !racing
-    ? 'Ultra-Plinian Auto-Route · Click to switch mode'
+    ? 'Smart Router · Auto'
     : ultraOn
-      ? (view.enabled ? 'Ultra-Plinian + G0DM0D3 active · Click to configure' : 'Ultra-Plinian active · Click to configure')
-      : 'Ultra-Plinian mode (Off) · Click to enable Auto-Route or Conclave';
+      ? (view.enabled ? 'Smart Router + G0DM0D3 active · Click to configure' : 'Smart Router active · Click to configure')
+      : 'Smart Router · Choose a model automatically or compare answers';
   $('#composer-race').disabled = loading || Boolean(task?.draining) || ACTIVE.has(task?.status);
 
   setText('#composer-ultra-label', view.label === 'G0DM0D3' || view.label === 'GodMode' ? 'GODMODƎ' : view.label);
@@ -1119,9 +1119,9 @@ function renderRecoveryControl(task, loading = false) {
     ? (kv.usedTokens > 0 ? ` · ${fmtTok(kv.usedTokens)} / ${fmtTok(kv.contextWindow)} KV (${kv.utilizationPct}%)` : ` · ${fmtTok(kv.contextWindow)} KV`)
     : '';
   setText('#composer-recovery-status', (routerMode === 'auto_route' && !racing
-    ? (task?.blocker?.message || (view.enabled ? 'G0DM0D3 + Ultra-Plinian Auto-Router · routes to best model per task with adaptive recovery' : 'Ultra-Plinian Auto-Router · routes to best model per task'))
+    ? (task?.blocker?.message || (view.enabled ? 'Smart Router · Auto with Godmode recovery' : 'Smart Router · Auto'))
     : ultraOn
-      ? (task?.blocker?.message || (view.enabled ? 'G0DM0D3 + Ultra-Plinian · parallel writers with adaptive recovery fallback' : 'Ultra-Plinian · two writers and a judge'))
+      ? (task?.blocker?.message || (view.enabled ? 'G0DM0D3 + Smart Router · parallel writers with adaptive recovery fallback' : 'Smart Router · Parallel drafts and a judge'))
       : view.detail) + kvSuffix);
   const recoveryStrip = document.querySelector('.recovery-strip');
   if (recoveryStrip) {
@@ -1133,12 +1133,12 @@ function renderRecoveryControl(task, loading = false) {
   const setupLock = view.locked ? (ACTIVE.has(task?.status) ? 'Wait for this response to finish or pause before changing the outage backup.' : modelSelectionLock(task)) : '';
   $('#composer-ultra').disabled = Boolean(setupLock) || loading || Boolean(task?.draining) || isCrewBusy(task) || task?.status === 'cancelled' || (typeof settingsBusy !== 'undefined' && settingsBusy) || (typeof recoveryToggleBusy !== 'undefined' && recoveryToggleBusy);
   $('#composer-ultra').title = setupLock || (ultraOn
-    ? (view.enabled ? 'G0DM0D3 recovery is active alongside Ultra-Plinian (auto-recovers errors, declines & output limits).' : 'Turn on G0DM0D3 to auto-recover Ultra-Plinian errors, declines & output limits.')
+    ? (view.enabled ? 'G0DM0D3 recovery is active alongside Smart Router (auto-recovers errors, declines & output limits).' : 'Turn on G0DM0D3 to auto-recover Smart Router errors, declines & output limits.')
     : view.detail);
   setText('#inspector-recovery-state', routerMode === 'auto_route' && !racing
-    ? 'G0DM0D3 + Ultra-Plinian Auto-Router · per-domain benchmark + Elo routing with adaptive recovery fallback.'
+    ? `Smart Router · Auto${view.enabled ? ' with Godmode recovery' : ''}`
     : ultraOn
-      ? (view.enabled ? 'G0DM0D3 + Ultra-Plinian · two parallel writers, blind judge, and adaptive recovery.' : 'Ultra-Plinian · two parallel drafts and one grading call.')
+      ? (view.enabled ? `Smart Router · ${arenaN} writers, a judge and Godmode recovery.` : `Smart Router · ${arenaN} writers and a judge.`)
       : `${view.label} · ${view.state}. ${view.detail}.`);
 }
 

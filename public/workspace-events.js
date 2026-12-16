@@ -99,7 +99,7 @@ document.addEventListener('click', (event) => {
   if (removeMention) { removeDraftMention(removeMention.dataset.removeMention); return; }
   if (event.target.closest('#conclave-race-btn')) {
     event.stopPropagation();
-    toggleUltraPopover();
+    toggleUltraPopover(undefined, 'conclave-race-btn');
     return;
   }
   const approvalMoreBtn = event.target.closest('#approval-more-btn');
@@ -1575,11 +1575,14 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('#composer-shell, #effort-popover, #context-popover, #permissions-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
   setComposerOptionsOpen(false);
 });
-function closeUltraPopover() {
+function closeUltraPopover(restoreFocus = false) {
   const pop = $('#ultra-popover');
   if (!pop || pop.classList.contains('hidden')) return;
   pop.classList.add('hidden');
-  $('#conclave-race-btn')?.setAttribute('aria-expanded', 'false');
+  const opener = document.getElementById(pop.dataset.opener);
+  if (opener?.getAttribute('aria-controls') === pop.id) opener.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) (opener?.getClientRects().length ? opener : $('#composer-input'))?.focus();
+  delete pop.dataset.opener;
   lastDialogCloseAt = Date.now();
 }
 
@@ -1595,7 +1598,7 @@ function resolveAnchorRect(btn) {
 
 function positionUltraPopover() {
   const pop = $('#ultra-popover');
-  const btn = $('#conclave-race-btn')?.getClientRects().length ? $('#conclave-race-btn') : $('#ultra-mode-strip');
+  const btn = document.getElementById(pop?.dataset.opener) || $('#composer-race');
   if (!pop || !btn || pop.classList.contains('hidden')) return;
   const rect = resolveAnchorRect(btn);
   const popW = Math.min(368, window.innerWidth - 24);
@@ -1662,9 +1665,9 @@ function renderUltraPopover() {
   const arenaActive = mode === 'auto_arena' || mode === 'manual_arena';
 
   const modes = [
-    ['off', 'Off', 'Direct model & fallback waterfall', false],
-    ['auto_route', 'Auto-Route', hasMultipleModels ? 'Best model per prompt + local Elo' : 'Single model active (add 2+ to route)', false],
-    ['auto_arena', 'Conclave Race', hasMultipleModels ? `Race ${arenaSize} models blindly + judge` : 'Needs 2+ connected models', !hasMultipleModels],
+    ['off', 'Off', 'Use your selected model', false],
+    ['auto_route', 'Auto', hasMultipleModels ? 'Pick one model for each new chat' : 'One model connected', false],
+    ['auto_arena', 'Conclave Race', hasMultipleModels ? `Compare ${arenaSize} answers with a judge` : 'Needs 2+ connected models', !hasMultipleModels],
   ];
 
   const sizeSection = hasMultipleModels ? `
@@ -1689,13 +1692,14 @@ function renderUltraPopover() {
       </div>
     </div>`;
 
-  const statusTag = mode === 'off' ? 'Off' : mode === 'auto_route' ? 'Auto-Route active' : mode === 'manual_arena' ? `Custom ${racing?.models?.length || 2}× Conclave` : `Auto-Conclave ${arenaSize}×`;
+  const focusMode = pop.contains(document.activeElement) ? document.activeElement.dataset.ultraPopMode : null;
+  const statusTag = mode === 'off' ? 'Off' : mode === 'auto_route' ? 'Auto active' : mode === 'manual_arena' ? `Custom ${racing?.models?.length || 2}× Conclave` : `Conclave Race · ${arenaSize} writers`;
   pop.innerHTML = `
     <div class="ultra-popover-head">
-      <div><strong>Ultra-Plinian</strong><small>${escapeHTML(statusTag)}</small></div>
-      <button type="button" class="icon-button" data-close-ultra-popover aria-label="Close Ultra-Plinian menu">×</button>
+      <div><strong>Smart Router</strong><small>${escapeHTML(statusTag)}</small></div>
+      <button type="button" class="icon-button" data-close-ultra-popover aria-label="Close Smart Router menu">×</button>
     </div>
-    <div class="ultra-popover-modes" role="radiogroup" aria-label="Ultra-Plinian mode">
+    <div class="ultra-popover-modes" role="radiogroup" aria-label="Smart Router mode">
       ${modes.map(([id, title, desc, unavailable]) => {
         const isSelected = id === 'auto_arena' ? arenaActive : mode === id;
         return `<button type="button" class="ultra-pop-card${isSelected ? ' active' : ''}" role="radio" aria-checked="${isSelected}" data-ultra-pop-mode="${id}" ${ultraRouterBusy || unavailable ? 'disabled' : ''}><strong>${title}</strong><span>${desc}</span></button>`;
@@ -1705,21 +1709,25 @@ function renderUltraPopover() {
     ${customLineupBanner}
     ${metaSection}
     <div class="ultra-popover-foot">
-      <button type="button" class="button button-secondary ultra-pop-customize" data-ultra-open-settings="arena">⚙ Customize Conclave &amp; Routing…</button>
+      <button type="button" class="button button-secondary ultra-pop-customize" data-ultra-open-settings="arena">⚙ Smart Router settings…</button>
       <span class="ultra-pop-status">${escapeHTML(task ? 'This chat' : 'Default')}</span>
     </div>`;
   positionUltraPopover();
+  if (focusMode) pop.querySelector('[data-ultra-pop-mode="' + focusMode + '"]')?.focus({ preventScroll: true });
 }
 
-async function toggleUltraPopover(force) {
+async function toggleUltraPopover(force, openerId = 'composer-input') {
   const pop = $('#ultra-popover');
   if (!pop) return;
   const open = typeof force === 'boolean' ? force : pop.classList.contains('hidden');
   if (!open) { closeUltraPopover(); return; }
   closeAllPopovers('ultra-popover');
   pop.classList.remove('hidden');
-  $('#conclave-race-btn')?.setAttribute('aria-expanded', 'true');
+  pop.dataset.opener = openerId;
+  const opener = document.getElementById(openerId);
+  if (opener?.getAttribute('aria-controls') === pop.id) opener.setAttribute('aria-expanded', 'true');
   renderUltraPopover();
+  if (openerId === 'composer-input') (pop.querySelector('.ultra-pop-card.active:not(:disabled)') || pop.querySelector('[data-close-ultra-popover]'))?.focus({ preventScroll: true });
   if (!veniceCatalog?.models?.length) {
     loadVeniceCatalog().then(() => renderUltraPopover()).catch(() => {});
   }
@@ -1727,15 +1735,15 @@ async function toggleUltraPopover(force) {
 
 $('#composer-race').addEventListener('click', event => {
   event.stopPropagation();
-  toggleUltraPopover();
+  toggleUltraPopover(undefined, event.currentTarget.id);
 });
 $('#ultra-mode-strip')?.addEventListener('click', event => {
   event.stopPropagation();
-  toggleUltraPopover();
+  toggleUltraPopover(undefined, event.currentTarget.id);
 });
 
 $('#ultra-popover')?.addEventListener('click', async event => {
-  if (event.target.closest('[data-close-ultra-popover]')) { closeUltraPopover(); return; }
+  if (event.target.closest('[data-close-ultra-popover]')) { closeUltraPopover(true); return; }
   const openSettingsBtn = event.target.closest('[data-ultra-open-settings]');
   if (openSettingsBtn) {
     closeUltraPopover();
@@ -1753,7 +1761,7 @@ $('#ultra-popover')?.addEventListener('click', async event => {
     if ([2, 3, 4].includes(n)) {
       try {
         await applyUltraCustomArena(null);
-        await updateUltraRouter({ mode: 'auto_arena', arenaSize: n }, `Ultra-Plinian Conclave set to ${n} contenders.`);
+        await updateUltraRouter({ mode: 'auto_arena', arenaSize: n }, `Conclave Race set to ${n} writers.`);
       } catch (err) {
         toast(err.message || 'Could not update Conclave size.');
       }
@@ -1777,10 +1785,10 @@ $('#ultra-popover')?.addEventListener('click', async event => {
   const mode = modeBtn.dataset.ultraPopMode;
   try {
     await applyUltraCustomArena(null);
-    const label = mode === 'off' ? 'Off' : mode === 'auto_route' ? 'Auto-Route' : 'Conclave Race';
-    await updateUltraRouter({ mode }, `Ultra-Plinian set to ${label}.`);
+    const label = mode === 'off' ? 'Off' : mode === 'auto_route' ? 'Auto' : 'Conclave Race';
+    await updateUltraRouter({ mode }, `Smart Router set to ${label}.`);
   } catch (err) {
-    toast(err.message || 'Could not update Ultra-Plinian mode.');
+    toast(err.message || 'Could not update Smart Router mode.');
   }
   renderUltraPopover();
 });

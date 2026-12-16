@@ -324,7 +324,7 @@
       <label class="loops-field"><span>Driver</span><select id="loops-launch-driver">
         ${[['default', 'Use my Autopilot default'], ['agent', 'Goal prompter'], ['twin', '◈ Overseer Twin']].map(([v,l]) => `<option value="${v}" ${launchDriver === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select></label>
-      ${launchTaskId === 'new' ? `<label class="loops-field"><span>Model</span><select id="loops-launch-provider"><option value="">Auto-Router / default model</option>${models.map(p => `<option value="${esc(p.id)}" ${launchProvider === p.id ? 'selected' : ''}>${esc(p.label || p.id)}</option>`).join('')}</select></label>` : ''}
+      ${launchTaskId === 'new' ? `<label class="loops-field"><span>Model</span><select id="loops-launch-provider"><option value="">Auto / default model</option>${models.map(p => `<option value="${esc(p.id)}" ${launchProvider === p.id ? 'selected' : ''}>${esc(p.label || p.id)}</option>`).join('')}</select></label>` : ''}
       ${renderSupervision(selected)}
       <details id="loops-launch-advanced" class="loops-disclosure"><summary>Custom duration &amp; turn cap</summary>
         <div class="loops-controls-row"><label class="loops-inline-num"><span>Minutes</span><input id="loops-launch-minutes" type="number" min="1" max="1440" value="${esc(launchMinutes)}"></label>
@@ -805,9 +805,9 @@
             <input type="checkbox" id="loops-dream-godmode" ${dreamGodmode ? 'checked' : ''}>
             <span class="wordmark">GODMODƎ</span>
           </label>
-          ${!localOnly ? `<label class="loops-toggle-pill ${dreamUltraPlinian ? 'is-on' : ''}" title="Ultra-Plinian per-cycle domain routing (stacks with GODMODƎ recovery)">
+          ${!localOnly ? `<label class="loops-toggle-pill ${dreamUltraPlinian ? 'is-on' : ''}" title="Let Smart Router pick a model for each cycle">
             <input type="checkbox" id="loops-dream-ultraplinian" ${dreamUltraPlinian ? 'checked' : ''}>
-            <span>Ultra-Plinian</span>
+            <span>Smart Router</span>
           </label>` : ''}
           <button type="button" class="button button-primary loops-start-btn" id="loops-start-dream-btn" ${creatingDream ? 'disabled' : ''}>
             ${creatingDream ? 'Starting…' : '☾ Start Dreaming'}
@@ -835,7 +835,7 @@
                       <span class="loops-pill">${d.localOnly ? '$0 Local' : 'Hybrid'}</span>
                       <span class="loops-pill">${d.pace === 'full_send' ? 'Full Send' : 'Quiet'}</span>
                       ${d.godmode === false ? '<span class="loops-pill">Single Model</span>' : ''}
-                      ${d.ultraplinian ? '<span class="loops-pill is-accent">Ultra-Plinian</span>' : ''}
+                      ${d.ultraplinian ? '<span class="loops-pill is-accent">Smart Router</span>' : ''}
                       ${d.unreadReport ? '<span class="loops-pill is-gold">☾ Morning Report</span>' : ''}
                     </div>
                     <p class="loops-item-meta">Cycle ${esc(d.currentCycle)} / ${esc(d.maxCycles)} · Effort: ${esc(d.effort)}${d.pauseReason ? ` · ${esc(d.pauseReason)}` : ''}</p>

@@ -128,7 +128,7 @@ function conversationMessage({ role, text, time, provider, providerObj, key, raw
     : (displayProse ? formatMessageBody(displayProse, role === 'assistant') : '');
   const score = raw?.scorecard;
   const scoreKey = 'score-'+key;
-  const scoreTitle = score?.status === 'godmode_recovered' ? 'Ultra-Plinian · G0DM0D3 recovered' : score?.status === 'single_completion' ? 'Ultra-Plinian result' : 'Ultra-Plinian scorecard';
+  const scoreTitle = score?.status === 'godmode_recovered' ? 'Smart Router · G0DM0D3 recovered' : score?.status === 'single_completion' ? 'Smart Router result' : 'Smart Router scorecard';
   const scoreOutcomes = Array.isArray(score?.outcomes) && !score.grades?.length
     ? score.outcomes.map(o => `<div><strong>${escapeHTML(providerById(o.providerId)?.label || o.providerId)}</strong> <small>${escapeHTML(o.status || 'unknown')} · ${escapeHTML(duration(o.durationMs))}</small></div>`).join('')
     : '';

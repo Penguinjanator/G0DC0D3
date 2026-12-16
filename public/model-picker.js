@@ -53,7 +53,8 @@
     { cmd: '/review', hint: 'Review current changes for bugs & tests' },
     { cmd: '/test', hint: 'Run targeted tests & checks' },
     { cmd: '/help', hint: 'Show available slash commands & shortcuts' },
-    { cmd: '/ultra', hint: 'Toggle Ultra-Plinian mode' },
+    { cmd: '/router', hint: 'Open Smart Router to choose Auto or compare answers' },
+    { cmd: '/ultra', hint: 'Toggle Godmode recovery' },
     { cmd: '/fixtures', hint: 'Browse test fixtures' },
     { cmd: '/theme', hint: 'Switch UI theme (/theme obsidian | minimal | nocturne | light | volcano | psychedelic | hacker | synthwave | ancient | celestial | mosaic)' },
     { cmd: '/settings', hint: 'Open settings' },
@@ -664,7 +665,7 @@ function renderModelPicker() {
           ? `Queued for your next follow-up: ${providerById(pendingNext)?.label || pendingNext}.`
           : 'Pick a model to queue for your next follow-up.')
       : null;
-  const noteText = lock || activeNote || (race ? 'Ultra-Plinian is on · fallback model when race is off.' : '');
+  const noteText = lock || activeNote || (race ? 'Conclave Race is on. This model is used when the race is off.' : '');
   const noteEl = $('#model-picker-note');
   if (noteEl) {
     noteEl.textContent = noteText;
@@ -812,7 +813,7 @@ function syncPickerEffortAndAuto() {
   if (autoBtn) {
     const isAuto = state.router?.mode === 'auto_route';
     autoBtn.disabled = ultraRouterBusy || Boolean(RecoveryUI.preferences().answerRace);
-    autoBtn.title = autoBtn.disabled ? 'Configure the active Race in Conclave first' : 'Automatic routing for new chats';
+    autoBtn.title = autoBtn.disabled ? 'Configure the active Race in Conclave first' : 'Use Smart Router for new chats';
     autoBtn.classList.toggle('is-active', isAuto);
     autoBtn.setAttribute('aria-checked', String(isAuto));
   }

@@ -85,7 +85,7 @@ window.SetupUI = (() => {
       <section id="setup-installed" aria-labelledby="setup-connections-title"><div class="setup-section-heading"><h3 id="setup-connections-title">Installed apps</h3><button type="button" class="button button-quiet" id="setup-refresh">Check again</button></div><div id="setup-connections" aria-live="polite"><p class="field-help">Checking local CLI status…</p></div></section>
       <section id="setup-disclosure" aria-label="Inference permission"></section>
       <section class="setup-permissions" aria-labelledby="setup-permissions-title"><h3 id="setup-permissions-title">Workspace permissions stay separate</h3><p>Attaching a project, allowing commands, and allowing network access are separate controls. <span id="setup-saved-shell"></span> Command network access starts off. Adding a model changes none of those grants.</p></section>
-      <p class="setup-note">Chats and settings are saved on this device. Model requests go to the provider you choose. Use of third-party APIs and CLI subscriptions is governed by each provider’s Terms of Service. Recovery can retry requests, and Ultra-Plinian sends context to its selected writers and judge. Models can make mistakes—review code and commands before running them.</p>
+      <p class="setup-note">Chats and settings are saved on this device. Model requests go to the provider you choose. Use of third-party APIs and CLI subscriptions is governed by each provider’s Terms of Service. Recovery can retry requests. In a race, Smart Router sends context to the selected writers and judge. Models can make mistakes—review code and commands before running them.</p>
     </div>
     <footer class="setup-footer"><p id="setup-data-summary" class="field-help" hidden></p><p id="setup-feedback" class="form-feedback" role="status"></p><div class="setup-actions"><button type="button" class="button button-quiet" id="setup-back" hidden>← Defaults</button><span class="setup-actions-spacer"></span><button type="button" class="button button-quiet" id="setup-once" hidden>Close for this session</button><button type="button" class="button button-secondary" id="setup-skip">Not now</button><button type="button" class="button button-primary" id="setup-continue" disabled>Continue</button></div></footer>
   </dialog>`);
@@ -429,10 +429,10 @@ window.TourUI = (() => {
       tip: 'Use the GODMODƎ switch beside your message. Settings → Agent behavior controls retries and call limits. Direct Venice chats currently use outage backup; recovery does not guarantee an answer.'
     },
     {
-      label: 'ULTRA-PLINIAN', title: 'Multiple perspectives. One selected answer.',
-      body: '2–4 models across your connected providers draft answers in parallel. A judge scores every draft for fidelity, completeness, and clarity, then selects the winner.',
+      label: 'Smart Router', title: 'Pick one model or compare answers.',
+      body: 'Auto picks a model for each new chat. Conclave Race sends your prompt to 2–4 models and asks a judge to pick the strongest answer. Each draft and review uses a separate call.',
       visual: '<div class="tour-race"><div class="tour-writers"><span>Writer A</span><span>Writer B</span></div><i aria-hidden="true">→</i><span>Judge</span><i aria-hidden="true">→</i><span class="tour-accent">Selected answer</span></div>',
-      tip: 'Open ULTRA-PLINIAN beside the message box to enable Auto-Route or Conclave Racing. This is chat answer racing; parallel code builds live in GODCODƎ.'
+      tip: 'Type /router to choose a mode. You can also turn on Auto in the model picker.'
     },
     {
       label: 'Your controls', title: 'Make the workspace yours.',

@@ -1806,7 +1806,7 @@ async function loadUltraRouter() {
   renderComposer();
 }
 
-async function updateUltraRouter(patch, successMsg = 'Ultra-Plinian router updated.') {
+async function updateUltraRouter(patch, successMsg = 'Smart Router updated.') {
   if (ultraRouterBusy) return;
   ultraRouterBusy = true;
   renderUltraRouterSection();
@@ -1842,7 +1842,7 @@ async function resetUltraRouter() {
   try {
     ultraRouterData = await api('/api/router/reset', { method: 'DELETE', body: '{}' });
     if (ultraRouterData?.settings) state.router = ultraRouterData.settings;
-    const msg = 'Reset Ultra-Plinian domain Elo & custom benchmark overrides.';
+    const msg = 'Smart Router ratings and benchmark overrides reset.';
     toast(msg);
     if (typeof settingsFeedback === 'function') settingsFeedback(msg);
   } catch (error) {
@@ -1867,10 +1867,10 @@ function renderUltraRouterSection() {
   const activeRows = Array.isArray(boards[activeDom]) ? boards[activeDom].slice(0, 8) : [];
   const w = settings.weights || { quality: 0.72, compliance: 0.2, speed: 0.05, cost: 0.03 };
   const modeCards = [
-    ['off', 'Off', 'Use your manually selected model & waterfall.'],
-    ['auto_route', 'Auto-Route (Best Model)', 'Picks the highest-scoring endpoint per task domain & routes away from refusals.'],
-    ['auto_arena', 'Auto-Conclave (2–4 Models + Judge)', 'Races your top 2–4 distinct model families & trains your personal Elo from the blind judge.'],
-    ['manual_arena', 'Custom Conclave', 'Race any 2–4 connected models & judge below.']
+    ['off', 'Off', 'Use your selected model and its backups.'],
+    ['auto_route', 'Auto', 'Pick one model for each new chat based on the task.'],
+    ['auto_arena', 'Conclave Race', 'Send the prompt to 2–4 models. A judge compares the drafts without seeing model names.'],
+    ['manual_arena', 'Custom Conclave', 'Choose 2–4 writers and a judge.']
   ];
   const domainTabs = domains.map(d => `<button type="button" class="ultra-domain-tab ${d.id === activeDom ? 'active' : ''}" data-router-domain="${escapeHTML(d.id)}" title="${escapeHTML(d.description)}">${escapeHTML(d.shortLabel)}</button>`).join('');
   const boardHtml = activeRows.length
@@ -1892,12 +1892,12 @@ function renderUltraRouterSection() {
   const nextRouterHtml = `
     <div class="ultra-router-head">
       <div>
-        <h3>Ultra-Plinian Intelligent Router</h3>
-        <p class="field-help">Routes toward peak capability and task-completion reliability for each domain — seeded from public benchmarks and self-optimized locally via your per-domain Elo.</p>
+        <h3>Smart Router</h3>
+        <p class="field-help">Smart Router ranks models using benchmarks and local results. Comparing answers uses extra calls and shares context with the writers and judge.</p>
       </div>
       <button type="button" class="button button-quiet" data-router-reset ${ultraRouterBusy ? 'disabled' : ''}>Reset Elo &amp; overrides</button>
     </div>
-    <div class="ultra-router-modes" role="radiogroup" aria-label="Ultra-Plinian router mode">
+    <div class="ultra-router-modes" role="radiogroup" aria-label="Smart Router mode">
       ${modeCards.map(([id, title, desc]) => `<button type="button" class="ultra-mode-btn ${settings.mode === id ? 'active' : ''}" data-router-mode="${id}" ${ultraRouterBusy ? 'disabled' : ''}><strong>${title}</strong><span>${desc}</span></button>`).join('')}
     </div>
     <div class="ultra-metacog-block">
@@ -1917,7 +1917,7 @@ function renderUltraRouterSection() {
     </div>
     ${domains.length ? `<div class="ultra-domain-tabs" role="tablist" aria-label="Task domain leaderboards">${domainTabs}</div>${boardHtml}` : ''}
     <details class="ultra-json-details"${prevDetailsOpen ? ' open' : ''}>
-      <summary>Customize Mega Model Strengths JSON (per-user overrides)</summary>
+      <summary>Edit model ratings (JSON)</summary>
       <p class="field-help">Override any model's domain scores (0–100) or compliance rating locally. Example: <code>{"claude-opus-5-5":{"compliance":80,"domains":{"swe_coding":100}}}</code></p>
       <textarea id="ultra-benchmarks-json" class="ultra-json-editor" spellcheck="false" aria-label="Custom benchmark JSON overrides">${escapeHTML(customJson)}</textarea>
       <div class="ultra-json-actions"><button type="button" class="button button-secondary" data-router-save-json ${ultraRouterBusy ? 'disabled' : ''}>Save JSON overrides</button></div>
@@ -2714,7 +2714,7 @@ function eventDescription(event) {
       data.reason === 'VENICE_SERVICE_OUTAGE'
         ? 'Venice outage · model switched'
         : data.reason === 'RACE_GODMODE_RECOVERY'
-          ? 'G0DM0D3 recovered Ultra-Plinian'
+          ? 'G0DM0D3 recovered Smart Router'
           : data.reason === 'RETURN_TO_PRIMARY'
             ? 'Returned to primary model'
             : 'Model switched',
