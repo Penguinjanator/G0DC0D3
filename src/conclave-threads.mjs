@@ -66,6 +66,9 @@ export function teamCorrection(runtime, task, request) {
       (request.action === 'retry' && (report.ok || message))) {
     throw fault('INVALID_CONCLAVE_ACTION', 'Choose a current specialist and an available action.');
   }
+  if (delegate && report.ok && report.delegatedFromId === source.workerId && report.question === message) {
+    throw fault('CONCLAVE_DUPLICATE', 'This worker already answered that handoff. Open their report or ask a new question.');
+  }
   const role = update ? 'lead' : report.role;
   const spec = cs.specialists.find(s => s.slug === role);
   if (!spec) throw fault('INVALID_CONCLAVE_ACTION', 'Unknown specialist.');
@@ -73,7 +76,7 @@ export function teamCorrection(runtime, task, request) {
   requireTeamModel(runtime, providerId);
   // A handoff freezes the selected public report. A later reply cannot silently
   // change the evidence received when a paused assignment is resumed.
-  const handoff = delegate ? { role: source.role, agentName: source.agentName, content: source.content }
+  const handoff = delegate ? { workerId: source.workerId, role: source.role, agentName: source.agentName, content: source.content }
     : resume ? report.paused.handoff : null;
   if (resume) message = report.paused.message || '';
   return { ...cs, status: 'running', revision: (cs.revision || 0) + 1, nextPhase: update ? 'synthesis' : 'correction',

@@ -1110,6 +1110,8 @@
       try {
         await req(`/api/loops/${kind}/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) });
         if (action === 'steer') { steering = null; steeringDraft = ''; }
+        if (action === 'pause') window.toast?.('Loop paused.');
+        if (action === 'stop') window.toast?.('Loop stopped.');
         await window.G0DApp?.refresh?.();
         await refresh();
         refreshEditor();

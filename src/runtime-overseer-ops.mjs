@@ -1667,7 +1667,7 @@ export class RuntimeOverseerOpsMixin {
     }
     return { task: finalTask, resumed };
   }
-  resolveUnknownOperations(id, { resolution = 'failed', note = 'Resolved by owner after interruption.', resume = false } = {}) {
+  resolveUnknownOperations(id, { operationId, resolution = 'failed', note = 'Resolved by owner after interruption.', resume = false } = {}) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     this.crew.assertIdle(id);
     if (!['failed', 'succeeded'].includes(resolution)) {
@@ -1677,7 +1677,12 @@ export class RuntimeOverseerOpsMixin {
     if (active.has(task.status) || this.runs.has(id) || this.broker.locks.has(id)) {
       throw fault('TASK_ACTIVE', 'Pause and wait for active work to settle before reconciling operations.');
     }
-    const unresolved = this.getOperations(id).filter(op => !['succeeded', 'failed'].includes(op.status));
+    const pending = this.getOperations(id).filter(op => !['succeeded', 'failed'].includes(op.status));
+    const unresolved = operationId === undefined ? pending : pending.filter(op => op.id === operationId);
+    if (!unresolved.length || task.pendingApproval || task.pendingQuestion) {
+      throw fault('REVIEW_STALE', 'The pending decision changed. Review the latest activity.');
+    }
+    const remaining = pending.length - unresolved.length;
     const resolvedAt = new Date().toISOString();
     for (const op of unresolved) {
       this.store.putOperation({
@@ -1694,15 +1699,16 @@ export class RuntimeOverseerOpsMixin {
       });
     }
     const updated = this.store.updateTask(id, current => {
-      const next = { ...current, pendingApproval: null };
-      if (next.blocker?.code === 'OUTCOME_UNKNOWN') next.blocker = null;
+      if (remaining) return { ...current, status: 'blocked', blocker: { code: 'OUTCOME_UNKNOWN', message: 'Review the remaining interrupted steps.' } };
+      const next = { ...current };
+      if (['OUTCOME_UNKNOWN', 'RESTART_RECONCILIATION'].includes(next.blocker?.code)) next.blocker = null;
       if (resume && !terminal.has(next.status)) {
         const ensured = this._ensureLiveProviderTask(next);
         return { ...ensured, status: 'queued', blocker: null, pendingApproval: null };
       }
       if (next.status === 'blocked' && !next.blocker) next.status = 'paused';
       return next;
-    }, 'operations.reconciled', { count: unresolved.length, resolution, source: 'owner' });
+    }, 'operations.reconciled', { count: unresolved.length, operationId, resolution, source: 'owner' });
     const resumed = Boolean(resume && updated.status === 'queued');
     if (resumed) this.run(id).catch(() => {});
     return { task: updated, resolvedCount: unresolved.length, resumed };

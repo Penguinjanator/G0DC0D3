@@ -27,7 +27,7 @@
     el('transfer').classList.toggle('hidden', !crewWorker);
     el('sharing').textContent = crewWorker
       ? 'This model will receive the worker’s project context and history. Permissions, time and budget stay the same.'
-      : 'Shares this report and your instruction. Only the recipient runs.';
+      : `Only ${el('recipient').selectedOptions[0]?.textContent || 'the recipient'} runs. Shares this report and your instruction, not the private thread.`;
     if (crewWorker) el('control').classList.toggle('hidden', delegating || !el('control').dataset.workerAction);
     if (el('steer-form').dataset.report === 'true') {
       const placeholder = delegating ? 'What should they check?' : 'Ask a follow-up…';
@@ -38,6 +38,7 @@
   }
 
   function bind(dock, correct, controlCrew) {
+    el('recipient').addEventListener('change', composer);
     el('delegate').addEventListener('click', () => {
       delegating = !delegating;
       composer();
@@ -153,7 +154,9 @@
     if (!threaded) return false;
     if (isTeam) {
       const tools = worker.tools?.length ? ' · ' + [...new Set(worker.tools)].join(', ') : '';
-      el('meta').textContent = (worker.role === 'lead' ? 'Team plan' : 'Worker conversation') + tools;
+      const origin = item?.delegatedFrom ? `From ${item.delegatedFrom}` : 'Worker conversation';
+      const files = item?.filesRead ? ` · ${item.filesRead} file${item.filesRead === 1 ? '' : 's'} read` : '';
+      el('meta').textContent = (worker.role === 'lead' ? 'Team plan' : origin) + files + tools;
     }
     if (isTeam && report && !active && !item?.paused && !delegating) {
       el('meta').title = 'Follow-ups include the plan, current report and up to four earlier replies in shortened form.';

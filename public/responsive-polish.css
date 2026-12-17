@@ -1586,8 +1586,19 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
-  transition: opacity .2s, transform .2s, visibility 0s .2s;
-  transform: translate(-50%, 8px);
+  transition: none;
+}
+.report-refusal-bar.restart-review {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+#confirm-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 45vh;
+  overflow: auto;
 }
 .jump-latest:not(.hidden) {
   opacity: 1;

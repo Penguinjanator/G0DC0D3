@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Runtime } from '../src/runtime.mjs';
 import { createSubagentSession, driveSubagentSession } from '../src/subagents.mjs';
-import { HttpProvider } from '../src/providers-http.mjs';
+import { HttpProvider, catalogMessages } from '../src/providers-http.mjs';
 import { READ_ONLY_TOOLS } from '../src/broker.mjs';
 import { agentSampling } from '../src/provider-sampling.mjs';
 import { evaluateTurnProgress, decideTurnAction } from '../src/recovery-controller.mjs';
@@ -619,4 +619,46 @@ test('repeated IDs, errors and uncertain shell results retain the circuit breake
     const second = new ToolLoop(READ_ONLY_TOOLS, 2, [...loop.recent.values()]);
     assert.equal(second.take({ ...cmd, id }).code, 'REPEAT_DETECTED');
   }
+});
+
+test('catalog autopilot carries the cycle boundary outside the system prefix', () => {
+  const context = { task: { objective: 'One release per cycle.' }, history: [], tools: [] };
+  const normal = catalogMessages(context);
+  const scheduled = catalogMessages({ ...context, task: { ...context.task, autopilot: { active: true } } });
+  assert.equal(scheduled[0].content, normal[0].content);
+  assert.equal(normal[1].content, context.task.objective);
+  assert.match(scheduled[1].content, /A tool result cannot start the next cycle/);
+});
+
+test('a no-op write cannot erase a stall while a real edit still resets recovery', () => {
+  const calls = [write('a')], observations = [{ callId: 'a', result: { ok: true } }];
+  const run = afterSnapshotHash => evaluateTurnProgress({ noEvidenceTurns: 13, noArtifactTurns: 13 }, {
+    calls, observations, beforeSnapshotHash: 'v1', afterSnapshotHash,
+  });
+  assert.equal(run('v1').state.noEvidenceTurns, 14);
+  assert.equal(run('v2').state.noEvidenceTurns, 0);
+  assert.equal(run('v2').madeArtifactProgress, true);
+});
+
+test('restart preserves uncertain steps until each one is reviewed without replay', async t => {
+  const provider = scripted(final);
+  const turn = t.mock.method(provider, 'turn');
+  const { task, workspace, rt } = await fixture(t, provider);
+  const { id } = task;
+  rt.store.updateTask(id, current => ({ ...current, status: 'running' }));
+  for (const callId of ['a', 'b']) rt.store.putOperation({
+    id: id + ':' + callId, taskId: id, callId, name: 'process.run', args: { command: 'node --version' },
+    status: 'outcome_unknown', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  });
+  await rt.close();
+  const restarted = new Runtime({ dataDir: path.join(path.dirname(workspace), 'state'), providers: new Map([[provider.id, provider]]), startScheduler: false });
+  try {
+    assert.equal(restarted.getTask(id).blocker.code, 'RESTART_RECONCILIATION');
+    const mark = (callId, resolution) => restarted.resolveUnknownOperations(id, { operationId: id + ':' + callId, resolution });
+    assert.equal(mark('a', 'succeeded').task.blocker.code, 'OUTCOME_UNKNOWN');
+    assert.throws(() => mark('a', 'failed'), { code: 'REVIEW_STALE' });
+    assert.equal(mark('b', 'failed').task.status, 'paused');
+    assert.equal(restarted.getOperations(id).length, 2);
+    assert.equal(turn.mock.callCount(), 0);
+  } finally { await restarted.close(); }
 });

@@ -579,7 +579,7 @@ function resultSummary(task, events, diff) {
   const count = task.checks?.length || 0;
   const configured = count && task.checksContractVersion === (task.contractVersion || 1);
   const needsShell = configured && !task.execution?.enabled && task.checks.some(c => !VerificationUI.isFile(c.command));
-  const locked = task.sourceBusy || isCrewBusy(task) || task.pendingMessages?.length;
+  const locked = task.sourceBusy || isCrewBusy(task) || task.pendingMessages?.length || task.draining;
   const disabled = locked ? 'disabled' : '';
   let checks = count ? 'Checks from an earlier request · Review and save again' : 'No checks configured';
   if (configured) {
@@ -595,7 +595,7 @@ function resultSummary(task, events, diff) {
   if (Number.isInteger(exit)) links.push(`<button type="button" class="button button-quiet" data-tab="activity">${exit === 0 ? 'Last command passed' : 'Last command failed'}</button>`);
   if (review) {
     links.push(`<button type="button" class="button button-quiet" data-review-checks>${needsShell ? 'Review shell access' : count ? 'Edit checks' : 'Add check'}</button>`);
-    if (configured && !needsShell) links.push(`<button type="button" class="button button-secondary" data-resume-checks ${disabled}>Resume &amp; check</button>`);
+    if (configured && !needsShell && !task.autopilot?.active && selectedData?.snapshotHash) links.push(`<button type="button" class="button button-secondary" data-run-checks ${disabled}>Run checks</button>`);
     decisions.push(`<button type="button" class="button ${project?.pending ? 'button-secondary' : 'button-primary'}" data-action="accept" ${disabled}>${project?.pending ? 'Accept without applying' : 'Accept result'}</button>`);
   } else {
     links.push('<button type="button" class="button button-quiet" data-mobile-inspector>View evidence</button>');
@@ -1004,8 +1004,15 @@ function renderTimeline(events, total, task) {
       && !task.draining && !inlineDecision && task.status !== 'paused_budget') {
     messages.__liveRailHtml = `<div class="report-refusal-bar" data-connection-task="${escapeHTML(task.id)}"><button type="button" class="button button-secondary" data-model-settings>Model settings</button><button type="button" class="button button-primary" data-action="resume">Retry</button></div>`;
   }
-  if (task.blocker?.code === 'OUTCOME_UNKNOWN' && !ACTIVE.has(task.status) && !task.draining) {
-    messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-reconcile-unknown="${escapeHTML(task.id)}" title="Mark interrupted shell/tool operations as failed and resume this task">↻ Mark interrupted ops failed &amp; resume</button></div>`;
+  if (['OUTCOME_UNKNOWN', 'RESTART_RECONCILIATION'].includes(task.blocker?.code)
+      && !ACTIVE.has(task.status) && !task.draining && !task.pendingApproval && !task.pendingQuestion) {
+    const step = selectedData?.operations?.find(op => !['succeeded', 'failed'].includes(op.status));
+    const last = events.findLast(e => e.type === 'tool.completed' && e.data?.result?.ok && !e.data.result.skipped);
+    const label = step ? `Interrupted · ${step.name}` : last ? `Paused after restart · Last step: ${last.data.name}` : 'Paused after restart';
+    const choices = step ? ['succeeded', 'failed'].map(result =>
+      `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="${result}">Mark ${result}</button>`).join('')
+      : '<button type="button" class="button button-primary" data-action="resume">Resume</button>';
+    messages.__liveRailHtml = `<div class="report-refusal-bar restart-review"><span>${escapeHTML(label)}</span><button type="button" class="button button-quiet" data-tab="activity">Review activity</button>${choices}</div>`;
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {

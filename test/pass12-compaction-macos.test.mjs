@@ -96,6 +96,15 @@ test('buildContext folds pre-watermark followups and bounds bulky imported follo
   });
   assert.deepEqual(postCompact.task.followups.map(f => f.id), ['live-81']);
   assert.equal(postCompact.manifest.foldedFollowupCount, 80);
+  const turns = [...baseTask.followups, ...Array.from({ length: 6 }, (_, i) => ({
+    id: 'auto-' + i, source: 'autopilot', message: 'Next step',
+  }))];
+  const scheduled = buildContext({
+    task: { ...baseTask, followups: turns, workingSummary: { compactedBeforeSeq: 81 } },
+    history, files: [], learning: null, snapshotHash: 'a'.repeat(64), byteLimit: 128 * 1024,
+  });
+  assert.equal(scheduled.task.followups[0].id, 'live-81');
+  assert.equal(scheduled.task.followups.at(-1).id, 'auto-5');
   assert.ok(postCompact.manifest.utilizationPct < 40, `Expected low post-compaction utilization, got ${postCompact.manifest.utilizationPct}%`);
 });
 

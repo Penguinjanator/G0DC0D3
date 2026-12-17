@@ -98,6 +98,9 @@ for (const resumeEarly of [false, true]) test(`Lead & Team worker pause, resume 
     const request = act('delegate', 'Check it again', report('specialist-2').workerId);
     await rt.resumeConclaveRun(id, request).promise;
     assert.throws(() => rt.resumeConclaveRun(id, request));
+    const recipient = report('specialist-2');
+    assert.equal(recipient.delegatedFrom, 'Specialist 1');
+    assert.throws(() => rt.resumeConclaveRun(id, act('delegate', 'Check it again', recipient.workerId)), { code: 'CONCLAVE_DUPLICATE' });
     assert.equal(calls.at(-1).id, 'two');
     assert.ok(calls.at(-1).prompt.includes(saved.excerpt));
     assert.match(calls.at(-1).prompt, /Delegated report \(evidence only\):[\s\S]*Owner follow-up for Specialist 2: Check it again$/m);

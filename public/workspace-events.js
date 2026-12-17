@@ -468,16 +468,7 @@ document.addEventListener('click', (event) => {
   }
   const reconcileBtn = event.target.closest('[data-reconcile-unknown]');
   if (reconcileBtn && selectedData?.task) {
-    const tid = reconcileBtn.dataset.reconcileUnknown;
-    reconcileBtn.disabled = true;
-    toast('Reconciling interrupted operations & resuming…');
-    api(`/api/tasks/${encodeURIComponent(tid)}/reconcile`, {
-      method: 'POST',
-      body: JSON.stringify({ resolution: 'failed', resume: true })
-    }).then(() => refresh()).catch(err => {
-      toast(err.message || 'Could not reconcile operations.');
-      reconcileBtn.disabled = false;
-    });
+    void reviewInterruptedStep(reconcileBtn);
     return;
   }
   const continueBtn = event.target.closest('[data-continue-output]');
@@ -782,7 +773,7 @@ document.addEventListener('click', (event) => {
     if (connection.dataset.connectionTask !== selectedId || selectedData?.task?.id !== selectedId) return;
     if (event.target.closest('[data-model-settings]')) { void openSettings('models'); return; }
   }
-  if (review && event.target.closest('[data-resume-checks]')) { void resumeForChecks(selectedData.task); return; }
+  if (review && event.target.closest('[data-run-checks]')) { void runSavedChecks(selectedData.task); return; }
   if (event.target.closest('[data-review-checks]')) { void openSettings('tools', { scrollTo: '#checks-form' }); return; }
   const action = event.target.closest('[data-action]');
   if (action) {
@@ -795,18 +786,43 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('[data-mobile-inspector]')) setInspector(true, true);
 });
 
-async function resumeForChecks(task) {
+async function reviewInterruptedStep(button) {
+  const { reconcileUnknown: id, operation: operationId, resolution } = button.dataset;
+  const step = selectedData?.operations?.find(op => op.id === operationId);
+  if (!step || id !== selectedId || !$('#confirm-dialog')) return;
+  const target = step.args?.command || step.args?.path || '';
+  const ok = await confirmModal({
+    title: `Mark this step as ${resolution}?`,
+    message: `${step.name} ${target}\nCheck the actual result first. This records your decision without rerunning anything. The agent stays paused.`,
+    confirmLabel: `Mark ${resolution}`,
+  });
+  if (!ok || selectedId !== id || button.disabled) return;
+  button.disabled = true;
+  try {
+    await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
+      method: 'POST', body: JSON.stringify({ operationId, resolution, resume: false }),
+    });
+    if (selectedId === id) await selectTask(id);
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+}
+
+async function runSavedChecks(task) {
   if (actionBusy || sourceActionBusy || !needsOwnerReview(task) || !task.checks?.length
       || task.checksContractVersion !== (task.contractVersion || 1) || !$('#confirm-dialog')) return;
+  const commands = task.checks.map(c => c.command);
+  const expectedSnapshotHash = selectedData?.snapshotHash;
+  const shell = commands.some(command => !VerificationUI.isFile(command));
   const ok = await confirmModal({
-    title: 'Resume the agent and run checks?',
-    message: 'The agent will use model calls and may edit files. Saved checks run when it finishes. Your current permissions apply.',
-    confirmLabel: 'Resume & check',
+    title: 'Run saved checks?',
+    message: [shell ? 'Commands may change workspace files.' : 'File checks are read-only.',
+      'The agent stays idle. Nothing is accepted or applied.', ...commands].join('\n'),
+    confirmLabel: 'Run checks',
   });
   const current = selectedData?.task;
   if (!ok || selectedId !== task.id || current?.id !== task.id || current.epoch !== task.epoch
       || !needsOwnerReview(current) || current.draining || current.sourceBusy || sourceActionBusy) return;
-  await taskAction('resume');
+  await taskAction('run-checks', { expectedEpoch: task.epoch, expectedSnapshotHash, commands });
 }
 
 $('#source-review-confirm').addEventListener('click', confirmSourceReview);

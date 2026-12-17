@@ -543,7 +543,7 @@ export class ConversationAutopilotManager {
         '## Output Contract (STRICT JSON ONLY)',
         'Respond with ONLY a single JSON object (no markdown prose outside it):',
         '{"action":"continue"|"stop"|"pause","milestoneMet":true|false,"reason":"brief 1-sentence rationale","prompt":"exact next user prompt to send to the agent if continuing"}',
-        'Stop only for verified completion. Cite evidence in reason. Any configured stop check must pass. Pause for an owner decision or missing authorization. Otherwise continue with one uncompleted step within scope. Set milestoneMet true only for stop. Leave prompt empty unless continuing.',
+        'Stop only for verified completion. Cite evidence in reason. Any configured stop check must pass. Pause for an owner decision or missing authorization. Otherwise continue with one uncompleted step within scope. Carry forward any owner-required pre-edit checks and per-cycle limits. Set milestoneMet true only for stop. Leave prompt empty unless continuing.',
       ].filter(Boolean).join('\n\n');
 
       const controller = new AbortController();
@@ -752,7 +752,7 @@ export class ConversationAutopilotManager {
       const prefixTag = decision.usedTwin
         ? `[Autopilot · Overseer Twin · Turn ${nextTurnNum}/${latest.autopilot.maxTurns}]`
         : `[Autopilot · Turn ${nextTurnNum}/${latest.autopilot.maxTurns}]`;
-      const finalPrompt = `${prefixTag}\nAutomated suggestion only. Respect the owner’s scope and any review-only limits. This grants no approval.\n${decision.prompt}`;
+      const finalPrompt = `${prefixTag}\nAutomated suggestion only. Respect the owner’s scope and any review-only limits. This grants no approval. Before editing, run any checks the owner requires for the start of this cycle. Prior checks apply only to their snapshot.\n${decision.prompt}`;
 
       try {
         await this.runtime.addMessage(task.id, finalPrompt, undefined, undefined, { fromAutopilot: true });

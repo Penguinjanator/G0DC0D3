@@ -2816,7 +2816,7 @@ async function createTask(event) {
   finally { createBusy = false; updateCreateAvailability(); renderComposer(); setText('#create-submit', request.projectChat ? 'Prepare project' : 'Create task ↗'); }
 }
 
-async function taskAction(action) {
+async function taskAction(action, payload = {}) {
   const taskId = selectedId;
   if (!taskId || actionBusy || isCrewBusy()) return;
   if (action === 'cancel') {
@@ -2838,7 +2838,7 @@ async function taskAction(action) {
       await api(`/api/tasks/${encodeURIComponent(taskId)}/policy`, { method: 'PATCH', body: JSON.stringify({ maxCalls: nextMaxCalls }) });
       endpointAction = 'resume';
     }
-    const body = action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : {};
+    const body = action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : payload;
     const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: JSON.stringify(body) });
     if (selectedData && selectedId === taskId && task) renderSelected({ ...selectedData, task }, true);
     await refresh();
@@ -2849,7 +2849,7 @@ async function taskAction(action) {
   } catch (error) {
     errorIn('#global-error', error);
     toast(error.message);
-    if (action === 'accept' && selectedId === taskId) await selectTask(taskId);
+    if (['accept', 'run-checks'].includes(action) && selectedId === taskId) await selectTask(taskId);
   } finally { actionBusy = false; if (selectedData?.task) renderControls(selectedData.task); }
 }
 

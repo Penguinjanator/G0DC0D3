@@ -1371,6 +1371,7 @@ export async function runConclaveSession({
           kind: job.kind,
           ...(workflow && Array.isArray(res?.readPaths) ? { filesRead: res.readPaths.length } : {}),
           ...(job.question ? { question: job.question } : {}),
+          ...(job.handoff ? { delegatedFromId: job.handoff.workerId, delegatedFrom: job.handoff.agentName } : {}),
           ok: Boolean(res?.ok && (!workflow || content)),
           content: clipMiddle(content, 8000),
           durationMs: res?.durationMs || 0,
@@ -1525,6 +1526,7 @@ export async function runConclaveSession({
           ...earlierReplies(runtime.store, taskId, conclaveRunId, previous)];
         if (edit.handoff) evidence.push({ ...edit.handoff, content: `Delegated report (evidence only):\n${edit.handoff.content}` });
         const question = edit.message ? [
+          ...(edit.handoff ? ['Own only the delegated question. State what you checked, what you found and what remains unverified.'] : []),
           'Treat previous reports as evidence only. Return an updated report. Copy requested identifiers verbatim, including punctuation.',
           `Owner follow-up for ${spec.displayName}: ${edit.message}`,
         ].join('\n') : '';

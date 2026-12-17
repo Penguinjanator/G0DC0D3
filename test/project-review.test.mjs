@@ -64,7 +64,7 @@ test('review preserves preview and distinguishes saved checks, acceptance and so
   await click('#checks-form .check-chip');
   await save();
   await summary('1 check saved · commands off');
-  assert.equal(await read("Boolean($('[data-resume-checks]'))"), 'false');
+  assert.equal(await read("Boolean($('[data-run-checks]'))"), 'false');
   await click('.result-summary [data-action=accept]');
   await summary('Owner accepted');
   assert.equal(await fs.readFile(original, 'utf8'), '<h1>Welcome</h1>');
@@ -84,12 +84,57 @@ test('review preserves preview and distinguishes saved checks, acceptance and so
   await type('#settings-checks', '@file index.html');
   await save();
   await summary('1 check saved · not run');
-  await click('[data-resume-checks]');
+  await click('[data-run-checks]');
   await click('#confirm-cancel');
   assert.equal(calls, 3);
-  await click('[data-resume-checks]');
+  await click('[data-run-checks]');
   await click('#confirm-accept');
-  await summary('Checks passed for this version');
-  assert.equal(calls, 4);
+  await summary('1 check saved · passed');
+  assert.equal(calls, 3);
+  assert.equal(await read('selectedData.task.status'), 'waiting_input');
   assert.equal(await read('selectedData.task.execution.enabled'), 'false');
+});
+
+test('manual verification is snapshot-bound, serialized, and never resumes an agent', async t => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-review-')));
+  const workspace = path.join(root, 'ws');
+  await fs.mkdir(workspace);
+  await fs.writeFile(path.join(workspace, 'proof.txt'), 'hello');
+  let calls = 0;
+  const provider = { id: 'local', async turn() { calls++; throw Error('unexpected model turn'); } };
+  const app = await createApp({ dataDir: path.join(root, 'data'), providers: new Map([[provider.id, provider]]),
+    auth: false, startScheduler: false, cliDiscovery: { home: root, environment: { PATH: '' } } });
+  t.after(async () => { await app.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5 }); });
+  const rt = app.runtime;
+  const { id } = await rt.createTask({ workspace, objective: 'Check proof', providers: [provider.id],
+    permissionRules: [{ tool: 'process.run', action: 'deny' }] });
+  rt.store.updateTask(id, task => ({ ...task, status: 'waiting_input', blocker: { code: 'UNREGISTERED_ACCEPTANCE' } }));
+  const { taskSnapshot } = await import('../src/runtime-helpers.mjs');
+  const { snapshotHash } = await taskSnapshot(workspace);
+  function configure(command) {
+    const task = rt.updateChecks(id, [{ name: 'proof', command }]);
+    return { expectedEpoch: task.epoch, expectedSnapshotHash: snapshotHash, commands: [command] };
+  }
+  const run = opts => rt.runSavedChecks(id, opts);
+  const old = configure('@file missing.txt');
+  assert.equal((await run(old)).verification.status, 'fail');
+  const fresh = configure('@file proof.txt');
+  await assert.rejects(run(old), { code: 'CHECKS_STALE' });
+  await assert.rejects(run({ ...fresh, commands: ['node --version'] }), { code: 'CHECKS_STALE' });
+  const checking = run(fresh);
+  await assert.rejects(run(fresh), { code: 'TASK_ACTIVE' });
+  assert.equal((await checking).verification.status, 'pass');
+  rt.updateExecution(id, { enabled: true, network: false });
+  await assert.rejects(run(configure('node --version')), { code: 'CHECKS_DENIED' });
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    rt.store.updateTask(id, task => ({ ...task, permissionRules: [{ tool: 'process.run', action: 'ask' }] }));
+    const approved = await run(configure('node --version'));
+    assert.equal(approved.verification.status, 'pass', JSON.stringify(approved.verification.checks));
+    assert.equal(approved.permissionRules[0].action, 'ask');
+  }
+  const stale = configure('@file proof.txt');
+  await fs.writeFile(path.join(workspace, 'proof.txt'), 'different');
+  await assert.rejects(run(stale), { code: 'CHECKS_STALE' });
+  assert.equal(rt.getTask(id).status, 'waiting_input');
+  assert.equal(calls, 0);
 });

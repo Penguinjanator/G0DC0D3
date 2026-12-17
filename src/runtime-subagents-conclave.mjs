@@ -1279,6 +1279,7 @@ export class RuntimeSubagentsConclaveMixin {
         blackboard: liveConclave.blackboard.map(e => ({
           id: e.id, workerId: e.workerId, paused: Boolean(e.paused), round: e.round, roundLabel: e.roundLabel, role: e.role,
           agentName: e.agentName, sigil: e.sigil, modelLabel: e.modelLabel,
+          delegatedFrom: e.delegatedFrom, filesRead: e.filesRead,
           kind: e.kind, ok: e.ok, excerpt: String(e.content || '').slice(0, 1200), durationMs: e.durationMs,
         })),
       };
@@ -1306,6 +1307,7 @@ export class RuntimeSubagentsConclaveMixin {
         blackboard: (Array.isArray(durableCs.blackboard) ? durableCs.blackboard : []).map(e => ({
           id: e.id, workerId: e.workerId, paused: Boolean(e.paused), round: e.round, roundLabel: e.roundLabel, role: e.role,
           agentName: e.agentName, sigil: e.sigil, modelLabel: e.modelLabel,
+          delegatedFrom: e.delegatedFrom, filesRead: e.filesRead,
           kind: e.kind, ok: e.ok, excerpt: String(e.excerpt || e.content || '').slice(0, 1200), durationMs: e.durationMs,
         })),
       };

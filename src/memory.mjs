@@ -1061,11 +1061,14 @@ export class MemoryStore {
     if (!task || task.fixtureId || task.crewMember || String(task.contextMode || '').trim().toLowerCase() === 'clean') return [];
     const projectScope = (task.sourcePath || task.workspace) ? normalizeMemoryScope(`project:${task.sourcePath || task.workspace}`) : null;
     const queryParts = [
+      ...(Array.isArray(task.followups) ? task.followups
+        .filter(f => f?.source !== 'autopilot' && f?.source !== 'import')
+        .slice(-2).reverse().map(f => String(f?.message || '').slice(0, 260)) : []),
       task.title || '',
       task.objective || '',
-      ...(Array.isArray(task.followups) ? task.followups.slice(-3).map(f => f?.message || '') : [])
     ].filter(Boolean);
-    const query = queryParts.join(' ').slice(0, 900);
+    // Avoid matching an unrelated note solely on words like "the" or "and".
+    const query = [...new Set(contentTokens(queryParts.join(' ').slice(0, 900)))].join(' ');
 
     const policy = this.getControlPolicy();
     const mutedSet = new Set(policy.mutedIds || []);
@@ -1097,6 +1100,8 @@ export class MemoryStore {
         if (picked.length >= limit) break;
         if (mutedSet.has(item.id)) continue;
         if (seen.has(item.id)) continue;
+        if (!skipDedup && projectScope && item.scope === 'global' && picked.some(p =>
+          p.scope === projectScope && p.kind === item.kind && p.title.toLowerCase() === item.title.toLowerCase())) continue;
         const tokens = tokenizeForDedup(item);
         if (!skipDedup && isNearDuplicate(tokens)) continue;
         seen.add(item.id);
@@ -1145,7 +1150,8 @@ export class MemoryStore {
       if (includeEpisodes && picked.length < limit) {
         pushAll(recent, 'deep recall memory');
       } else if (picked.length < limit && recent.length <= limit) {
-        pushAll(recent.filter(m => m.kind !== 'episode'), 'recent fact');
+        // Keep the small-library fallback for owner notes at normal importance.
+        pushAll(recent.filter(m => m.kind !== 'episode' && m.importance >= normalizeImportance(null, m.kind)), 'recent fact');
       }
     }
 
