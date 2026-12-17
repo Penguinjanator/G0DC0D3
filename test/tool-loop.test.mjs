@@ -580,3 +580,43 @@ test('discovery survives the broker round trip, without granting permission to u
   assert.ok(seen[0].includes('tools.discover') && !seen[0].includes('browser.open'));
   assert.ok(seen[1].includes('browser.open') && !seen[1].includes('browser.eval'));
 });
+
+test('a reused skip receipt cannot suppress the first fresh command after an edit', () => {
+  const run = id => ({ id, name: 'process.run', args: { command: 'node verify.mjs' } });
+  const next = loop => new ToolLoop(READ_ONLY_TOOLS, loop.turn + 1, [...loop.recent.values()]);
+  const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+  assert.equal(first.take(run('before')), null);
+  const edit = write('edit');
+  assert.equal(first.take(edit), null);
+  first.afterEffect(edit, { ok: true, sha256: 'new' }, 'old');
+  const receipt = first.take(run('after'));
+  assert.equal(receipt.code, 'DEDUPED_IN_BATCH');
+
+  // Reusing the ID returns the stored skip receipt without starting a process.
+  const replay = next(first);
+  assert.equal(replay.take(run('after')), null);
+  replay.afterEffect(run('after'), receipt);
+  const fresh = next(replay);
+  assert.equal(fresh.take(run('fresh')), null);
+  fresh.afterEffect(run('fresh'), { ok: true, exitCode: 0 });
+  assert.equal(fresh.take(run('dup')).code, 'DEDUPED_IN_BATCH');
+  const repeated = next(fresh);
+  assert.equal(repeated.take(run('again')).code, 'REPEAT_DETECTED');
+  assert.equal(next(repeated).take(run('last')).error.code, 'CIRCUIT_BREAKER_TRIGGERED');
+});
+
+test('repeated IDs, errors and uncertain shell results retain the circuit breaker', () => {
+  for (const [result, id] of [
+    [{ ok: true, skipped: true, code: 'DEDUPED_IN_BATCH' }, 'a'],
+    [{ ok: false, error: { code: 'OUTCOME_UNKNOWN' } }, 'b'],
+    [{ ok: true, skipped: true, code: 'REPEAT_DETECTED' }, 'b'],
+    [{ ok: true, exitCode: 1 }, 'b'],
+  ]) {
+    const cmd = { id: 'a', name: 'process.run', args: { command: 'node verify.mjs' } };
+    const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
+    assert.equal(loop.take(cmd), null);
+    loop.afterEffect(cmd, result);
+    const second = new ToolLoop(READ_ONLY_TOOLS, 2, [...loop.recent.values()]);
+    assert.equal(second.take({ ...cmd, id }).code, 'REPEAT_DETECTED');
+  }
+});

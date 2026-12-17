@@ -11,7 +11,7 @@ import { TOOLS } from './broker.mjs';
 import { STRICT_DEFAULT_PRESET } from './permissions.mjs';
 import { resolveCatalogEntry } from './model-catalog.mjs';
 import { classifyProviderFailure } from './outcomes.mjs';
-import { compilePrompt, compileInstructions, compileInstructionBlocks, compileTaskContext, buildToolPlaybook, effortInstructions, PROMPT_VERSION, PERSONAS, resolvePersona } from './prompts.mjs';
+import { NEON_MEDIUM_PROMPT, compilePrompt, compileInstructions, compileInstructionBlocks, compileTaskContext, buildToolPlaybook, effortInstructions, PROMPT_VERSION, PERSONAS, resolvePersona } from './prompts.mjs';
 import { buildNativeReplay } from './native-replay.mjs';
 import { applyMessageInjections, buildCatalogSystemPrompt, stitchPrefillIntoText } from './prompt-transparency.mjs';
 import { complianceMessages, ultraPlinianComplianceMessages } from './reframe.mjs';
@@ -700,6 +700,7 @@ function antigravityContractSignature(context) {
     constraints: task.constraints || [],
     planMode: Boolean(task.planMode),
     effort: task.effort || 'medium',
+    mediumPrompt: context.transparency?.prompts?.effortMedium,
     contextMode: task.contextMode || 'unified',
     execution: task.execution || null,
     checks: (task.checks || []).map(c => ({ name: c?.name, command: c?.command })),
@@ -951,6 +952,14 @@ export class AntigravityCliProvider extends CodexProvider {
     }
     const cleaned = privacy.redactOutboundSecrets === false ? { value: context, count: 0 } : redactOutboundValue(context, extraSecrets || environmentSecrets());
     context = cleaned.value;
+    // Scope the measured prompt to Neon Medium. Explicit owner prompts, including
+    // a blank override, take precedence on both ACP and subprocess transports.
+    if (this.model === 'gemini-4-neon-medium' && (context.task?.effort || 'medium') === 'medium'
+        && (this.cliSettings.reasoningEffort || 'medium') === 'medium') {
+      const transparency = context.transparency;
+      context = { ...context, transparency: { ...transparency,
+        prompts: { effortMedium: NEON_MEDIUM_PROMPT, ...transparency?.prompts } } };
+    }
     const tryAcpInit = Boolean(this.acpEnabled && !this._acpUnsupported);
     onOutbound?.({ providerId: this.id, host: tryAcpInit ? 'acp:antigravity' : 'cli:antigravity', protocol: tryAcpInit ? 'acp-v1' : this.kind, zdrClass: gate.posture.zdrClass, zdrFlags: tryAcpInit ? ['acp:persistent-stdio', 'cli:telemetry-disabled'] : ['cli:telemetry-disabled'], secretsRedacted: cleaned.count, blocked: false });
     const tools = selectProgressiveTools(context.tools ?? canonicalTools, context, { tier: this.tier });

@@ -46,7 +46,9 @@ export class ToolLoop {
     this.batch.set(sig, call);
     if (LIVE_POLLS.has(call.name)) return null;
     const prior = this.recent.get(sig);
-    if (!prior) {
+    // A reused operation ID can return an old batch skip after an edit.
+    // Only a different ID may request the command that never ran.
+    if (!prior || (prior.batchSkipped && prior.callId !== call.id)) {
       if (!this.readOnly.has(call.name)) {
         // Live polls are only tracked in the batch. A click, process stop or
         // worker message makes the previous observation stale immediately.
@@ -83,6 +85,10 @@ export class ToolLoop {
       const row = this.recent.get(this.signature(call));
       if (row && result?.error?.code === 'BROWSER_ELEMENT_OCCLUDED' && !result.error.actionDispatched) row.occluded = true;
       if (row && result?.ok && result.dialogChanged) row.dialogOpen = result.dialogOpen;
+    }
+    if (call.name === 'process.run' && result?.skipped && result.code === 'DEDUPED_IN_BATCH') {
+      const row = this.recent.get(this.signature(call));
+      if (row?.callId === call.id) row.batchSkipped = true;
     }
     if (!result?.ok || result.skipped) return;
     if ((call.name === 'browser.act' || call.name === 'browser.open' || call.name === 'browser.snapshot')

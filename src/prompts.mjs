@@ -254,9 +254,12 @@ export const DEFAULT_CATALOG_TOOLS_HEADER = 'Live Tools Enabled: Use only the at
 
 // MLX can infer the opening stream channel from the last reasoning
 // delimiter anywhere in the prompt. Keep these instructions in plain text.
+const mediumGuidance = 'Answer straightforward asks directly. Group related work and verify changes before reporting results.';
+export const NEON_MEDIUM_PROMPT = 'Effort: Medium (Balanced). Keep internal thinking concise and goal-directed (key decisions and plan only — do not rehearse full prose or code internally). ' + mediumGuidance;
+
 export const DEFAULT_EFFORT_PROMPTS = Object.freeze({
   fast: 'Effort: Fast (Instant). Answer directly. Skip task.todo and optional planning. Use only necessary tools and verify edits with a focused check.',
-  medium: 'Effort: Medium (Balanced). Answer straightforward asks directly. Group related work and verify changes before reporting results.',
+  medium: 'Effort: Medium (Balanced). ' + mediumGuidance,
   high: 'Effort: High (Deep). Check architecture, invariants, edge cases, callers and failure modes. Verify with concrete evidence before concluding.',
   max: 'Effort: Max (Exhaustive). Test counterexamples, boundary conditions, concurrency and error paths. Verify end to end and state any remaining gaps.',
 });

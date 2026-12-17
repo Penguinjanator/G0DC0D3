@@ -127,10 +127,15 @@ rl.on('line', async line => {
     if (text.includes('PLANNER_ENVELOPE') || text.includes('Delta since your last turn')) {
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Planning next broker tool step...' } } } });
       const isDelta = text.includes('Delta since your last turn');
+      let answer = isDelta ? 'DELTA_REUSED_ACP_OK' : 'FRESH_ACP_OK';
+      if (!isDelta && text.includes('CHECK_EFFORT')) {
+        answer = text.includes('OWNER_GUIDE') ? 'OWNER' : 'STANDARD';
+        if (text.includes('Keep internal thinking concise')) answer = 'CONCISE';
+      }
       const reply = JSON.stringify({
         type: 'message',
         calls: [],
-        text: isDelta ? 'DELTA_REUSED_ACP_OK' : 'FRESH_ACP_OK',
+        text: answer,
         finish: 'done',
       });
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } } });
@@ -272,6 +277,21 @@ test('AntigravityCliProvider reuses persistent ACP session across turns (1 spawn
 
       const spawns = (await fs.readFile(spawnLog, 'utf8')).trim().split('\n').filter(Boolean);
       assert.equal(spawns.length, 1, 'Expected persistent ACP server to spawn exactly once across multi-turn task');
+
+      // Changing an owner prompt must invalidate a warm session, even when cleared.
+      for (const [effort, prompts, expected] of [
+        ['medium', {}, 'CONCISE'],
+        ['medium', { effortMedium: 'OWNER_GUIDE' }, 'OWNER'],
+        ['medium', { effortMedium: '' }, 'STANDARD'],
+        ['high', {}, 'STANDARD'],
+      ]) {
+        const reply = await provider.turn({
+          task: { id: 'effort', objective: 'PLANNER_ENVELOPE CHECK_EFFORT', effort },
+          transparency: { prompts }, history: [{ seq: 1, type: 'user.message', data: {} }],
+          tools: [], files: [],
+        }, { privacy: { localOnly: false } });
+        assert.equal(reply.text, expected);
+      }
     } finally {
       await provider.close();
     }
