@@ -559,10 +559,14 @@ export class ConversationAutopilotManager {
             { role: 'user', content: instruction },
           ],
           controller.signal,
-          700,
+          // Reasoning and the JSON decision can share one output allowance.
+          2048,
           params,
           this.runtime.outboundOptions?.() || {}
         );
+        if (resp?.finish === 'length' || ['VENICE_OUTPUT_LIMIT', 'output_limit'].includes(resp?.code)) {
+          return { action: 'pause', reason: 'The supervisor ran out of space before deciding. Review progress before resuming.' };
+        }
         if (resp?.type !== 'error') {
           const parsed = parsePrompterJson(resp?.text || resp?.summary || '');
           if (!parsed) return { action: 'pause', reason: 'Could not read the supervisor decision. Review progress before resuming.' };

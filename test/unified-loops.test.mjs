@@ -125,6 +125,22 @@ test('Autopilot and Twin leave the go-ahead suggestion for the owner', async () 
   f.manager.close();
 });
 
+test('Autopilot leaves room for reasoning and never dispatches a truncated supervisor decision', async () => {
+  const f = autopilotFixture();
+  f.runtime.getRecentEvents = () => [];
+  const text = JSON.stringify({ action: 'continue', reason: 'Pending', prompt: 'Next step' });
+  let allowance;
+  for (const response of [{ type: 'message', finish: 'length', text }, { type: 'error', code: 'VENICE_OUTPUT_LIMIT' }]) {
+    f.manager._pickPrompterProvider = () => ({
+      kind: 'http', id: 'mock', draft: async (_, signal, limit) => { allowance = limit; return response; },
+    });
+    const decision = await f.manager._generateNextDecision(f.task(), f.task().autopilot, null);
+    assert.equal(decision.action, 'pause');
+    assert.equal(allowance, 2048);
+  }
+  f.manager.close();
+});
+
 test('Autopilot validates supervisor decisions against stop checks and preserves owner scope', async () => {
   const stop = { action: 'stop', milestoneMet: true, reason: 'Checks passed.', prompt: '' };
   const more = { action: 'continue', milestoneMet: false, reason: 'Missing coverage.', prompt: 'Review the tests.' };
