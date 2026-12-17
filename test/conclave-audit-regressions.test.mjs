@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createApp } from '../src/server.mjs';
+import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
 import { waitFor } from './helpers/wait-for.mjs';
 import { waitForBrowserState } from './helpers/browser-state.mjs';
 import {
@@ -783,12 +784,17 @@ test('Handoff UI6/UI7/UI8: Scoped Chamber drafts never leak across chats or reap
   const app = await createApp({ dataDir: dir, auth: false, providers: new Map([[prov.id, prov]]), cliDiscovery: { probes: [] } });
   const pool = new BrowserPool();
   try {
+    // Test a returning user's workspace. A first-run modal can open after the
+    // runtime connects, while the browser is still loading deferred scripts.
+    createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
     const root = await app.listen(0);
     const wait = (expr, label) => waitForBrowserState(pool, 'ui', expr, label, 20000);
     const openDock = async (width, height) => {
-      await pool.open('ui', { url: root + '/', viewport: { width, height }, waitMs: 900 }, { privacy: { localOnly: false } });
-      await wait("Boolean(window.G0DApp && window.G0DConclave && !refreshing && document.querySelector('#connection.online'))", 'Conclave bootstrap');
-      await pool.evaluate('ui', { expression: "document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('conclave-sidebar-btn').click(); true" });
+      await pool.open('ui', { url: root + '/', viewport: { width, height }, waitMs: 0 }, { privacy: { localOnly: false } });
+      await wait(`Boolean(document.readyState === 'complete' && window.G0DApp && window.G0DConclave &&
+        !refreshing && document.querySelector('#connection.online') && !document.querySelector('dialog[open]') &&
+        document.querySelector('#conclave-sidebar-btn:enabled'))`, 'Conclave bootstrap');
+      await pool.evaluate('ui', { expression: "document.getElementById('conclave-sidebar-btn').click(); true" });
       await wait("G0DConclave.isOpen() && document.getElementById('conclave-dock').checkVisibility()", 'visible Conclave dock');
     };
     await openDock(1440, 880);
