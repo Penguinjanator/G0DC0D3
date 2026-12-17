@@ -549,3 +549,34 @@ test('an unchanged patch preserves the file and verification, and a corrected ed
   assert.equal(await fs.readFile(file, 'utf8'), 'updated');
   assert.equal(rt.getTask(task.id).verification, null);
 });
+
+test('owner review binds acceptance to the files shown and keeps it distinct from checks', async t => {
+  const { rt, task } = await fixture(t, scripted(final));
+  const before = await rt.snapshotTask(task.id);
+  await fs.writeFile(path.join(task.workspace, 'notes.txt'), 'changed after review');
+  await assert.rejects(rt.accept(task.id, before.snapshotHash), { code: 'ACCEPTANCE_STALE' });
+  assert.notEqual(rt.getTask(task.id).status, 'completed');
+  const after = await rt.snapshotTask(task.id);
+  const done = await rt.accept(task.id, after.snapshotHash);
+  assert.equal(done.completionKind, 'user_accepted');
+  assert.equal(done.acceptedSnapshotHash, after.snapshotHash);
+  assert.notEqual(done.verification?.status, 'pass');
+});
+
+test('discovery survives the broker round trip, without granting permission to use a hidden tool', async t => {
+  const { selectProgressiveTools } = await import('../src/tool-selection.mjs');
+  const seen = [];
+  const provider = {
+    id: 'test-loop',
+    async turn(context) {
+      seen.push(selectProgressiveTools(context.tools, context).map(tool => tool.name));
+      return seen.length === 1 ? batch({ id: 'discover', name: 'tools.discover', args: { group: 'browser' } }) : final;
+    },
+  };
+  const { rt, task, result } = await fixture(t, provider);
+  rt.store.updateTask(task.id, s => ({ ...s, permissionRules: [{ tool: 'browser.eval', action: 'deny' }] }));
+  await rt.run(task.id);
+  assert.equal(result('discover').group, 'browser');
+  assert.ok(seen[0].includes('tools.discover') && !seen[0].includes('browser.open'));
+  assert.ok(seen[1].includes('browser.open') && !seen[1].includes('browser.eval'));
+});

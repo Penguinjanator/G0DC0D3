@@ -1598,6 +1598,18 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   outline: none;
 }
 .approval-menu-item:disabled { opacity: .45; cursor: not-allowed; }
+.result-summary {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font-size: .84rem;
+  line-height: 1.45;
+}
+.result-summary > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.result-summary .button { min-height: 32px; font-size: .78rem; }
+.result-summary .button-primary { margin-inline-start: auto; }
 .turn-deliverable-bar {
   display: flex;
   align-items: center;

@@ -9,6 +9,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { appendThinking, createThinkTagSplitter, formatThinking, splitInlineThinkTags } from './provider-thinking.mjs';
 import { hasIncompatibleSamplingParams, hasOptionalSamplingParams, sanitizeDefaultParameters, sanitizeSamplingParams, stripOptionalSamplingParams } from './provider-sampling.mjs';
 export { createThinkTagSplitter, splitInlineThinkTags, sanitizeDefaultParameters };
+import { selectProgressiveTools } from './tool-selection.mjs';
 import { PLAN_MODE_TOOLS, TOOLS } from './broker.mjs';
 import { STRICT_DEFAULT_PRESET } from './permissions.mjs';
 import { resolveCatalogEntry } from './model-catalog.mjs';
@@ -45,6 +46,7 @@ import { assertToolCallBatch, MAX_TOOL_CALLS_PER_RESPONSE } from './tool-batch.m
 
 export { compilePrompt, compileInstructions, compileTaskContext, inspectPrompt, PROMPT_VERSION, PERSONAS } from './prompts.mjs';
 
+export { selectProgressiveTools };
 export const canonicalTools = TOOLS;
 
 export function toolAliases(tools = canonicalTools) {
@@ -288,60 +290,6 @@ const clampMaxTokensToContextWindow = (body, contextWindow, protocol) => {
   const remaining = Math.max(512, ctxWin - estPromptTokens - 256);
   if (curMax > remaining) body[field] = remaining;
 };
-const LOCAL_PLAIN_CHAT_CORE_TOOLS = new Set([
-  'repo.read', 'repo.write', 'repo.list',
-  'ui.open', 'artifact.render',
-  'web.search', 'web.fetch',
-  'process.run',
-]);
-const LOCAL_PLAIN_CHAT_BROWSER_TOOLS = new Set([
-  'browser.open', 'browser.act', 'browser.snapshot', 'browser.screenshot', 'browser.close',
-]);
-const LOCAL_BROWSER_GROUP_RE = /\b(?:https?:\/\/|localhost|127\.0\.0\.1|browser|website|webpage|web\s*app|browse|click|login|sign\s*in|navigate|scrape|dom)\b/i;
-const CORE_PROJECT_TOOLS = new Set([
-  'repo.list', 'repo.glob', 'repo.search', 'repo.symbols', 'repo.read', 'repo.patch', 'repo.write', 'repo.delete', 'repo.move',
-  'git.diff', 'git.log', 'process.run', 'check.run', 'task.todo', 'ui.open', 'artifact.render', 'memory.search', 'memory.recall_chats', 'memory.save',
-  'web.search', 'web.fetch', 'mcp.list', 'mcp.call',
-]);
-const BROWSER_GROUP_RE = /\b(?:https?:\/\/|localhost|127\.0\.0\.1|browser|website|web\s*app|webpage|screenshot|frontend|html|css|dom|click|login|sign\s*in|render|preview|ui)\b/i;
-const DAEMON_GROUP_RE = /\b(?:dev\s*server|server|localhost|port\s*\d+|watch|daemon|background|start\s+app|vite|next\s+dev)\b/i;
-const ORCHESTRATION_GROUP_RE = /\b(?:subagent|parallel|conclave|swarm|autopilot|overnight|schedule|timer|cron|workflow|fan[- ]?out|clarif|ask\s+me)\b/i;
-
-export function selectProgressiveTools(rawTools, context, { tier = 'standard' } = {}) {
-  if (context?.task?.planMode && Array.isArray(rawTools)) rawTools = rawTools.filter(t => PLAN_MODE_TOOLS.has(t.name));
-  if (!Array.isArray(rawTools) || rawTools.length <= 14) return rawTools;
-  const task = context?.task;
-  if (!task || task.fixtureId) return rawTools;
-  const isPlainLocalChat = tier === 'local'
-    && task.workspaceKind === 'conversation'
-    && !task.sourcePath
-    && (!Array.isArray(context.files) || context.files.length === 0);
-  const intentText = [task.objective || '', ...(Array.isArray(task.followups) ? task.followups.map(f => f?.message || '') : [])].join('\n');
-  const usedTools = new Set(
-    (Array.isArray(context.history) ? context.history : [])
-      .map(e => e?.data?.name || e?.data?.tool)
-      .filter(Boolean),
-  );
-  const needHistory = [task.workingSummary?.compactedBeforeSeq, context.manifest?.compactedBeforeSeq, task.compactedBeforeSeq]
-    .some(seq => Number(seq) > 0) || usedTools.has('task.history');
-  if (isPlainLocalChat) {
-    const needLocalBrowser = LOCAL_BROWSER_GROUP_RE.test(intentText) || [...usedTools].some(n => String(n).startsWith('browser.'));
-    return rawTools.filter(t => LOCAL_PLAIN_CHAT_CORE_TOOLS.has(t.name) || (needHistory && t.name === 'task.history') || (needLocalBrowser && LOCAL_PLAIN_CHAT_BROWSER_TOOLS.has(t.name)));
-  }
-  const needBrowser = BROWSER_GROUP_RE.test(intentText) || [...usedTools].some(n => String(n).startsWith('browser.'));
-  const needDaemon = DAEMON_GROUP_RE.test(intentText) || usedTools.has('process.start');
-  const needOrch = ORCHESTRATION_GROUP_RE.test(intentText) || [...usedTools].some(n => /^(?:agent\.|workflow\.|autopilot\.|task\.schedule|ui\.ask)/.test(String(n)));
-
-  return rawTools.filter(t => {
-    const n = t.name;
-    if (CORE_PROJECT_TOOLS.has(n)) return true;
-    if (n.startsWith('browser.')) return needBrowser;
-    if (n === 'process.start' || n === 'process.logs' || n === 'process.stop') return needDaemon;
-    if (n === 'task.history') return needHistory;
-    if (/^(?:agent\.|workflow\.|autopilot\.|task\.schedule|task\.focus|ui\.ask)/.test(n)) return needOrch;
-    return true;
-  });
-}
 function retryAfterMilliseconds(value) {
   if (typeof value !== 'string' || !value.trim()) return undefined;
   const header = value.trim();

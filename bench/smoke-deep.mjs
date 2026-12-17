@@ -505,6 +505,36 @@ try {
       return `maxGap=${geo.maxActionGap}px · yDrift=${geo.maxActionYDrift}px · hdr=${geo.hdrHeight}px · 0 dupIds/tiny/unlabeled/micro`;
     });
 
+    await runCheck('Result actions distinguish approval, review and verified changes', async () => {
+      const states = await ev(`(() => {
+        const current = selectedData.task;
+        const review = { ...current, status: 'waiting_input', completionKind: null, verification: null,
+          blocker: { code: 'UNREGISTERED_ACCEPTANCE' }, pendingMessages: [], deferredMessages: [] };
+        const approval = { ...review, status: 'paused', pendingApproval: { tool: 'process.run' } };
+        const passed = { ...current, status: 'completed', verification: { status: 'pass', snapshotHash: selectedData.snapshotHash } };
+        const stale = { ...passed, verification: { ...passed.verification, snapshotHash: 'different' } };
+        const actions = task => {
+          renderControls(task);
+          return [...document.querySelectorAll('#task-controls [data-action]')].map(b => b.dataset.action);
+        };
+        try {
+          const card = document.createElement('div');
+          card.innerHTML = resultSummary(review, [], [{ path: 'index.html' }]);
+          return {
+            review: taskStatusLabel(review), approval: taskStatusLabel(approval),
+            competing: [...actions(review), ...actions(approval)].filter(a => ['resume','resume-budget','accept'].includes(a)),
+            canAccept: !!card.querySelector('[data-action="accept"]'),
+            canReview: !!card.querySelector('[data-tab="changes"]') && !!card.querySelector('[data-review-checks]'),
+            canResume: actions({ ...review, status: 'paused', blocker: null }).includes('resume'),
+            verified: checksCurrent(passed), stale: checksCurrent(stale),
+          };
+        } finally { renderControls(current); }
+      })()`);
+      assert.deepEqual(states, { review: 'Ready for review', approval: 'Approval needed', competing: [],
+        canAccept: true, canReview: true, canResume: true, verified: true, stale: false });
+      return 'Owner decision, approval, pause, current and stale evidence';
+    });
+
     await runCheck('Layer 7b · Live Thinking, Streaming Rail & Jump-Latest Geometry Gate (Multi-Theme)', async () => {
       const created = await fetch(`${baseUrl}/api/tasks`, {
         method: 'POST', headers: hdr,

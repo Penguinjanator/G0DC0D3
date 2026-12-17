@@ -1057,7 +1057,7 @@ export class RuntimeLifecycleMixin {
       return current;
     }, 'providers.updated', { from: task.providers, to: selected, providerId: selected[0], ...(sanitizedGen.deactivated.length ? { deactivatedParameters: sanitizedGen.deactivated } : {}), source: 'owner' });
   }
-  async accept(id) {
+  async accept(id, expectedSnapshotHash) {
     this.crew.assertIdle(id);
     if (this.sourceChanges.busy(id)) throw fault('SOURCE_BUSY', 'Source changes are still settling.');
     const task = this.getTask(id);
@@ -1065,6 +1065,9 @@ export class RuntimeLifecycleMixin {
     if (active.has(task.status) || this.runs.has(id) || this.broker.locks.has(id)) throw fault('TASK_ACTIVE', 'Pause and settle the task before accepting it.');
     if (task.status === 'cancelled' || task.status === 'completed') return task;
     const snapshot = await taskSnapshot(task.workspace);
+    if (expectedSnapshotHash !== undefined && snapshot.snapshotHash !== expectedSnapshotHash) {
+      throw fault('ACCEPTANCE_STALE', 'Files changed since review. Review the latest changes before accepting.');
+    }
     this.crew.assertIdle(id);
     const current = this.getTask(id);
     if (active.has(current.status) || this.runs.has(id) || this.broker.locks.has(id)) throw fault('TASK_ACTIVE', 'Task started while acceptance was capturing its snapshot; pause and settle it first.');

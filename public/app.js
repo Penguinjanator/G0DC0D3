@@ -547,7 +547,20 @@ function toolPhaseLabel(name, args) {
   return `Running ${name}…`;
 }
 function kindLabel(kind) { return kind === 'scripted' ? 'Scripted' : kind === 'codex' ? 'Live · Codex' : kind === 'claude' ? 'Live · Claude Code' : kind === 'antigravity-cli' ? 'Live · Google Antigravity' : kind === 'grok-cli' ? 'Live · Grok CLI' : kind === 'gemini-cli' ? 'Live · Gemini CLI' : kind === 'copilot-cli' ? 'Live · GitHub Copilot' : kind === 'http' ? 'Live · HTTP' : humanize(kind); }
-function taskStatusLabel(task) { return task.outcome?.label || (task.completionKind === 'imported' ? 'Imported' : task.completionKind === 'answered' ? 'Replied' : task.status === 'recovering' ? 'Recovering' : humanize(task.status)); }
+function needsOwnerReview(task) {
+  return task.status === 'waiting_input' && task.blocker?.code === 'UNREGISTERED_ACCEPTANCE'
+    && !task.pendingApproval && !task.pendingQuestion && !task.pendingMessages?.length && !task.deferredMessages?.length;
+}
+function checksCurrent(task) {
+  const hash = selectedData?.task?.id === task.id && selectedData.snapshotHash;
+  return Boolean(hash && task.verification?.status === 'pass' && task.verification.snapshotHash === hash);
+}
+function taskStatusLabel(task) {
+  if (task.pendingApproval) return 'Approval needed';
+  if (task.pendingQuestion) return 'Answer needed';
+  if (needsOwnerReview(task)) return 'Ready for review';
+  return task.outcome?.label || (task.completionKind === 'imported' ? 'Imported' : task.completionKind === 'answered' ? 'Replied' : task.status === 'recovering' ? 'Recovering' : humanize(task.status));
+}
 function statusBadge(status) { return `<span class="status-badge ${escapeHTML(status)}"><span class="status-dot ${escapeHTML(status)}"></span>${escapeHTML(status === 'recovering' ? 'Recovering' : humanize(status))}</span>`; }
 function timeLabel(value) {
   if (!value) return '';

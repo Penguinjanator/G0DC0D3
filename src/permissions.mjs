@@ -80,6 +80,7 @@ export const TOOL_RISK_CLASS = Object.freeze({
   'git.diff': 'read_only',
   'git.log': 'read_only',
   'check.run': 'read_only',
+  'tools.discover': 'read_only',
   'task.history': 'read_only',
   'task.todo': 'read_only',
   'task.focus': 'read_only',

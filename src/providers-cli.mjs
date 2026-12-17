@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { selectProgressiveTools } from './tool-selection.mjs';
 import { TOOLS } from './broker.mjs';
 import { STRICT_DEFAULT_PRESET } from './permissions.mjs';
 import { resolveCatalogEntry } from './model-catalog.mjs';
@@ -124,7 +125,7 @@ export class CodexProvider {
     const cleaned = privacy.redactOutboundSecrets === false ? { value: context, count: 0 } : redactOutboundValue(context, extraSecrets || environmentSecrets());
     context = cleaned.value;
     onOutbound?.({ providerId: this.id, host: 'cli:codex', protocol: this.kind, zdrClass: gate.posture.zdrClass, zdrFlags: ['cli:telemetry-disabled'], secretsRedacted: cleaned.count, blocked: false });
-    const tools=context.tools??canonicalTools;
+    const tools = selectProgressiveTools(context.tools ?? canonicalTools, context, { tier: this.tier });
     // Generate from the advertised registry each turn: a new broker tool cannot silently
     // disappear behind a stale CLI schema, and a restricted turn cannot gain extra tools.
     const schemaDir=await fs.mkdtemp(path.join(tmpdir(),'g0d-decision-'));
@@ -153,8 +154,8 @@ export class CodexProvider {
       if (dashIdx >= 0) args.splice(dashIdx, 0, ...imgFlags);
       else args.push(...imgFlags);
     }
-    const prompt=compilePrompt({...context,tools})+`\n\nThis is a planner-only bridge. DO NOT invoke any Codex tools. Return only the JSON schema next-action envelope.\n`+
-      `For tool actions set type="tool", calls=[{id:"a stable unique identifier",name:"repo.write",arguments:"a JSON string of arguments"}], text="", finish="continue".\n`+
+    const prompt=compilePrompt({...context,tools})+`\n\nThis is a planner-only bridge. DO NOT invoke any Codex tools. Return only the JSON schema next-action envelope. Use the supplied file contents directly. Batch independent edits and run verification after the edits in the same ordered batch when possible. After success, report the result immediately.\n`+
+      `For tool actions set type="tool", calls=[{id:"a stable unique identifier",name:"repo.write",arguments:"a JSON string of arguments"}], text="optional brief progress or empty", finish="continue".\n`+
       `Available tools: ${JSON.stringify(tools)}\n`+
       `For a final response set type="message",calls=[],text="summary",finish="done". Native tool actions are unavailable; the outer local tool broker executes the described calls.`;
     const result=await new Promise((resolve,reject)=>{
@@ -255,7 +256,7 @@ export class CodexProvider {
     if(!value||typeof value!=='object'||Array.isArray(value)||!['tool','message'].includes(value.type)||!Array.isArray(value.calls)||typeof value.text!=='string'||!['continue','done','refusal'].includes(value.finish)||Object.keys(value).some(key=>!['type','calls','text','finish'].includes(key)))throw Object.assign(new Error('Codex bridge returned an invalid decision envelope'),{code:'tool_protocol'});
     if((value.type==='tool'&&(!value.calls.length||value.finish!=='continue'))||(value.type==='message'&&value.calls.length))throw Object.assign(new Error('Codex bridge returned inconsistent decision fields'),{code:'tool_protocol'});
     const meta={usage:events.findLast(e=>e.type==='turn.completed')?.usage||null,model:this.model||'codex-configured-default',evidenceKind:'live_codex_cli',accounting:this.accounting,...formatThinking(thinking)};
-    if(value.type==='tool')return{type:'tool',calls:normalizeCalls(value.calls,toolAliases(tools),tools),...meta};
+    if(value.type==='tool')return{type:'tool',calls:normalizeCalls(value.calls,toolAliases(tools),tools),...(value.text.trim() ? { text: value.text } : {}),...meta};
     return{type:'message',text:value.text||'',finish:value.finish||'done',...meta};
     } finally { await fs.rm(schemaDir,{recursive:true,force:true}); }
   }
@@ -505,7 +506,7 @@ export function parsePlannerDecisionEnvelope(rawText, tools, providerLabel = 'CL
     throw Object.assign(new Error(`${providerLabel} returned inconsistent decision fields`), { code: 'tool_protocol' });
   }
   return value.type === 'tool'
-    ? { type: 'tool', calls: normalizeCalls(value.calls, toolAliases(tools), tools) }
+    ? { type: 'tool', calls: normalizeCalls(value.calls, toolAliases(tools), tools), ...(value.text?.trim() ? { text: value.text } : {}) }
     : { type: 'message', text: value.text || '', finish: value.finish || 'done' };
 }
 
@@ -952,7 +953,7 @@ export class AntigravityCliProvider extends CodexProvider {
     context = cleaned.value;
     const tryAcpInit = Boolean(this.acpEnabled && !this._acpUnsupported);
     onOutbound?.({ providerId: this.id, host: tryAcpInit ? 'acp:antigravity' : 'cli:antigravity', protocol: tryAcpInit ? 'acp-v1' : this.kind, zdrClass: gate.posture.zdrClass, zdrFlags: tryAcpInit ? ['acp:persistent-stdio', 'cli:telemetry-disabled'] : ['cli:telemetry-disabled'], secretsRedacted: cleaned.count, blocked: false });
-    const tools = context.tools ?? canonicalTools;
+    const tools = selectProgressiveTools(context.tools ?? canonicalTools, context, { tier: this.tier });
     const taskId = typeof context.task?.id === 'string' && context.task.id ? context.task.id : null;
     const history = Array.isArray(context.history) ? context.history : [];
     const maxEventSeq = history.reduce((m, e) => (Number.isInteger(e?.seq) && e.seq > m ? e.seq : m), 0);

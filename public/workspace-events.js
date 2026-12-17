@@ -773,8 +773,15 @@ document.addEventListener('click', (event) => {
   if (fixture) { if ($('#settings-dialog')?.open) $('#settings-dialog').close(); openCreate(fixture.dataset.createFixture); return; }
   const source = event.target.closest('[data-create-source]');
   if (source) { setCreateSource(source.dataset.createSource); return; }
+  const review = event.target.closest('[data-review-task]');
+  if (review && (review.dataset.reviewTask !== selectedId || selectedData?.task?.id !== selectedId)) return;
+  if (event.target.closest('[data-review-checks]')) { void openSettings('tools', { scrollTo: '#checks-form' }); return; }
   const action = event.target.closest('[data-action]');
-  if (action) { taskAction(action.dataset.action); return; }
+  if (action) {
+    if (review && (!needsOwnerReview(selectedData.task) || selectedData.task.sourceBusy || sourceActionBusy || selectedData.task.draining)) return;
+    taskAction(action.dataset.action);
+    return;
+  }
   const tab = event.target.closest('[data-tab]');
   if (tab) { chooseTab(tab.dataset.tab); return; }
   if (event.target.closest('[data-mobile-inspector]')) setInspector(true, true);

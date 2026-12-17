@@ -241,3 +241,46 @@ test('progressive tool disclosure trims project schemas by default and unlocks s
   assert.match(compact, /<workspace_files count="1">[\s\S]*src\/auth\.mjs/);
   assert.match(compact, /<objective>\nFix parser\n<\/objective>/);
 });
+
+test('everyday requests expose the right tools without relying on product names', () => {
+  const probes = [
+    ['Delegate one review to a second agent.', 'agent.spawn'],
+    ['Use a subagent to review the patch.', 'agent.spawn'],
+    ['Give me a clickable choice between these three options.', 'ui.ask'],
+    ['Ask me to pick one of three alternatives.', 'ui.ask'],
+    ['Open the checkout page and verify that the purchase button works.', 'browser.open'],
+    ['Launch the site and verify it at phone width.', 'process.start'],
+    ['Start a dev server and preview the website.', 'process.start'],
+    ['Take a screenshot of the checkout page.', 'browser.screenshot'],
+    ['Take a screenshot of this page.', 'browser.screenshot', true],
+    ['Check the page in a browser and take a screenshot.', 'browser.screenshot', true],
+    ['Save my preference in memory.', 'memory.save', true],
+    ['Show me a clickable multiple choice question.', 'ui.ask', true],
+    ['Search the web for the latest version.', 'web.search', true],
+    ['Fix render.mjs and add a test.', 'browser.open', false, false],
+    ['Fix pricing.mjs and add a test.', 'browser.open', false, false],
+  ];
+  for (const [objective, name, local, shown = true] of probes) {
+    const tools = selectProgressiveTools(TOOLS, { task: { objective, workspaceKind: local ? 'conversation' : 'project' } },
+      { tier: local ? 'local' : 'standard' });
+    assert.equal(tools.some(t => t.name === name), shown, objective);
+  }
+});
+
+test('discovery reveals only the requested group from the current allowed list', () => {
+  const task = { workspaceKind: 'conversation', objective: 'Help me with this' };
+  const discover = (group, ok = true) => ({ type: 'tool.completed', data: { name: 'tools.discover', result: { ok, group } } });
+  const names = (history, registry = TOOLS) => selectProgressiveTools(registry, { task, history }, { tier: 'local' }).map(t => t.name);
+  assert.ok(names([]).includes('tools.discover'));
+  for (const [group, tool] of Object.entries({ agents: 'agent.spawn', memory: 'memory.save', workspace: 'repo.patch', browser: 'browser.open', server: 'process.start' })) {
+    assert.ok(!names([discover(group, false)]).includes(tool));
+    assert.ok(names([discover(group)]).includes(tool));
+    assert.ok(!names([discover(group)], TOOLS.filter(t => t.name !== tool)).includes(tool));
+  }
+  assert.ok(!names([discover('browser')]).includes('agent.spawn'));
+  assert.ok(names([{ type: 'tool.completed', data: { name: 'repo.patch' } }]).includes('repo.patch'));
+  task.planMode = true;
+  const restricted = names([discover('workspace'), discover('server'), discover('memory')]);
+  assert.ok(!restricted.some(n => ['repo.patch', 'memory.save', 'process.start'].includes(n)));
+  assert.deepEqual(names([discover('agents')], []), []);
+});

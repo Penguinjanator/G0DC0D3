@@ -2476,7 +2476,8 @@ function renderControls(task) {
   const playSvg = '<svg class="task-ctrl-ico" width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.2 2.8a1 1 0 0 1 1.5-.86l7.8 4.6a1 1 0 0 1 0 1.72l-7.8 4.6a1 1 0 0 1-1.5-.86V2.8Z"/></svg>';
   const pauseSvg = '<svg class="task-ctrl-ico" width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>';
   if (task.status === 'queued') controls += `<button type="button" class="button button-primary" data-action="run">${playSvg}<span>Run task</span></button>`;
-  if (RESUMABLE.has(task.status)) {
+  const decisionPending = task.pendingApproval || task.pendingQuestion || needsOwnerReview(task);
+  if (RESUMABLE.has(task.status) && !decisionPending) {
     const budgetExhausted = task.status === 'paused_budget' || (Number(task.policy?.maxCalls || 0) > 0 && Number(task.calls || 0) >= Number(task.policy.maxCalls));
     if (budgetExhausted && Number(task.policy?.maxCalls || 0) < 10000) {
       controls += `<button type="button" class="button button-primary" data-action="resume-budget" title="Add 300 calls to this chat’s call budget and resume">${playSvg}<span>Continue (+300 calls)</span></button>`;
@@ -2487,7 +2488,7 @@ function renderControls(task) {
   if (ACTIVE.has(task.status)) controls += `<button type="button" class="button button-secondary" data-action="pause">${pauseSvg}<span>Pause</span></button>`;
   if (!TERMINAL.has(task.status)) controls += '<button type="button" class="button button-quiet" data-action="cancel">Cancel</button>';
 
-  if (task.status === 'completed' && !['answered', 'imported'].includes(task.completionKind)) controls += `<button type="button" class="button button-quiet checks-shortcut" data-mobile-inspector>${task.completionKind === 'user_accepted' ? 'Owner accepted' : task.verification?.status === 'pass' ? '✓ Checks passed' : 'Closed · review checks'}</button>`;
+  if (task.status === 'completed' && !['answered', 'imported'].includes(task.completionKind)) controls += `<button type="button" class="button button-quiet checks-shortcut" data-mobile-inspector>${task.completionKind === 'user_accepted' ? 'Owner accepted' : checksCurrent(task) ? '✓ Checks passed' : 'Review checks'}</button>`;
 
   const apIcon = '<svg class="task-menu-ico" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 6.5a3.5 3.5 0 1 0 0 7c2.4 0 4.8-7 7.2-7a3.5 3.5 0 1 1 0 7c-2.4 0-4.8-7-7.2-7Z"/></svg>';
   const stopIcon = '<svg class="task-menu-ico" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="2"/></svg>';
@@ -2505,7 +2506,7 @@ function renderControls(task) {
   const apRem = apActive ? formatAutopilotRemaining(task.autopilot.expiresAt) : '';
   runItems.push(`<button type="button" class="button button-quiet${apActive ? ' is-accent' : ''}" data-autopilot-task="${tidEnc}">${apIcon}<span>${apActive ? `Autopilot · ${escapeHTML(apRem)}` : 'Autopilot…'}</span></button>`);
   if (apActive) runItems.push(`<button type="button" class="button button-quiet danger-menu-btn" data-stop-autopilot-task="${tidEnc}">${stopIcon}<span>Stop Autopilot</span></button>`);
-  if (!TERMINAL.has(task.status) && !ACTIVE.has(task.status) && task.status !== 'queued' && !task.pendingMessages?.length) {
+  if (!TERMINAL.has(task.status) && !ACTIVE.has(task.status) && task.status !== 'queued' && !task.pendingMessages?.length && !task.deferredMessages?.length && !decisionPending) {
     runItems.push(`<button type="button" class="button button-quiet" data-action="accept" title="Accept the current result; recorded check failures and gaps are preserved">${checkIcon}<span>Accept result</span></button>`);
   }
   const ownerChecks = Boolean(task.checks?.length && task.checksContractVersion === task.contractVersion);

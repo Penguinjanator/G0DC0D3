@@ -1250,8 +1250,9 @@ function renderEvidence(task) {
     $('#evidence').innerHTML = `<div class="verification-banner"><span class="verification-symbol" aria-hidden="true">◎</span><div><strong>Not checked</strong></div></div><p class="evidence-note">${escapeHTML(evidenceLabel)}</p>`;
     return;
   }
-  const status = verification.status ?? 'unknown';
-  const title = status === 'pass' ? 'Checks passed' : status === 'fail' ? 'Checks failed' : 'Checks incomplete';
+  const stale = verification.status === 'pass' && !checksCurrent(task);
+  const status = stale ? 'unknown' : verification.status ?? 'unknown';
+  const title = stale ? 'Files changed since checks ran' : status === 'pass' ? 'Checks passed' : status === 'fail' ? 'Checks failed' : 'Checks incomplete';
   const symbol = status === 'pass' ? '✓' : status === 'fail' ? '×' : '◌';
   const checks = Array.isArray(verification.checks) ? verification.checks : [];
   const renderCheck = (check) => `<div class="evidence-check"><span class="check-icon ${escapeHTML(check.status)}" aria-label="${escapeHTML(check.status)}">${check.status === 'pass' ? '✓' : check.status === 'fail' ? '×' : '?'}</span><div><strong>${escapeHTML(check.name)}</strong>${check.detail ? `<p>${escapeHTML(typeof check.detail === 'string' ? check.detail : pretty(check.detail))}</p>` : ''}</div></div>`;
@@ -1360,7 +1361,7 @@ function renderSelected(data, force = false, opts = {}) {
   window.G0DBrowserLive?.syncTask(task);
   const signature = JSON.stringify([
     task.id, task.version, task.eventSeq, task.epoch, task.status, task.updatedAt,
-    task.planMode, task.effort, task.providerId, task.title, task.completionKind,
+    task.planMode, task.effort, task.providerId, task.title, task.completionKind, data.snapshotHash,
     Boolean(data.crewBusy), data.crew?.status || '',
     (data.files || []).length, (data.diff || []).length, (data.sourceApplications || []).length,
     task.pendingApproval?.id || null, task.blocker?.code || null, task.blocker?.message || null,
@@ -1408,7 +1409,8 @@ function renderSelected(data, force = false, opts = {}) {
   $('#selected-id').dataset.fullId = task.id;
   if (!$('#selected-title .inline-rename-input')) setText('#selected-title', task.title || 'Untitled task');
   setText('#selected-objective', task.objective);
-  const statusHtml = task.outcome && task.outcome.kind !== 'answered' ? `<span class="status-badge">${escapeHTML(task.outcome.label)}</span>` : task.status === 'completed' ? '' : statusBadge(task.status);
+  const hasDecision = task.pendingApproval || task.pendingQuestion || needsOwnerReview(task);
+  const statusHtml = hasDecision || (task.outcome && task.outcome.kind !== 'answered') ? `<span class="status-badge">${escapeHTML(taskStatusLabel(task))}</span>` : task.status === 'completed' ? '' : statusBadge(task.status);
   const planBadge = task.planMode ? '<span class="plan-mode-badge" title="Read-only Plan Mode">Plan</span>' : '';
   const tierName = String(provider?.tier || 'standard').toLowerCase();
   const tierBadge = provider?.tier ? `<span class="meta-chip tier-chip tier-${escapeHTML(tierName)}" title="Provider tier">${escapeHTML(provider.tier)}</span>` : '';
@@ -2826,13 +2828,17 @@ async function taskAction(action) {
       await api(`/api/tasks/${encodeURIComponent(taskId)}/policy`, { method: 'PATCH', body: JSON.stringify({ maxCalls: nextMaxCalls }) });
       endpointAction = 'resume';
     }
-    const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: '{}' });
+    const body = action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : {};
+    const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: JSON.stringify(body) });
     if (selectedData && selectedId === taskId && task) renderSelected({ ...selectedData, task }, true);
     await refresh();
     if (action === 'resume-budget') toast('Added +300 calls and resumed.');
     if (action === 'accept') toast('Owner acceptance recorded. Check outcomes remain unchanged.');
-  } catch (error) { errorIn('#global-error', error); toast(error.message); }
-  finally { actionBusy = false; if (selectedData?.task) renderControls(selectedData.task); }
+  } catch (error) {
+    errorIn('#global-error', error);
+    toast(error.message);
+    if (action === 'accept' && selectedId === taskId) await selectTask(taskId);
+  } finally { actionBusy = false; if (selectedData?.task) renderControls(selectedData.task); }
 }
 
 

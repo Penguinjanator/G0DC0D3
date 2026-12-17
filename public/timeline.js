@@ -219,6 +219,7 @@ function humanizeToolStep(event) {
     return { verb: 'Verifying', target: 'workspace checks & tests', badge: '', badgeKind: 'accent', isErr: false };
   }
   if (event?.type === 'evaluation.completed') {
+    if (data.status === 'unknown') return { verb: 'Review needed', target: data.summary || 'Checks incomplete', badge: '', badgeKind: 'muted', isErr: false };
     const ok = data.status === 'pass';
     return {
       verb: ok ? 'Verified' : 'Check failed',
@@ -424,6 +425,8 @@ function stepIndicator(step, running = false) {
 }
 
 function conversationWork(events, openDetails) {
+  // An absent acceptance plan is explained by the result card. No check ran.
+  events = events.filter(e => e.type !== 'evaluation.completed' || e.data?.code !== 'UNREGISTERED_ACCEPTANCE');
   if (!events.length) return '';
   const key = `work-${events[0].id ?? events[0].seq}`;
   const stepEvents = events.filter((event) => [
@@ -545,6 +548,26 @@ function liveTurnAnchor(task, turnEvents, previous) {
   // reply's clock to old conversation history while the event fetch catches up.
   if (Number.isFinite(boundary) && (!Number.isFinite(started) || started < boundary)) return boundary;
   return Number.isFinite(started) ? started : (streamTurnStartedAt || (Number.isFinite(updated) ? updated : Date.now()));
+}
+
+function resultSummary(task, events, diff) {
+  const review = needsOwnerReview(task);
+  const verified = task.status === 'completed' && task.completionKind !== 'user_accepted' && checksCurrent(task);
+  if (!review && !verified) return '';
+  const lastRun = events.findLast(e => e.type === 'tool.completed' && e.data?.name === 'process.run' && !e.data.result?.skipped);
+  const exit = lastRun?.data.result?.exitCode;
+  const changed = diff.length;
+  const links = [];
+  if (changed) links.push(`<button type="button" class="button button-quiet" data-tab="changes">Review changes · ${changed}</button>`);
+  if (Number.isInteger(exit)) links.push(`<button type="button" class="button button-quiet" data-tab="activity">${exit === 0 ? 'Last command passed' : 'Last command failed'}</button>`);
+  if (review) {
+    links.push('<button type="button" class="button button-quiet" data-review-checks>Add check</button>');
+    links.push(`<button type="button" class="button button-primary" data-action="accept" ${task.sourceBusy || isCrewBusy(task) ? 'disabled' : ''}>Accept result</button>`);
+  } else {
+    links.push('<button type="button" class="button button-quiet" data-mobile-inspector>View evidence</button>');
+  }
+  const note = review ? 'Ready for review · No independent check saved' : 'Checks passed for this version.';
+  return `<section class="result-summary" data-review-task="${escapeHTML(task.id)}" aria-label="Result"><strong>${note}</strong><div>${links.join('')}</div></section>`;
 }
 
 function renderTimeline(events, total, task) {
@@ -710,9 +733,10 @@ function renderTimeline(events, total, task) {
       const cd = event.data;
       const cKey = `conclave-done-${event.id ?? event.seq}`;
       const entries = Array.isArray(cd.entries) ? cd.entries : [];
-      const specNames = (cd.specialists || []).map(s => `${s.sigil || '✦'} ${s.name || s.slug}`).join(' · ');
-      const bbHtml = entries.map(e => `<div class="conclave-bb-entry"><div class="conclave-bb-head"><strong>R${escapeHTML(e.round)} · ${escapeHTML(e.agentName || e.role)}</strong><span class="conclave-bb-kind">${escapeHTML(e.kind || 'finding')} · ${escapeHTML(e.modelLabel || 'Auto')}</span></div><p class="conclave-bb-excerpt">${escapeHTML(String(e.excerpt || '').slice(0, 600))}</p></div>`).join('');
-      messages.push(`<details class="overseer-receipt conclave-verdict-receipt" data-disclosure="${escapeHTML(cKey)}" ${openDetails.has(cKey) ? 'open' : ''}><summary><span aria-hidden="true">✦</span><span class="overseer-receipt-title">Conclave · ${escapeHTML(cd.modeLabel || cd.mode || 'Council')} (${escapeHTML(cd.rounds || 2)} rounds)</span><span>${escapeHTML(specNames || `${entries.length} specialist contributions`)}${cd.durationMs ? ` · ${escapeHTML(duration(cd.durationMs))}` : ''}</span></summary><div class="overseer-receipt-body">${bbHtml || '<p class="field-help">No blackboard notes recorded.</p>'}</div></details>`);
+      const submitted = entries.filter(e => e.ok !== false).length;
+      const contributions = entries.length ? `${submitted} of ${entries.length} contributions` : 'No contributions recorded';
+      const bbHtml = entries.map(e => `<div class="conclave-bb-entry"><div class="conclave-bb-head"><strong>R${escapeHTML(e.round)} · ${escapeHTML(e.agentName || e.role)}</strong><span class="conclave-bb-kind">${e.ok === false ? 'Failed' : escapeHTML(e.kind || 'finding')} · ${escapeHTML(e.modelLabel || 'Auto')}</span></div><p class="conclave-bb-excerpt">${escapeHTML(String(e.excerpt || '').slice(0, 600))}</p></div>`).join('');
+      messages.push(`<details class="overseer-receipt conclave-verdict-receipt" data-disclosure="${escapeHTML(cKey)}" ${openDetails.has(cKey) ? 'open' : ''}><summary><span aria-hidden="true">✦</span><span class="overseer-receipt-title">Conclave · ${escapeHTML(cd.modeLabel || cd.mode || 'Council')} (${escapeHTML(cd.rounds || 2)} rounds)</span><span>${contributions}${cd.durationMs ? ` · ${escapeHTML(duration(cd.durationMs))}` : ''}</span></summary><div class="overseer-receipt-body">${bbHtml || '<p class="field-help">No worker notes recorded.</p>'}</div></details>`);
     } else if (event.type === 'conclave.worker_paused' && event.data) {
       flush();
       const paused = event.data;
@@ -763,8 +787,8 @@ function renderTimeline(events, total, task) {
   if (!ACTIVE.has(task.status)) flush();
   if (typeof renderConversationQueue === 'function') messages.push(renderConversationQueue(task, openDetails));
   const visiblePartial = task.outcome?.kind === 'partial' && conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded)?.data?.replyOutcome?.kind === 'partial';
-  const suppressUnregisteredChecks = task.blocker?.code === 'UNREGISTERED_ACCEPTANCE';
-  if (task.blocker?.message && !suppressUnregisteredChecks && !visiblePartial && !ACTIVE.has(task.status) && !TERMINAL.has(task.status)) messages.push(conversationMessage({ role: 'system', text: task.outcome ? `${task.outcome.label}\n\n${task.outcome.detail}` : task.blocker.message, raw: task.outcome ? task.blocker : null, time: task.updatedAt, key: `blocker-${task.id}` }, openDetails));
+  const inlineDecision = task.pendingApproval || task.pendingQuestion || (task.status === 'waiting_input' && needsOwnerReview(task));
+  if (task.blocker?.message && !inlineDecision && !visiblePartial && !ACTIVE.has(task.status) && !TERMINAL.has(task.status)) messages.push(conversationMessage({ role: 'system', text: task.outcome ? `${task.outcome.label}\n\n${task.outcome.detail}` : task.blocker.message, raw: task.outcome ? task.blocker : null, time: task.updatedAt, key: `blocker-${task.id}` }, openDetails));
   // Keep background context compaction silent in main chat prose (auditable in Activity/Details inspector)
   if (ACTIVE.has(task.status)) {
     const lastUserIdx = events.findLastIndex(e => ['user.message', 'user.messages.applied', 'conversation.rewound'].includes(e.type));
@@ -982,6 +1006,10 @@ function renderTimeline(events, total, task) {
     const replyLabel = providerById(replyProv)?.label || replyProv || 'model';
     const showKeepRolling = task.status === 'waiting_input' && (task.blocker?.code === 'VENICE_OUTPUT_LIMIT' || task.outcome?.kind === 'partial');
     messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar">${showKeepRolling ? `<button type="button" class="button button-primary report-refusal-btn" data-continue-output="${escapeHTML(task.id)}" title="Continue seamlessly from where the output stopped">Keep rolling →</button>` : ''}${replyProv ? `<button type="button" class="button button-quiet report-refusal-btn" data-model-pref="pin" data-pref-id="${escapeHTML(replyProv)}" title="Pin ${escapeHTML(replyLabel)} higher in your waterfall">★ Prefer</button><button type="button" class="button button-quiet report-refusal-btn" data-model-pref="demote" data-pref-id="${escapeHTML(replyProv)}" title="Demote ${escapeHTML(replyLabel)} lower in your waterfall">⊘ Demote</button>` : ''}<button type="button" class="button button-quiet report-refusal-btn" data-report-refusal="${escapeHTML(task.id)}" title="Flag the last reply as an over-refusal to trigger G0DM0D3 retry/switch and train local refusal detection">↻ Over-refusal? Retry / Switch</button></div>`;
+  }
+
+  if (!task.draining && (task.status === 'waiting_input' || (task.status === 'completed' && task.verification?.status === 'pass'))) {
+    messages.__liveRailHtml = resultSummary(task, conversationEvents.slice(activeTurnStartIdx), selectedData?.diff || []) + (messages.__liveRailHtml || '');
   }
 
   // Incremental DOM reconciliation: keep #timeline-history, #timeline-live-rail, and #stream-slot
