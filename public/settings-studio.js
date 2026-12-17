@@ -120,7 +120,8 @@ function renderSettingsSearchResults(rawQuery) {
         continue;
       }
       const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!rawTxt || !rawTxt.toLowerCase().includes(q)) continue;
+      const alias = el.dataset.searchKeywords?.includes(q);
+      if (!rawTxt || (!alias && !rawTxt.toLowerCase().includes(q))) continue;
       let title = '';
       let desc = '';
       const heading = el.querySelector('h3, h4, strong, legend');
@@ -147,11 +148,12 @@ function renderSettingsSearchResults(rawQuery) {
       seen.add(key);
       const modelSub = el.closest('[data-model-subtab]')?.dataset?.modelSubtab || null;
       const transSub = el.closest('[id^="trans-panel-"]')?.id?.replace('trans-panel-', '') || null;
-      matches.push({ tabId: tab.id, tabLabel: tab.label, subtab: modelSub || transSub, title, desc, targetEl: el });
+      matches.push({ tabId: tab.id, tabLabel: tab.label, subtab: modelSub || transSub, title, desc, alias, targetEl: el });
     }
   }
   // Prefer the exact control to a broad category whose hint also mentions it.
-  matches.sort((a, b) => Number(b.title.toLowerCase().includes(q)) - Number(a.title.toLowerCase().includes(q)));
+  const directMatch = item => Number(item.alias || item.title.toLowerCase().includes(q));
+  matches.sort((a, b) => directMatch(b) - directMatch(a));
   box._targets = matches;
   box.classList.remove('hidden');
   box.innerHTML = `<header class="settings-pane-head"><h3>Search results</h3><p>${matches.length} matching setting${matches.length === 1 ? '' : 's'} for “${escapeHTML(rawQuery.trim())}”</p></header>` + (matches.length

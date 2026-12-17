@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { createApp } from '../src/server.mjs';
+import { BrowserPool } from '../src/browser-env.mjs';
+import { openConclaveFixture } from './helpers/conclave-browser.mjs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
+
+test('review preserves preview and distinguishes saved checks, acceptance and source application', async t => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-project-review-')));
+  const project = path.join(dir, 'site'), original = path.join(project, 'index.html');
+  await fs.mkdir(project);
+  await fs.writeFile(original, '<h1>Welcome</h1>');
+  await fs.writeFile(path.join(project, 'package.json'), '{"scripts":{"test":"node --version"}}');
+  let calls = 0;
+  const provider = {
+    id: 'demo', model: 'Hermes-4-405B', label: 'Demo', kind: 'http', available: true,
+    baseUrl: 'https://example.invalid/v1', capabilities: { tools: true, nativeTools: true },
+    async turn(context) {
+      if (++calls === 1) {
+        const expectedHash = context.files.find(file => file.path === 'index.html')?.sha256 ?? null;
+        return { type: 'tool', calls: [{ id: 'heading', name: 'repo.write', args: { path: 'index.html', content: '<h1>Hello Alice</h1>', expectedHash } }], finish: 'continue' };
+      }
+      return { type: 'message', text: 'The heading says Hello Alice.', finish: 'done' };
+    },
+  };
+  const app = await createApp({ dataDir: path.join(dir, 'data'), providers: new Map([[provider.id, provider]]),
+    auth: false, startScheduler: false, cliDiscovery: { home: dir, environment: { PATH: '' } } });
+  const pool = new BrowserPool(), id = 'project-review';
+  t.after(async () => {
+    await pool.closeAll();
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const click = await openConclaveFixture(app, pool, id, await app.listen(0));
+  // Include AppContainer startup and the file worker's own 30-second deadline on Windows.
+  const wait = (expression, label) => waitForBrowserState(pool, id, expression, label, process.platform === 'win32' ? 45000 : 20000);
+  const read = async expression => (await pool.evaluate(id, { expression })).result;
+  const type = (selector, text, submit = false) => pool.act(id, { action: 'type', selector, text, clear: true, submit }, { privacy: { localOnly: false } });
+  const summary = text => wait(`Boolean($('.result-summary')?.innerText.includes(${JSON.stringify(text)}))`, text);
+  const save = async () => {
+    await click('#checks-form button[type=submit]');
+    await wait('!settingsBusy && Boolean(selectedData.task.checks.length)', 'saved checks');
+    await click('#settings-dialog [data-close="settings-dialog"]');
+  };
+
+  await click('#composer-project');
+  await type('[data-project-quick-input]', project, true);
+  await wait('Boolean(pendingProjectPreview?.snapshotHash)', 'project folder attached');
+  await type('#composer-input', 'Change the heading to Hello Alice.', true);
+  await summary('1 file not applied');
+  await wait("Boolean($('#artifact-dock iframe')?.checkVisibility())", 'live preview');
+  const preview = await read("$('#artifact-dock iframe').src");
+  await click('.result-summary [data-tab=changes]');
+  await wait("!$('#artifact-dock').checkVisibility() && $('.diff-viewer').clientWidth > 600", 'expanded diff');
+  await click('#task-views-menu summary');
+  await click('.workspace-tab[data-tab=timeline]');
+  await wait("$('#artifact-dock').checkVisibility()", 'preview restored');
+  assert.equal(await read("$('#artifact-dock iframe').src"), preview);
+  await click('[data-review-checks]');
+  await wait("Boolean($('#checks-form .check-chip')?.checkVisibility())", 'suggested project check');
+  await click('#checks-form .check-chip');
+  await save();
+  await summary('1 check saved · commands off');
+  assert.equal(await read("Boolean($('[data-resume-checks]'))"), 'false');
+  await click('.result-summary [data-action=accept]');
+  await summary('Owner accepted');
+  assert.equal(await fs.readFile(original, 'utf8'), '<h1>Welcome</h1>');
+  await click('#new-thread');
+  await click('[data-select-task]');
+  await summary('1 file not applied');
+  await click('.result-summary [data-source-preview]');
+  await wait("!$('#source-review-confirm').disabled", 'reviewed source file');
+  await click('#source-review-confirm');
+  await summary('Applied to your project');
+  assert.equal(await fs.readFile(original, 'utf8'), '<h1>Hello Alice</h1>');
+
+  await type('#composer-input', 'Check the file again.', true);
+  await summary('Checks from an earlier request');
+  await click('[data-review-checks]');
+  await click('#checks-form .verify-text');
+  await type('#settings-checks', '@file index.html');
+  await save();
+  await summary('1 check saved · not run');
+  await click('[data-resume-checks]');
+  await click('#confirm-cancel');
+  assert.equal(calls, 3);
+  await click('[data-resume-checks]');
+  await click('#confirm-accept');
+  await summary('Checks passed for this version');
+  assert.equal(calls, 4);
+  assert.equal(await read('selectedData.task.execution.enabled'), 'false');
+});

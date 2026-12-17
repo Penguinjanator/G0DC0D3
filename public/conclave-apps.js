@@ -1,9 +1,29 @@
 // Keep native transcripts out of the normal timeline, prompts and memory.
 (() => {
   'use strict';
-  let current;
+  // Drafts never leave this window. Restore only after revalidating the
+  // server's directory token and the source and destination chat IDs.
+  const saved = new Map();
+  let current, counts = {}, revision;
   function reset() {
+    hide(false);
+    saved.clear();
+    counts = {};
+    window.G0DConclave?.updateHeaderBadge();
+  }
+  function observeTasks(tasks, activity) {
+    if (!activity) return;
+    if (revision !== undefined && activity.revision !== revision) reset();
+    revision = activity.revision;
+    const ids = new Set(tasks.map(t => t.id));
+    if (current?.taskId && !ids.has(current.taskId)) hide(false);
+    for (const id of saved.keys()) if (!ids.has(id)) saved.delete(id);
+    counts = activity.counts;
+    window.G0DConclave?.updateHeaderBadge();
+  }
+  function hide(remember = true) {
     if (!current) return;
+    if (remember) current.remember?.();
     clearTimeout(current.timer);
     clearTimeout(current.expiry);
     current.listeners.abort();
@@ -13,7 +33,7 @@
 
   function show(root, taskId, demo) {
     if (current?.root === root && current.taskId === taskId && current.demo === demo) return;
-    reset();
+    hide();
     const view = current = { root, taskId, demo, listeners: new AbortController() };
     if (demo) {
       root.textContent = 'Exit Preview to connect a coding harness.';
@@ -74,6 +94,7 @@
               <option value="4">4 min</option><option value="15">15 min</option><option value="30">30 min</option>
             </select></label>
           </div>
+          <button type="button" class="button button-secondary" id="na-shell" hidden>Enable sandboxed shell for this chat</button>
           <label class="na-consent"><input id="na-confirm" type="checkbox"> <span id="na-disclosure"></span></label>
           <div class="na-row na-submit"><small class="na-note" id="na-shortcut"></small>
             <button class="button button-primary" id="na-send" disabled>Start chat</button></div>
@@ -298,7 +319,8 @@
       };
       return;
     }
-    const drafts = new Map(), handoffs = new Map();
+    const previous = saved.get(taskId);
+    const drafts = previous?.drafts || new Map(), handoffs = previous?.handoffs || new Map();
     let misses = 0, historySeq = 0, historyRows = [];
     const elapsed = time => {
       const seconds = Math.max(0, Math.floor((Date.now() - time) / 1000));
@@ -313,7 +335,39 @@
       return label + ' ' + receipt.state;
     }
     const toolLabel = name => name?.replaceAll('_', ' ').replace(/^./, ch => ch.toUpperCase());
-    let selected = '', state, linking = false, seq = 0, handoff, sourceText, lastLog;
+    let selected = previous?.selected || '', state, linking = false, seq = 0, handoff, sourceText, lastLog;
+    const task = () => window.G0DApp.getSelectedData()?.task;
+    const permissions = t => [t?.execution?.enabled, t?.planMode, t?.workspaceMode].join('|');
+    let lastPermissions = permissions(task()), draftApp = '';
+    const draftKey = () => selected || 'new:' + draftApp;
+    function saveDraft() {
+      if (!state || linking) return;
+      const text = el('prompt').value;
+      if (handoff) handoffs.set(selected, { ...handoff, text, app: el('app').value });
+      else if (text) drafts.set(draftKey(), text);
+      else drafts.delete(draftKey());
+    }
+    view.remember = () => {
+      if (!state?.project) return;
+      saveDraft();
+      saved.set(taskId, { token: state.project.token, selected, drafts, handoffs, app: el('app').value });
+    };
+    view.syncTask = updated => {
+      if (!live() || pending || !state?.project || updated?.id !== taskId) return;
+      const signature = permissions(updated);
+      if (signature !== lastPermissions) {
+        lastPermissions = signature;
+        el('confirm').checked = false;
+        el('send').disabled = true;
+        void load();
+      }
+    };
+    el('shell').onclick = () => {
+      if (!live() || pending || task()?.id !== taskId) return;
+      el('confirm').checked = false;
+      if (task().execution?.enabled) void load();
+      else document.getElementById('header-shell-pill')?.click();
+    };
     view.focusApp = () => {
       if (!state || !preferred) return;
       const kind = preferred === 'codex-cli' ? 'codex' : preferred === 'claude-code' ? 'claude' : preferred;
@@ -526,10 +580,17 @@
       el('import').hidden = !!session || !!handoff || !codex;
       el('import').textContent = linking ? 'Write a message' : 'Link Codex chat';
       el('mission').hidden = linking || !!session || !!handoff;
-      el('mode').textContent = running ? (session.steering === 'steer' ? 'Steer the current Codex turn.'
+      const needsShell = agy && !state.project?.tools;
+      const unavailable = task()?.workspaceMode === 'live_ro' ? 'Use an isolated copy for Antigravity. This project is read-only.'
+        : task()?.planMode ? 'Switch to Build Mode to use Antigravity.'
+        : !window.G0DApp.getState().executionAvailable ? 'Sandboxed shell is unavailable on this device.' : '';
+      el('shell').hidden = !needsShell || !!unavailable;
+      el('shell').disabled = pending;
+      el('mode').textContent = needsShell ? unavailable || 'Antigravity needs sandboxed shell access for this chat.'
+        : running ? (session.steering === 'steer' ? 'Steer the current Codex turn.'
         : session.steering === 'queue' ? 'Send after this turn succeeds. Stop cancels the queue.' : 'Wait for this turn or stop it.')
         : linking ? 'Read only this Codex thread in the same project. Linked chats stay read-only in Godmode.'
-        : agy ? state.project?.tools ? 'Antigravity · Sandboxed plan mode. Tool activity appears here.' : 'Antigravity requires a project with execution enabled.'
+        : agy ? 'Antigravity · Sandboxed plan mode. Tool activity appears here.'
         : !state.project?.tools ? 'Project command execution is off.'
         : codex ? 'Codex · Read-only sandbox. Command activity appears here.' : 'Claude Code · Read, Glob and Grep only.';
       el('disclosure').textContent = linking ? 'Import this thread’s recent messages into Godmode.'
@@ -539,7 +600,12 @@
         : 'Use ' + (p?.name || 'app') + ' outside Godmode’s sandbox. It can share project context with its provider and use paid quota.';
       el('hint').hidden = !!session || linking || !!handoff;
       el('shortcut').hidden = linking;
-      el('prompt').placeholder = linking ? 'Paste a Codex chat link or thread ID' : session ? 'Continue this chat…' : 'Message ' + (p?.name || 'this app') + ' about this project…';
+      const recipient = session?.name || p?.name || 'this app';
+      el('prompt').placeholder = linking ? 'Paste a Codex chat link or thread ID'
+        : session?.steering === 'steer' ? 'Steer ' + recipient + '…'
+        : session?.steering === 'queue' ? 'Queue a message for ' + recipient + '…'
+        : session ? 'Follow up with ' + recipient + '…' : 'Message ' + recipient + ' about this project…';
+      el('prompt').setAttribute('aria-label', el('prompt').placeholder);
       el('send').textContent = linking ? 'Link read-only' : session?.queued ? 'Queued' : session?.steering === 'steer' ? 'Steer now'
         : session?.steering === 'queue' ? 'Queue next' : reviewer ? el('return').checked ? 'Review & finalize' : 'Start with review' : handoff ? 'Send to ' + p?.name
         : interrupted ? 'Continue chat' : session ? 'Send follow-up' : p ? 'Start ' + p.name + ' chat' : 'Start chat';
@@ -569,6 +635,10 @@
       const session = selectedChat();
       if (wasRunning !== session?.runId) el('confirm').checked = false;
       renderChats();
+      if (counts[taskId] !== busy()) {
+        counts[taskId] = busy();
+        window.G0DConclave?.updateHeaderBadge();
+      }
       const model = el('app').value;
       options(el('app'), state.apps.map(p => [p.name + ' · ' + p.model, p.id]));
       if (state.apps.some(a => a.id === model)) el('app').value = model;
@@ -576,10 +646,18 @@
         el('confirm').checked = false;
         linking = false;
       }
+      if (draftApp !== el('app').value) {
+        if (draftApp && !selected && !handoff) saveDraft();
+        draftApp = el('app').value;
+        if (!selected && !handoff) el('prompt').value = drafts.get(draftKey()) || '';
+      }
       reviewers();
+      const project = task();
+      const copy = project?.sourcePath && project.workspaceMode === 'copy';
       el('folder').title = state.project?.cwd || '';
       el('folder').textContent = !state.project ? 'Open a project or attach a repository to this chat.'
         : !state.apps.length ? 'Connect Codex, Claude Code or Antigravity in Models. Privacy settings may restrict available apps.'
+        : copy ? 'Project · ' + projectLabel(project) + ' · Isolated copy'
         : session ? 'Project · ' + (state.project.cwd.split(/[\\/]/).pop() || state.project.cwd) : state.project.cwd;
       el('attach').hidden = !!state.project || window.G0DApp.getSelectedData()?.task?.workspaceKind !== 'conversation';
       el('form').hidden = !session && (!state.project || !state.apps.length);
@@ -634,11 +712,23 @@
         if (!live() || n !== seq) return;
         misses = 0;
         el('offline').hidden = true;
+        const restore = !state && previous && next.project?.token === previous.token;
+        if (!state && previous && !restore) {
+          handoffs.clear();
+          drafts.clear();
+          saved.delete(taskId);
+          if (selected) return select('', null, true);
+        }
         const has = id => !id || next.sessions.some(s => s.id === id);
-        for (const id of drafts.keys()) if (!has(id)) drafts.delete(id);
+        for (const id of drafts.keys()) if (!id.startsWith('new:') && !has(id)) drafts.delete(id);
         for (const [id, source] of handoffs) if (!has(id) || !has(source.id)) handoffs.delete(id);
         if (!has(selected) || (handoff && !has(handoff.id))) return select('', null, true);
-        if (!state && next.running && !preferred) {
+        if (restore) {
+          handoff = handoffs.get(selected);
+          el('prompt').value = handoff?.text ?? drafts.get(draftKey()) ?? '';
+          options(el('app'), next.apps.map(p => [p.name + ' · ' + p.model, p.id]));
+          if (next.apps.some(a => a.id === previous.app)) el('app').value = previous.app;
+        } else if (!state && next.running && !preferred) {
           state = next;
           return select(next.running);
         }
@@ -658,22 +748,18 @@
     }
     function select(id, source, discard = false) {
       closeHistory();
-      if (!discard && state && !linking) {
-        if (handoff) handoffs.set(selected, { ...handoff, text: el('prompt').value, app: el('app').value });
-        else if (el('prompt').value) drafts.set(selected, el('prompt').value);
-        else drafts.delete(selected);
-      }
+      if (!discard) saveDraft();
       if (source) handoffs.set(id, source);
       handoff = handoffs.get(id);
       selected = id;
-      if (!id && handoff?.app) el('app').value = handoff.app;
+      if (!id && handoff?.app) el('app').value = draftApp = handoff.app;
       el('review').value = '';
       el('return').checked = false;
       el('minutes').value = '4';
       linking = false;
       el('target').hidden = true;
       el('handoff').setAttribute('aria-expanded', 'false');
-      el('prompt').value = handoff?.text ?? drafts.get(id) ?? '';
+      el('prompt').value = handoff?.text ?? drafts.get(draftKey()) ?? '';
       el('confirm').checked = false;
       el('error').textContent = '';
       el('form').hidden = true;
@@ -700,13 +786,11 @@
           confirmed: action === 'refresh' || el('confirm').checked,
           ...(action === 'link' ? { link: el('prompt').value } : submitting ? { prompt: el('prompt').value } : {}),
         }) });
-        if (live()) {
-          if (submitting || action === 'forget') {
-            if (handoff || action === 'forget') handoffs.delete(selected);
-            if ((!handoff && !linking) || action === 'forget') drafts.delete(selected);
-            select(result.id || '', null, true);
-          } else void load();
-        }
+        if (submitting || action === 'forget') {
+          if (handoff || action === 'forget') handoffs.delete(selected);
+          if ((!handoff && !linking) || action === 'forget') drafts.delete(draftKey());
+          if (live()) select(result.id || '', null, true);
+        } else if (live()) void load();
       } catch (err) {
         if (live()) { el('confirm').checked = false; el('error').textContent = err.message; void load(); }
       } finally { pending = false; }
@@ -722,14 +806,22 @@
     el('search').oninput = filterHistory;
     el('retry').onclick = () => { el('error').textContent = ''; reload(); };
     el('attach').onclick = () => window.openChatCode?.(window.G0DApp.getSelectedData().task);
-    el('app').onchange = () => { linking = false; el('return').checked = false; reviewers(); el('confirm').checked = false; updateForm(); };
+    el('app').onchange = () => {
+      saveDraft();
+      draftApp = el('app').value;
+      if (!handoff) el('prompt').value = drafts.get(draftKey()) || '';
+      linking = false;
+      el('return').checked = el('confirm').checked = false;
+      reviewers();
+      updateForm();
+    };
     el('review').onchange = () => { el('return').checked = el('confirm').checked = false; updateForm(); };
     el('return').onchange = el('minutes').onchange = () => { el('confirm').checked = false; updateForm(); };
     el('import').onclick = () => {
-      if (!linking) drafts.set('', el('prompt').value);
+      if (!linking) saveDraft();
       linking = !linking;
       el('confirm').checked = false;
-      el('prompt').value = linking ? '' : drafts.get('') || '';
+      el('prompt').value = linking ? '' : drafts.get(draftKey()) || '';
       updateForm();
       el('prompt').focus();
     };
@@ -777,5 +869,7 @@
     };
     void load();
   }
-  window.G0DNativeApps = { show, reset, choose: id => current?.choose?.(id), syncProject: () => current?.updateProject?.() };
+  window.G0DNativeApps = { show, hide, reset, observeTasks, active: () => Object.values(counts).reduce((total, count) => total + count, 0),
+    liveTask: id => counts[id] ? id : Object.keys(counts).find(key => counts[key]),
+    syncTask: task => current?.syncTask?.(task), choose: id => current?.choose?.(id), syncProject: () => current?.updateProject?.() };
 })();

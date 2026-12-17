@@ -550,24 +550,61 @@ function liveTurnAnchor(task, turnEvents, previous) {
   return Number.isFinite(started) ? started : (streamTurnStartedAt || (Number.isFinite(updated) ? updated : Date.now()));
 }
 
+function projectReviewState(task, changed) {
+  if (!task.sourcePath || task.workspaceMode !== 'copy') return null;
+  const receipt = selectedData.sourceApplications?.at(-1);
+  if (!receipt && !changed) return null;
+  // The diff is relative to import, even after applying. Only a receipt for
+  // this exact snapshot can tell us how many files still need to be applied.
+  if (receipt && (receipt.snapshotHash !== selectedData.snapshotHash || !receipt.previewPaths
+    || !['applied', 'undone', 'unchanged'].includes(receipt.status))) {
+    return { note: 'Isolated copy · Review the latest changes against your project', pending: true };
+  }
+  const count = receipt ? receipt.previewPaths.length - receipt.files.filter(f => f.state === 'applied').length : changed;
+  return {
+    note: count ? `Isolated copy · ${count} ${count === 1 ? 'file' : 'files'} not applied to your project` : 'Isolated copy · Applied to your project',
+    pending: count > 0,
+  };
+}
+
 function resultSummary(task, events, diff) {
   const review = needsOwnerReview(task);
   const verified = task.status === 'completed' && task.completionKind !== 'user_accepted' && checksCurrent(task);
-  if (!review && !verified) return '';
+  const project = projectReviewState(task, diff.length);
+  const accepted = task.status === 'completed' && task.completionKind === 'user_accepted';
+  if (!review && !verified && !(accepted && project)) return '';
   const lastRun = events.findLast(e => e.type === 'tool.completed' && e.data?.name === 'process.run' && !e.data.result?.skipped);
   const exit = lastRun?.data.result?.exitCode;
   const changed = diff.length;
+  const count = task.checks?.length || 0;
+  const configured = count && task.checksContractVersion === (task.contractVersion || 1);
+  const needsShell = configured && !task.execution?.enabled && task.checks.some(c => !VerificationUI.isFile(c.command));
+  const locked = task.sourceBusy || isCrewBusy(task) || task.pendingMessages?.length;
+  const disabled = locked ? 'disabled' : '';
+  let checks = count ? 'Checks from an earlier request · Review and save again' : 'No checks configured';
+  if (configured) {
+    const result = task.verification;
+    const status = needsShell ? 'commands off' : !result ? 'not run' : result.snapshotHash !== selectedData.snapshotHash
+      ? 'out of date' : result.status === 'pass' ? 'passed' : result.status === 'fail' ? 'failed' : 'inconclusive';
+    checks = `${count} ${count === 1 ? 'check' : 'checks'} saved · ${status}`;
+  }
+  const decisions = [];
   const links = [];
   if (changed) links.push(`<button type="button" class="button button-quiet" data-tab="changes">Review changes · ${changed}</button>`);
+  else if (project) links.push('<button type="button" class="button button-quiet" data-tab="changes">View receipt</button>');
   if (Number.isInteger(exit)) links.push(`<button type="button" class="button button-quiet" data-tab="activity">${exit === 0 ? 'Last command passed' : 'Last command failed'}</button>`);
   if (review) {
-    links.push('<button type="button" class="button button-quiet" data-review-checks>Add check</button>');
-    links.push(`<button type="button" class="button button-primary" data-action="accept" ${task.sourceBusy || isCrewBusy(task) ? 'disabled' : ''}>Accept result</button>`);
+    links.push(`<button type="button" class="button button-quiet" data-review-checks>${needsShell ? 'Review shell access' : count ? 'Edit checks' : 'Add check'}</button>`);
+    if (configured && !needsShell) links.push(`<button type="button" class="button button-secondary" data-resume-checks ${disabled}>Resume &amp; check</button>`);
+    decisions.push(`<button type="button" class="button ${project?.pending ? 'button-secondary' : 'button-primary'}" data-action="accept" ${disabled}>${project?.pending ? 'Accept without applying' : 'Accept result'}</button>`);
   } else {
     links.push('<button type="button" class="button button-quiet" data-mobile-inspector>View evidence</button>');
   }
-  const note = review ? 'Ready for review · No independent check saved' : 'Checks passed for this version.';
-  return `<section class="result-summary" data-review-task="${escapeHTML(task.id)}" aria-label="Result"><strong>${note}</strong><div>${links.join('')}</div></section>`;
+  if (project?.pending && task.importManifest?.sourceIdentity) {
+    decisions.push(`<button type="button" class="button button-primary" data-source-preview ${disabled}>Review &amp; apply</button>`);
+  }
+  const note = verified ? 'Checks passed for this version.' : `${review ? 'Ready for review' : 'Owner accepted'} · ${checks}`;
+  return `<section class="result-summary" data-review-task="${escapeHTML(task.id)}" aria-label="Result"><strong>${note}</strong>${project ? `<div>${project.note}</div>` : ''}<div>${links.join('')}${decisions.length ? `<div class="review-decisions">${decisions.join('')}</div>` : ''}</div></section>`;
 }
 
 function renderTimeline(events, total, task) {
@@ -963,6 +1000,10 @@ function renderTimeline(events, total, task) {
   if (task.status === 'paused_budget' && !ACTIVE.has(task.status) && !task.draining && Number(task.policy?.maxCalls || 0) < 10000) {
     messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-action="resume-budget" title="Add 300 more calls and keep going">▶ Continue (+300 calls)</button></div>`;
   }
+  if (['configuration', 'authentication'].includes(task.outcome?.kind) && RESUMABLE.has(task.status)
+      && !task.draining && !inlineDecision && task.status !== 'paused_budget') {
+    messages.__liveRailHtml = `<div class="report-refusal-bar" data-connection-task="${escapeHTML(task.id)}"><button type="button" class="button button-secondary" data-model-settings>Model settings</button><button type="button" class="button button-primary" data-action="resume">Retry</button></div>`;
+  }
   if (task.blocker?.code === 'OUTCOME_UNKNOWN' && !ACTIVE.has(task.status) && !task.draining) {
     messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-reconcile-unknown="${escapeHTML(task.id)}" title="Mark interrupted shell/tool operations as failed and resume this task">↻ Mark interrupted ops failed &amp; resume</button></div>`;
   }
@@ -1008,7 +1049,8 @@ function renderTimeline(events, total, task) {
     messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar">${showKeepRolling ? `<button type="button" class="button button-primary report-refusal-btn" data-continue-output="${escapeHTML(task.id)}" title="Continue seamlessly from where the output stopped">Keep rolling →</button>` : ''}${replyProv ? `<button type="button" class="button button-quiet report-refusal-btn" data-model-pref="pin" data-pref-id="${escapeHTML(replyProv)}" title="Pin ${escapeHTML(replyLabel)} higher in your waterfall">★ Prefer</button><button type="button" class="button button-quiet report-refusal-btn" data-model-pref="demote" data-pref-id="${escapeHTML(replyProv)}" title="Demote ${escapeHTML(replyLabel)} lower in your waterfall">⊘ Demote</button>` : ''}<button type="button" class="button button-quiet report-refusal-btn" data-report-refusal="${escapeHTML(task.id)}" title="Flag the last reply as an over-refusal to trigger G0DM0D3 retry/switch and train local refusal detection">↻ Over-refusal? Retry / Switch</button></div>`;
   }
 
-  if (!task.draining && (task.status === 'waiting_input' || (task.status === 'completed' && task.verification?.status === 'pass'))) {
+  const completedReview = task.status === 'completed' && (task.verification?.status === 'pass' || task.completionKind === 'user_accepted');
+  if (!task.draining && (task.status === 'waiting_input' || completedReview)) {
     messages.__liveRailHtml = resultSummary(task, conversationEvents.slice(activeTurnStartIdx), selectedData?.diff || []) + (messages.__liveRailHtml || '');
   }
 
@@ -1625,7 +1667,7 @@ function sourceStatus(status) {
 }
 
 function renderSourceControls(task) {
-  if (!task?.sourcePath) return '';
+  if (!task?.sourcePath || task.workspaceMode !== 'copy') return '';
   const locked = ACTIVE.has(task.status) || task.draining || task.sourceBusy || sourceActionBusy || isCrewBusy(task) || task.pendingMessages?.length;
   const receipt = selectedData?.sourceApplications?.at(-1);
   const excluded = Math.max(0, (receipt?.previewPaths?.length || 0) - (receipt?.files?.length || 0));

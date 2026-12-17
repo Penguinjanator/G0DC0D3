@@ -289,16 +289,15 @@
     const monitoring = config?.overwatch?.settings?.mode;
     const advisor = config?.advisor?.settings?.mode;
     return `<details class="run-disclosure" id="loops-supervision">
-      <summary>Supervision · ${esc(driver)}</summary>
+      <summary>Driver · ${esc(driver)} · Review · ${esc(supervisionLabel())}</summary>
       ${runFields([
         ['Model', providerById(id)?.label || id || 'Choose a model'],
         cap && ['Call budget', Math.max(0, cap - (task?.calls || 0)) + ' of ' + cap + ' left'],
-        ['Overseer', supervisionLabel()],
         ['Overwatch', monitoring || 'Unavailable'],
         ['Advisor', advisor || 'Unavailable'],
         ['Routing', config?.privacy?.settings?.localOnly ? 'Local Only' : config?.privacy?.settings?.privateOnly ? 'Private' : config?.privacy?.settings?.strictZdr ? 'Strict ZDR' : 'Standard'],
       ])}
-      <p class="loops-hw-sub">The driver sends follow-ups. Review settings apply across chats. Starting a loop grants no extra permissions.</p>
+      <p class="loops-hw-sub">The driver sends follow-ups. The reviewer checks results across chats. Starting a loop grants no extra permissions.</p>
       <button type="button" class="button button-secondary" id="loops-review-settings" data-loops-action="review-settings">Review settings</button>
     </details>`;
   }
@@ -317,22 +316,22 @@
         <option value="new" ${launchTaskId === 'new' ? 'selected' : ''}>New chat with a goal…</option>
       </select></label>
       <label class="loops-field"><span>${launchTaskId === 'new' ? 'Goal' : 'Goal / stop milestone (optional)'}</span><textarea id="loops-launch-goal" rows="2" maxlength="1500" placeholder="What should the agent accomplish?">${esc(launchGoal)}</textarea></label>
-      ${needsModel ? '<div class="loops-controls-row"><button type="button" class="button button-primary" data-loops-action="open-models-settings">Connect model</button><span class="loops-hw-sub">Connect a model to start Autopilot.</span></div>' :
-      `<div class="loops-controls-row"><div class="loops-seg" role="group" aria-label="Start Autopilot for a duration">
-        ${[5, 15, 30, 60].map(m => `<button type="button" class="loops-seg-btn" data-loops-start-minutes="${m}" ${launching || running ? 'disabled' : ''}>${m === 60 ? '1h' : `${m}m`}</button>`).join('')}
-      </div><span class="loops-hw-sub">${running ? 'Already running — use the controls below.' : 'Click a duration to start.'}</span></div>`}
+      ${launchError ? `<p role="alert" id="loops-launch-error" class="loops-error-banner">${esc(launchError)}</p>` : ''}
       <label class="loops-field"><span>Driver</span><select id="loops-launch-driver">
         ${[['default', 'Use my Autopilot default'], ['agent', 'Goal prompter'], ['twin', '◈ Overseer Twin']].map(([v,l]) => `<option value="${v}" ${launchDriver === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select></label>
       ${launchTaskId === 'new' ? `<label class="loops-field"><span>Model</span><select id="loops-launch-provider"><option value="">Auto / default model</option>${models.map(p => `<option value="${esc(p.id)}" ${launchProvider === p.id ? 'selected' : ''}>${esc(p.label || p.id)}</option>`).join('')}</select></label>` : ''}
       ${renderSupervision(selected)}
+      ${needsModel ? '<div class="loops-controls-row"><button type="button" class="button button-primary" data-loops-action="open-models-settings">Connect model</button><span class="loops-hw-sub">Connect a model to start Autopilot.</span></div>' :
+      `<div class="loops-controls-row"><div class="loops-seg" role="group" aria-label="Start Autopilot for a duration">
+        ${[5, 15, 30, 60].map(m => `<button type="button" class="loops-seg-btn" data-loops-start-minutes="${m}" ${launching || running ? 'disabled' : ''}>${m === 60 ? '1h' : `${m}m`}</button>`).join('')}
+      </div><span class="loops-hw-sub">${running ? 'Already running — use the controls below.' : 'Click a duration to start.'}</span></div>`}
       <details id="loops-launch-advanced" class="loops-disclosure"><summary>Custom duration &amp; turn cap</summary>
         <div class="loops-controls-row"><label class="loops-inline-num"><span>Minutes</span><input id="loops-launch-minutes" type="number" min="1" max="1440" value="${esc(launchMinutes)}"></label>
         <label class="loops-inline-num"><span>Max turns</span><input id="loops-launch-turns" type="number" min="1" max="200" value="${esc(launchMaxTurns)}"></label>
         <button type="button" class="button button-primary" data-loops-action="start-custom" ${needsModel || launching || running ? 'disabled' : ''}>Start custom window</button></div>
         <p class="loops-hw-sub">Time and turn limits apply alongside the chat’s existing call budget. For a dollar budget, use Explore a goal (Dream).</p>
       </details>
-      ${launchError ? `<p role="alert" class="loops-error-banner">${esc(launchError)}</p>` : ''}
       <details id="loops-twin-profile" class="loops-disclosure"><summary>◈ Overseer Twin profile</summary>${renderTwinTab()}</details>
     </section>`;
   }
@@ -345,7 +344,12 @@
     if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440 || !Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 200) {
       launchError = 'Choose 1–1440 minutes and 1–200 turns.'; render(); return;
     }
-    if (launchTaskId === 'new' && !launchGoal.trim()) { launchError = 'Enter a goal for the new chat.'; render(); return; }
+    if (launchTaskId === 'new' && !launchGoal.trim()) {
+      launchError = 'Enter a goal for the new chat.';
+      render();
+      document.getElementById('loops-launch-goal')?.focus();
+      return;
+    }
     let taskId = launchTaskId;
     const goal = launchGoal.trim(), driver = launchDriver, provider = launchProvider;
     const useTwin = driver === 'default' ? overview?.autopilotSettings?.defaultUseTwin : driver === 'twin';
@@ -384,16 +388,21 @@
     }
   }
 
+  function loopStatus(run) {
+    if (run.kind === 'autopilot' && run.status === 'stopped_user' && run.reason === 'Stopped from Loops') return 'Stopped by you';
+    return String(run.status).replaceAll('_', ' ');
+  }
+
   function renderRuns() {
     const runs = overview?.runs || [];
     return `<section class="loops-list-section" aria-label="All loop runs"><div class="loops-section-head"><h3>Runs</h3><span class="loops-hw-sub">All workflows, one place</span></div>
       ${!runs.length ? '<p class="loops-empty">Your loops and their results will appear here.</p>' : `<div class="loops-items">${runs.map(r => `<article class="loops-item ${r.active ? 'is-running' : ''}" data-loop-run="${esc(r.kind)}:${esc(r.id)}">
-        <div class="loops-item-head"><div><strong>${esc(r.title)}</strong><p class="loops-item-meta">${esc(r.driver)} · ${esc(r.status)}${r.active && r.expiresAt ? ` · ${esc(window.G0DAutopilot?.formatRemaining?.(r.expiresAt) || '')} left` : ''}</p></div>
+        <div class="loops-item-head"><div><strong>${esc(r.title)}</strong><p class="loops-item-meta">${esc(r.driver)} · ${esc(loopStatus(r))}${r.active && r.expiresAt ? ` · ${esc(window.G0DAutopilot?.formatRemaining?.(r.expiresAt) || '')} left` : ''}</p></div>
           <div class="loops-item-actions">${r.actions.map(a => `<button type="button" class="button button-quiet loops-mini-btn" data-loop-control="${a}" data-loop-kind="${esc(r.kind)}" data-loop-id="${esc(r.id)}">${a === 'resume' && r.kind === 'schedule' ? 'Enable schedule' : a[0].toUpperCase() + a.slice(1)}</button>`).join('')}
           ${r.taskId ? `<button type="button" class="button button-quiet loops-mini-btn" data-loops-open-task="${esc(r.taskId)}">Open chat ↗</button>` : ''}
           ${r.kind === 'autopilot' ? `<button type="button" class="button button-quiet loops-mini-btn" data-loops-ap-config="${esc(r.id)}">Configure</button>` : ''}</div></div>
-        <p class="loops-item-meta">${esc(r.detail)}</p><p class="loops-item-meta">${esc(r.progress)}${r.budget ? ` · ${esc(r.budget)}` : ''}</p>
-        ${r.reason ? `<p class="loops-hw-sub">${esc(r.reason)}</p>` : ''}
+        ${r.detail && r.detail !== 'armed' ? `<p class="loops-item-meta">${esc(r.detail)}</p>` : ''}<p class="loops-item-meta">${esc(r.progress)}${r.budget ? ` · ${esc(r.budget)}` : ''}</p>
+        ${r.reason && !['Paused from Loops', 'Stopped from Loops'].includes(r.reason) ? `<p class="loops-hw-sub">${esc(r.reason)}</p>` : ''}
         ${steering?.id === r.id && steering.kind === r.kind ? `<form id="loops-steer-form"><label class="loops-field"><span>Direction for the next step</span><textarea id="loops-steer-note" maxlength="1000" required>${esc(steeringDraft)}</textarea></label><button type="submit" class="button button-primary loops-mini-btn">Send direction</button></form>` : ''}
       </article>`).join('')}</div>`}</section>`;
   }
@@ -1023,6 +1032,7 @@
     if (nextIdx >= 0) {
       event.preventDefault();
       const nextTab = tabs[nextIdx];
+      launchError = '';
       activeTab = nextTab.dataset.loopsTab || activeTab;
       syncHardwareAutoScan();
       render();
@@ -1066,6 +1076,10 @@
   document.addEventListener('input', (event) => {
     if (event.target?.id === 'loops-launch-goal') {
       launchGoal = event.target.value;
+      if (launchGoal.trim() && launchError) {
+        launchError = '';
+        document.getElementById('loops-launch-error')?.remove();
+      }
     } else if (event.target?.id === 'loops-launch-minutes') {
       launchMinutes = event.target.value;
     } else if (event.target?.id === 'loops-launch-turns') {
@@ -1128,6 +1142,7 @@
 
     const tabBtn = event.target.closest('[data-loops-tab]');
     if (tabBtn) {
+      launchError = '';
       activeTab = tabBtn.dataset.loopsTab;
       syncHardwareAutoScan();
       render();

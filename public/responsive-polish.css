@@ -1888,6 +1888,9 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
 .toast {
   top: 62px !important;
 }
+@media (min-width: 960px) {
+  body.artifact-open .toast { left: 25%; max-width: min(440px, 46vw); }
+}
 /* 2) Clear Markdown typographic hierarchy (# H1 > ## H2) & quiet borderless inline code */
 .message-body h1,
 .message-body .md-h1,
@@ -2018,3 +2021,22 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
 /* Global icon strokes must not outline diagram labels or canvas backgrounds. */
 .mermaid-inline-canvas > svg { stroke: none; }
 .md-table-scroll > table { display: table; width: max-content; min-width: 100%; overflow: visible; }
+
+/* Use the full width for model identity. Params still includes temperature. */
+@media (max-width: 540px), (max-height: 460px) {
+  #model-picker-thermo { display: none; }
+  #model-picker .model-picker-name :is(strong, small) { white-space: normal; overflow-wrap: anywhere; }
+  #model-picker .model-picker-name small { font-size: .72rem; }
+  #model-picker .model-picker-option { gap: .4rem; padding: .35rem; }
+}
+@media (max-height: 460px) {
+  #model-picker .model-picker-auto-copy small { display: none; }
+  #model-picker :is(.model-picker-heading, .model-picker-effort-bar, .model-picker-footer, .model-picker-search, .model-picker-auto-route) {
+    padding-block: .2rem;
+  }
+  #model-picker .model-picker-main { overflow-y: auto; }
+  #model-picker-results { min-height: 4.5rem; }
+}
+@container composer-bar (max-width: 460px) {
+  .composer-compact:not(.composer-options-open) #composer-model > :is(#composer-model-icon, span:last-child) { display: none; }
+}

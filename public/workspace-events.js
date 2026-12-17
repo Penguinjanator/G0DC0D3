@@ -448,6 +448,8 @@ document.addEventListener('click', (event) => {
   if (toggleDockBtn && lastDetectedArtifact) {
     if (lastDetectedArtifact.source === 'agent-browser' && window.G0DBrowserLive?.toggle) {
       window.G0DBrowserLive.toggle();
+    } else if (artifactDockState.open && $('#artifact-dock').classList.contains('hidden')) {
+      setReviewPreviewHidden(false);
     } else if (artifactDockState.open) {
       closeArtifactDock({ recordDismiss: true });
     } else if (lastDetectedArtifact.source === 'agent-browser') {
@@ -740,6 +742,8 @@ document.addEventListener('click', (event) => {
     } catch { toast('Preview failed.'); }
     return;
   }
+  const review = event.target.closest('[data-review-task]');
+  if (review && (review.dataset.reviewTask !== selectedId || selectedData?.task?.id !== selectedId)) return;
   if (event.target.closest('[data-source-preview]')) { openSourceReview(); return; }
   const undoSource = event.target.closest('[data-source-undo]');
   if (undoSource) { openSourceReview('undo', undoSource.dataset.sourceUndo); return; }
@@ -773,8 +777,12 @@ document.addEventListener('click', (event) => {
   if (fixture) { if ($('#settings-dialog')?.open) $('#settings-dialog').close(); openCreate(fixture.dataset.createFixture); return; }
   const source = event.target.closest('[data-create-source]');
   if (source) { setCreateSource(source.dataset.createSource); return; }
-  const review = event.target.closest('[data-review-task]');
-  if (review && (review.dataset.reviewTask !== selectedId || selectedData?.task?.id !== selectedId)) return;
+  const connection = event.target.closest('[data-connection-task]');
+  if (connection) {
+    if (connection.dataset.connectionTask !== selectedId || selectedData?.task?.id !== selectedId) return;
+    if (event.target.closest('[data-model-settings]')) { void openSettings('models'); return; }
+  }
+  if (review && event.target.closest('[data-resume-checks]')) { void resumeForChecks(selectedData.task); return; }
   if (event.target.closest('[data-review-checks]')) { void openSettings('tools', { scrollTo: '#checks-form' }); return; }
   const action = event.target.closest('[data-action]');
   if (action) {
@@ -786,6 +794,20 @@ document.addEventListener('click', (event) => {
   if (tab) { chooseTab(tab.dataset.tab); return; }
   if (event.target.closest('[data-mobile-inspector]')) setInspector(true, true);
 });
+
+async function resumeForChecks(task) {
+  if (actionBusy || sourceActionBusy || !needsOwnerReview(task) || !task.checks?.length
+      || task.checksContractVersion !== (task.contractVersion || 1) || !$('#confirm-dialog')) return;
+  const ok = await confirmModal({
+    title: 'Resume the agent and run checks?',
+    message: 'The agent will use model calls and may edit files. Saved checks run when it finishes. Your current permissions apply.',
+    confirmLabel: 'Resume & check',
+  });
+  const current = selectedData?.task;
+  if (!ok || selectedId !== task.id || current?.id !== task.id || current.epoch !== task.epoch
+      || !needsOwnerReview(current) || current.draining || current.sourceBusy || sourceActionBusy) return;
+  await taskAction('resume');
+}
 
 $('#source-review-confirm').addEventListener('click', confirmSourceReview);
 $('#source-review-files').addEventListener('change', event => {

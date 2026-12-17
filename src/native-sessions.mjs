@@ -45,6 +45,14 @@ export class NativeSessions {
   constructor(runtime) {
     this.runtime = runtime;
     this.running = new Map();
+    this.revision = 0;
+  }
+
+  // Reuse the workspace state poll. Never open chat history to update a badge.
+  activity() {
+    const counts = {};
+    for (const { taskId } of this.running.values()) counts[taskId] = (counts[taskId] || 0) + 1;
+    return { counts, revision: this.revision };
   }
 
   // Claude Code reports plan windows during ordinary chats. Never submit a
@@ -410,6 +418,7 @@ export class NativeSessions {
   async clear(taskId) {
     const pending = [];
     if (!taskId) {
+      this.revision++;
       this.claudeUsage = null;
       if (this.checkingUsage) pending.push(this.checkingUsage);
     }

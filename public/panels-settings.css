@@ -1174,6 +1174,7 @@
 .setup-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 18px 24px; }
 .setup-body[hidden], .setup-actions [hidden] { display: none; }
 .setup-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; padding: 9px 0; border-top: 1px solid var(--line); }
+#setup-recall-paused { color: var(--muted); font-size: .81rem; }
 #setup-intro { margin-bottom: 12px; color: var(--text-muted); font-size: .86rem; }
 .setup-choice label { font-weight: 600; font-size: .88rem; cursor: pointer; }
 .setup-choice select { width: auto; max-width: 100%; min-width: 0; font-size: .81rem; padding-block: 7px; }
@@ -2263,7 +2264,10 @@ body.artifact-open.sidebar-collapsed .artifact-dock { grid-column: 3; }
   margin: 0;
   font-size: .76rem;
 }
-.composer-options #composer-model-label {
+.composer-options #composer-model-label { display: flex; min-width: 0; overflow: hidden; }
+#composer-model-effort { flex: none; white-space: pre; }
+#composer-model-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

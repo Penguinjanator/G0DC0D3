@@ -2476,7 +2476,7 @@ function renderControls(task) {
   const playSvg = '<svg class="task-ctrl-ico" width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.2 2.8a1 1 0 0 1 1.5-.86l7.8 4.6a1 1 0 0 1 0 1.72l-7.8 4.6a1 1 0 0 1-1.5-.86V2.8Z"/></svg>';
   const pauseSvg = '<svg class="task-ctrl-ico" width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>';
   if (task.status === 'queued') controls += `<button type="button" class="button button-primary" data-action="run">${playSvg}<span>Run task</span></button>`;
-  const decisionPending = task.pendingApproval || task.pendingQuestion || needsOwnerReview(task);
+  const decisionPending = task.pendingApproval || task.pendingQuestion || needsOwnerReview(task) || (task.planMode && task.blocker?.code === 'PLAN_READY');
   if (RESUMABLE.has(task.status) && !decisionPending) {
     const budgetExhausted = task.status === 'paused_budget' || (Number(task.policy?.maxCalls || 0) > 0 && Number(task.calls || 0) >= Number(task.policy.maxCalls));
     if (budgetExhausted && Number(task.policy?.maxCalls || 0) < 10000) {

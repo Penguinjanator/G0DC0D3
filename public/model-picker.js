@@ -687,21 +687,23 @@ function renderModelPicker() {
       : isXai ? 'xAI (Grok)'
       : isGemini ? 'Gemini API'
       : isMeta ? 'Meta AI'
-      : kindLabel(p.kind || 'http');
+      : kindLabel(p.kind || 'http').replace(/^Live · /, '');
     const meta = metaOf(p);
     const ineligibleReason = modelEligibilityReason(p, task);
     const airgapBlocked = ineligibleReason === 'Airgap blocked';
     const cleanZdr = meta?.zdr?.label && !/custom endpoint/i.test(meta.zdr.label) ? meta.zdr.label : '';
+    const source = cleanZdr === 'LOCAL ENDPOINT' ? 'Local endpoint' : connection;
+    const primary = !task && !pickerCustomSelect && p.id === selected && state.router?.mode !== 'auto_route';
     const rawDetail = [
-      ...modelMediaLabels(p),
-      connection,
       airgapBlocked ? 'Airgap blocked' : '',
       !airgapBlocked ? ineligibleReason : '',
+      source,
+      primary ? (preferredProvider === p.id ? 'Your choice' : 'Default for new chats') : '',
+      ...modelMediaLabels(p),
       p.customSlug ? 'Add custom OpenRouter model' : '',
-      meta?.tier ? `${meta.tier}·${meta.intelligence}` : '',
-      meta?.priceLabel || formatOpenRouterPrice(p.pricing) || '',
+      source !== 'Local endpoint' ? cleanZdr : '',
+      source !== 'Local endpoint' ? meta?.priceLabel || formatOpenRouterPrice(p.pricing) || '' : '',
       meta?.contextLabel || formatOpenRouterContext(p.contextWindow) || '',
-      cleanZdr,
       isTaskActive && pendingNext && p.id === task.providerId ? 'Running now' : '',
       isTaskActive && pendingNext && p.id === pendingNext ? 'Queued next' : '',
       recentModels.includes(p.id) && p.id !== selected ? 'Recent' : ''
@@ -713,6 +715,9 @@ function renderModelPicker() {
       seenParts.add(k);
       return true;
     }).join(' · ');
+    const tooltip = meta?.tier && meta.intelligence != null
+      ? `${name} · ${detail} · Estimated rating ${meta.tier} (${meta.intelligence})`
+      : `${name} · ${detail}`;
     const badge = p.id === selected ? '✓' : p.catalogAdd ? '+' : '';
     const badgeTitle = p.catalogAdd ? `Click to add and select from ${humanize(p.catalogProvider || 'catalog')}` : '';
     const brandIcon = modelBrandSvg(meta?.brand ? { ...p, meta } : p, 14);
@@ -723,7 +728,7 @@ function renderModelPicker() {
     const pinBtn = !p.catalogAdd
       ? `<button type="button" class="model-picker-pin${isPinned ? ' is-pinned' : ''}" data-picker-pin="${escapeHTML(p.id)}" aria-label="${escapeHTML(pinLabel)}" aria-pressed="${isPinned}" title="${isPinned ? 'Pinned to top · click to unpin' : 'Pin to top of this list'}">★</button>`
       : '';
-    return `<div class="model-picker-row${isPinned ? ' is-pinned' : ''}${ineligibleReason ? ' is-ineligible' : ''}" draggable="${canDrag ? 'true' : 'false'}" data-picker-row-id="${escapeHTML(p.id)}">${canDrag ? '<span class="model-picker-drag" aria-hidden="true" title="Drag to reorder priority">⋮⋮</span>' : ''}<button type="button" id="model-picker-option-${i}" class="model-picker-option ${p.catalogAdd ? 'is-catalog-add' : ''}${ineligibleReason ? ' is-ineligible' : ''}" role="option" aria-selected="${p.id === selected}" aria-disabled="${ineligibleReason ? 'true' : 'false'}" data-pick-model="${escapeHTML(p.id)}" ${lock || routeBusy || ineligibleReason ? 'disabled' : ''}><span class="model-picker-brand" aria-hidden="true" ${brandName ? `title="${escapeHTML(brandName)}"` : ''}>${brandIcon}</span><span class="model-picker-name"><strong>${escapeHTML(name)}</strong><small>${escapeHTML(detail)}</small></span><span class="model-picker-check ${p.catalogAdd ? 'is-add' : ''}" aria-hidden="true" ${badgeTitle ? `title="${escapeHTML(badgeTitle)}"` : ''}>${badge}</span></button>${pinBtn}</div>`;
+    return `<div class="model-picker-row${isPinned ? ' is-pinned' : ''}${ineligibleReason ? ' is-ineligible' : ''}" draggable="${canDrag ? 'true' : 'false'}" data-picker-row-id="${escapeHTML(p.id)}">${canDrag ? '<span class="model-picker-drag" aria-hidden="true" title="Drag to reorder priority">⋮⋮</span>' : ''}<button type="button" id="model-picker-option-${i}" class="model-picker-option ${p.catalogAdd ? 'is-catalog-add' : ''}${ineligibleReason ? ' is-ineligible' : ''}" role="option" aria-selected="${p.id === selected}" aria-disabled="${ineligibleReason ? 'true' : 'false'}" data-pick-model="${escapeHTML(p.id)}" ${lock || routeBusy || ineligibleReason ? 'disabled' : ''}><span class="model-picker-brand" aria-hidden="true" ${brandName ? `title="${escapeHTML(brandName)}"` : ''}>${brandIcon}</span><span class="model-picker-name" title="${escapeHTML(tooltip)}"><strong>${escapeHTML(name)}</strong><small>${escapeHTML(detail)}</small></span><span class="model-picker-check ${p.catalogAdd ? 'is-add' : ''}" aria-hidden="true" ${badgeTitle ? `title="${escapeHTML(badgeTitle)}"` : ''}>${badge}</span></button>${pinBtn}</div>`;
   }).join('');
   const overflowNote = totalMatches > pickerModels.length
     ? `<p class="model-picker-empty model-picker-more">Showing ${pickerModels.length} of ${totalMatches} models. <button type="button" class="text-button" data-picker-more>Show ${Math.min(80, totalMatches - pickerModels.length)} more</button></p>`

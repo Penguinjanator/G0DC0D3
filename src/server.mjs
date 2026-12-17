@@ -629,7 +629,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           .map(p => `${p.id}:${p.label || ''}:${p.model || ''}:${p.available === false ? 0 : 1}:${p.closed ? 1 : 0}:${p.tier || ''}:${p.baseUrl || ''}`)
           .join('|');
         const activeRunSig = `${[...(runtime.runs?.keys?.() || [])].sort().join(',')}|${[...(runtime.broker?.locks?.keys?.() || [])].sort().join(',')}`;
+        const harnessActivity = runtime.nativeSessions.activity();
         const liveInMemorySig = [
+          JSON.stringify(harnessActivity),
           catalog.privacyRevision(),
           runtime.outboundAudit?.revision || 0,
           Number(Boolean(runtime._overwatchSweepRunning)),
@@ -655,7 +657,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if (!cached || cached.fingerprint !== cacheFingerprint) {
           const learning = runtime.getLearning();
           const statePayload = {
-            setup:setupState,
+            setup:setupState, harnessActivity,
             promptCommandRevision:promptCommands.revision,
             veniceConnectionId:[...providers.values()].find(provider=>provider.baseUrl===veniceEndpoint && provider.available && !provider.closed)?.id || null,
             openrouterConnectionId:[...providers.values()].find(provider=>provider.baseUrl==='https://openrouter.ai/api/v1' && provider.available && !provider.closed)?.id || null,

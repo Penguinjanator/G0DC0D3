@@ -1,7 +1,23 @@
 'use strict';
 window.SetupUI = (() => {
   let shown = false, loading = false, submitting = false, data = null, opener = null;
+  let fromComposer = false;
   const chosen = new Set();
+  function connectionPaths(prefix) {
+    return `
+      <button type="button" id="${prefix}-local"><strong>Local model</strong><small>Server URL or Hugging Face</small></button>
+      <button type="button" id="${prefix}-api"><strong>Cloud provider</strong><small>Connect with an API key</small></button>
+      <button type="button" id="${prefix}-apps"><strong>Installed app</strong><small>Use an existing CLI login</small></button>`;
+  }
+  $('#welcome-paths').innerHTML = connectionPaths('welcome');
+  function syncWelcome() {
+    const local = state.privacy?.settings?.localOnly === true;
+    $('#welcome-api').disabled = $('#welcome-apps').disabled = local;
+    setText('#welcome-connect-note', local
+      ? 'Local Only is on. Connect a local server to send messages.'
+      : 'You can draft a message now. Connecting won’t send it.');
+  }
+  syncWelcome();
   document.body.insertAdjacentHTML('beforeend', `<dialog id="setup-dialog" class="modal setup-modal" aria-labelledby="setup-title" aria-describedby="setup-intro">
     <header class="modal-header"><div class="setup-heading"><span class="brand-mark" aria-hidden="true"></span><div><span class="eyebrow">WELCOME TO GODMODƎ</span><h2 id="setup-title">Choose your defaults</h2></div></div><button type="button" class="icon-button" id="setup-close" aria-label="Close setup">×</button></header>
     <div class="setup-body" id="setup-access">
@@ -36,7 +52,8 @@ window.SetupUI = (() => {
       </div>
       <div class="setup-choice">
         <label for="setup-recall">Recall other chats</label>
-        <input type="checkbox" role="switch" class="toggle" id="setup-recall">
+        <input type="checkbox" role="switch" class="toggle" id="setup-recall" aria-describedby="setup-recall-note">
+        <span id="setup-recall-paused" role="status" hidden>Paused</span>
         <small id="setup-recall-note"></small>
       </div>
       <details class="run-disclosure" id="setup-more">
@@ -77,11 +94,7 @@ window.SetupUI = (() => {
       <p class="setup-note">Approvals apply to chats using global rules. Chat overrides stay separate. Privacy changes apply across the app. Skipping this step leaves saved choices alone.</p>
     </div>
     <div class="setup-body" id="setup-connect" hidden><p id="setup-connection-note">Choose how to connect. You can add more models later.</p>
-      <div class="setup-paths">
-        <button type="button" id="setup-local"><strong>Local model</strong><small>Server URL or Hugging Face</small></button>
-        <button type="button" id="setup-api"><strong>Cloud provider</strong><small>Connect with an API key</small></button>
-        <button type="button" id="setup-apps"><strong>Installed app</strong><small>Use an existing CLI login</small></button>
-      </div>
+      <div class="setup-paths">${connectionPaths('setup')}</div>
       <section id="setup-installed" aria-labelledby="setup-connections-title"><div class="setup-section-heading"><h3 id="setup-connections-title">Installed apps</h3><button type="button" class="button button-quiet" id="setup-refresh">Check again</button></div><div id="setup-connections" aria-live="polite"><p class="field-help">Checking local CLI status…</p></div></section>
       <section id="setup-disclosure" aria-label="Inference permission"></section>
       <section class="setup-permissions" aria-labelledby="setup-permissions-title"><h3 id="setup-permissions-title">Workspace permissions stay separate</h3><p>Attaching a project, allowing commands, and allowing network access are separate controls. <span id="setup-saved-shell"></span> Command network access starts off. Adding a model changes none of those grants.</p></section>
@@ -154,9 +167,11 @@ window.SetupUI = (() => {
     setText('#setup-data-summary', !field('memory').checked ? 'Memory and cross-chat recall off' :
       field('recall').checked ? 'Memory on · Other chats may be included in model requests' : 'Memory on · Cross-chat recall off');
     field('recall').disabled = submitting || !field('memory').checked;
+    field('recall').hidden = !field('memory').checked;
+    $('#setup-recall-paused').hidden = field('memory').checked;
     setText('#setup-recall-note', field('memory').checked
       ? 'Include relevant excerpts from other chats in model requests.'
-      : 'Paused with memory. Your recall preference is retained.');
+      : 'Your preference is saved. Turning memory back on restores it.');
     setText('#setup-integration-note', 'MCP tools · ' + (mode === 'dontAsk' ? 'Blocked.' : mode === 'permissive'
       ? 'Enabled integrations can act without asking.' : auto ? 'Screened by Overseer.' : mode === 'custom'
       ? 'Controlled by custom rules.' : 'Ask before calling a connected service.') + ' External tools may send data or change accounts.');
@@ -192,7 +207,7 @@ window.SetupUI = (() => {
     $('#setup-back').hidden = first;
     setText('#setup-title', first ? 'Choose your defaults' : 'Connect a model');
     field('once').hidden = true;
-    setText('#setup-skip', 'Not now');
+    setText('#setup-skip', fromComposer ? 'Back to chat' : liveProviders().length ? 'Not now' : 'Explore without a model');
     if (!first) {
       const shell = !state.executionAvailable ? 'unavailable' : RecoveryUI.preferences().executionEnabled ? 'on' : 'off';
       setText('#setup-saved-shell', 'Shell is ' + shell + ' for new chats.' +
@@ -270,6 +285,7 @@ window.SetupUI = (() => {
     $$('#setup-access input, #setup-access select').forEach(input => { input.disabled = submitting; });
     field('shell').disabled = submitting || !state.executionAvailable;
     describeAccess();
+    $('#setup-continue').hidden = stage === 'connect' && !chosen.size && !liveProviders().length && !data?.connections.some(item => item.enabled);
     $('#setup-continue').disabled = stage === 'access' ? submitting || !original : locked || !data;
     $('#setup-continue').textContent = stage === 'access' ? 'Save & continue' : chosen.size ? `Add ${chosen.size} ${chosen.size === 1 ? 'option' : 'options'} & continue` : 'Continue';
     $$('[data-setup-cli]').forEach(input => { const connection = data?.connections.find(item => item.id === input.dataset.setupCli); input.disabled = locked || !connection?.ready || connection.enabled; });
@@ -308,7 +324,7 @@ window.SetupUI = (() => {
     if (submitting) return;
     submitting = true; controls();
     try {
-      await acknowledge('deferred');
+      if (!fromComposer) await acknowledge('deferred');
       dialog.close();
     } catch (error) {
       setText('#setup-feedback', 'Could not save your choice. ' + error.message + ' Try again or close for this session.');
@@ -318,18 +334,27 @@ window.SetupUI = (() => {
     } finally {
       submitting = false; controls();
     }
-    if (target) {
-      try {
-        await openSettings('models', { subtab: 'connections' });
-        $('#settings-dialog').addEventListener('close', () => {
-          if (liveProviders().length) window.TourUI?.offer();
-        }, { once: true });
-        $(target === 'local' ? '.local-model-setup' : '#api-key-setup')?.scrollIntoView({ block: 'start' });
-        $(target === 'local' ? '#local-model-url' : '#api-key-input')?.focus({ preventScroll: true });
-      } catch (error) {
-        if (typeof toast === 'function') toast(error.message || 'Could not open model settings.');
-      }
+    if (target) await connectionSettings(target, !fromComposer);
+  }
+  async function connectionSettings(target, offerTour = false) {
+    try {
+      await openSettings('models', { subtab: 'connections' });
+      $('#settings-dialog').addEventListener('close', () => {
+        if (offerTour && liveProviders().length) window.TourUI?.offer();
+        else if (!selectedId && !document.querySelector('dialog[open]')) $('#composer-input')?.focus({ preventScroll: true });
+      }, { once: true });
+      $(target === 'local' ? '.local-model-setup' : '#api-key-setup')?.scrollIntoView({ block: 'start' });
+      $(target === 'local' ? '#local-model-url' : '#api-key-input')?.focus({ preventScroll: true });
+    } catch (error) {
+      if (typeof toast === 'function') toast(error.message || 'Could not open model settings.');
     }
+  }
+  async function connect(target) {
+    if (target === 'local' || (target === 'api' && !state.privacy?.settings?.localOnly)) {
+      return connectionSettings(target);
+    }
+    await open(true);
+    if (target === 'apps' && dialog.open && stage === 'connect') field('apps').click();
   }
   async function complete() {
     if (loading || submitting || !data) return;
@@ -353,7 +378,8 @@ window.SetupUI = (() => {
         await Promise.all([loadModelConnections(), typeof loadServices === 'function' ? loadServices() : Promise.resolve()]);
         renderModelSettings();
       }
-      window.TourUI?.offer();
+      if (!fromComposer) window.TourUI?.offer();
+      else if (!selectedId) $('#composer-input')?.focus({ preventScroll: true });
     } catch (error) {
       if (closed) {
         if (typeof toast === 'function') toast(error.message || 'Setup completed, but refreshing workspace failed.');
@@ -362,14 +388,15 @@ window.SetupUI = (() => {
       }
     } finally { submitting = false; controls(); }
   }
-  async function open() {
+  async function open(composer = false) {
     if (dialog.open) return;
+    fromComposer = composer;
     shown = true; data = null; chosen.clear(); opener = document.activeElement;
     $('#setup-connections').innerHTML = '<p class="field-help">Checking local CLI status…</p>';
     $('#setup-disclosure').replaceChildren();
     original = null;
     dialog.showModal();
-    showStage(startAccess() ? 'access' : 'connect');
+    showStage(startAccess() && !fromComposer ? 'access' : 'connect');
     await load();
   }
   function maybeOpen(setup) {
@@ -381,7 +408,11 @@ window.SetupUI = (() => {
   dialog.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); void defer(); }
   });
-  dialog.addEventListener('close', () => { if (opener?.isConnected) opener.focus({preventScroll:true}); });
+  dialog.addEventListener('close', () => {
+    if (document.querySelector('dialog[open]')) return;
+    const focus = fromComposer && !selectedId ? $('#composer-input') : opener;
+    if (focus?.isConnected) focus.focus({ preventScroll: true });
+  });
   $('#setup-once').addEventListener('click', () => dialog.close());
   $('#setup-close').addEventListener('click', () => defer());
   $('#setup-skip').addEventListener('click', () => defer());
@@ -396,7 +427,10 @@ window.SetupUI = (() => {
   $('#setup-continue').addEventListener('click', () => stage === 'access' ? saveAccess() : complete());
   $('#setup-refresh').addEventListener('click', () => load(true));
   document.addEventListener('click', event => { if (event.target.closest('[data-open-setup]')) void open(); });
-  return { open, maybeOpen, disclosureHTML, openTour: () => window.TourUI?.open() };
+  for (const target of ['local', 'api', 'apps']) {
+    $('#welcome-' + target).addEventListener('click', () => connect(target));
+  }
+  return { open, maybeOpen, connect, syncWelcome, disclosureHTML, openTour: () => window.TourUI?.open() };
 })();
 
 window.TourUI = (() => {
@@ -420,7 +454,7 @@ window.TourUI = (() => {
       label: 'Chat → code', title: 'Start with an idea. Keep the thread.',
       body: 'Chat in GODMODƎ. When it’s time to build, attach a repository and continue in the same conversation with GODCODƎ.',
       visual: '<div class="tour-flow"><span>Talk it through</span><i aria-hidden="true">→</i><span>Attach a repo</span><i aria-hidden="true">→</i><span class="tour-accent">Build together</span></div>',
-      tip: 'Use Add project or Attach repository beside the message box. Review patches and checks in the coding workspace.'
+      tip: 'Choose Folder beside the message box to attach a project. Review patches and checks in the coding workspace.'
     },
     {
       label: 'GODMODƎ', title: 'Keep moving when a model gets stuck.',

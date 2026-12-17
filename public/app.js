@@ -173,16 +173,17 @@ function syncComposerShortcutHints() {
   const input = $('#composer-input');
   const keys = $('#composer-keys');
   const mod = qolPrefs.sendKey === 'mod_enter';
-  const msg = mod ? 'Press / to focus. ⌘/Ctrl + Enter to send. Enter for a new line.' : 'Press / to focus. Enter to send. Shift + Enter for a new line.';
+  const action = $('#composer-send')?.dataset.iconMode === 'connect' ? 'connect a model' : 'send';
+  const msg = mod ? `⌘/Ctrl + Enter to ${action}. Enter for a new line.` : `Enter to ${action}. Shift + Enter for a new line.`;
   if (input) {
-    input.title = msg;
+    input.title = 'Press / to focus. ' + msg;
     const ac = qolPrefs.chatAutocorrect === true;
     input.spellcheck = ac;
     input.setAttribute('spellcheck', ac ? 'true' : 'false');
     input.setAttribute('autocorrect', ac ? 'on' : 'off');
     input.setAttribute('autocapitalize', ac ? 'sentences' : 'off');
   }
-  if (keys) keys.textContent = mod ? '⌘/Ctrl + Enter to send. Enter for a new line.' : 'Enter to send. Shift + Enter for a new line.';
+  if (keys) keys.textContent = msg;
 }
 function resetPanelLayout() {
   for (const key of ['g0dc0d3.sidebarWidth', 'g0dc0d3.sidebarSplitWidth', 'g0dc0d3.browserDockWidth', 'g0dc0d3.artifactWidth', 'g0dc0d3.inspectorWidth', 'g0dc0d3.fileTreeWidth', 'g0dc0d3.composerHeight', 'g0dc0d3.consoleHeight']) {
@@ -903,8 +904,12 @@ function renderComposer() {
   setVisible('#composer-count', remaining <= input.maxLength * .2);
   const queueing = task && (ACTIVE.has(task.status) || task.pendingMessages?.length || task.deferredMessages?.length);
   if (typeof renderConversationControls === 'function') renderConversationControls(task);
+  const primary = newConversationProviders()[0];
+  const preferred = providerById(primary);
+  const needsConnection = !selectedId && !primary;
+  if (needsConnection) window.SetupUI?.syncWelcome();
   input.placeholder = !selectedId
-    ? (pendingProject?.name ? `Work in ${pendingProject.name}…` : 'Ask anything…')
+    ? (pendingProject?.name ? `Work in ${pendingProject.name}…` : needsConnection ? 'Draft a message…' : 'Ask anything…')
     : queueing ? 'Add instructions…'
     : task?.codeWorkspace ? 'Follow up, or type /build to propose an edit…' : 'Follow up…';
   const dictating = Boolean(window.G0DDictation?.isActive?.());
@@ -917,15 +922,16 @@ function renderComposer() {
   if (sendBtn) {
     sendBtn.dataset.composerStop = canStop ? '1' : '';
     sendBtn.classList.toggle('is-stop-mode', canStop);
-    sendBtn.disabled = canStop ? Boolean(actionBusy) : (attachmentReads > 0 || Boolean(mediaIssue) || !online || loading || task?.draining || task?.sourceBusy || sourceActionBusy || isCrewBusy(task) || cancelled || busy || (Boolean(selectedId) && actionBusy) || !hasPayload);
-    const sendLabel = canStop ? 'Stop generation' : busy ? 'Sending message' : queueing ? ($('#composer-delivery')?.value === 'steer' ? 'Steer current turn' : $('#composer-delivery')?.value === 'parallel' ? 'Run parallel sidecar' : 'Queue next message') : 'Send message';
+    sendBtn.disabled = canStop ? Boolean(actionBusy) : (attachmentReads > 0 || Boolean(mediaIssue) || !online || loading || task?.draining || task?.sourceBusy || sourceActionBusy || isCrewBusy(task) || cancelled || busy || (Boolean(selectedId) && actionBusy) || (!hasPayload && !needsConnection));
+    const sendLabel = canStop ? 'Stop generation' : busy ? 'Sending message' : needsConnection ? 'Connect to send' : queueing ? ($('#composer-delivery')?.value === 'steer' ? 'Steer current turn' : $('#composer-delivery')?.value === 'parallel' ? 'Run parallel sidecar' : 'Queue next message') : 'Send message';
     sendBtn.setAttribute('aria-label', sendLabel);
     sendBtn.title = canStop ? 'Stop current turn (Esc)' : mediaIssue || sendLabel;
     sendBtn.setAttribute('aria-busy', String(busy));
-    const iconMode = canStop ? 'stop' : 'send';
+    const iconMode = canStop ? 'stop' : needsConnection ? 'connect' : 'send';
     if (sendBtn.dataset.iconMode !== iconMode) {
       sendBtn.dataset.iconMode = iconMode;
-      sendBtn.innerHTML = canStop
+      syncComposerShortcutHints();
+      sendBtn.innerHTML = needsConnection ? 'Connect to send' : canStop
         ? '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>'
         : '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V4M5 9l5-5 5 5"/></svg>';
     }
@@ -938,7 +944,6 @@ function renderComposer() {
   setVisible('#composer-code-prefix', Boolean(task?.codeWorkspace));
   setText('#composer-project-label', task?.codeWorkspace ? task.codeWorkspace.repository : label || attachedPending?.name || 'Folder');
   $('#composer-project').classList.toggle('has-project', Boolean(task?.codeWorkspace || task?.sourcePath || attachedPending));
-  const preferred = providerById(newConversationProviders()[0]);
   const race = task ? task.answerRace : RecoveryUI.preferences().answerRace;
   const pendingNextId = task && Array.isArray(task.pendingProviders) && task.pendingProviders.length ? task.pendingProviders[0] : null;
   const cleanModel = (p, fallback) => {
@@ -973,7 +978,8 @@ function renderComposer() {
       : ultraAutoSingle
         ? 'Auto'
         : currentModelLabel;
-  setText('#composer-model-label', !race && effortTag && baseModelDisplay !== 'Choose model' && baseModelDisplay !== 'Connect model' ? `${baseModelDisplay} · ${effortTag}` : baseModelDisplay);
+  setText('#composer-model-name', baseModelDisplay);
+  setText('#composer-model-effort', !race && effortTag && !['Choose model', 'Connect model'].includes(baseModelDisplay) ? ` · ${effortTag}` : '');
   $('#composer-model').classList.toggle('is-queued-model', Boolean(pendingNextLabel && !race));
   $('#composer-project').title = attachedPending
     ? `Attached project (${attachedPending.mode === 'worktree' ? 'Git Worktree' : 'Isolated Copy'}): ${attachedPending.path} — click to switch or detach`
