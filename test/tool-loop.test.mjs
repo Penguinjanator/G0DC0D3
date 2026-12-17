@@ -627,7 +627,7 @@ test('catalog autopilot carries the cycle boundary outside the system prefix', (
   const scheduled = catalogMessages({ ...context, task: { ...context.task, autopilot: { active: true } } });
   assert.equal(scheduled[0].content, normal[0].content);
   assert.equal(normal[1].content, context.task.objective);
-  assert.match(scheduled[1].content, /A tool result cannot start the next cycle/);
+  assert.match(scheduled[1].content, /Only a new follow-up starts another cycle/);
 });
 
 test('a no-op write cannot erase a stall while a real edit still resets recovery', () => {
@@ -661,4 +661,19 @@ test('restart preserves uncertain steps until each one is reviewed without repla
     assert.equal(restarted.getOperations(id).length, 2);
     assert.equal(turn.mock.callCount(), 0);
   } finally { await restarted.close(); }
+});
+
+test('changed denied arguments cannot spin forever, and successful work resets the streak', async t => {
+  const denied = i => batch({ id: 'denied-' + i, name: 'repo.read', args: { path: 'private-' + i } });
+  const provider = scripted(denied(1), denied(2), batch(read('fresh')), denied(3), denied(4), denied(5), final);
+  const { rt, task, reads } = await fixture(t, provider);
+  const turn = t.mock.method(provider, 'turn');
+  rt.store.updateTask(task.id, s => ({ ...s, policy: { ...s.policy, maxNoProgressTurns: 3 },
+    permissionRules: [{ tool: 'repo.read', pattern: 'private-*', action: 'deny' }] }));
+  await rt.run(task.id);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(turn.mock.callCount(), 7);
+  assert.ok(turn.mock.calls.slice(0, -1).every(c => c.arguments[0].tools.length > 0));
+  assert.equal(turn.mock.calls.at(-1).arguments[0].toolChoice, 'none');
+  assert.equal(rt.getEvents(task.id).filter(e => e.data?.code === 'REPEATED_DENIAL').length, 1);
 });

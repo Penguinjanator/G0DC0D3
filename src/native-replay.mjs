@@ -1,5 +1,5 @@
 import { artifactInstructions, isArtifactCheck } from './artifact-checks.mjs';
-import { RECOVERY_STRATEGIES, detectWorkspaceStack, extractProjectGuidance } from './prompts.mjs';
+import { cycleGuidance, RECOVERY_STRATEGIES, detectWorkspaceStack, extractProjectGuidance } from './prompts.mjs';
 
 function isPlainObject(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -99,6 +99,7 @@ function buildVolatileStateTail(context, emittedUserTexts = new Set()) {
     ? task.followups.filter(f => !emittedUserTexts.has(String(f?.message || '').trim()))
     : [];
   return {
+    cycle: cycleGuidance(task),
     currentState: {
       calls: task.calls,
       recoveries: task.recoveries,
