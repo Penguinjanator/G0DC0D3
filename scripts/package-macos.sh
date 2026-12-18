@@ -177,7 +177,17 @@ payload_kib=${payload%%[[:space:]]*}
 volume_mib=$(( (payload_kib + 1023) / 1024 + 128 ))
 echo "Creating ${volume_mib} MiB installer volume for ${payload_kib} KiB of files"
 hdiutil create -volname "G0DM0D3" -size "${volume_mib}m" -srcfolder "$dmg_root" -ov -format UDZO "$dmg"
-hdiutil verify "$dmg"
+# macOS can briefly hold the new image open after create returns. Retry only
+# that transient error, and still require verification before signing.
+if verification=$(LC_ALL=C hdiutil verify "$dmg" 2>&1); then
+  printf '%s\n' "$verification"
+else
+  printf '%s\n' "$verification" >&2
+  case "$verification" in
+    *"Resource temporarily unavailable"*) sleep 2; hdiutil verify "$dmg" ;;
+    *) exit 1 ;;
+  esac
+fi
 
 if [ "$sign_identity" != "-" ]; then
   codesign --force --timestamp --sign "$sign_identity" "$dmg"
