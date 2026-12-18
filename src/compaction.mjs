@@ -212,13 +212,13 @@ export function extractDeterministicHighlights(task, foldedEvents = [], previous
   };
 
   const keyFindings = [...prevFindings];
-  const seenFind = new Set(keyFindings.map(s => s.toLowerCase()));
+  const seenFind = new Set(keyFindings);
   const pushFind = raw => {
     const clean = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 280);
-    if (!clean || clean.length < 24) return;
-    const k = clean.toLowerCase();
-    if (seenFind.has(k)) return;
-    seenFind.add(k);
+    // A short reply can be the only copy of a case-sensitive reference ID.
+    if (clean.length < 24 && !/\b(?=[\w./#:-]*\d)[\w./#:-]{4,}/.test(clean)) return;
+    if (seenFind.has(clean)) return;
+    seenFind.add(clean);
     keyFindings.push(clean);
   };
 
@@ -235,7 +235,7 @@ export function extractDeterministicHighlights(task, foldedEvents = [], previous
       const reason = ev.data?.reason || ev.data?.diagnosis || ev.data?.incident?.code || '';
       const strat = ev.data?.strategy ? ` [${ev.data.strategy}]` : '';
       if (reason) pushFail(`Recovery${strat}: ${reason}`);
-    } else if (ev.type === 'model.response' && ev.data?.response?.type === 'message' && ev.data?.response?.text) {
+    } else if (ev.type === 'model.response' && !ev.data?.superseded && ev.data?.response?.type === 'message' && ev.data?.response?.text) {
       const text = String(ev.data.response.text).trim();
       if (text && !/^```/.test(text)) {
         const firstLine = text.split(/\n{2,}/)[0].replace(/\s+/g, ' ').trim();

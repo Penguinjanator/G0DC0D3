@@ -91,3 +91,55 @@ test('Thinking effort and generation parameters can be changed while a task is a
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a queued model and effort switch together after the outgoing tool loop', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-handoff-'));
+  const workspace = path.join(dir, 'workspace');
+  await fs.mkdir(workspace);
+  await fs.writeFile(path.join(workspace, 'ticket.txt'), 'SHIP-302');
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const calls = [];
+  const makeProvider = id => ({
+    id, label: id, kind: 'http', available: true,
+    async turn(ctx) {
+      calls.push([id, ctx.task.effort]);
+      if (calls.length === 1) {
+        started.resolve();
+        await release.promise;
+        return { type: 'tool', calls: [{ id: 'read-ticket', name: 'repo.read', args: { path: 'ticket.txt' } }] };
+      }
+      return { type: 'message', finish: 'done', text: 'The ticket is SHIP-302.' };
+    },
+  });
+  const providers = new Map(['first', 'second'].map(id => [id, makeProvider(id)]));
+  const runtime = new Runtime({ dataDir: dir, providers, startScheduler: false });
+  t.after(async () => {
+    release.resolve();
+    await runtime.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const task = await runtime.createTask({
+    workspace, workspaceKind: 'conversation', providers: ['first'], effort: 'medium',
+    objective: 'Read ticket.txt once.', permissionRules: [{ tool: 'repo.read', action: 'allow' }],
+  });
+  const job = runtime.run(task.id);
+  await started.promise;
+  runtime.setProviders(task.id, ['second']);
+  runtime.setEffort(task.id, 'fast');
+  const cancelled = runtime.setProviders(task.id, ['first']);
+  assert.equal(cancelled.pendingEffort, null);
+  assert.equal(cancelled.effort, 'medium');
+  runtime.setProviders(task.id, ['second']);
+  const queued = runtime.setEffort(task.id, 'max');
+  assert.equal(queued.pendingEffort, 'max');
+  assert.equal(queued.effort, 'medium');
+  await runtime.submitMessage(task.id, 'Repeat the ticket.', undefined, 'queue');
+  release.resolve();
+  const done = await job;
+  assert.deepEqual(calls, [['first', 'medium'], ['first', 'medium'], ['second', 'max']]);
+  assert.equal(done.pendingEffort, null);
+  assert.equal(done.effort, 'max');
+  assert.deepEqual(done.permissionRules, task.permissionRules);
+  assert.equal(runtime.getEvents(task.id).filter(e => e.type === 'tool.completed').length, 1);
+});

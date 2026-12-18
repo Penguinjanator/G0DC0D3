@@ -603,10 +603,14 @@ test('v0.3.1 QoL: switching model while task is actively responding queues it fo
     await turn3Ready;
     const stagedBackToA = runtime.setProviders(task.id, [modelA.id]);
     assert.deepEqual(stagedBackToA.pendingProviders, [modelA.id]);
+    assert.equal(runtime.setEffort(task.id, 'fast').pendingEffort, 'fast');
+    assert.equal(runtime.setEffort(task.id, 'high').pendingEffort, 'high');
     releaseTurn3();
     const settled = await run3;
     assert.equal(settled.providerId, modelA.id, 'Queued model promotes automatically when current turn finishes');
     assert.equal(settled.pendingProviders, null);
+    assert.equal(settled.pendingEffort, null);
+    assert.equal(settled.effort, 'high');
   } finally {
     await runtime.close();
     await fs.rm(dir, { recursive: true, force: true });

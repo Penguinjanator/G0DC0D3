@@ -206,21 +206,11 @@ export class RuntimeSubagentsConclaveMixin {
           const { attachments: nextAttachments, ...nextRest } = nextMsg;
           const followup = { ...nextRest, appliedAt: new Date().toISOString(), contractVersion: (finished.contractVersion || 1) + 1 };
           const pendingRoute = this._resolvePendingProviders(finished);
-          const baseForNext = pendingRoute
-            ? {
-                ...finished,
-                providers: pendingRoute,
-                providerId: pendingRoute[0],
-                providerIndex: 0,
-                routing: { primaryId: pendingRoute[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
-                pendingProviders: null,
-              }
-            : finished;
+          const baseForNext = this._withProviderRoute(finished, pendingRoute);
           const proposed = {
             ...withFollowups(baseForNext, [...(finished.followups || []), followup]),
             pendingMessages: [],
             deferredMessages: rest,
-            pendingProviders: null,
             status: 'queued',
             attachments: queuedMedia(finished.attachments, nextAttachments),
           };

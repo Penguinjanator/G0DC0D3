@@ -1259,7 +1259,7 @@ async function toggleContextMode(task = null) {
 }
 
 function activeEffort(task) {
-  const raw = String(task?.effort || draftEffort || 'medium').toLowerCase();
+  const raw = String(task?.pendingEffort || task?.effort || draftEffort || 'medium').toLowerCase();
   return Object.hasOwn(EFFORT_META, raw) ? raw : 'medium';
 }
 
@@ -1305,9 +1305,9 @@ async function setEffortLevel(task, level) {
     if (selectedData && res.task && selectedData.task?.id === task.id) {
       renderSelected({ ...selectedData, task: res.task }, true);
     }
-    toast(runningNow
-      ? `Effort set to ${EFFORT_META[normalized].label} — applies to next turn.`
-      : `Effort set to ${EFFORT_META[normalized].label}.`);
+    const label = EFFORT_META[normalized].label;
+    if (res.task?.pendingEffort) toast(`Queued ${label} for the next model.`);
+    else toast(runningNow ? `Effort set to ${label} — applies to next turn.` : `Effort set to ${label}.`);
     return true;
   } catch (error) {
     toast(error.message || 'Could not update thinking effort.');

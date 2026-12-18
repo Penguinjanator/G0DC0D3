@@ -812,6 +812,12 @@ function normalizeAcpUsage(rawUsage, latestUsage = null) {
   };
 }
 
+function effortOption(options) {
+  if (!Array.isArray(options)) return null;
+  return options.find(o =>
+    ['thought_level', 'reasoning_effort'].some(id => o?.id === id || o?.category === id));
+}
+
 /**
  * Zero-dependency JSON-RPC 2.0 stdio client implementing Agent Client Protocol (ACP v1).
  * Maintains a persistent child process in its own POSIX process group, enforces bounded
@@ -846,6 +852,7 @@ export class AcpClient {
     this.nextId = 1;
     this.pending = new Map();
     this.sessionListeners = new Map();
+    this.sessionEfforts = new Map();
     this.activePrompts = new Set();
     this._idleResetters = new Set();
     this.stderrBuf = '';
@@ -927,6 +934,7 @@ export class AcpClient {
         this._startPromise = null;
         this.sandboxHandlers?.cleanupTerminals?.();
         this.sessionListeners.clear();
+        this.sessionEfforts.clear();
         this.activePrompts.clear();
         this._rejectAllPending(wrapped);
       });
@@ -939,6 +947,7 @@ export class AcpClient {
         this._startPromise = null;
         this.sandboxHandlers?.cleanupTerminals?.();
         this.sessionListeners.clear();
+        this.sessionEfforts.clear();
         this.activePrompts.clear();
         this._rejectAllPending(err);
       });
@@ -1106,6 +1115,11 @@ export class AcpClient {
     if (msg.method && !hasId) {
       if (msg.method === 'session/update') {
         const sid = msg.params?.sessionId;
+        // Session settings can arrive before the first prompt or during streaming.
+        const effort = effortOption(msg.params?.update?.configOptions)?.currentValue;
+        if (this.sessionEfforts.has(sid) && typeof effort === 'string' && /^[a-z0-9_-]{1,32}$/i.test(effort)) {
+          this.sessionEfforts.set(sid, effort);
+        }
         const listener = sid ? this.sessionListeners.get(sid) : null;
         if (listener) {
           try { listener(msg.params?.update || {}, msg.params); } catch {}
@@ -1183,8 +1197,9 @@ export class AcpClient {
     const isFatalConfigErr = err => !this.isAlive() || ['cancelled', 'PROVIDER_CLOSED', 'quota_exhausted', 'rate_limit'].includes(err?.code);
     let effectiveModel = res?.models?.currentModelId || null;
     let effectiveMode = res?.modes?.currentModeId || null;
-    const effOptInitial = (res?.configOptions || []).find(o => o?.id === 'thought_level' || o?.category === 'thought_level' || o?.id === 'reasoning_effort' || o?.category === 'reasoning_effort');
-    let effectiveEffort = effOptInitial?.currentValue || null;
+    const effOptInitial = effortOption(res?.configOptions);
+    const efforts = this.sessionEfforts;
+    efforts.set(sessionId, effOptInitial?.currentValue || null);
     const settingFallbacks = [];
 
     if (model && effectiveModel !== model) {
@@ -1233,18 +1248,18 @@ export class AcpClient {
     }
 
     if (effort) {
-      const effOpt = (res?.configOptions || []).find(o => o?.id === 'thought_level' || o?.category === 'thought_level' || o?.id === 'reasoning_effort' || o?.category === 'reasoning_effort');
+      const effOpt = effortOption(res?.configOptions);
       const normalized = effort === 'fast' ? 'low' : effort === 'max' ? 'xhigh' : effort;
       if (effOpt && (effOpt.options || []).some(o => o.value === normalized)) {
         try {
-          await this.request('session/set_config_option', { sessionId, configId: effOpt.id, value: normalized }, 15000, signal);
-          effectiveEffort = normalized;
+          const reply = await this.request('session/set_config_option', { sessionId, configId: effOpt.id, value: normalized }, 15000, signal);
+          efforts.set(sessionId, effortOption(reply?.configOptions)?.currentValue || normalized);
         } catch (err) {
           if (isFatalConfigErr(err)) throw err;
-          settingFallbacks.push({ setting: 'effort', requested: effort, effective: effectiveEffort, reason: String(err?.message || 'Effort change rejected') });
+          settingFallbacks.push({ setting: 'effort', requested: effort, effective: efforts.get(sessionId), reason: String(err?.message || 'Effort change rejected') });
         }
       } else {
-        settingFallbacks.push({ setting: 'effort', requested: effort, effective: effectiveEffort, reason: `Effort "${effort}" not supported by ACP session` });
+        settingFallbacks.push({ setting: 'effort', requested: effort, effective: efforts.get(sessionId), reason: `Effort "${effort}" not supported by ACP session` });
       }
     }
 
@@ -1255,7 +1270,7 @@ export class AcpClient {
       configOptions: res?.configOptions || [],
       effectiveModel,
       effectiveMode,
-      effectiveEffort,
+      get effectiveEffort() { return efforts.get(sessionId) ?? null; },
       settingFallbacks,
     };
   }
@@ -1432,6 +1447,7 @@ export class AcpClient {
   }
 
   async closeSession(sessionId) {
+    this.sessionEfforts.delete(sessionId);
     if (!sessionId || !this.isAlive()) return;
     try { await this.request('session/close', { sessionId }, 5000); } catch {}
   }
@@ -1443,6 +1459,7 @@ export class AcpClient {
     const err = Object.assign(new Error('ACP client closed.'), { code: 'PROVIDER_CLOSED', retryable: false });
     this._rejectAllPending(err);
     this.sessionListeners.clear();
+    this.sessionEfforts.clear();
     this.activePrompts.clear();
     try { this.proc?.stdin?.end(); } catch {}
     const proc = this.proc;

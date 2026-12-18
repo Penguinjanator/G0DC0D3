@@ -862,20 +862,10 @@ export class Runtime {
         const { attachments: msgAttachments, ...msgRest } = message;
         const followup = { ...msgRest, appliedAt: new Date().toISOString(), contractVersion: current.contractVersion + 1 };
         const pendingRoute = this._resolvePendingProviders(current);
-        const baseForNext = this._ensureLiveProviderTask(pendingRoute
-          ? {
-              ...current,
-              providers: pendingRoute,
-              providerId: pendingRoute[0],
-              providerIndex: 0,
-              routing: { primaryId: pendingRoute[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
-              pendingProviders: null,
-            }
-          : current);
+        const baseForNext = this._ensureLiveProviderTask(this._withProviderRoute(current, pendingRoute));
         const proposed = {
           ...withFollowups(baseForNext, [...(current.followups || []), followup]),
           [queueField]: rest,
-          pendingProviders: null,
           pendingApproval: null,
           status: 'queued',
           attachments: queuedMedia(current.attachments, msgAttachments),
@@ -961,22 +951,27 @@ export class Runtime {
     const valid = [...new Set(raw)].filter(pid => typeof pid === 'string' && Boolean(this.selectedProvider(pid, task.workspaceKind)));
     return valid.length ? valid : null;
   }
+  _withProviderRoute(task, selected) {
+    if (!selected) return task.pendingProviders?.length
+      ? { ...task, pendingProviders: null, pendingEffort: null } : task;
+    const primaryId = selected[0];
+    return {
+      ...task, providers: selected, providerId: primaryId, providerIndex: 0,
+      routing: { primaryId, cooldowns: {}, primaryReturnUsed: false, contributions: {} },
+      effort: primaryId === task.pendingProviders?.[0] ? task.pendingEffort ?? task.effort : task.effort,
+      pendingProviders: null, pendingEffort: null,
+    };
+  }
   _promotePendingProviders(id) {
     const current = this.getTask(id);
     if (!current || !Array.isArray(current.pendingProviders) || !current.pendingProviders.length) return null;
     if (active.has(current.status) || current.status === 'cancelled' || this.broker.locks.has(id)) return null;
     const selected = this._resolvePendingProviders(current);
+    const apply = value => this._withProviderRoute(value, selected);
     if (!selected) {
-      return this.store.updateTask(id, value => { value.pendingProviders = null; return value; }, 'providers.queued', { to: null, cleared: true, reason: 'unavailable' });
+      return this.store.updateTask(id, apply, 'providers.queued', { to: null, cleared: true, reason: 'unavailable' });
     }
-    return this.store.updateTask(id, value => {
-      value.providers = selected;
-      value.providerId = selected[0];
-      value.providerIndex = 0;
-      value.routing = { primaryId: selected[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} };
-      value.pendingProviders = null;
-      return value;
-    }, 'providers.updated', { from: current.providers, to: selected, providerId: selected[0], source: 'owner', promotedFromQueue: true });
+    return this.store.updateTask(id, apply, 'providers.updated', { from: current.providers, to: selected, providerId: selected[0], source: 'owner', promotedFromQueue: true });
   }
   _applyPending(id, snapshot) {
     const task = this.getTask(id), messages = task.pendingMessages || [];
@@ -989,20 +984,10 @@ export class Runtime {
       return { ...restMessage, appliedAt, contractVersion: (task.contractVersion || 1) + index + 1 };
     });
     const pendingRoute = this._resolvePendingProviders(task);
-    const baseTask = pendingRoute
-      ? {
-          ...task,
-          providers: pendingRoute,
-          providerId: pendingRoute[0],
-          providerIndex: 0,
-          routing: { primaryId: pendingRoute[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
-          pendingProviders: null,
-        }
-      : task;
+    const baseTask = this._withProviderRoute(task, pendingRoute);
     const proposed = {
       ...withFollowups(baseTask, [...(task.followups || []), ...additions]),
       pendingMessages: [],
-      ...(pendingRoute ? { pendingProviders: null } : {}),
       attachments: queuedMedia(task.attachments, validateAttachments(queuedAttachments)),
     };
     // Preflight the complete new contract before atomically consuming the queue.

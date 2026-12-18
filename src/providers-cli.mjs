@@ -827,7 +827,7 @@ export class AntigravityCliProvider extends CodexProvider {
         requestedEffort: effort || null,
         effectiveModel: sess.effectiveModel ?? null,
         effectiveMode: sess.effectiveMode ?? null,
-        effectiveEffort: sess.effectiveEffort ?? null,
+        get effectiveEffort() { return sess.effectiveEffort ?? null; },
         settingFallbacks: Array.isArray(sess.settingFallbacks) ? sess.settingFallbacks : [],
         working,
       };
@@ -1019,6 +1019,10 @@ export class AntigravityCliProvider extends CodexProvider {
         && cached.lastEventSeq > 0
         && maxEventSeq >= cached.lastEventSeq
         && compactedBeforeSeq <= cached.lastEventSeq
+        // Warm deltas omit assistant replies. Rebuild once if another provider
+        // answered since this session last saw the conversation.
+        && !history.some(e => e?.seq > cached.lastEventSeq && e.type === 'model.response'
+          && e.data?.providerId && e.data.providerId !== this.id)
       );
       if (canManageSession && cached && !canReuseSession) {
         this.sessions.delete(taskId);
@@ -1642,7 +1646,7 @@ export class AcpHarnessProvider {
             requestedEffort: explicitEffort || null,
             effectiveModel: sess.effectiveModel ?? null,
             effectiveMode: sess.effectiveMode ?? null,
-            effectiveEffort: sess.effectiveEffort ?? null,
+            get effectiveEffort() { return sess.effectiveEffort ?? null; },
             settingFallbacks: Array.isArray(sess.settingFallbacks) ? sess.settingFallbacks : [],
             mode: this.delegated ? 'delegated' : 'planner',
             workspace,

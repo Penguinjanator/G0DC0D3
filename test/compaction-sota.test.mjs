@@ -240,3 +240,15 @@ test('Runtime.compactTask performs hybrid semantic + watermark compaction withou
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('fallback summaries keep case-sensitive short IDs without accumulating acknowledgements', () => {
+  const reply = (text, superseded = false) => ({
+    type: 'model.response', data: { response: { type: 'message', text }, superseded },
+  });
+  const ids = ['kqvxzmwpbt482', 'KQVXZmwpbt482', 'SHIP-302', 'Code: AB-123'];
+  const first = extractDeterministicHighlights({}, [
+    ...ids.map(id => reply(id)), reply('OLD-123', true), reply('OK'), reply('Done.'),
+  ]);
+  const next = extractDeterministicHighlights({}, [reply(ids[0]), reply('OK')], first);
+  assert.deepEqual(next.keyFindings, ids);
+});
