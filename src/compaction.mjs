@@ -211,6 +211,16 @@ export function extractDeterministicHighlights(task, foldedEvents = [], previous
     failedApproaches.push(clean);
   };
 
+  // A short identifier requested in the brief may exist only in an early
+  // assistant reply. Keep one such observation inside the existing 12 slots.
+  const labels = new Set(String(task?.objective || '').toLowerCase().match(/\b(?:alias|codename|handle|slug|reference|id)\b/g));
+  const isReference = text => {
+    if (!labels.size || text.length > 112) return false;
+    const match = text.match(/^\{\s*"([a-z]+)"\s*:\s*"[a-z0-9_.-]{1,64}"\s*\}$/i)
+      || text.match(/^([a-z]+):\s*[a-z0-9_.-]{1,64}$/i);
+    return match && labels.has(match[1].toLowerCase());
+  };
+  let reference = prevFindings.find(isReference);
   const keyFindings = [...prevFindings];
   const seenFind = new Set(keyFindings.map(s => s.toLowerCase()));
   const pushFind = raw => {
@@ -235,11 +245,12 @@ export function extractDeterministicHighlights(task, foldedEvents = [], previous
       const reason = ev.data?.reason || ev.data?.diagnosis || ev.data?.incident?.code || '';
       const strat = ev.data?.strategy ? ` [${ev.data.strategy}]` : '';
       if (reason) pushFail(`Recovery${strat}: ${reason}`);
-    } else if (ev.type === 'model.response' && ev.data?.response?.type === 'message' && ev.data?.response?.text) {
+    } else if (ev.type === 'model.response' && !ev.data?.superseded && ev.data?.response?.type === 'message' && ev.data?.response?.text) {
       const text = String(ev.data.response.text).trim();
       if (text && !/^```/.test(text)) {
         const firstLine = text.split(/\n{2,}/)[0].replace(/\s+/g, ' ').trim();
-        pushFind(firstLine);
+        if (!reference && isReference(text)) reference = text.replace(/\s+/g, ' ');
+        else if (firstLine !== reference) pushFind(firstLine);
       }
     }
   }
@@ -247,7 +258,7 @@ export function extractDeterministicHighlights(task, foldedEvents = [], previous
   return {
     userClarifications: clarifications.slice(-12),
     failedApproaches: failedApproaches.slice(-8),
-    keyFindings: keyFindings.slice(-12),
+    keyFindings: reference ? [reference, ...keyFindings.filter(item => item !== reference).slice(-11)] : keyFindings.slice(-12),
   };
 }
 
