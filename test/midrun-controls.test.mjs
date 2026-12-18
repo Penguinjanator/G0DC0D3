@@ -101,9 +101,10 @@ test('a queued model and effort switch together after the outgoing tool loop', a
   const release = Promise.withResolvers();
   const calls = [];
   const makeProvider = id => ({
-    id, label: id, kind: 'http', available: true,
+    id, label: id, available: true,
+    ...(id === 'first' ? { kind: 'http', protocol: 'openai-chat' } : { kind: 'codex' }),
     async turn(ctx) {
-      calls.push([id, ctx.task.effort]);
+      calls.push([id, ctx.task.effort, ctx.task.generation?.temperature]);
       if (calls.length === 1) {
         started.resolve();
         await release.promise;
@@ -120,7 +121,7 @@ test('a queued model and effort switch together after the outgoing tool loop', a
     await fs.rm(dir, { recursive: true, force: true });
   });
   const task = await runtime.createTask({
-    workspace, workspaceKind: 'conversation', providers: ['first'], effort: 'medium',
+    workspace, workspaceKind: 'conversation', providers: ['first'], effort: 'medium', generation: { temperature: 0.8 },
     objective: 'Read ticket.txt once.', permissionRules: [{ tool: 'repo.read', action: 'allow' }],
   });
   const job = runtime.run(task.id);
@@ -130,14 +131,18 @@ test('a queued model and effort switch together after the outgoing tool loop', a
   const cancelled = runtime.setProviders(task.id, ['first']);
   assert.equal(cancelled.pendingEffort, null);
   assert.equal(cancelled.effort, 'medium');
+  assert.equal(cancelled.generation.temperature, 0.8);
   runtime.setProviders(task.id, ['second']);
   const queued = runtime.setEffort(task.id, 'max');
   assert.equal(queued.pendingEffort, 'max');
   assert.equal(queued.effort, 'medium');
+  assert.equal(queued.generation.temperature, 0.8);
+  runtime.updateGeneration(task.id, { temperature: 0.4 });
   await runtime.submitMessage(task.id, 'Repeat the ticket.', undefined, 'queue');
   release.resolve();
   const done = await job;
-  assert.deepEqual(calls, [['first', 'medium'], ['first', 'medium'], ['second', 'max']]);
+  assert.deepEqual(calls, [['first', 'medium', 0.8], ['first', 'medium', 0.4], ['second', 'max', undefined]]);
+  assert.deepEqual(done.generation, {});
   assert.equal(done.pendingEffort, null);
   assert.equal(done.effort, 'max');
   assert.deepEqual(done.permissionRules, task.permissionRules);

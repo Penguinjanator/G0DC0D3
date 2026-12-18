@@ -1028,7 +1028,6 @@ export class RuntimeLifecycleMixin {
     const selected = [...new Set(providerIds)];
     const selectedProviders = selected.map(pid => this.selectedProvider(pid, task.workspaceKind)).filter(Boolean);
     const sanitizedGen = sanitizeParametersForProviders(selectedProviders, task.generation || {});
-    const genChanged = sanitizedGen.deactivated.length > 0 || sanitizedGen.adjusted.length > 0;
     if (isActive || completedCoding) {
       const sameAsCurrent = selected[0] === task.providerId
         && Array.isArray(task.providers)
@@ -1037,15 +1036,13 @@ export class RuntimeLifecycleMixin {
       return this.store.updateTask(id, current => {
         if (sameAsCurrent || current.pendingProviders?.[0] !== selected[0]) current.pendingEffort = null;
         current.pendingProviders = sameAsCurrent ? null : selected;
-        if (genChanged && !sameAsCurrent) current.generation = sanitizedGen.generation;
         return current;
       }, 'providers.queued', sameAsCurrent
         ? { from: task.providers, to: null, providerId: task.providerId, cleared: true, source: 'owner' }
         : { from: task.providers, to: selected, providerId: selected[0], ...(sanitizedGen.deactivated.length ? { deactivatedParameters: sanitizedGen.deactivated } : {}), source: 'owner' });
     }
     return this.store.updateTask(id, current => {
-      const next = this._withProviderRoute(current, selected);
-      if (genChanged) next.generation = sanitizedGen.generation;
+      const next = this._withProviderRoute(current, selected, sanitizedGen.generation);
       next.epoch += 1; next.blocker = null;
       next.status = answered ? 'completed' : current.status === 'queued' ? 'queued' : 'paused';
       return next;

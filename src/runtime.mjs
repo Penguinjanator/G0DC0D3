@@ -951,12 +951,16 @@ export class Runtime {
     const valid = [...new Set(raw)].filter(pid => typeof pid === 'string' && Boolean(this.selectedProvider(pid, task.workspaceKind)));
     return valid.length ? valid : null;
   }
-  _withProviderRoute(task, selected) {
+  _withProviderRoute(task, selected, generation) {
     if (!selected) return task.pendingProviders?.length
       ? { ...task, pendingProviders: null, pendingEffort: null } : task;
     const primaryId = selected[0];
+    // A queued route may be cancelled, lose a provider or outlive a sampling edit.
+    generation ??= sanitizeParametersForProviders(
+      selected.map(id => this.selectedProvider(id, task.workspaceKind)), task.generation
+    ).generation;
     return {
-      ...task, providers: selected, providerId: primaryId, providerIndex: 0,
+      ...task, providers: selected, providerId: primaryId, providerIndex: 0, generation,
       routing: { primaryId, cooldowns: {}, primaryReturnUsed: false, contributions: {} },
       effort: primaryId === task.pendingProviders?.[0] ? task.pendingEffort ?? task.effort : task.effort,
       pendingProviders: null, pendingEffort: null,
