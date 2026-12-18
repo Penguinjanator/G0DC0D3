@@ -671,6 +671,7 @@ export function catalogMessages(context, { enableTools = false, aliases = null }
     if (failedChecks?.length) handoff.push(`Failed checks at compaction: ${failedChecks.join(' | ')}`);
     if (ws.semantic?.nextStep) handoff.push(`Next step: ${ws.semantic.nextStep}`);
     if (ws.userClarifications?.length) handoff.push(`User clarifications: ${ws.userClarifications.join(' | ')}`);
+    if (ws.ownerUpdates?.length) handoff.push(`Earlier owner updates (oldest first): ${ws.ownerUpdates.join(' | ')}`);
     if (ws.failedApproaches?.length) handoff.push(`Failed approaches: ${ws.failedApproaches.join(' | ')}`);
     if (ws.modifiedFiles?.length) {
       const formattedFiles = ws.modifiedFiles.map(f => typeof f === 'string' ? f : `${f.path}${f.status ? ` (${f.status})` : ''}`);

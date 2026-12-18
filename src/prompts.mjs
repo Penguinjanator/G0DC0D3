@@ -1,7 +1,7 @@
 import { artifactInstructions, isArtifactCheck } from './artifact-checks.mjs';
 /** Versioned controller instructions. Task text, source and learned notes never enter this role. */
 import { TOOL_BATCH_INSTRUCTIONS } from './tool-batch.mjs';
-export const PROMPT_VERSION = 'g0dc0d3-worker/19';
+export const PROMPT_VERSION = 'g0dc0d3-worker/20';
 
 export const INTERNAL_REASONING_FIELDS = Object.freeze([
   'thinking',
@@ -367,7 +367,7 @@ export function buildSessionEnvironmentBlock(task = null, tools = []) {
   return `\n\n[Session Environment]\n${parts.map(p => `- ${p}`).join('\n')}`;
 }
 
-const HISTORY_GUIDANCE = '- History recall (task.history): query earlier snippets. Check truncated before quoting. If hasMore, pass nextAfterSeq as afterSeq for later events. Refine query for missing details.';
+const HISTORY_GUIDANCE = '- For current decisions, the latest owner update overrides the original brief and earlier replies. If unclear, use task.history for the specific change. Aim for one or two targeted lookups. Stop once the evidence settles the question. Check truncated before quoting. Only if needed and hasMore, pass nextAfterSeq as afterSeq.';
 
 export function buildCompactFastPlaybook(tools = []) {
   const set = new Set(tools);

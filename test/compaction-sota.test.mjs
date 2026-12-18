@@ -11,6 +11,7 @@ import {
   extractDeterministicHighlights,
   resolveContextByteLimit,
 } from '../src/compaction.mjs';
+import { catalogMessages } from '../src/providers.mjs';
 import { Runtime, buildContext, normalizePolicy } from '../src/runtime.mjs';
 
 test('resolveContextByteLimit scales dynamically from 16K local models to 1M frontier models while preserving fixture defaults', () => {
@@ -251,4 +252,32 @@ test('fallback summaries keep case-sensitive short IDs without accumulating ackn
   ]);
   const next = extractDeterministicHighlights({}, [reply(ids[0]), reply('OK')], first);
   assert.deepEqual(next.keyFindings, ids);
+});
+
+test('compacted chats carry recent owner changes across providers without reviving stale instructions', () => {
+  const task = {
+    id: 'changes', workspaceKind: 'conversation', objective: 'Use the red theme.',
+    policy: normalizePolicy(), execution: { enabled: false, network: false },
+    workingSummary: { compactedBeforeSeq: 150 },
+    followups: [
+      { id: '1', message: 'Change the theme to amber.' },
+      { id: '2', message: 'One more change. Replace the theme with teal. Remember ticket ZX-31.' },
+      { id: '3', message: 'Change the theme to blue.', source: 'autopilot' },
+      { id: '4', message: 'Change the theme to gray.', source: 'import' },
+      { id: '5', message: 'Example:\n```\nChange the theme to black.\n```' },
+      ...Array.from({ length: 30 }, (_, i) => ({ id: 'step-' + i, message: 'Set the counter to ' + i + '.' })),
+      { id: 'current', message: 'What theme did I choose?' }
+    ],
+  };
+  const project = () => buildContext({ task, history: [], files: [], snapshotHash: 'a'.repeat(64) });
+  const ctx = project();
+  assert.deepEqual(ctx.task.workingSummary.ownerUpdates, ['Replace the theme with teal.', 'Remember ticket ZX-31.']);
+  assert.equal(task.workingSummary.ownerUpdates, undefined);
+  const messages = catalogMessages(ctx);
+  assert.match(JSON.stringify(messages.filter(m => m.role === 'user')), /theme with teal/);
+  assert.doesNotMatch(JSON.stringify(messages.filter(m => m.role === 'system')), /teal|ZX-31/);
+  task.followups.push({ id: 'live', message: 'Set the theme to green.' });
+  assert.doesNotMatch(JSON.stringify(project().task.workingSummary), /teal/);
+  task.followups = task.followups.filter(f => f.id !== '2' && f.id !== 'live');
+  assert.deepEqual(project().task.workingSummary.ownerUpdates, ['Change the theme to amber.']);
 });

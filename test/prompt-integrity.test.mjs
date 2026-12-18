@@ -64,6 +64,8 @@ test('playbooks distinguish dispatch from verification and history snippets from
     const text = playbook(['browser.open','browser.act','browser.snapshot','artifact.render','task.history']);
     assert.match(text, /actionDispatched/);
     assert.match(text, /truncated.*nextAfterSeq/);
+    assert.match(text, /latest owner update.*targeted lookups.*Stop once/);
+    assert.doesNotMatch(playbook(['repo.read']), /targeted lookups/);
     assert.doesNotMatch(text, /write self-contained/);
   }
   const shell = buildToolPlaybook(['process.run','process.start','process.stop'], { execEnabled: true });

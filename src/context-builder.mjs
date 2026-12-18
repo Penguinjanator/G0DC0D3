@@ -6,7 +6,7 @@ import { taskTools } from './broker.mjs';
 import { learningContext } from './learning.mjs';
 import { applyToolOverrides } from './prompt-transparency.mjs';
 import { validateExecution, validateChecks } from './runner.mjs';
-import { maskToolObservation, resolveContextByteLimit } from './compaction.mjs';
+import { maskToolObservation, resolveContextByteLimit, TOOL_RESULT_CHAR_LIMIT } from './compaction.mjs';
 import { redactDiagnostics } from './privacy.mjs';
 import { detectWorkspaceStack, extractProjectGuidance, scrubPortableEvent } from './prompts.mjs';
 export { scrubPortableEvent };
@@ -283,7 +283,7 @@ export function formatTranscript({ task, events = [], operations = [], diffStat 
 }
 
 export function compactToolResultObject(toolName, result) {
-  const limit = 12288;
+  const limit = TOOL_RESULT_CHAR_LIMIT;
   const raw = JSON.stringify(result);
   if (raw.length <= limit) return null;
   if (typeof result !== 'object' || result === null || Array.isArray(result)) {
@@ -470,6 +470,30 @@ export function extractFileMentions(texts = [], files = []) {
   return found;
 }
 
+// Carry short, explicit changes from folded owner text as historical evidence.
+// Derive these from the current branch so rewinds never leave stale pins behind.
+function foldedOwnerUpdates(followups, kept) {
+  const visible = new Set(kept);
+  const updates = new Map();
+  for (const item of followups) {
+    if (item?.source && item.source !== 'owner' && item.source !== 'user') continue;
+    const text = String(item?.message || '').slice(0, 1024).split(/```|<attached_file\b/i, 1)[0];
+    const lines = text.split(/(?<=[.!?])\s+|[\r\n]+/);
+    if (text.length === 1024) lines.pop(); // Avoid quoting a partial decision.
+    for (const line of lines) {
+      const sentence = line.trim();
+      if (sentence.length > 200 || sentence.endsWith('?')) continue;
+      const change = sentence.match(/^(?:please\s+)?(?:replace|change|set|switch|update|rename) (?:the )?(.{1,64}?) (?:with|to) .+/i)
+        || sentence.match(/^(?:the )?(.{1,64}?) is now .+/i);
+      if (!change && !/^(?:correction:|remember |record )/i.test(sentence)) continue;
+      const key = (change?.[1] || sentence).toLowerCase();
+      updates.delete(key);
+      if (!visible.has(item)) updates.set(key, sentence);
+    }
+  }
+  return [...updates.values()].slice(-6);
+}
+
 /** Single-owner follow-up retention: returns follow-ups surviving compaction watermark. */
 export function retainFollowupsForContext(task, history = []) {
   const anchors = new Map();
@@ -515,6 +539,10 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     const { followups: kept } = retainFollowupsForContext(task, visibleHistory);
     foldedFollowupCount = Math.max(0, originalCount - kept.length);
     projected.followups = kept;
+    if (foldedFollowupCount) {
+      const ownerUpdates = foldedOwnerUpdates(task.followups, kept);
+      if (ownerUpdates.length) projected.workingSummary = { ...task.workingSummary, ownerUpdates };
+    }
   }
   if (!task.fixtureId && Array.isArray(projected.followups) && projected.followups.length > 6 && projected.followups.some(f => f?.source === 'import')) {
     const importBudget = Math.floor(byteLimit * 0.45);

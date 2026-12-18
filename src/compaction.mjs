@@ -17,6 +17,8 @@ import { parameterLimits } from './conversation-controls.mjs';
  *    multiple compactions with graceful zero-failure fallback to deterministic Layer A.
  */
 
+// Measured on the entire serialized tool result, including pagination fields.
+export const TOOL_RESULT_CHAR_LIMIT = 12 * 1024;
 export const DEFAULT_CONTEXT_BYTE_LIMIT = 128 * 1024;
 export const AUTO_COMPACT_UTILIZATION_THRESHOLD = 0.75;
 export const COMPACTION_KEEP_TAIL_EVENTS = 8;
