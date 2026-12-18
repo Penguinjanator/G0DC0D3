@@ -402,9 +402,9 @@ export class RuntimeLifecycleMixin {
     }
     if (this.closed || signal?.aborted) return null;
     const anchoredSemantic = mergeAnchoredSemantic(task.workingSummary?.semantic || null, semantic);
-    const finalSummary = anchoredSemantic
-      ? { ...structural, semantic: anchoredSemantic }
-      : structural;
+    // Retaining an earlier summary is not a successful refresh.
+    const finalSummary = { ...structural, semanticDistilled: Boolean(semantic) };
+    if (anchoredSemantic) finalSummary.semantic = anchoredSemantic;
     return this.store.updateTask(id, current => {
       if (expectedEpoch !== null && (current.epoch !== expectedEpoch || current.eventSeq !== task.eventSeq)) {
         return current;
@@ -456,7 +456,7 @@ export class RuntimeLifecycleMixin {
       ...(afterPct !== null ? { utilizationAfterPct: afterPct } : {}),
       compactedBeforeSeq: summary?.compactedBeforeSeq || 0,
       foldedEvents: summary?.foldedEventCount || 0,
-      semanticDistilled: Boolean(summary?.semantic),
+      semanticDistilled: Boolean(summary?.semanticDistilled),
       modifiedFiles: summary?.modifiedFiles?.length || 0,
       failingChecks: summary?.latestFailingChecks?.length || 0,
       source: reason === 'owner' ? 'owner' : 'controller'

@@ -260,7 +260,7 @@ export class CodexProvider {
     return{type:'message',text:value.text||'',finish:value.finish||'done',...meta};
     } finally { await fs.rm(schemaDir,{recursive:true,force:true}); }
   }
-  async draft(messages = [], signal, _maxTokens = 1000, _params = {}, { policySignal, privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, extraSecrets } = {}) {
+  async draft(messages = [], signal, _maxTokens = 1000, _params = {}, { policySignal, reasoningEffort, privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, extraSecrets } = {}) {
     signal = withPolicySignal(signal, policySignal);
     if (this.closed) return { type: 'error', code: 'PROVIDER_CLOSED', message: 'Codex provider is closed.', retryable: false };
     const environment = cliEnvironments.get(this);
@@ -287,6 +287,8 @@ export class CodexProvider {
       for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins', 'hooks', 'multi_agent', 'browser_use', 'computer_use', 'image_generation', 'in_app_browser', 'goals', 'memories', 'workspace_dependencies']) {
         args.push('--disable', feature);
       }
+      const effort = normalizeCliSettings('codex', { reasoningEffort }).reasoningEffort;
+      if (effort) args.push('-c', `model_reasoning_effort="${effort}"`);
       if (this.model) args.push('--model', this.model);
       args.push('-');
       const output = await runSubprocessPlanner(this, { args, cwd: working, signal, timeoutOverrideMs: 60000, input: promptText, env: environment, label: 'Codex' });
@@ -838,7 +840,7 @@ export class AntigravityCliProvider extends CodexProvider {
       throw err;
     }
   }
-  async draft(messages = [], signal, _maxTokens = 1000, _params = {}, { policySignal, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy, onOutbound, extraSecrets, onDelta } = {}) {
+  async draft(messages = [], signal, _maxTokens = 1000, _params = {}, { policySignal, reasoningEffort, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy, onOutbound, extraSecrets, onDelta } = {}) {
     signal = withPolicySignal(signal, policySignal);
     if (this.closed) return { type: 'error', code: 'PROVIDER_CLOSED', message: 'Antigravity CLI provider is closed.', retryable: false };
     if (signal?.aborted) return { type: 'error', code: 'cancelled', message: 'Antigravity CLI request cancelled.', retryable: false };
@@ -871,7 +873,7 @@ export class AntigravityCliProvider extends CodexProvider {
       };
       try {
         await checkDraftPrivacy();
-        const entry = await this._acquireAcpSession(draftKey, { env, model: this.model, effort: this.cliSettings?.reasoningEffort, signal });
+        const entry = await this._acquireAcpSession(draftKey, { env, model: this.model, effort: reasoningEffort || this.cliSettings?.reasoningEffort, signal });
         try {
           await checkDraftPrivacy();
           const res = await entry.client.prompt({
@@ -1457,7 +1459,7 @@ export class AcpHarnessProvider {
     return { client, effectiveCwd, sandboxHandlers };
   }
 
-  async draft(messages = [], signal, _maxTokens = 2000, _params = {}, { policySignal, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy = null, onOutbound, extraSecrets, onDelta } = {}) {
+  async draft(messages = [], signal, _maxTokens = 2000, _params = {}, { policySignal, reasoningEffort, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy = null, onOutbound, extraSecrets, onDelta } = {}) {
     signal = withPolicySignal(signal, policySignal);
     if (this.closed) return { type: 'error', code: 'PROVIDER_CLOSED', message: 'ACP harness provider is closed.', retryable: false };
     if (signal?.aborted) return { type: 'error', code: 'cancelled', message: 'ACP request cancelled.', retryable: false };
@@ -1481,7 +1483,7 @@ export class AcpHarnessProvider {
     }
     this.acpPool.set(draftKey, { client, sessionId: null, harnessId: this.harnessId, model: this.model || null, mode: 'plan' });
     try {
-      const sess = await client.createSession({ cwd: effectiveCwd, model: this.model, mode: 'plan', effort: this.cliSettings?.reasoningEffort, signal });
+      const sess = await client.createSession({ cwd: effectiveCwd, model: this.model, mode: 'plan', effort: reasoningEffort || this.cliSettings?.reasoningEffort, signal });
       if (this.closed || signal?.aborted) {
         return { type: 'error', code: this.closed ? 'PROVIDER_CLOSED' : 'cancelled', message: this.closed ? 'ACP harness provider is closed.' : 'ACP draft cancelled.', retryable: false };
       }

@@ -11,7 +11,7 @@ import {
   extractDeterministicHighlights,
   resolveContextByteLimit,
 } from '../src/compaction.mjs';
-import { catalogMessages } from '../src/providers.mjs';
+import { AntigravityCliProvider, CodexProvider, catalogMessages } from '../src/providers.mjs';
 import { Runtime, buildContext, normalizePolicy } from '../src/runtime.mjs';
 
 test('resolveContextByteLimit scales dynamically from 16K local models to 1M frontier models while preserving fixture defaults', () => {
@@ -236,6 +236,13 @@ test('Runtime.compactTask performs hybrid semantic + watermark compaction withou
       compactEvents.some(e => e.data.reason === 'context_pressure') || sawCompactedSummaryInContext || compactEvents.length >= 1,
       'Compaction pipeline exercised cleanly'
     );
+
+    // An unsuccessful refresh may reuse memory, but must not report it as new.
+    localProvider.draft = async () => ({ type: 'error', code: 'PROVIDER_TIMEOUT' });
+    const fallback = await runtime.compactTask(task.id);
+    assert.deepEqual(fallback.workingSummary.semantic, compacted.workingSummary.semantic);
+    assert.equal(runtime.getEvents(task.id).findLast(e => e.type === 'task.compacted').data.semanticDistilled, false);
+    assert.equal(fallback.calls, callsBeforeCompact);
   } finally {
     await runtime.close();
     await fs.rm(dir, { recursive: true, force: true });
@@ -280,4 +287,52 @@ test('compacted chats carry recent owner changes across providers without revivi
   assert.doesNotMatch(JSON.stringify(project().task.workingSummary), /teal/);
   task.followups = task.followups.filter(f => f.id !== '2' && f.id !== 'live');
   assert.deepEqual(project().task.workingSummary.ownerUpdates, ['Change the theme to amber.']);
+});
+
+test('semantic deadlines and privacy cancellation discard late drafts even if a provider ignores abort', { timeout: 5000 }, async () => {
+  for (const cause of ['timeout', 'policySignal', 'signal']) {
+    const stop = new AbortController();
+    let request;
+    const provider = {
+      id: 'local:slow', tier: 'local', kind: 'http', baseUrl: 'http://127.0.0.1:11434/v1',
+      draft(_messages, signal) {
+        request = signal;
+        if (cause === 'timeout') return new Promise(() => {});
+        stop.abort();
+        return { text: '{"goalAndState":"late"}' };
+      },
+    };
+    const result = await distillSemanticSummary({
+      provider, task: {}, structuralSummary: {},
+      foldedEvents: [{ type: 'user.message', data: { message: 'Keep the API stable.' } }],
+      ...(cause === 'timeout' ? { timeoutMs: 10 } : { [cause]: stop.signal }),
+    });
+    assert.equal(result, null);
+    assert.equal(request.aborted, true);
+  }
+});
+
+test('CLI summaries use low effort without changing normal draft settings', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-summary-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const binary = path.join(dir, 'codex.mjs');
+  await fs.writeFile(binary, `#!/usr/bin/env node
+process.stdin.resume();
+const effort = process.argv.find(a => a.startsWith('model_reasoning_effort=')) || 'default';
+console.log(JSON.stringify({goalAndState: effort}));
+`, { mode: 0o755 });
+  const codex = new CodexProvider({ binary, model: 'gpt-6.3-astra' });
+  const neon = new AntigravityCliProvider({ useAcp: true, model: 'gemini-4-neon-medium', cliSettings: { reasoningEffort: 'high' } });
+  t.after(async () => { await codex.close(); await neon.close(); });
+  neon._acquireAcpSession = async (_key, { effort }) => ({
+    sessionId: 'test', client: { prompt: async () => ({ toolCalls: [], text: JSON.stringify({ goalAndState: effort }) }) },
+  });
+  for (const [provider, expected, normal] of [[codex, 'model_reasoning_effort="low"', 'default'], [neon, 'low', 'high']]) {
+    const result = await distillSemanticSummary({
+      provider, task: {}, structuralSummary: {},
+      foldedEvents: [{ type: 'user.message', data: { message: 'Keep the API stable.' } }],
+    });
+    assert.equal(result?.goalAndState, expected);
+    assert.equal(JSON.parse((await provider.draft([])).text).goalAndState, normal);
+  }
 });
