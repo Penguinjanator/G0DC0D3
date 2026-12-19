@@ -61,7 +61,7 @@ test('builder reports missing and unsupported behavior instead of creating a sub
     ['CPU temperature tracker', 'unsupported'], ['hourly weather in Boston', 'unsupported'],
     ['GitHub PR review queue for a/b', 'unsupported'], ['Track releases of github.com/a/b', 'unsupported'],
     ['RSS https://example.com/feed.xml', 'unsupported'], ['counter that resets automatically daily', 'unsupported'],
-    ['25 minute timer repeating with 5 minute breaks', 'unsupported'], ['moon phase', 'unsupported'],
+    ['25 minute timer repeating with 5 minute breaks', 'unsupported'], ['moon rise and set times in Tokyo', 'unsupported'],
     ['my unusual connected sensor tracker', 'unsupported'],
   ]) {
     const result = await generateHomeWidget(new Map(), { prompt });
@@ -233,4 +233,35 @@ test('Runtime burnSession clears previously cached widget responses', async t =>
   assert.equal((await fetchWidgetData(body)).data.stars, 1);
   await runtime.burnSession();
   assert.equal((await fetchWidgetData(body)).data.stars, 2);
+});
+
+test('Moon tracker uses the device clock and never needs inference or a data feed', async () => {
+  const providers = new Map([['test', { id: 'test', kind: 'http', async draft() { assert.fail('unexpected model request'); } }]]);
+  for (const prompt of ['Moon tracker', 'lunar phase', 'show me the current moon phase']) {
+    const result = await generateHomeWidget(providers, { prompt }, { localOnly: true });
+    assert.equal(result.model, 'built-in');
+    assert.equal(result.widget.kind, 'moon');
+    assert.deepEqual(result.widget.config, {});
+  }
+  for (const prompt of ['moon phase alerts', 'lunar eclipse times', 'moon calendar']) {
+    assert.equal((await generateHomeWidget(providers, { prompt })).status, 'unsupported');
+  }
+});
+
+test('Moon illumination and next full moon track the US Naval Observatory phase table', async () => {
+  const { moonPhaseAt } = await import('../public/moon.js');
+  // https://aa.usno.navy.mil/calculated/moon/phases?year=2026 (UTC)
+  for (const [date, name, fraction] of [
+    ['2026-12-09T00:52Z', 'New moon', 0], ['2026-12-17T05:42Z', 'First quarter', 0.5],
+    ['2026-12-24T01:28Z', 'Full moon', 1], ['2026-12-30T18:59Z', 'Last quarter', 0.5],
+  ]) {
+    const phase = moonPhaseAt(Date.parse(date));
+    assert.equal(phase.name, name);
+    assert.ok(Math.abs(phase.fraction - fraction) < 0.01);
+  }
+  assert.ok(Math.abs(moonPhaseAt(Date.parse('2026-12-19T00:00Z')).full.getTime() - Date.parse('2026-12-24T01:28Z')) < 3600000);
+  assert.equal(moonPhaseAt(Date.parse('2026-12-26T00:00Z')).full.getUTCFullYear(), 2027);
+  for (const [day, waxing] of [[12, true], [28, false]]) {
+    assert.equal(moonPhaseAt(Date.UTC(2026, 11, day)).waxing, waxing);
+  }
 });

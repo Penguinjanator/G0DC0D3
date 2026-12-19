@@ -80,6 +80,7 @@ export function planWidgetRequest(prompt, heuristic, answers = {}) {
     return ready('world_clock',{timeZone:iana,zones:[{label:iana.split('/').at(-1).replaceAll('_',' '),timeZone:iana}]},{fast:true});
   }
   if (/\b(notify|notification|alert me|remind|reminder|alarm)\b/i.test(s)) return unsupported('Home widgets cannot send scheduled or background notifications. A forecast or on-screen timer is available, but it would not fulfill the notification request.');
+  if (heuristic.kind==='moon') return ready('moon', {}, { fast:true });
   if (/\b(moon|lunar|calendar|meetings|package delivery|package tracking|tracking number|email inbox|gmail|spotify|bank balance|portfolio value|buy(?:s)? automatically|trading bot|radar|air quality|pollen|tides?)\b/i.test(s)) return unsupported('This needs a data source or action that home widgets do not support yet. No substitute counter, note, or shortcut has been created.');
   if (/\b(coin flip counter|tally|count my|manual counter)\b/i.test(s)) return ready('counter');
   if (/\b(weather|forecast|temperature|rain|humidity)\b/i.test(s)||/天气/.test(s)) {

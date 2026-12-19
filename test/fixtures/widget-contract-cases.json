@@ -386,7 +386,7 @@
     "id": "original-40",
     "prompt": "moon phase tracker",
     "expected": {
-      "status": "unsupported"
+      "kind": "moon"
     }
   },
   {

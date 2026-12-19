@@ -11,9 +11,10 @@ import {
   LIVE_WIDGET_KINDS,
 } from '../src/widget-engine.mjs';
 
-test('Widget Engine v2: resolves all 18 interactive & live widget kinds cleanly', () => {
+test('Widget Engine v2: resolves all 19 interactive & live widget kinds cleanly', () => {
   const cases = [
     ['weather tracker', 'weather'],
+    ['moon tracker', 'moon'],
     ['weather in Tokyo', 'weather'],
     ['BTC ETH SOL live price tracker', 'crypto'],
     ['NVDA and SPY stock ticker', 'stock'],

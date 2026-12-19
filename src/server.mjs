@@ -69,6 +69,7 @@ const publicDir = path.join(projectDir,'public');
 const STATIC_FILES = Object.freeze({
   '/': ['index.html', 'text/html'],
   '/index.html': ['index.html', 'text/html'],
+  '/moon.js': ['moon.js', 'text/javascript'],
   '/app.js': ['app.js', 'text/javascript'],
   '/app-tasks.js': ['app-tasks.js', 'text/javascript'],
   '/services-hub.js': ['services-hub.js', 'text/javascript'],

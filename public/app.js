@@ -1785,6 +1785,7 @@ const HOME_DASH_KEY = 'g0dc0d3.homeWidgets.v1';
 const HOME_DASH_PRESETS = [
   { id: 'weather', title: 'Weather', icon: '☀' },
   { id: 'clock', title: 'Clock', icon: '◷' },
+  { id: 'moon', title: 'Moon', icon: '☾' },
   { id: 'calendar', title: 'Calendar', icon: '▦' },
   { id: 'checklist', title: 'Tasks', icon: '✓' },
   { id: 'focus', title: 'Focus Sprint', icon: '◴' },
@@ -2141,6 +2142,12 @@ function renderRichInteractiveCard(cw, isPreset = false) {
   const rmBtn = `<button type="button" class="welcome-dash-card-rm" data-dash-remove="${escapeHTML(id)}" data-dash-preset-rm="${isPreset ? '1' : '0'}" title="Remove widget" aria-label="Remove ${escapeHTML(cw.title)}">×</button>`;
   const kind = cw.kind;
 
+  if (kind === 'moon') {
+    return `<div class="welcome-dash-card is-rich" data-dash-card="${escapeHTML(id)}" data-dash-kind="moon">`
+      + '<div class="wd-rich-head"><span class="wd-rich-title"><span aria-hidden="true">☾</span>Moon phase</span></div>'
+      + `<moon-tracker></moon-tracker>${rmBtn}</div>`;
+  }
+
   if (kind === 'checklist') {
     const items = Array.isArray(cw.config?.items) ? cw.config.items : [];
     const doneN = items.filter(i => i?.done).length;
@@ -2364,8 +2371,8 @@ function renderHomeDashboard({ tickOnly = false } = {}) {
       renderedByKey.set(key, renderRichLiveCard('markets', 'Markets', '↗', 'crypto', { symbols: ['BTC', 'ETH', 'SOL'] }, true));
       continue;
     }
-    if (pid === 'calendar') {
-      renderedByKey.set(key, renderRichInteractiveCard({ id: 'calendar', kind: 'calendar', title: 'Calendar', icon: '▦' }, true));
+    if (pid === 'calendar' || pid === 'moon') {
+      renderedByKey.set(key, renderRichInteractiveCard({ id: pid, kind: pid, title: pid === 'moon' ? 'Moon' : 'Calendar', icon: '▦' }, true));
       continue;
     }
     if (pid === 'checklist') {
