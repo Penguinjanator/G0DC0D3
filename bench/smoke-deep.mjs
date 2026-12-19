@@ -154,6 +154,18 @@ try {
   const pool = new BrowserPool();
   const sid = 'smoke-deep-ui';
   try {
+    // Page load can finish before the first workspace refresh wires up the UI.
+    const openWorkspace = async (session, width, height) => {
+      await pool.open(session, { url: `${baseUrl}/`, viewport: { width, height }, waitMs: 0 }, { privacy: { localOnly: false } });
+      const deadline = Date.now() + 10000;
+      do {
+        const ready = await pool.evaluate(session, { expression: `Boolean(window.G0DApp?.getState()?.version &&
+          !refreshing && document.querySelector('#initial-loading.hidden') && typeof window.openSettings === 'function')` });
+        if (ready.result === 'true') return;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      } while (Date.now() < deadline);
+      throw new Error(`Workspace failed to initialize at ${width}×${height} within 10s`);
+    };
     await pool.open(sid, { url: `${baseUrl}/`, viewport: { width: 1280, height: 800 }, waitMs: 900 }, { privacy: { localOnly: false } });
     // Await browser-side work before serializing: JSON.stringify(Promise) loses
     // the pending request and makes subsequent UI checks race its completion.
@@ -898,7 +910,7 @@ try {
       assert.deepEqual(v1280.badTokens, [], `Visible raw error tokens in DOM: ${v1280.badTokens.join(', ')}`);
 
       for (const [w, h] of [[1024, 720], [860, 680]]) {
-        await pool.open(vpSid, { url: `${baseUrl}/`, viewport: { width: w, height: h }, waitMs: 450 }, { privacy: { localOnly: false } });
+        await openWorkspace(vpSid, w, h);
         const vp = JSON.parse((await pool.evaluate(vpSid, { expression: `JSON.stringify((${inspectLayoutExpr}))` })).result);
         assert.deepEqual(vp.size, [w, h]);
         assert.ok(vp.docOverflow <= 2, `${w}×${h} horizontal overflow: ${vp.docOverflow}px`);
@@ -1436,9 +1448,12 @@ try {
 
       // 4. Compact 860×680 Settings dialog fit check
       const compactDlgSid = 'smoke-settings-860';
-      await pool.open(compactDlgSid, { url: `${baseUrl}/`, viewport: { width: 860, height: 680 }, waitMs: 450 }, { privacy: { localOnly: false } });
+      await openWorkspace(compactDlgSid, 860, 680);
       const dlg860 = JSON.parse((await pool.evaluate(compactDlgSid, { expression: `JSON.stringify((() => {
-        document.getElementById('settings-open')?.click();
+        document.querySelector('#sidebar-toggle[aria-expanded="false"]')?.click();
+        const button = document.getElementById('settings-open');
+        if (!button?.offsetWidth || button.closest('[inert]')) return { open: false, sidebar: false };
+        button.click();
         const dlg = document.getElementById('settings-dialog');
         if (!dlg?.open) return { open: false };
         const dr = dlg.getBoundingClientRect();
@@ -1448,13 +1463,14 @@ try {
         return { open: true, fits, overflowX, w: Math.round(dr.width), h: Math.round(dr.height) };
       })())` })).result);
       await pool.closeSession(compactDlgSid).catch(() => {});
+      assert.notEqual(dlg860.sidebar, false, 'Settings must be reachable in the compact sidebar');
       assert.equal(dlg860.open, true, 'Settings dialog must open at 860×680');
       assert.equal(dlg860.fits, true, `Settings dialog clipped at 860×680 (${dlg860.w}×${dlg860.h})`);
       assert.ok(dlg860.overflowX <= 4, `Settings dialog overflowed horizontally at 860×680 (${dlg860.overflowX}px)`);
       // Native 200% zoom on a 1280×800 window has a 640×400 CSS viewport.
       // A modal can fit while its navigation leaves only one line of usable content.
       const zoomSid = 'smoke-settings-zoom';
-      await pool.open(zoomSid, { url: `${baseUrl}/`, viewport: { width: 640, height: 400 }, waitMs: 450 }, { privacy: { localOnly: false } });
+      await openWorkspace(zoomSid, 640, 400);
       for (const pane of ['models', 'memory', 'privacy', 'autonomy']) {
         await pool.evaluate(zoomSid, { expression: `window.openSettings(${JSON.stringify(pane)}, { subtab: 'connections' })` });
         const layout = JSON.parse((await pool.evaluate(zoomSid, { expression: `JSON.stringify((() => {
