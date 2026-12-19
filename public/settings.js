@@ -106,7 +106,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <div class="setting-row update-version">
           <div>
             <h4>Software updates</h4>
-            <p>Installed <span id="settings-app-version">v0.4.6</span></p>
+            <p>Installed <span id="settings-app-version">v0.4.7</span></p>
           </div>
           <button type="button" class="button button-secondary" id="settings-check-updates">Check for updates</button>
         </div>
