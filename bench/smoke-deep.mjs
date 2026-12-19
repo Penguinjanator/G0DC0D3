@@ -7,7 +7,7 @@
  * Layer 3:  Chaos          — Mid-stream Stop + follow-up, HTTP POST /reconcile, compaction turn-boundary safety, 403 SAFETY & multi-family 400 failover
  * Layer 4:  Perf/HTTP      — Static asset gzip compression, ETag & 304 Not Modified verification
  * Layer 5:  Theme Craft    — Micro-details (scrollbar-thumb, selection-bg, caret-color) + zero blank buttons
- * Layer 6:  Home Widgets   — 12 stock presets, Focus Sprint live timer, AI widget builder, Clear all
+ * Layer 6:  Home Widgets   — Moon phase, Focus Sprint live timer, AI widget builder, Clear all
  * Layer 7:  Geometry & CSS — Action cluster gaps (<=12px), yDrift (<=4px), utility strip fill, hit-targets (>=20px), icon a11y, header/composer rhythm, 0 duplicate IDs, 0 tiny fonts, 0 broken imgs
  * Layer 8:  WCAG Audit     — Dynamic settled contrast audit across ALL 11 registered themes
  * Layer 9:  Responsive     — Multi-viewport (1280×800, 1024×720, 860×680) zero-overflow, zero-overlap, composer fit & 0 raw error tokens
@@ -277,7 +277,7 @@ try {
       return `Obsidian (${seen.minimal.caret}) · Vino (${seen.nocturne.caret}) · Bone (${seen.light.caret}) · 0 blank buttons`;
     });
 
-    await runCheck('Layer 6 · Home Dashboard Widget System (12 Presets + AI Widget Builder + Interactive Timers)', async () => {
+    await runCheck('Layer 6 · Home Dashboard Widget System (Moon + AI Widget Builder + Interactive Timers)', async () => {
       const part1 = await ev(`(() => {
         localStorage.removeItem('g0dc0d3.homeWidgets.v1');
         const btn = document.getElementById('welcome-dash-customize-btn');
@@ -287,6 +287,11 @@ try {
         const initiallyHidden = grid.classList.contains('hidden');
         btn.click();
         const presetCount = document.querySelectorAll('[data-dash-preset]').length;
+        document.querySelector('[data-dash-preset="moon"]')?.click();
+        const moon = grid.querySelector('moon-tracker');
+        const moonReady = Boolean(moon?.querySelector('svg path') && moon.textContent.includes('% lit')
+          && Date.parse(moon.querySelector('time')?.dateTime) > Date.now() - 300000);
+        grid.querySelector('[data-dash-kind="moon"] [data-dash-remove]')?.click();
         document.querySelector('[data-dash-preset="clock"]')?.click();
         document.querySelector('[data-dash-preset="focus"]')?.click();
         const stayedOpen = !pop.classList.contains('hidden');
@@ -297,11 +302,12 @@ try {
         const genForm = document.getElementById('welcome-dash-gen-form');
         genInput.value = '15 min sprint timer';
         genForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-        return { ok: true, initiallyHidden, presetCount, stayedOpen, cardsAfterPresets, focusSub };
+        return { ok: true, initiallyHidden, presetCount, moonReady, stayedOpen, cardsAfterPresets, focusSub };
       })()`);
       assert.equal(part1.ok, true, part1.reason || 'widget check failed');
       assert.equal(part1.initiallyHidden, true, 'Dashboard must start clean/hidden by default');
-      assert.equal(part1.presetCount, 12, `Expected 12 stock presets, got ${part1.presetCount}`);
+      assert.equal(part1.presetCount, 13, `Expected 13 stock presets, got ${part1.presetCount}`);
+      assert.equal(part1.moonReady, true, 'Moon must render its disk, illumination and next full moon');
       assert.equal(part1.stayedOpen, true, 'Customize popover must stay open across preset toggles');
       assert.equal(part1.cardsAfterPresets, 2, 'Should render 2 toggled preset cards');
       assert.match(part1.focusSub, /Running/i, 'Focus Sprint timer should start on click');

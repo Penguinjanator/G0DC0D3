@@ -333,6 +333,23 @@ svg.model-brand-icon.is-stroke {
   padding: 11px 12px 10px;
   min-height: 92px;
 }
+moon-tracker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  flex: 1;
+  font-size: .72rem;
+  color: var(--text-secondary);
+}
+moon-tracker strong { display: block; margin-bottom: 3px; font-size: .93rem; color: var(--text); }
+moon-tracker svg { width: 3rem; fill: var(--text); }
+moon-tracker .moon-shadow { fill: var(--line); }
+moon-tracker .moon-craters { fill: var(--bg); opacity: .14; }
+:root[data-theme="light"] moon-tracker svg { fill: var(--bg); }
+:root[data-theme="light"] moon-tracker .moon-shadow,
+:root[data-theme="light"] moon-tracker .moon-craters { fill: var(--text); }
+moon-tracker .moon-outline { fill: none; stroke: var(--muted); stroke-width: .5; }
 .wd-rich-head {
   display: flex;
   align-items: center;

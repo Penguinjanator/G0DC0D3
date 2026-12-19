@@ -21,6 +21,7 @@ export const VALID_WIDGET_KINDS = new Set([
   'habit',
   'checklist',
   'world_clock',
+  'moon',
   'converter',
   'quote',
   'prompt_shortcut',
@@ -218,6 +219,7 @@ export function sanitizeWidgetSpec(raw, fallbackPrompt = '') {
     habit: '●',
     checklist: '✓',
     world_clock: '◷',
+    moon: '☾',
     converter: '⇌',
     quote: '✦',
     prompt_shortcut: '⚡',
@@ -414,6 +416,8 @@ export function sanitizeWidgetSpec(raw, fallbackPrompt = '') {
       config.quotes = [{ text: trimQuote(value), author: sub }];
       config.index = 0;
     }
+  } else if (kind === 'moon') {
+    value = sub = ''; // The client computes the current phase locally.
   } else if (kind === 'prompt_shortcut') {
     config.prompt = String(cfg.prompt || fallbackPrompt || '').trim().slice(0, 1200);
     if (!value) value = 'Launch';
@@ -441,6 +445,10 @@ export function fallbackWidgetFromPrompt(prompt) {
   const s = String(prompt || '').trim();
   const low = s.toLowerCase();
   const parsedDuration = parseDurationSeconds(s);
+
+  if (/^(?:(?:show|track|add|make|create|build) (?:me )?)?(?:(?:the|a) )?(?:current )?(?:moon|lunar)(?: phases?)?(?: tracker| widget| today)?[.!?]?$/.test(low)) {
+    return sanitizeWidgetSpec({ kind: 'moon', title: 'Moon phase' }, s);
+  }
 
   // 1. Live Weather
   if (/\b(weather|forecast|temperature|temp|rain|humidity)\b/.test(low) && !/\bconvert(er)?\b/.test(low)) {

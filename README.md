@@ -23,10 +23,12 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/godmode-dark.png" alt="A blank Godmode chat with Obliteratus Kimi K3.1 Pro selected and Tokyo weather, world clocks and a stock ticker above the composer" width="100%">
+  <img src="docs/screenshots/godmode-dark.png" alt="A blank Godmode chat with Obliteratus Kimi K3.1 Pro selected and Tokyo weather, world clocks and a Moon phase tracker above the composer" width="100%">
   <br>
-  <sub>Obsidian, the default dark theme · Obliteratus Kimi K3.1 Pro via Venice<br>Hover above the message box in a new chat and choose <strong>✦ Customize</strong> to pick your widgets.</sub>
+  <sub>Obsidian, the default dark theme · Obliteratus Kimi K3.1 Pro via Venice · GODMODƎ on · YOLO selected for this example<br>New chats ask before risky actions by default.</sub>
 </p>
+
+Hover above the message box in a new chat and choose **✦ Customize** to pick your widgets. **Moon** estimates the current phase, illumination and next full moon from your device clock. It works offline without location access.
 
 ## What Makes It Different
 
