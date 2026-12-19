@@ -1312,27 +1312,45 @@ function openNetworkPopover(anchorBtn) {
 // Keep one hint visible across pointer and keyboard input. The buttons
 // retain their accessible names and states even when no hint is showing.
 {
-  let active;
+  // Paint outside the button's clipping and stacking contexts, including docked previews.
+  const hint = document.createElement('div');
+  hint.className = 'toolbar-hint';
+  hint.setAttribute('aria-hidden', 'true');
+  if (hint.showPopover) hint.popover = 'manual';
+  let active, timer;
   function hideHint() {
-    active?.removeAttribute('data-hint-edge');
+    clearTimeout(timer);
+    hint.remove();
     active = null;
   }
-  function showHint(button) {
+  function showHint(button, immediate = false) {
     hideHint();
     const group = button.closest('.header-actions, .preview-bar');
     if (!group || group.querySelector('details[open]')) return;
-    const rect = button.getBoundingClientRect();
-    const bounds = group.getBoundingClientRect();
-    const center = rect.left + rect.width / 2;
-    button.dataset.hintEdge = bounds.right - center < 108 ? 'right' : center - bounds.left < 108 ? 'left' : 'center';
+    if (button.matches('.artifact-mode-btn') && button.querySelector('span')?.offsetWidth) return;
     active = button;
+    function reveal() {
+      const rect = button.getBoundingClientRect();
+      if (!rect.width || !button.dataset.hint) return hideHint();
+      hint.textContent = button.dataset.hint;
+      document.body.append(hint);
+      hint.showPopover?.();
+      const { offsetWidth: width, offsetHeight: height } = hint;
+      const left = rect.left + (rect.width - width) / 2;
+      const bottom = button.closest('.app-header')?.getBoundingClientRect().bottom ?? rect.bottom;
+      const top = bottom + height + 14 <= innerHeight ? bottom + 6 : rect.top - height - 8;
+      hint.style.left = Math.round(Math.max(8, Math.min(left, innerWidth - width - 8))) + 'px';
+      hint.style.top = Math.round(Math.max(8, top)) + 'px';
+    }
+    if (immediate) reveal();
+    else timer = setTimeout(reveal, 200);
   }
   for (const root of document.querySelectorAll('.header-actions, #artifact-dock')) {
     root.addEventListener('pointerenter', e => {
       if (e.pointerType !== 'touch' && e.target.matches('[data-hint]')) showHint(e.target);
     }, true);
     root.addEventListener('focusin', e => {
-      if (e.target.matches('[data-hint]:focus-visible')) showHint(e.target);
+      if (e.target.matches('[data-hint]:focus-visible')) showHint(e.target, true);
     });
     for (const event of ['pointerleave', 'focusout', 'click', 'contextmenu']) {
       root.addEventListener(event, e => {
@@ -1347,6 +1365,10 @@ function openNetworkPopover(anchorBtn) {
     hideHint();
   }, true);
   window.addEventListener('resize', hideHint);
+  // Chat output can scroll while the pointer stays on a stationary toolbar.
+  window.addEventListener('scroll', e => {
+    if (active && e.target.contains?.(active)) hideHint();
+  }, true);
   window.addEventListener('blur', hideHint);
 }
 

@@ -2306,9 +2306,6 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
 .preview-bar .artifact-mode-switch { flex: none; margin-right: 5px; border-color: var(--line-subtle); }
 .preview-bar .artifact-mode-btn { min-height: 24px; font-size: .75rem; font-weight: 500; padding: 2px 9px; }
 .preview-bar .artifact-mode-btn svg { display: none; }
-@container preview-dock (min-width: 431px) {
-  .preview-bar .artifact-mode-btn[data-hint-edge]::after { display: none; }
-}
 .preview-bar svg { width: 16px; height: 16px; flex: none; }
 .preview-bar details { flex: none; }
 .preview-tool {

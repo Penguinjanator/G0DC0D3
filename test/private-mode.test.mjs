@@ -114,16 +114,29 @@ test('top bar switches the whole app, filters the picker and restores other pref
   await pool.open(id, { url: await app.listen(0), viewport: { width: 1200, height: 800 } });
   await waitFor(() => evaluate("Boolean(window.G0DApp && !refreshing && veniceCatalog.models.length === 3)"), 'catalog loaded');
   assert.equal(await evaluate("state.setup.status"), 'deferred');
-  const toolbar = await evaluate(`(() => {
-    const shield = document.getElementById('header-airgap-pill');
-    const label = document.getElementById('header-network-label');
-    shield.dispatchEvent(new PointerEvent('pointerenter', {pointerType:'mouse'}));
-    const hint = getComputedStyle(shield,'::after').content;
-    window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
-    return [label.offsetWidth, hint, shield.hasAttribute('data-hint-edge'),
-      [...document.querySelectorAll('.header-actions > button')].every(b=>b.dataset.hint && b.getAttribute('aria-label') && !b.title)];
-  })()`);
-  assert.deepEqual(toolbar, [0, '"Privacy"', false, true]);
+  // Force a clipping ancestor and check actual painted bounds, not just the label string.
+  await evaluate("document.querySelector('.app-header').style.overflow = 'hidden'");
+  for (const selector of ['#header-airgap-pill', '#header-shell-pill', '#split-toggle-btn']) {
+    await pool.act(id, { action: 'hover', selector, waitMs: 0 });
+    await waitFor(() => evaluate("!!document.querySelector('.toolbar-hint')"), selector + ' hint appeared');
+    assert.ok(await evaluate(`(() => {
+      const button = document.querySelector(${JSON.stringify(selector)});
+      const hint = document.querySelector('.toolbar-hint');
+      const bounds = hint.getBoundingClientRect();
+      const inside = bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;
+      return hint.textContent === button.dataset.hint && hint.parentElement === document.body &&
+        (!hint.showPopover || hint.matches(':popover-open')) && getComputedStyle(hint).pointerEvents === 'none' &&
+        inside && bounds.width > 0 && bounds.height > 0 && bounds.top > button.closest('.app-header').getBoundingClientRect().bottom;
+    })()`), selector + ' hint clears the header');
+    await evaluate("document.querySelector('#task-workspace').dispatchEvent(new Event('scroll'))");
+    assert.equal(await evaluate("!!document.querySelector('.toolbar-hint')"), true);
+    await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))");
+    assert.equal(await evaluate("!!document.querySelector('.toolbar-hint')"), false);
+  }
+  await evaluate("document.querySelector('.app-header').style.removeProperty('overflow')");
+  assert.ok(await evaluate(`document.getElementById('header-network-label').offsetWidth === 0 &&
+    document.getElementById('header-airgap-pill').dataset.hint === 'Privacy' &&
+    [...document.querySelectorAll('.header-actions > button')].every(b=>b.dataset.hint && b.getAttribute('aria-label') && !b.title)`));
   await click('#header-airgap-pill');
   await click('#net-pop-private');
   await waitFor(() => evaluate("state.privacy.settings.privateOnly && !refreshing && veniceCatalog.models.length === 1"), 'Private mode applied');

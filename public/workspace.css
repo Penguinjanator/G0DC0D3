@@ -1844,17 +1844,13 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   border-color: var(--line-subtle);
 }
 
-:is(.header-actions, .preview-bar) [data-hint] {
-  position: relative;
-  overflow: visible;
-}
-:is(.header-actions, .preview-bar) [data-hint-edge]::after {
-  content: attr(data-hint);
-  position: absolute;
-  inset-block-start: calc(100% + 8px);
-  left: 50%;
-  translate: -50% 0;
-  z-index: 10;
+.toolbar-hint {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 981;
+  overflow-wrap: anywhere;
+  text-align: center;
   width: max-content;
   max-width: min(194px, 68vw);
   padding: 6px 10px;
@@ -1868,14 +1864,11 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   letter-spacing: normal;
   text-transform: none;
   pointer-events: none;
-  animation: header-hint-in 120ms ease-out 240ms backwards;
+  animation: header-hint-in 120ms ease-out;
 }
-:is(.header-actions, .preview-bar) [data-hint-edge="right"]::after { left: auto; right: 0; translate: none; }
-:is(.header-actions, .preview-bar) [data-hint-edge="left"]::after { left: 0; translate: none; }
-:is(.header-actions, .preview-bar) [data-hint-edge]:focus-visible::after { animation-delay: 0ms; }
-@keyframes header-hint-in { from { opacity: 0; transform: translateY(-3px); } }
+@keyframes header-hint-in { from { transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) {
-  :is(.header-actions, .preview-bar) [data-hint-edge]::after { animation: none; }
+  .toolbar-hint { animation: none; }
 }
 
 /* 2. Sidebar: serene borderless utility strip & calm new-chat affordance */
