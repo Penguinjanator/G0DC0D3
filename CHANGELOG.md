@@ -2,7 +2,16 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
-## 0.4.6 (unreleased)
+## 0.4.7 (unreleased)
+
+- Review changes, run saved checks and apply files separately. A stale request leaves the previous results intact.
+- Discover tools as needed and show which shell commands need approval. Interrupted steps stay paused after review.
+- Keep an early reference such as a project ID or codename through repeated chat summaries.
+- Keep toolbar hints visible when hovering or using the keyboard.
+- Add **Moon** to the home dashboard for the current phase, estimated illumination and next full moon. It works offline.
+- Refresh the home screenshots and add Windows downloads to [godcode.gg](https://godcode.gg).
+
+## [0.4.6](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.6) — 2026-12-17
 
 - Attach videos up to 1 GiB each on compatible Venice models. Godmode compresses large clips locally and shows the prepared size before sending.
 - Keep preview controls on one row. Choose a device from the picker and find exports, Console and Auto-QA under More.

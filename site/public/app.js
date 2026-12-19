@@ -28,50 +28,45 @@
 
   // 5-view interactive showcase switcher
   const SHOTS = {
-    conclave: {
-      src: './assets/godmode-conclave.png',
-      alt: 'The Conclave multi-agent constellation stage running 4 AI specialists in parallel',
-      bar: '127.0.0.1 · The Conclave — Multi-Engine Constellation',
-      brand: '',
-      title: 'The Conclave · Multi-Agent Stage',
-      desc: 'Dispatch Parallel Squads, Draft & Critique rounds, Council Debates, or Blind-Judged Races across Claude, Codex, Grok, Gemini, Venice, and local models.',
-      pills: ['Live Constellation', '4 Council Modes', 'Local Elo Ranks']
-    },
     dark: {
-      src: './assets/godmode-dark.png',
-      alt: 'G0DM0D3 dark Obsidian workspace showing multi-model chat and Ultra-Plinian controls',
-      bar: '127.0.0.1 · GODMODƎ — Obsidian Workspace',
-      brand: 'GODMODƎ',
-      title: 'Dark Workspace',
-      desc: 'Multi-model chat, per-chat Memory / Clean Slate toggle, Ultra-Plinian auto-routing, sticky failover waterfalls, local MLX-Whisper dictation, and 11 visual themes.',
-      pills: ['Clean Slate Mode', '11 Themes', 'Sticky Failover']
+      src: './assets/godmode-dark.png?v=731cef30',
+      alt: 'Obsidian home with Obliteratus Kimi, Tokyo weather, world clocks and the Moon tracker',
+      bar: 'GODMODƎ · Obsidian',
+      title: 'Make it yours.',
+      desc: 'Choose your model, permissions and memory for each chat. Pin a world clock or an offline Moon tracker above the composer.',
+      pills: ['Home widgets', 'Smart Router']
     },
     light: {
-      src: './assets/godcode-light.png',
-      alt: 'G0DC0D3 light Alabaster coding workspace with Git worktrees, Plan/Build controls, and safety posture',
-      bar: '127.0.0.1 · GODCODƎ — Alabaster Coding Workspace',
-      brand: 'GODCODƎ',
-      title: 'Coding Workspace',
-      desc: 'Attach local Git repos, run isolated mode="worktree" subagent builders, review side-by-side diffs, switch Plan/Build mode, and rewind checkpoints cleanly.',
-      pills: ['Git Worktrees', 'Subagent Builders', 'Seatbelt / bwrap']
+      src: './assets/godcode-light.png?v=4b88ea59',
+      alt: 'Godmode home in the light Bone theme with a blank composer',
+      bar: 'GODMODƎ · Bone',
+      title: 'Start with a blank page.',
+      desc: 'Keep the workspace quiet. Open a project when you want the agent to work with your files.',
+      pills: ['Light theme', 'Project tools']
+    },
+    conclave: {
+      src: './assets/godmode-conclave.png',
+      alt: 'Conclave with four agents collaborating on one task',
+      bar: 'GODMODƎ · Conclave',
+      title: 'Bring in a second opinion.',
+      desc: 'Assign a model to each role, follow individual conversations and steer the work as it happens.',
+      pills: ['Pair Review', 'Independent Audit']
     },
     local: {
       src: './assets/godmode-local-hf.png',
-      alt: 'Settings showing local GPU stacks (Ollama, LM Studio, vLLM, MLX, llama.cpp) and HuggingFace GGUF quick-pull',
-      bar: '127.0.0.1 · Settings — Local GPUs & HuggingFace GGUF',
-      brand: '',
-      title: 'Local GPUs & HuggingFace Hub',
-      desc: 'Auto-scan Ollama, LM Studio, MLX, vLLM, SGLang, Jan, and llama.cpp on loopback or LAN — or load local GGUFs directly on GPU with zero cloud egress.',
-      pills: ['0 Cloud Egress', 'Direct Local GPU', 'MLX + GGUF']
+      alt: 'Local model servers and Hugging Face GGUF downloads in Settings',
+      bar: 'GODMODƎ · Local models',
+      title: 'Run a model on your machine.',
+      desc: 'Connect a local server like Ollama or LM Studio, or download a GGUF from Hugging Face for the built-in engine.',
+      pills: ['Local servers', 'GGUF']
     },
     lab: {
       src: './assets/godmode-system-lab.png',
-      alt: 'System Lab prompt transparency inspector showing editable system prompts, tool schemas, and live wire trace',
-      bar: '127.0.0.1 · Settings — System Lab & Wire Inspector',
-      brand: '',
-      title: 'System Lab · Prompt Transparency',
-      desc: 'Inspect and customize all 18 system & specialist prompt blocks, edit tool schemas, test prefills, and audit live outbound Zero Data Retention posture.',
-      pills: ['18 Prompt Blocks', 'Editable Schemas', 'Strict ZDR']
+      alt: 'System Lab prompt editor and request inspector',
+      bar: 'GODMODƎ · System Lab',
+      title: 'Look inside a request.',
+      desc: 'Review the instructions and tools your model receives. Compare attempts when a provider retries.',
+      pills: ['Prompt editor', 'Wire inspector']
     }
   };
 
@@ -86,6 +81,7 @@
       btn.tabIndex = active ? 0 : -1;
       if (active && focusTab) btn.focus();
     });
+    $('#workspace-preview').setAttribute('aria-labelledby', 'view-' + key);
     const img = $('#showcase-img');
     const bar = $('#showcase-bar');
     const cap = $('#showcase-caption');
@@ -103,15 +99,9 @@
     }
     if (cap) {
       cap.textContent = '';
-      if (shot.brand) {
-        const wm = document.createElement('strong');
-        wm.className = 'wordmark';
-        wm.textContent = shot.brand;
-        cap.append(wm, ' ');
-      }
       const strong = document.createElement('strong');
       strong.textContent = shot.title;
-      cap.append(strong, ` — ${shot.desc}`);
+      cap.append(strong, ' ' + shot.desc);
     }
     if (pills) {
       pills.textContent = '';
@@ -159,125 +149,95 @@
     });
   });
 
-  // OS detection for smart primary CTA & recommended card highlight
-  function detectPlatform() {
-    const ua = navigator.userAgent || '';
-    const plat = navigator.userAgentData?.platform || navigator.platform || '';
-    if (/mac/i.test(plat) || /macintosh|mac os x/i.test(ua)) {
-      return { key: 'macos-arm64', card: 'macos-arm64', label: 'Download for macOS', sub: 'Apple Silicon (.dmg) · Node 22 bundled' };
-    }
-    if (/linux/i.test(plat) || /linux/i.test(ua)) {
-      const isArm = /aarch64|arm64/i.test(ua);
-      return {
-        key: isArm ? 'linux-deb-arm64' : 'linux-deb-x64',
-        card: 'linux-deb',
-        label: `Download for Linux (${isArm ? 'arm64' : 'x64'})`,
-        sub: 'Debian / Ubuntu .deb · portable .tar.gz below'
-      };
-    }
-    return { key: 'macos-arm64', card: null, label: 'Download for macOS / Linux', sub: 'Self-contained · Node 22 bundled' };
+  // MacIntel is also reported on Apple Silicon. Offer both when the chip is unknown.
+  function platform() {
+    const ua = [navigator.userAgent, navigator.platform].join(' ');
+    if (/Android|Mobile|iPhone|iPad|CrOS/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return {};
+    const arm = /aarch64|arm64/i.test(ua);
+    const x64 = /x86_64|x64|Win64|amd64/i.test(ua);
+    if (/Macintosh|MacIntel|Mac OS X/i.test(ua)) return { card: 'macos', label: 'macOS', key: arm ? 'macos-arm64' : null };
+    if (/Windows|Win32/i.test(ua) && x64 && !arm) return { card: 'windows', label: 'Windows', key: 'windows-x64' };
+    if (/Linux/i.test(ua) && (arm || x64)) return { card: 'linux-tar', label: 'Linux', key: arm ? 'linux-tar-arm64' : 'linux-tar-x64' };
+    return {};
   }
 
-  const detected = detectPlatform();
-  if (detected.card) {
-    const card = $(`.dl-card[data-platform="${detected.card}"]`);
-    card?.classList.add('is-recommended');
-  }
-  const primaryBtn = $('#primary-download-btn');
-  const primaryLabel = $('#primary-download-label');
-  const primarySub = $('#primary-download-sub');
-  if (primaryLabel) primaryLabel.textContent = detected.label;
-  if (primarySub) primarySub.textContent = detected.sub;
-
-  function formatSize(bytes) {
-    if (!Number.isFinite(bytes) || bytes <= 0) return '';
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-
-  function matchAssets(assets) {
-    const find = rx => assets.find(a => rx.test(a?.name || ''));
-    return {
-      'macos-arm64': find(/macos-arm64\.dmg$/i),
-      'macos-x64': find(/macos-x64\.dmg$/i),
-      'linux-deb-x64': find(/_amd64\.deb$/i),
-      'linux-deb-arm64': find(/_arm64\.deb$/i),
-      'linux-tar-x64': find(/linux-x64\.tar\.gz$/i),
-      'linux-tar-arm64': find(/linux-arm64\.tar\.gz$/i),
-      checksums: find(/^SHA256SUMS\.txt$/i)
-    };
+  function showVerification(key, name) {
+    const command = key.startsWith('windows') ? 'Get-FileHash -Algorithm SHA256' :
+      key.startsWith('macos') ? 'shasum -a 256' : 'sha256sum';
+    $('#verify-sha-cmd').textContent = command + ' ' + name;
+    $('#verify-attest-cmd').textContent = 'gh attestation verify ' + name + ' --repo ' + REPO;
   }
 
   async function hydrateLatestRelease() {
-    try {
-      const res = await fetch(RELEASES_API, { headers: { accept: 'application/vnd.github+json' } });
-      if (!res.ok) return;
-      const rel = await res.json();
-      const tag = typeof rel?.tag_name === 'string' ? rel.tag_name : '';
-      const assets = Array.isArray(rel?.assets) ? rel.assets : [];
-      if (rel?.draft || rel?.prerelease || !/^v\d+\.\d+\.\d+$/.test(tag)) return;
+    const response = await fetch(RELEASES_API, { headers: { accept: 'application/vnd.github+json' } });
+    if (!response.ok) return;
+    const { tag_name: tag, assets, draft, prerelease } = await response.json();
+    if (draft || prerelease || typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag) || !Array.isArray(assets)) return;
 
-      const badge = $('#release-badge-text');
-      if (badge) badge.textContent = `${tag} · Open Source (AGPL-3.0) · Zero Telemetry · 0 npm Dependencies`;
-
-      const relLink = $('#releases-page-link');
-      if (relLink && rel.html_url) {
-        relLink.href = rel.html_url;
-        relLink.textContent = `Release ${tag} on GitHub ↗`;
+    const version = tag.slice(1);
+    const files = {
+      'macos-arm64': 'G0DM0D3-' + version + '-macos-arm64.dmg',
+      'macos-x64': 'G0DM0D3-' + version + '-macos-x64.dmg',
+      'windows-x64': 'G0DM0D3-' + version + '-windows-x64.zip',
+      'linux-deb-x64': 'g0dm0d3_' + version + '_amd64.deb',
+      'linux-deb-arm64': 'g0dm0d3_' + version + '_arm64.deb',
+      'linux-tar-x64': 'g0dm0d3-' + version + '-linux-x64.tar.gz',
+      'linux-tar-arm64': 'g0dm0d3-' + version + '-linux-arm64.tar.gz',
+      checksums: 'SHA256SUMS.txt'
+    };
+    const detected = platform();
+    const select = $('#verify-file');
+    $('#release-badge-text').textContent = tag + ' · Open source · No telemetry';
+    $('#releases-page-link').href = RELEASES_URL + '/tag/' + tag;
+    $('#releases-page-link').textContent = 'Release ' + tag + ' on GitHub ↗';
+    for (const [key, name] of Object.entries(files)) {
+      const url = RELEASES_URL + '/download/' + tag + '/' + name;
+      const asset = assets.find(a => a?.name === name && a.browser_download_url === url);
+      if (!asset) continue;
+      if (key === 'checksums') {
+        $('#checksums-link').href = url;
+        continue;
       }
-
-      const mapped = matchAssets(assets);
-      for (const [key, asset] of Object.entries(mapped)) {
-        if (!asset?.browser_download_url) continue;
-        if (key === 'checksums') {
-          const sumLink = $('#checksums-link');
-          if (sumLink) sumLink.href = asset.browser_download_url;
-          continue;
-        }
-        const link = $(`[data-asset="${key}"]`);
-        if (link) link.href = asset.browser_download_url;
-        const sizeEl = $(`[data-size="${key}"]`);
-        if (sizeEl && asset.size) sizeEl.textContent = `${formatSize(asset.size)}`;
+      const link = $('[data-asset="' + key + '"]');
+      link.href = url;
+      const size = Number.isFinite(asset.size) && asset.size > 0 ? (asset.size / 1048576).toFixed(1) + ' MiB' : '';
+      $('[data-size="' + key + '"]').textContent = size;
+      select.add(new Option(name, key));
+      const selectFile = () => {
+        select.value = key;
+        showVerification(key, name);
+      };
+      link.addEventListener('click', selectFile);
+      if (key === detected.key) {
+        select.value = key;
+        const primary = $('#primary-download-btn');
+        primary.href = url;
+        primary.addEventListener('click', selectFile);
+        $('#primary-download-label').textContent = 'Download for ' + detected.label;
+        $('#primary-download-sub').textContent = [tag, key.endsWith('arm64') ? 'ARM64' : 'x64', size].filter(Boolean).join(' · ');
       }
-
-      const primaryAsset = mapped[detected.key];
-      if (primaryBtn && primaryAsset?.browser_download_url) {
-        primaryBtn.href = primaryAsset.browser_download_url;
-        primaryBtn.setAttribute('rel', 'noopener noreferrer');
-        if (primarySub && primaryAsset.size) {
-          primarySub.textContent = `${tag} · ${formatSize(primaryAsset.size)} · Node 22 bundled`;
-        }
+      if (typeof asset.digest === 'string' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)) {
+        const row = document.createElement('div');
+        row.className = 'digest-row';
+        const hash = document.createElement('span');
+        hash.className = 'digest-hash';
+        hash.textContent = asset.digest.slice(7);
+        row.append(name, hash);
+        $('#digest-list').append(row);
+        $('#digest-wrap').hidden = false;
       }
-
-      const attestCmd = $('#verify-attest-cmd');
-      if (attestCmd && primaryAsset?.name) {
-        attestCmd.textContent = `gh attestation verify ${primaryAsset.name} --repo ${REPO}`;
-      }
-
-      const digests = assets.filter(a => typeof a?.digest === 'string' && a.digest.startsWith('sha256:'));
-      if (digests.length) {
-        const list = $('#digest-list');
-        const wrap = $('#digest-wrap');
-        if (list && wrap) {
-          list.textContent = '';
-          for (const item of digests) {
-            const row = document.createElement('div');
-            row.className = 'digest-row';
-            const name = document.createElement('span');
-            name.textContent = item.name;
-            const hash = document.createElement('span');
-            hash.className = 'digest-hash';
-            hash.textContent = item.digest.slice('sha256:'.length);
-            row.append(name, hash);
-            list.append(row);
-          }
-          wrap.hidden = false;
-        }
-      }
-    } catch {
-      const relLink = $('#releases-page-link');
-      if (relLink) relLink.href = RELEASES_URL;
     }
+    if (!select.length) return;
+    $('#download-note').textContent = select.length === 7 ? 'Choose your platform' : 'See GitHub for missing files';
+    if (detected.card && (!detected.key || select.value === detected.key)) $('.dl-card[data-platform="' + detected.card + '"]').classList.add('is-recommended');
+    select.parentElement.hidden = false;
+    $$('[data-copy-target^="verify-"]').forEach(btn => { btn.hidden = false; });
+    select.addEventListener('change', () => showVerification(select.value, files[select.value]));
+    showVerification(select.value, files[select.value]);
   }
 
-  void hydrateLatestRelease();
+  // The static links still lead to GitHub when its API is unavailable.
+  hydrateLatestRelease().catch(() => {
+    $('#download-note').textContent = 'Open GitHub to choose your download';
+  });
 })();
