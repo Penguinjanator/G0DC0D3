@@ -120,7 +120,7 @@ function renderSettingsSearchResults(rawQuery) {
         continue;
       }
       const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      const alias = el.dataset.searchKeywords?.includes(q);
+      const alias = el.dataset.searchKeywords?.toLowerCase().includes(q);
       if (!rawTxt || (!alias && !rawTxt.toLowerCase().includes(q))) continue;
       let title = '';
       let desc = '';

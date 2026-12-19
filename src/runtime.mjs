@@ -1088,15 +1088,7 @@ export class Runtime {
       parentSignal.removeEventListener('abort', abort);
     }
   }
-  async runSavedChecks(id, { expectedEpoch, expectedSnapshotHash, commands } = {}) {
-    const task = this._assertOwnerSettingsIdle(id);
-    if (task.status !== 'waiting_input' || task.blocker?.code !== 'UNREGISTERED_ACCEPTANCE'
-        || task.pendingApproval || task.pendingQuestion || task.pendingMessages?.length || task.deferredMessages?.length
-        || task.autopilot?.active || task.crewMember || task.epoch !== expectedEpoch
-        || !task.checks?.length || task.checksContractVersion !== (task.contractVersion || 1)
-        || !expectedSnapshotHash || JSON.stringify(commands) !== JSON.stringify(task.checks.map(c => c.command))) {
-      throw fault('CHECKS_STALE', 'Review the current files and saved checks before running them.');
-    }
+  _assertSavedCheckPermissions(task) {
     const rules = this._effectivePermissionRules(task);
     if (evaluatePermission(rules, 'check.run', {}).action !== 'allow') throw fault('CHECKS_DENIED', 'Check access is disabled.');
     for (const check of task.checks) {
@@ -1114,16 +1106,36 @@ export class Runtime {
       }
       if (evaluatePermission(shellRules, 'process.run', args).action !== 'allow') throw fault('CHECKS_DENIED', 'A saved command is blocked by your permissions.');
     }
-    const { epoch } = this.store.updateTask(id, current => {
-      current.epoch += 1;
-      return current;
-    }, 'checks.requested', { source: 'owner' });
+  }
+  async runSavedChecks(id, { expectedEpoch, expectedSnapshotHash, commands } = {}) {
+    if (this.runs.get(id)?.savedChecks) throw fault('TASK_ACTIVE', 'A check request is already in progress.');
+    const task = this._assertOwnerSettingsIdle(id);
+    if (task.status !== 'waiting_input' || task.blocker?.code !== 'UNREGISTERED_ACCEPTANCE'
+        || task.pendingApproval || task.pendingQuestion || task.pendingMessages?.length || task.deferredMessages?.length
+        || task.autopilot?.active || task.crewMember || task.epoch !== expectedEpoch
+        || !task.checks?.length || task.checksContractVersion !== (task.contractVersion || 1)
+        || !expectedSnapshotHash || JSON.stringify(commands) !== JSON.stringify(task.checks.map(c => c.command))) {
+      throw fault('CHECKS_STALE', 'Review the current files and saved checks before running them.');
+    }
+    // Reserve the run across the async snapshot, without committing a check request.
     const controller = new AbortController();
-    const entry = { controller, promise: null };
+    const entry = { controller, promise: null, savedChecks: true };
     this.runs.set(id, entry);
-    entry.promise = this._verify(id, epoch, controller.signal, expectedSnapshotHash).finally(() => {
+    let epoch;
+    entry.promise = this.snapshotTask(id).then(before => {
+      if (before.snapshotHash !== expectedSnapshotHash || controller.signal.aborted
+          || this.closed || this.getTask(id).version !== task.version) {
+        throw fault('CHECKS_STALE', 'Files or task changed since review. Review them again before running checks.');
+      }
+      this._assertSavedCheckPermissions(task);
+      epoch = this.store.updateTask(id, current => {
+        current.epoch += 1;
+        return current;
+      }, 'checks.requested', { source: 'owner' }).epoch;
+      return this._verify(id, epoch, controller.signal, before);
+    }).finally(() => {
       if (this.runs.get(id) === entry) this.runs.delete(id);
-      if (!this._current(id, epoch, controller.signal)) return;
+      if (epoch === undefined || !this._current(id, epoch, controller.signal)) return;
       if (this.getOperations(id).some(op => !['succeeded', 'failed'].includes(op.status))) {
         this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Review interrupted checks before continuing.' });
       } else {
@@ -1132,14 +1144,11 @@ export class Runtime {
     }).then(() => this.getTask(id));
     return entry.promise;
   }
-  async _verify(id, epoch, signal, expectedSnapshotHash = undefined) {
+  async _verify(id, epoch, signal, before = undefined) {
     this._status(id, epoch, 'verifying');
     this.store.updateTask(id, task => { task.verification = null; return task; });
-    const before = await taskSnapshot(this.getTask(id).workspace);
+    before ??= await this.snapshotTask(id);
     if (!this._current(id, epoch, signal) || this.getTask(id).pendingMessages?.length) return { status: 'unknown', snapshotHash: before.snapshotHash, checks: [] };
-    if (expectedSnapshotHash !== undefined && before.snapshotHash !== expectedSnapshotHash) {
-      throw fault('CHECKS_STALE', 'Files changed since review. Review them again before running checks.');
-    }
     const verificationContractVersion = this.getTask(id).contractVersion || 1;
     let result;
     try {

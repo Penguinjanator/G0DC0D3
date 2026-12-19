@@ -550,17 +550,19 @@ function liveTurnAnchor(task, turnEvents, previous) {
   return Number.isFinite(started) ? started : (streamTurnStartedAt || (Number.isFinite(updated) ? updated : Date.now()));
 }
 
+const pendingStepReviews = new Set();
+
 function projectReviewState(task, changed) {
   if (!task.sourcePath || task.workspaceMode !== 'copy') return null;
-  const receipt = selectedData.sourceApplications?.at(-1);
+  const receipt = selectedData?.sourceApplications?.at(-1);
   if (!receipt && !changed) return null;
   // The diff is relative to import, even after applying. Only a receipt for
   // this exact snapshot can tell us how many files still need to be applied.
-  if (receipt && (receipt.snapshotHash !== selectedData.snapshotHash || !receipt.previewPaths
+  if (receipt && (receipt.snapshotHash !== selectedData?.snapshotHash || !receipt.previewPaths
     || !['applied', 'undone', 'unchanged'].includes(receipt.status))) {
     return { note: 'Isolated copy · Review the latest changes against your project', pending: true };
   }
-  const count = receipt ? receipt.previewPaths.length - receipt.files.filter(f => f.state === 'applied').length : changed;
+  const count = receipt ? Math.max(0, receipt.previewPaths.length - receipt.files.filter(f => f.state === 'applied').length) : changed;
   return {
     note: count ? `Isolated copy · ${count} ${count === 1 ? 'file' : 'files'} not applied to your project` : 'Isolated copy · Applied to your project',
     pending: count > 0,
@@ -584,7 +586,7 @@ function resultSummary(task, events, diff) {
   let checks = count ? 'Checks from an earlier request · Review and save again' : 'No checks configured';
   if (configured) {
     const result = task.verification;
-    const status = needsShell ? 'commands off' : !result ? 'not run' : result.snapshotHash !== selectedData.snapshotHash
+    const status = needsShell ? 'commands off' : !result ? 'not run' : result.snapshotHash !== selectedData?.snapshotHash
       ? 'out of date' : result.status === 'pass' ? 'passed' : result.status === 'fail' ? 'failed' : 'inconclusive';
     checks = `${count} ${count === 1 ? 'check' : 'checks'} saved · ${status}`;
   }
@@ -1010,7 +1012,7 @@ function renderTimeline(events, total, task) {
     const last = events.findLast(e => e.type === 'tool.completed' && e.data?.result?.ok && !e.data.result.skipped);
     const label = step ? `Interrupted · ${step.name}` : last ? `Paused after restart · Last step: ${last.data.name}` : 'Paused after restart';
     const choices = step ? ['succeeded', 'failed'].map(result =>
-      `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="${result}">Mark ${result}</button>`).join('')
+      `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="${result}"${pendingStepReviews.has(task.id) ? ' disabled' : ''}>Mark ${result}</button>`).join('')
       : '<button type="button" class="button button-primary" data-action="resume">Resume</button>';
     messages.__liveRailHtml = `<div class="report-refusal-bar restart-review"><span>${escapeHTML(label)}</span><button type="button" class="button button-quiet" data-tab="activity">Review activity</button>${choices}</div>`;
   }

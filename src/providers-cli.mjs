@@ -957,7 +957,7 @@ export class AntigravityCliProvider extends CodexProvider {
     // Scope the measured prompt to Neon Medium. Explicit owner prompts, including
     // a blank override, take precedence on both ACP and subprocess transports.
     if (this.model === 'gemini-4-neon-medium' && (context.task?.effort || 'medium') === 'medium'
-        && (this.cliSettings.reasoningEffort || 'medium') === 'medium') {
+        && (this.cliSettings?.reasoningEffort || 'medium') === 'medium') {
       const transparency = context.transparency;
       context = { ...context, transparency: { ...transparency,
         prompts: { effortMedium: NEON_MEDIUM_PROMPT, ...transparency?.prompts } } };

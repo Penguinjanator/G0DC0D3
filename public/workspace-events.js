@@ -789,22 +789,29 @@ document.addEventListener('click', (event) => {
 async function reviewInterruptedStep(button) {
   const { reconcileUnknown: id, operation: operationId, resolution } = button.dataset;
   const step = selectedData?.operations?.find(op => op.id === operationId);
-  if (!step || id !== selectedId || !$('#confirm-dialog')) return;
+  if (!step || id !== selectedId || pendingStepReviews.has(id) || !$('#confirm-dialog')) return;
   const target = step.args?.command || step.args?.path || '';
   const ok = await confirmModal({
     title: `Mark this step as ${resolution}?`,
     message: `${step.name} ${target}\nCheck the actual result first. This records your decision without rerunning anything. The agent stays paused.`,
     confirmLabel: `Mark ${resolution}`,
   });
-  if (!ok || selectedId !== id || button.disabled) return;
-  button.disabled = true;
+  if (!ok || selectedId !== id || button.disabled || pendingStepReviews.has(id)) return;
+  const setBusy = busy => {
+    if (busy) pendingStepReviews.add(id);
+    else pendingStepReviews.delete(id);
+    for (const choice of document.querySelectorAll('[data-reconcile-unknown]')) {
+      if (choice.dataset.reconcileUnknown === id) choice.disabled = busy;
+    }
+  };
+  setBusy(true);
   try {
     await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
       method: 'POST', body: JSON.stringify({ operationId, resolution, resume: false }),
     });
     if (selectedId === id) await selectTask(id);
   } catch (error) { toast(error.message); }
-  finally { button.disabled = false; }
+  finally { setBusy(false); }
 }
 
 async function runSavedChecks(task) {

@@ -132,9 +132,21 @@ test('manual verification is snapshot-bound, serialized, and never resumes an ag
     assert.equal(approved.verification.status, 'pass', JSON.stringify(approved.verification.checks));
     assert.equal(approved.permissionRules[0].action, 'ask');
   }
-  const stale = configure('@file proof.txt');
+  const passed = await run(configure('@file proof.txt'));
+  const stale = { expectedEpoch: passed.epoch, expectedSnapshotHash: snapshotHash, commands: ['@file proof.txt'] };
+  const events = rt.getEvents(id);
   await fs.writeFile(path.join(workspace, 'proof.txt'), 'different');
   await assert.rejects(run(stale), { code: 'CHECKS_STALE' });
-  assert.equal(rt.getTask(id).status, 'waiting_input');
+  assert.deepEqual(rt.getTask(id), passed, 'stale checks must preserve the previous review and verification');
+  assert.deepEqual(rt.getEvents(id), events);
+  assert.equal(rt.runs.has(id), false);
+  const freshHash = (await taskSnapshot(workspace)).snapshotHash;
+  const reviewed = { ...stale, expectedSnapshotHash: freshHash };
+  const pending = run(reviewed);
+  rt.store.updateTask(id, task => ({ ...task, blocker: { ...task.blocker, message: 'Updated during snapshot' } }));
+  const changed = rt.getTask(id);
+  await assert.rejects(pending, { code: 'CHECKS_STALE' });
+  assert.deepEqual(rt.getTask(id), changed);
+  assert.equal((await run(reviewed)).verification.status, 'pass');
   assert.equal(calls, 0);
 });
