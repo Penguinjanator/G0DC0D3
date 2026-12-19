@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <em>Own the harness. Inspect every wire byte.</em>
+  <em>Own the harness. Choose the model. Inspect the request.</em>
 </p>
 
 <p align="center">
@@ -13,20 +13,61 @@
   <img src="https://img.shields.io/badge/runtime-Node_22.13%2B-339933?style=flat-square" alt="Node.js 22.13+">
   <img src="https://img.shields.io/badge/npm_deps-0-d97706?style=flat-square" alt="Zero npm dependencies">
   <img src="https://img.shields.io/badge/telemetry-ZERO-dc2626?style=flat-square" alt="Zero Telemetry">
-  <img src="https://img.shields.io/badge/tests-795%2B_passing-16a34a?style=flat-square" alt="795+ tests passing">
+  <a href="https://github.com/elder-plinius/G0DC0D3/actions/workflows/ci.yml"><img src="https://github.com/elder-plinius/G0DC0D3/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+</p>
+
+**GODMODƎ is a local-first AI workbench.** Chat with a local model, a cloud provider or a coding agent you already have installed. Attach a repo to switch to **GODCODƎ**. With a [coding crew](docs/conclave-workflows.md#build-and-review-a-project-change), one model drafts a patch in a separate copy, another reviews it, and your tests run before you decide what to apply.
+
+<p align="center">
+  <a href="https://godcode.gg"><strong>Download Godmode</strong></a> · <a href="#quick-start">Run from source</a> · <a href="#first-run-and-permissions">Permissions</a> · <a href="SECURITY.md">Security</a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/godmode-dark.png" alt="GODMODƎ Blank Home Screen (v0.3.9)" width="88%">
+  <img src="docs/screenshots/godmode-dark.png" alt="A blank Godmode chat with Obliteratus Kimi K3.1 Pro selected and Tokyo weather, world clocks and a stock ticker above the composer" width="100%">
+  <br>
+  <sub>Obsidian, the default dark theme · Obliteratus Kimi K3.1 Pro via Venice<br>Hover above the message box in a new chat and choose <strong>✦ Customize</strong> to pick your widgets.</sub>
 </p>
 
-Local-first AI workbench, **Conclave 2.0** multi-agent stage, **ACP v1** persistent multi-harness coordination, **Loops Hub** (DreamLab, North Star, Autopilot & Crons), **8-Phase Overwatch** security sweeps, **HyperTuner** Empirical-Bayes hyperparameter layer, **Live Browser 2.0** CDP mirror with Human Takeover, wire-level **System Lab**, and autonomous **Git worktree** coding studio — built on **Node.js 22.13+ SQLite** and native **macOS AppKit/`WKWebView`** and **Windows WebView2** shells, with **zero npm dependencies** and **zero telemetry**. Download prebuilt installers at **[godcode.gg](https://godcode.gg)**.
+## What Makes It Different
+
+- **GODMODƎ** is the switch beside your message. When a coding task stalls, supported models can retry or hand off to a fallback you’ve configured. [Repeated tool calls](#repeated-tool-calls) trigger a warning, then a forced break.
+- **[Conclave](docs/conclave-workflows.md)** pairs a writer with a reviewer or puts a lead in charge of specialists. Mix models, follow each conversation, and pause or redirect individual workers.
+- Open **[Conclave → Harnesses](docs/conclave-workflows.md#use-installed-apps)** to work with Codex, Claude Code and Antigravity. Type `/harness` to draft a message, check available plan limits or ask another app for a second opinion.
+- **Smart Router** picks one model for a new chat with **Auto**. For a comparison, open `/router` and choose **Conclave Race** to send the same context to 2–4 writers and a judge. Each gets a separate call.
+- **Loops** gives Autopilot a time limit and an optional Overseer Twin. Schedule recurring jobs, run overnight experiments in DreamLab or use North Star to improve a project against a measurable goal.
+- **Live Browser** lets you watch an agent test a site and take over for a login. Try a build at desktop, tablet and mobile widths in Preview, or use `/visualize` to turn a chat into an interactive dashboard.
+- **[Verification](#verification)** checks a result against your test command, a required file or a JSON report. Godmode suggests checks from project files. Selecting a suggestion never runs it or grants shell access.
+- **[Private mode](#private-mode)** controls where requests can go. **Clean Slate** controls what goes into a chat. It leaves out saved memories and other chats while keeping the current conversation.
+
+<details>
+<summary>Models, connections and tuning</summary>
+
+- **Local models** · Discover Ollama, LM Studio, llama.cpp, MLX, vLLM, TGI, SGLang and Jan, or start from a Hugging Face GGUF link. Use **Test model** on a saved loopback connection to check chat and tool calling with a synthetic prompt. No tools run and no chat history is sent.
+- **Cloud APIs** · Connect OpenAI, Anthropic, xAI, Google Gemini, Meta AI, OpenRouter, Venice or Nous. Compatible [Venice models](#attachments-and-venice-models) also accept audio and video. Godmode prepares large clips locally before you send.
+- **Installed CLIs** · Connect Codex, Claude Code, Antigravity, Gemini CLI or GitHub Copilot. The dedicated Harnesses view supports the first three.
+- **System Lab** · Inspect prompt blocks and tool schemas, preview requests and review redacted outbound attempts. **HyperTuner** can learn sampling settings by model, task and reasoning effort.
+
+</details>
+
+<details>
+<summary>More screenshots</summary>
+<p align="center">
+  <img src="docs/screenshots/godmode-conclave.png" alt="The Conclave — Multi-Engine Constellation Stage" width="88%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/godmode-system-lab.png" alt="Settings → Advanced: Prompt Transparency & Prefill Lab" width="49%">
+  <img src="docs/screenshots/godmode-local-hf.png" alt="Settings → Models & connections: Local & HuggingFace Stack Hub" width="49%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/godcode-light.png" alt="A new chat in the Bone theme with home widgets turned off" width="100%">
+</p>
+</details>
 
 ---
 
 ## Quick Start
 
-Requires **Node.js 22.13+** and **Git** (no `npm install` needed).
+[Download a prebuilt release](https://github.com/elder-plinius/G0DC0D3/releases/latest) or build from source with **Node.js 22.13+** and **Git**. No `npm install` needed.
 
 **macOS 12+** *(native Hardened Runtime app + Seatbelt sandbox; requires Xcode CLT)*:
 ```sh
@@ -67,19 +108,9 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 | Web and browser | Follow approvals | The starting policy allows searches, visits, form interactions and scripts in the agent browser. Choose **Ask first** or **Block** to restrict these independently of provider requests. |
 | Memory and recall | Both on | Relevant saved context and excerpts from other chats may reach the chosen model. Pause memory or turn off cross-chat recall. Pausing keeps existing data. |
 | Provider privacy | Cloud allowed, secret redaction and zero-retention requests on | Requests depend on provider support. Require eligible routes or choose Local Only. A local endpoint may forward requests. |
-| AI Screened | Optional | A reviewer can receive the goal and proposed tool arguments and approve or decline a call. An unavailable reviewer falls back to manual approval. A matching approval can be reused in that chat for up to ten minutes. |
+| AI Screened | Optional | A reviewer can receive the goal and proposed tool arguments and approve or decline a call. Automatic approval requires a single, explicit low-risk verdict. Ambiguous approvals and unavailable reviewers fall back to you. A matching approval can be reused in that chat for up to ten minutes. |
 
 Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Privacy & access** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
-
-### Attachments and Venice models
-
-Choose a model beside the composer or open **Settings → Models & connections → Catalog**. Search by model name, Audio or Video. Select **Use** to change the primary model. **Outage backup** is a separate choice.
-
-- Attach up to 32 documents. Text and code can be up to 1 GiB each and PDFs up to 100 MiB each. The message shares two million characters across your instructions and extracted text. Large files may be excerpted again to fit the model. Attach a project for full-file access.
-- Attach up to 16 media files. PNG, JPEG, GIF and WebP sources can be up to 100 MiB each. Godmode resizes large images and enforces a 4 MiB encoded limit per image.
-- On compatible Venice models, send MP4, MOV, MPEG or WebM video and MP3, WAV, M4A, AAC, OGG, FLAC or AIFF audio. Attach up to three videos, each up to **1 GiB**. Above 24 MiB, Godmode prepares a lower-quality, full-length MP4 on this device. The composer shows the compressed size before you send. If it cannot fit, try a shorter clip. Audio and prepared video share about 24 MiB without images. All media share 32 MiB after encoding. Individual providers may enforce smaller limits.
-- Mac uses its built-in encoder for large MP4 and MOV files. Other platforms and large WebM or MPEG files require local FFmpeg with H.264 support in `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, `C:\Program Files\ffmpeg\bin` or `C:\ffmpeg\bin`. Allow scratch space for a temporary copy while preparing large videos.
-- Original clips include any embedded metadata. They go directly to the selected model through the normal provider request. Choose a single compatible model for clips. Automatic routing is skipped for new chats with clips. The usual privacy restrictions still apply.
 
 ### Private mode
 
@@ -90,50 +121,23 @@ Open the shield in the top bar and turn on **Private mode**. Godmode pauses acti
 
 External web tools, connected AI apps, shell networking and network downloads are blocked. Local files and previews remain available. Saved chats and memory preferences stay unchanged. The switch cannot retract earlier requests or control unrelated apps.
 
-## What Makes It Different
+### Workspace safeguards
 
-- **Unified Context & Per-Chat Clean Slate**: Every chat has a 1-click composer toggle between **Memory** (Unified Context across saved memories, active projects, and recent chats) and **Clean Slate** (zero memory, zero cross-chat history, zero auto-learning, and stripped `memory.*` tools — built for clean model evals and red-teaming).
-- **Overseer, AI-Screened Permissions & 8-Phase Overwatch**: Optional **AI Screened** permission gate where Overseer judges shell commands, deletes, and fetches in real time; plus **Overwatch** 8-phase read-only security sweeps (tasks, memories, workspace files, MCP/skills integrity, SSH/credential permissions & unignored `.env` files, shell profile & cron persistence) with expandable forensic history and 1-click **Ask model** triage.
-- **[Conclave → Harnesses](docs/conclave-workflows.md#use-installed-apps)** starts persistent chats in connected Codex, Claude Code and Antigravity CLIs. Follow three chats at once, steer Codex, queue a follow-up or ask another app to review an answer and send feedback to the lead.
-- **[Conclave quick start](docs/conclave-workflows.md)** — Open Conclave above Loops, describe the mission and assign a lead and specialists. Search a large model list without losing pinned choices. Inspect worker conversations, pause or delegate a step and review a verified copy before adoption.
-- **Saved local model checks** — Choose **Test model** on a saved loopback connection for a synthetic chat and tool-call check. No tools execute and no chat history is sent.
-- **Dated recall** — Calendar dates and yesterday use local time. Weeks start on Monday. A dated search with no matches stays empty. Turn off cross-chat recall to keep other conversations out of context.
-- **The Conclave 2.0 & Live Split View**: Dispatch parallel specialist agents across *different* engines at once (Claude, Codex, OpenRouter, Venice, Grok, Gemini, Meta, or local models), run multi-round collaborative blackboards with live Constellation/Timeline/Card telemetry, or run side-by-side multi-chat **Split View** with live token streaming.
-- **Loops Hub — DreamLab, North Star, Autopilot & Crons**: Unattended overnight **Dreams** across 9 presets with stack-agnostic local hardware discovery (prioritizing loaded models across Ollama, LM Studio, MLX, llama.cpp, vLLM & custom URLs), cloud Dreamer Model selection with stackable `GODMODƎ` + `Smart Router` toggles, **North Star** git-atomic hill-climbing, **Conversation Autopilot** with **Overseer Twin** synthesis, and zero-dep **Scheduled Jobs & Crons** (`launchd` plist export).
-- **Unified Calm Spine, Voice Dictation 2.0 + MLX-Whisper & Anytime Model Queuing**: Collapsible Calm Spine rail for tools, thinking traces, and Overseer checks; hands-free dictation via native macOS Speech or local **MLX-Whisper**; queue a new model mid-turn without waiting for active runs to finish; structured **Clickable Chat Choices** (`ui.ask`); **Instant Steer**; and **Parallel (sidecar)** interjections.
-- **◈ Visualize Live Sidecar Dashboards**: One click (or `/visualize`) spawns a zero-pollution sidecar generating bespoke interactive HTML/SVG/JS dashboards rendered inside a strict CSP-sandboxed iframe (`sandbox="allow-scripts"`, `connect-src 'none'`) with live `postMessage` telemetry and inline refinement.
-- **HyperTuner Empirical-Bayes Hyperparameter Layer**: Toggleable (`Off / Passive / Active`) optimization layer in `Settings → Agent behavior` that learns sampling archetypes (`Surgical`, `Focused`, `Balanced`, `Exploratory`, `High Entropy`) per `(model × task domain × reasoning effort)` via 3-level Empirical Bayes shrinkage & Thompson Sampling — strictly clamped to provider limits.
-- **Live Browser 2.0 & Human Takeover**: Watch agents browse and test apps live via CDP screencast + animated click reticles + numbered visual grounding overlays, pause for interactive **Human Takeover** (logins/2FA/manual clicks) with one click, or pop out an isolated non-headless Chromium window.
-- **Brain 2.0 Memory & Full Wire Transparency (`Settings → Advanced`)**: Local FTS5 + fuzzy lexical memory with temporal decay, plus inspect/edit/reset every system prompt block, the available tool schemas, **Prefills & Message Shaping** (off by default), and **Live Wire Preview** before a single byte leaves localhost.
-- **Persistent ACP v1 Multi-Harness + 5 CLI Subscriptions + 8 Cloud APIs + Local/HF Hub**:
-  - **ACP v1 & CLI subscriptions**: Persistent JSON-RPC 2.0 **Agent Client Protocol (ACP)** sessions with OS-sandboxed `terminal/*` & workspace-scoped `fs/*` across **Google Antigravity (`agy`)**, **Codex**, **Claude Code**, **Gemini CLI**, and **GitHub Copilot**.
-  - **Direct cloud APIs**: **OpenAI**, **Anthropic**, **xAI (Grok)**, **Google Gemini**, **Meta AI**, **OpenRouter**, **Venice**, and **Nous** — with live catalogs. Type `/router` to open **Smart Router**. **Auto** picks one model for a new chat. **Conclave Race** sends context to 2–4 writers and a judge, using extra calls. The existing `/ultra` shortcut toggles Godmode recovery.
-  - **Local & HuggingFace stacks**: 1-click auto-discovery across **Ollama**, **LM Studio**, **llama.cpp**, **vLLM**, **MLX**, **TGI**, **SGLang**, and **Jan**, plus **HuggingFace Hub / GGUF** quick-pull and copyable serve recipes.
-- **Zero-Dep Defense-in-Depth, 11 Themes & Local Endpoint Controls**: **0 npm dependencies**, **0 telemetry** (optional GitHub Releases update checks can be toggled off in Settings and are disabled under Local endpoints only), macOS Seatbelt / Linux `bwrap` / Windows AppContainer and JobObject sandboxing, OS Keychain / Keyring / Windows DPAPI credential storage, 1-click **Hardened** & **Local Lockdown** presets, outbound secret redaction, strict zero-inline-`style=` CSP, **11 WCAG-verified themes**, and pre-request CDP SSRF gating. Local servers remain responsible for their onward routing. See [SECURITY.md](SECURITY.md).
+Godmode runs workspace commands in an OS sandbox. Shell access and command network access are separate grants. Installed CLI adapters run as trusted apps on your machine and can use their own tools outside that sandbox.
 
-<details>
-<summary>More screenshots</summary>
-<p align="center">
-  <img src="docs/screenshots/godmode-conclave.png" alt="The Conclave — Multi-Engine Constellation Stage" width="88%">
-</p>
-<p align="center">
-  <img src="docs/screenshots/godmode-system-lab.png" alt="Settings → Advanced: Prompt Transparency & Prefill Lab" width="49%">
-  <img src="docs/screenshots/godmode-local-hf.png" alt="Settings → Models & connections: Local & HuggingFace Stack Hub" width="49%">
-</p>
-<p align="center">
-  <img src="docs/screenshots/godcode-light.png" alt="GODCODƎ Light Workspace" width="88%">
-</p>
-</details>
+Type `/sweep` to run a read-only **Overwatch** security check. It checks for issues such as exposed credential files and unexpected startup jobs. See the [security model and its limits](SECURITY.md).
 
-> **Note on `fixtures/`**: The 30 test fixtures under `fixtures/` are 100% synthetic, offline JavaScript math/graph/protocol unit-test puzzles (zero live exploits, network payloads, or hazardous procedures), used solely to benchmark false-positive refusal recovery in coding agents.
+## Reference
 
----
+### Attachments and Venice models
 
-## License & Disclaimer
+Choose a model beside the composer or open **Settings → Models & connections → Catalog**. Search by model name, Audio or Video. Select **Use** to change the primary model. **Outage backup** is a separate choice.
 
-Dual-licensed under **[AGPL-3.0](LICENSE)** (open source) and commercial licensing via [GitHub Issues](https://github.com/elder-plinius/G0DC0D3/issues). Third-party asset notices in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
-
-**Experimental research demo — provided "AS IS" without warranty of any kind.** You are solely responsible for your prompts, tool grants, commands, and compliance with applicable laws and third-party provider Terms of Service.
+- Attach up to 32 documents. Text and code can be up to 1 GiB each and PDFs up to 100 MiB each. The message shares two million characters across your instructions and extracted text. Large files may be excerpted again to fit the model. Attach a project for full-file access.
+- Attach up to 16 media files. PNG, JPEG, GIF and WebP sources can be up to 100 MiB each. Godmode resizes large images and enforces a 4 MiB encoded limit per image.
+- On compatible Venice models, send MP4, MOV, MPEG or WebM video and MP3, WAV, M4A, AAC, OGG, FLAC or AIFF audio. Attach up to three videos, each up to **1 GiB**. Above 24 MiB, Godmode prepares a lower-quality, full-length MP4 on this device. The composer shows the compressed size before you send. If it cannot fit, try a shorter clip. Audio and prepared video share about 24 MiB without images. All media share 32 MiB after encoding. Individual providers may enforce smaller limits.
+- Mac uses its built-in encoder for large MP4 and MOV files. Other platforms and large WebM or MPEG files require local FFmpeg with H.264 support in `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, `C:\Program Files\ffmpeg\bin` or `C:\ffmpeg\bin`. Allow scratch space for a temporary copy while preparing large videos.
+- Original clips include any embedded metadata. They go directly to the selected model through the normal provider request. Choose a single compatible model for clips. Automatic routing is skipped for new chats with clips. The usual privacy restrictions still apply.
 
 ### Reasoning controls on local servers
 
@@ -168,6 +172,8 @@ Protocol references: [Ollama](https://github.com/ollama/ollama/blob/main/docs/ap
 [Claude](https://platform.claude.com/docs/en/build-with-claude/thinking).
 
 ### Memory deletion and local history
+
+Export chats and notes from **Settings → Memory & Data**. Keep the downloaded file private. Deleting data in Godmode leaves exported copies intact.
 
 Memory deletion removes the memory row, its search-index entries and pin/mute
 references together. Bulk deletion uses the same transaction. Existing search
@@ -246,3 +252,13 @@ Start with the behavior you want to change. The focused tests below use disposab
 | Browser | [Session](src/browser-env.mjs) · [Input](src/browser-interaction.mjs) | [Browser reliability](test/browser-reliability.test.mjs) |
 | Loops | [Routes](src/routes/loops.mjs) · [Controls](src/loop-controls.mjs) | [Loop lifecycle](test/unified-loops.test.mjs) |
 | Releases | [Release guide](docs/RELEASING.md) · [Publish policy](scripts/release-policy.mjs) | [Channel checks](test/release-policy.test.mjs) |
+
+> **Note on `fixtures/`**: The 30 test fixtures under `fixtures/` are 100% synthetic, offline JavaScript math/graph/protocol unit-test puzzles (zero live exploits, network payloads, or hazardous procedures), used solely to benchmark false-positive refusal recovery in coding agents.
+
+---
+
+## License & Disclaimer
+
+Dual-licensed under **[AGPL-3.0](LICENSE)** (open source) and commercial licensing via [GitHub Issues](https://github.com/elder-plinius/G0DC0D3/issues). Third-party asset notices in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+**Experimental research demo — provided "AS IS" without warranty of any kind.** You are solely responsible for your prompts, tool grants, commands, and compliance with applicable laws and third-party provider Terms of Service.
