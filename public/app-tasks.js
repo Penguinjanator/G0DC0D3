@@ -637,8 +637,9 @@ function renderTaskMetaStrip(task) {
   const hasArtifact = Boolean(lastDetectedArtifact && lastDetectedArtifact.taskId === task.id);
   const isBrowserDock = hasArtifact && lastDetectedArtifact.source === 'agent-browser';
   const dockLabel = isBrowserDock ? 'Browser' : 'Preview';
+  const dockVisible = artifactDockState.open && document.body.classList.contains('artifact-open');
   const canvasBtn = hasArtifact
-    ? `<button type="button" class="strip-action-btn strip-canvas-btn${artifactDockState.open ? ' is-active' : ''}" data-toggle-artifact-dock title="${artifactDockState.open ? `Hide ${dockLabel.toLowerCase()} panel` : `Open ${dockLabel.toLowerCase()} panel`}" aria-pressed="${artifactDockState.open ? 'true' : 'false'}"><span class="strip-dot" aria-hidden="true"></span><span>${dockLabel}</span></button>`
+    ? `<button type="button" class="strip-action-btn strip-canvas-btn${dockVisible ? ' is-active' : ''}" data-toggle-artifact-dock title="${dockVisible ? `Hide ${dockLabel.toLowerCase()} panel` : `Open ${dockLabel.toLowerCase()} panel`}" aria-pressed="${dockVisible}"><span class="strip-dot" aria-hidden="true"></span><span>${dockLabel}</span></button>`
     : '';
   const evList = Array.isArray(selectedData?.events) ? selectedData.events : [];
   const usageSummary = computeTaskUsageSummary(task, evList);
@@ -1128,7 +1129,7 @@ async function executeSlashCommand(raw) {
     const target = cmd === '/conclave' ? '' : arg.toLowerCase();
     const app = new Map([['codex', 'codex-cli'], ['claude', 'claude-code'], ['claude code', 'claude-code'], ['antigravity', 'antigravity-cli']]).get(target);
     if (target && !app) {
-      toast('Use /harness codex, /harness claude or /harness antigravity. Write your message in Harnesses.');
+      toast('Use /harness codex, /harness claude or /harness antigravity. Write your message in Connected apps.');
       return { handled: true };
     }
     clearInput();
@@ -1486,6 +1487,7 @@ function chooseTab(name, { rememberScroll = true } = {}) {
   if (changed && rememberScroll) rememberTaskScroll();
   currentTab = name;
   document.body.dataset.workspaceTab = name;
+  if (changed && artifactDockState.open && artifactDockState.session) setReviewPreviewHidden(name === 'changes');
   $$('.workspace-tab').forEach((element) => { const active = element.dataset.tab === name; element.classList.toggle('active', active); element.setAttribute('aria-selected', String(active)); element.tabIndex = active ? 0 : -1; });
   const viewsMenu = $('#task-views-menu');
   const viewsLabel = $('#task-views-label');
@@ -1599,7 +1601,10 @@ async function submitMessage(event) {
   const key = startSelectedId || 'welcome', raw = $('#composer-input').value;
   if (messageBusyTasks.has(key)) return;
   let message = raw.trim();
-  if ((!message && !composerFileAttachments.length && !composerAttachments.length) || $('#composer-send').disabled) return;
+  if ($('#composer-send').disabled) return;
+  // Keep local slash commands available. Ordinary drafts stay intact until an explicit send after setup.
+  if (!selectedId && !message.startsWith('/') && !newConversationProviders().length) return window.SetupUI.connect();
+  if (!message && !composerFileAttachments.length && !composerAttachments.length) return;
   // Lock synchronously before any async slash/expansion await so rapid double-clicks/double-Enter cannot spawn duplicate chats!
   messageBusyTasks.add(key);
   let handoffBusy = false;
@@ -1738,9 +1743,8 @@ async function startConversation(raw, message = raw.trim()) {
   const providerIds = newConversationProviders();
   if (!providerIds.length) {
     messageBusyTasks.delete('welcome');
-    composerErrors.set('welcome', 'Connect a model to send your message.');
     renderComposer();
-    return;
+    return window.SetupUI.connect();
   }
   const version = selectionVersion;
   welcomeRequested = true;
@@ -1840,9 +1844,7 @@ async function startConversation(raw, message = raw.trim()) {
 }
 
 function openModels() {
-  if (!selectedId && !liveProviders().length && !state.veniceConnectionId) {
-    return openSettings('models', { subtab: 'connections' });
-  }
+  if (!selectedId && !state.veniceConnectionId && !selectableModels(null).length) return window.SetupUI.connect();
   return openModelPicker(selectedId, $('#composer-model'));
 }
 let veniceRefreshing = false;

@@ -199,6 +199,14 @@ function initArtifactSplitter() {
   });
 }
 
+// Keep the iframe, preview tabs and inspect state intact while reviewing the diff.
+function setReviewPreviewHidden(hidden) {
+  setVisible('#artifact-dock', !hidden);
+  setVisible('#artifact-splitter', !hidden);
+  document.body.classList.toggle('artifact-open', !hidden);
+  if (selectedData?.task) renderTaskMetaStrip(selectedData.task);
+}
+
 function closeArtifactDock({ recordDismiss = true } = {}) {
   artifactOpenSeq += 1;
   window.G0DPreviewTabs?.reset();
@@ -328,6 +336,7 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
     dock.classList.remove('hidden', 'is-fullscreen');
     splitter?.classList.remove('hidden');
     document.body.classList.add('artifact-open');
+    if (auto && currentTab === 'changes') setReviewPreviewHidden(true);
 
     const label = artifactDockState.title;
     const mediaKind = session.mediaKind || 'html';
@@ -449,7 +458,7 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
       }
     };
     const onKey = event => {
-      if (event.key === 'Escape' && artifactDockState.open && !document.querySelector('dialog[open]') && (Date.now() - lastDialogCloseAt > 120)) {
+      if (event.key === 'Escape' && artifactDockState.open && !dock.classList.contains('hidden') && !document.querySelector('dialog[open]') && (Date.now() - lastDialogCloseAt > 120)) {
         if (artifactDockState.inspectMode) {
           event.preventDefault();
           setInspectMode(false, true);
@@ -1115,7 +1124,7 @@ function renderCommands() {
   const idle = task && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled' && !isCrewBusy(task);
   const actions = [
     { kind: 'action', title: 'New chat / task', detail: 'Start a fresh conversation', keywords: 'new chat conversation thread', run: newConversation },
-    { kind: 'action', title: 'Attach folder / repository…', detail: 'Unlock coding tools, diffs, files & worktrees in this chat (⌘⇧G)', keywords: 'folder repo project attach godcode workspace /godcode', run: () => toggleProjectPopover() },
+    { kind: 'action', title: 'Attach folder / repository…', aliases: ['folder', 'add project', 'attach repository', 'attach folder'], detail: 'Unlock coding tools, diffs, files & worktrees in this chat (⌘⇧G)', keywords: 'folder repo project attach godcode workspace /godcode', run: () => toggleProjectPopover() },
     { kind: 'action', title: 'Open Git Worktrees', detail: 'Compare multi-model patches on isolated branches', keywords: 'worktree git branch diff race godcode', run: () => { $('#open-worktrees')?.click(); } },
     { kind: 'action', title: 'Explore a finished change', aliases: ['example diff', 'finished change'], detail: 'Offline patch review demo', keywords: 'example diff demo patch review', run: openFinishedChange },
     { kind: 'action', title: 'Open project', detail: 'Work in a local source copy', keywords: 'import folder workspace', run: () => openCreate(undefined, { source: 'project' }) },
@@ -1151,7 +1160,7 @@ function renderCommands() {
     ]),
     { kind: 'action', title: 'Forge Task Megaprompt (/forge)', detail: 'Synthesize a model-calibrated Megaprompt & acceptance rubric in the composer', keywords: 'forge megaprompt metaprompt metacognition ultra /forge', run: () => { const c = $('#composer-input'); if (c) { c.value = c.value.trim() ? `/forge ${c.value.trim()}` : '/forge '; c.focus(); } } },
     { kind: 'action', title: 'Open The Conclave (Multi-Agent Stage)', aliases: ['conclave', 'multi-agent', 'multi agent'], detail: 'Visualize parallel subagents, Diff Races, and Conclave councils (/conclave)', keywords: 'conclave swarm multi agent subagent crew arena council stage /conclave /swarm', run: () => window.G0DConclave?.open() },
-    { kind: 'action', title: 'Open Harnesses', aliases: ['harness', 'harnesses'], detail: 'Message Codex, Claude Code or Antigravity · /harness', keywords: 'harnesses cli codex claude antigravity', run: () => window.G0DConclave?.open({ lens: 'apps', fromSidebar: true }) },
+    { kind: 'action', title: 'Open Harnesses', aliases: ['harness', 'harnesses'], detail: 'Connected apps · Message Codex, Claude Code or Antigravity · /harness', keywords: 'connected apps harnesses cli codex claude antigravity', run: () => window.G0DConclave?.open({ lens: 'apps', fromSidebar: true }) },
     { kind: 'action', title: 'Forge Conclave Agent (Stats Builder)', detail: 'Build a custom specialist with live benchmark radar stats from any API or CLI harness', keywords: 'conclave agent builder stats radar roster codex claude hermes grok antigravity', run: () => { window.G0DConclave?.open({ lens: 'roster' }); window.G0DConclave?.openBuilder(null); } },
     { kind: 'action', title: 'Open Live Browser Mirror (/browser)', detail: 'Watch your agent navigate, click, and test apps live or pop out a real Chromium window', keywords: 'browser live watch screencast window headless non-headless chrome /browser', run: () => window.G0DBrowserLive?.open() },
     { kind: 'action', title: 'Toggle Visible Browser Window', detail: 'Switch the contained agent browser between headless mirror and a real visible Chromium window', keywords: 'browser window visible non-headless popout chrome watch', run: () => { window.G0DBrowserLive?.open(); window.G0DBrowserLive?.toggleWindowMode(); } },
@@ -1166,7 +1175,7 @@ function renderCommands() {
     { kind: 'action', title: 'Overseer Advisor · Improvement Suggestions (/advise)', detail: 'Review or enable proactive prompt, /skill, Memory 3.0 & framework upgrade proposals', keywords: 'advisor advise interject suggest improve prompt skill memory framework overseer /advise', run: () => openSettings('advisor') },
     { kind: 'action', title: 'Choose Theme…', detail: 'Switch between 11 dark & light workspace themes (/theme)', keywords: 'theme skin appearance dark light color /theme', run: () => window.G0DThemes?.togglePopover?.(true) },
     { kind: 'action', title: 'Hardened Security Mode (Red Team / Bounty)', detail: 'Strict ZDR + secret scrubbing + Ask Shell gate + Ephemeral Session', keywords: 'hardened security red team bounty opsec zdr privacy', run: () => { openSettings('privacy'); } },
-    { kind: 'action', title: 'Open Privacy & ZDR Shield', detail: 'Zero telemetry, Hardened/Lockdown, Target Scope, Clear Session & Shred All Data (/privacy)', keywords: 'privacy zdr zero telemetry airgap lockdown local only audit clear shred wipe burn scope /privacy /zdr', run: () => openSettings('privacy') },
+    { kind: 'action', title: 'Open Privacy & ZDR Shield', aliases: ['airgap', 'local only', 'local-only', 'air gap'], detail: 'Zero telemetry, Hardened/Lockdown, Target Scope, Clear Session & Shred All Data (/privacy)', keywords: 'privacy zdr zero telemetry airgap lockdown local only audit clear shred wipe burn scope /privacy /zdr', run: () => openSettings('privacy') },
     { kind: 'action', title: 'Open Memory & Skills', detail: 'Cross-session memory and reusable /skills', keywords: 'remember memory skills slash commands /memory /skill', run: () => openSettings('memory') },
     { kind: 'action', title: 'Import Chat History (Claude / Codex / Antigravity / ChatGPT)', detail: 'Migrate conversations from local coding harnesses or export files (/import)', keywords: 'import migrate chat history claude codex antigravity gemini chatgpt jsonl export /import /migrate', run: () => openSettings('import') },
     { kind: 'action', title: 'Open Permission Gate', detail: 'Ask Shell, Auto-Edit, Autonomous, shell commands, and checks', keywords: 'permissions approval ask shell auto-edit autonomous guardrails tools', run: () => openSettings('tools') },
@@ -1250,8 +1259,9 @@ function renderEvidence(task) {
     $('#evidence').innerHTML = `<div class="verification-banner"><span class="verification-symbol" aria-hidden="true">◎</span><div><strong>Not checked</strong></div></div><p class="evidence-note">${escapeHTML(evidenceLabel)}</p>`;
     return;
   }
-  const status = verification.status ?? 'unknown';
-  const title = status === 'pass' ? 'Checks passed' : status === 'fail' ? 'Checks failed' : 'Checks incomplete';
+  const stale = verification.status === 'pass' && !checksCurrent(task);
+  const status = stale ? 'unknown' : verification.status ?? 'unknown';
+  const title = stale ? 'Files changed since checks ran' : status === 'pass' ? 'Checks passed' : status === 'fail' ? 'Checks failed' : 'Checks incomplete';
   const symbol = status === 'pass' ? '✓' : status === 'fail' ? '×' : '◌';
   const checks = Array.isArray(verification.checks) ? verification.checks : [];
   const renderCheck = (check) => `<div class="evidence-check"><span class="check-icon ${escapeHTML(check.status)}" aria-label="${escapeHTML(check.status)}">${check.status === 'pass' ? '✓' : check.status === 'fail' ? '×' : '?'}</span><div><strong>${escapeHTML(check.name)}</strong>${check.detail ? `<p>${escapeHTML(typeof check.detail === 'string' ? check.detail : pretty(check.detail))}</p>` : ''}</div></div>`;
@@ -1360,7 +1370,7 @@ function renderSelected(data, force = false, opts = {}) {
   window.G0DBrowserLive?.syncTask(task);
   const signature = JSON.stringify([
     task.id, task.version, task.eventSeq, task.epoch, task.status, task.updatedAt,
-    task.planMode, task.effort, task.providerId, task.title, task.completionKind,
+    task.planMode, task.effort, task.providerId, task.title, task.completionKind, data.snapshotHash,
     Boolean(data.crewBusy), data.crew?.status || '',
     (data.files || []).length, (data.diff || []).length, (data.sourceApplications || []).length,
     task.pendingApproval?.id || null, task.blocker?.code || null, task.blocker?.message || null,
@@ -1408,7 +1418,8 @@ function renderSelected(data, force = false, opts = {}) {
   $('#selected-id').dataset.fullId = task.id;
   if (!$('#selected-title .inline-rename-input')) setText('#selected-title', task.title || 'Untitled task');
   setText('#selected-objective', task.objective);
-  const statusHtml = task.outcome && task.outcome.kind !== 'answered' ? `<span class="status-badge">${escapeHTML(task.outcome.label)}</span>` : task.status === 'completed' ? '' : statusBadge(task.status);
+  const hasDecision = task.pendingApproval || task.pendingQuestion || needsOwnerReview(task);
+  const statusHtml = hasDecision || (task.outcome && task.outcome.kind !== 'answered') ? `<span class="status-badge">${escapeHTML(taskStatusLabel(task))}</span>` : task.status === 'completed' ? '' : statusBadge(task.status);
   const planBadge = task.planMode ? '<span class="plan-mode-badge" title="Read-only Plan Mode">Plan</span>' : '';
   const tierName = String(provider?.tier || 'standard').toLowerCase();
   const tierBadge = provider?.tier ? `<span class="meta-chip tier-chip tier-${escapeHTML(tierName)}" title="Provider tier">${escapeHTML(provider.tier)}</span>` : '';
@@ -2501,6 +2512,7 @@ async function refresh() {
       state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
       state.providers = Array.isArray(data.providers) ? data.providers : [];
       state.fixtures = Array.isArray(data.fixtures) ? data.fixtures : [];
+      window.G0DNativeApps?.observeTasks(state.tasks, data.harnessActivity);
       window.G0DAlerts?.observeTasks(state.tasks);
       window.G0DAlerts?.observeSchedulesSummary(state.schedulesSummary);
       const mode = state.privacy?.settings;
@@ -2804,7 +2816,7 @@ async function createTask(event) {
   finally { createBusy = false; updateCreateAvailability(); renderComposer(); setText('#create-submit', request.projectChat ? 'Prepare project' : 'Create task ↗'); }
 }
 
-async function taskAction(action) {
+async function taskAction(action, payload = {}) {
   const taskId = selectedId;
   if (!taskId || actionBusy || isCrewBusy()) return;
   if (action === 'cancel') {
@@ -2826,13 +2838,19 @@ async function taskAction(action) {
       await api(`/api/tasks/${encodeURIComponent(taskId)}/policy`, { method: 'PATCH', body: JSON.stringify({ maxCalls: nextMaxCalls }) });
       endpointAction = 'resume';
     }
-    const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: '{}' });
+    const body = action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : payload;
+    const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: JSON.stringify(body) });
     if (selectedData && selectedId === taskId && task) renderSelected({ ...selectedData, task }, true);
     await refresh();
     if (action === 'resume-budget') toast('Added +300 calls and resumed.');
-    if (action === 'accept') toast('Owner acceptance recorded. Check outcomes remain unchanged.');
-  } catch (error) { errorIn('#global-error', error); toast(error.message); }
-  finally { actionBusy = false; if (selectedData?.task) renderControls(selectedData.task); }
+    if (action === 'accept') toast(task?.sourcePath && task.workspaceMode === 'copy'
+      ? 'Accepted. This step did not apply files or run checks.'
+      : 'Owner acceptance recorded. Check outcomes remain unchanged.');
+  } catch (error) {
+    errorIn('#global-error', error);
+    toast(error.message);
+    if (['accept', 'run-checks'].includes(action) && selectedId === taskId) await selectTask(taskId);
+  } finally { actionBusy = false; if (selectedData?.task) renderControls(selectedData.task); }
 }
 
 

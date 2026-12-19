@@ -125,6 +125,22 @@ test('Autopilot and Twin leave the go-ahead suggestion for the owner', async () 
   f.manager.close();
 });
 
+test('Autopilot leaves room for reasoning and never dispatches a truncated supervisor decision', async () => {
+  const f = autopilotFixture();
+  f.runtime.getRecentEvents = () => [];
+  const text = JSON.stringify({ action: 'continue', reason: 'Pending', prompt: 'Next step' });
+  let allowance;
+  for (const response of [{ type: 'message', finish: 'length', text }, { type: 'error', code: 'VENICE_OUTPUT_LIMIT' }]) {
+    f.manager._pickPrompterProvider = () => ({
+      kind: 'http', id: 'mock', draft: async (_, signal, limit) => { allowance = limit; return response; },
+    });
+    const decision = await f.manager._generateNextDecision(f.task(), f.task().autopilot, null);
+    assert.equal(decision.action, 'pause');
+    assert.equal(allowance, 2048);
+  }
+  f.manager.close();
+});
+
 test('Autopilot validates supervisor decisions against stop checks and preserves owner scope', async () => {
   const stop = { action: 'stop', milestoneMet: true, reason: 'Checks passed.', prompt: '' };
   const more = { action: 'continue', milestoneMet: false, reason: 'Missing coverage.', prompt: 'Review the tests.' };
@@ -319,4 +335,71 @@ test('Autopilot pauses when required verification contradicts a supervisor witho
     assert.equal(f.dispatched(),0);
     f.manager.close();
   }
+});
+
+test('Autopilot can finish during cooldown without dispatching more work or bypassing checks', async () => {
+  for (const outcome of ['pass', 'blocked', 'required', 'continue', 'pending', 'busy', 'no command']) {
+    const f = autopilotFixture();
+    const task = f.task();
+    task.status = outcome === 'busy' ? 'running' : 'waiting_input';
+    Object.assign(task.autopilot, { cooldownSec: 300, lastTurnAt: new Date().toISOString(),
+      stopCommand: outcome === 'no command' ? '' : 'test', milestone: outcome === 'continue' ? 'Review' : '' });
+    if (outcome === 'required') task.checks = [{ name: 'test' }];
+    if (outcome === 'pending') task.pendingApproval = { id: 'pending' };
+    let checks = 0;
+    f.manager._runStopCommandCheck = async () => {
+      checks++;
+      return outcome === 'blocked' ? { blocked: true, summary: 'Denied' } : { ok: true };
+    };
+    f.manager._generateNextDecision = async () => ({ action: 'continue', prompt: 'Next step' });
+    await f.manager.tick();
+    await f.manager.tick();
+    const expected = outcome === 'pass' ? 'completed_milestone' : ['blocked', 'required'].includes(outcome) ? 'paused' : 'running';
+    assert.equal(f.task().autopilot.status, expected, outcome);
+    assert.equal(checks, ['pending', 'busy', 'no command'].includes(outcome) ? 0 : 1, outcome);
+    assert.equal(f.dispatched(), 0);
+    f.manager.close();
+  }
+});
+
+test('Autopilot checks a settled turn once and defers the supervisor until cooldown expires', async () => {
+  for (const changed of [false, true]) {
+    const f = autopilotFixture();
+    f.task().status = 'completed';
+    Object.assign(f.task().autopilot, { cooldownSec: 300, lastTurnAt: new Date().toISOString(), stopCommand: 'test' });
+    let checks = 0, prompts = 0;
+    f.manager._runStopCommandCheck = async () => ({ ok: ++checks > 1, summary: 'one item left' });
+    f.manager._generateNextDecision = async (_task, _ap, result) => {
+      assert.equal(result.summary, 'one item left');
+      prompts++;
+      return { action: 'continue', prompt: 'Next item' };
+    };
+    await f.manager.tick();
+    await f.manager.tick();
+    assert.deepEqual([checks, prompts, f.dispatched()], [1, 0, 0]);
+    if (changed) f.task().version = 2;
+    f.task().autopilot.cooldownSec = 0;
+    await f.manager.tick();
+    assert.deepEqual([checks, prompts, f.dispatched()], changed ? [2, 0, 0] : [1, 1, 1]);
+    f.manager.close();
+  }
+});
+
+test('a paused Autopilot discards an in-flight stop check and rechecks on resume', async () => {
+  const f = autopilotFixture();
+  f.task().status = 'completed';
+  Object.assign(f.task().autopilot, { cooldownSec: 300, lastTurnAt: new Date().toISOString(), stopCommand: 'test' });
+  let finish;
+  f.manager._runStopCommandCheck = () => new Promise(resolve => { finish = resolve; });
+  const checking = f.manager.stepTask('ap-test');
+  f.manager.pause('ap-test');
+  finish({ ok: true });
+  assert.equal((await checking).reason, 'stopped_during_stop_check');
+  assert.equal(f.task().autopilot.status, 'paused');
+  f.manager.resume('ap-test');
+  f.manager._runStopCommandCheck = async () => ({ ok: false });
+  await f.manager.tick();
+  assert.equal(f.task().autopilot.status, 'running');
+  assert.equal(f.dispatched(), 0);
+  f.manager.close();
 });

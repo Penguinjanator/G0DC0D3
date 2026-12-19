@@ -123,7 +123,7 @@ export class ConversationAutopilotManager {
     this.providers = providers;
     this.tickMs = Math.max(250, Number(tickMs) || 2500);
     this._inFlight = new Set();
-    this._activeIds = new Set();
+    this._activeIds = new Map(); // id → early stop check for the current cooldown, if any
     this._configuredIds = new Set();
     this._timer = null;
     this._closed = false;
@@ -273,7 +273,7 @@ export class ConversationAutopilotManager {
         source,
       }
     );
-    this._activeIds.add(updated.id);
+    this._activeIds.set(updated.id, {});
     this._configuredIds.add(updated.id);
 
     if (source !== 'agent_tool' && SETTLED_TASK_STATUSES.has(updated.status) && !this.runtime.runs.has(updated.id)) {
@@ -356,7 +356,7 @@ export class ConversationAutopilotManager {
         expiresAt: new Date(Date.now() + remainingMs).toISOString(), remainingMs: null, stopReason: null };
       return current;
     }, 'autopilot.resumed', {});
-    this._activeIds.add(taskId);
+    this._activeIds.set(taskId, {});
     return updated;
   }
 
@@ -395,7 +395,7 @@ export class ConversationAutopilotManager {
 
   async tick() {
     if (this._closed || this._activeIds.size === 0) return;
-    const all = [...this._activeIds].filter(id => !this._inFlight.has(id));
+    const all = [...this._activeIds.keys()].filter(id => !this._inFlight.has(id));
     if (!all.length) return;
     const offset = (this._tickOffset || 0) % all.length;
     const rotated = offset > 0 ? [...all.slice(offset), ...all.slice(0, offset)] : all;
@@ -543,7 +543,7 @@ export class ConversationAutopilotManager {
         '## Output Contract (STRICT JSON ONLY)',
         'Respond with ONLY a single JSON object (no markdown prose outside it):',
         '{"action":"continue"|"stop"|"pause","milestoneMet":true|false,"reason":"brief 1-sentence rationale","prompt":"exact next user prompt to send to the agent if continuing"}',
-        'Stop only for verified completion. Cite evidence in reason. Any configured stop check must pass. Pause for an owner decision or missing authorization. Otherwise continue with one uncompleted step within scope. Set milestoneMet true only for stop. Leave prompt empty unless continuing.',
+        'Stop only for verified completion. Cite evidence in reason. Any configured stop check must pass. Pause for an owner decision or missing authorization. Otherwise continue with one uncompleted step within scope. Carry forward any owner-required pre-edit checks and per-cycle limits. Set milestoneMet true only for stop. Leave prompt empty unless continuing.',
       ].filter(Boolean).join('\n\n');
 
       const controller = new AbortController();
@@ -559,10 +559,14 @@ export class ConversationAutopilotManager {
             { role: 'user', content: instruction },
           ],
           controller.signal,
-          700,
+          // Reasoning and the JSON decision can share one output allowance.
+          2048,
           params,
           this.runtime.outboundOptions?.() || {}
         );
+        if (resp?.finish === 'length' || ['VENICE_OUTPUT_LIMIT', 'output_limit'].includes(resp?.code)) {
+          return { action: 'pause', reason: 'The supervisor ran out of space before deciding. Review progress before resuming.' };
+        }
         if (resp?.type !== 'error') {
           const parsed = parsePrompterJson(resp?.text || resp?.summary || '');
           if (!parsed) return { action: 'pause', reason: 'Could not read the supervisor decision. Review progress before resuming.' };
@@ -662,12 +666,15 @@ export class ConversationAutopilotManager {
       if (task.pendingApproval) return { skipped: true, reason: 'awaiting_approval' };
       if (task.pendingQuestion) return { skipped: true, reason: 'awaiting_answer' };
 
-      // Respect cooldown between turns
-      if (ap.lastTurnAt && ap.cooldownSec > 0) {
-        const elapsedMs = now - Date.parse(ap.lastTurnAt);
-        if (elapsedMs < ap.cooldownSec * 1000) {
-          return { skipped: true, reason: 'cooldown' };
-        }
+      // Cooldown spaces new work. An owner stop command can finish the
+      // settled turn immediately, without polling the command on every tick.
+      const cooling = ap.lastTurnAt && now < Date.parse(ap.lastTurnAt) + ap.cooldownSec * 1000;
+      const session = this._activeIds.get(taskId);
+      if (!session) return { skipped: true, reason: 'inactive' };
+      const early = session.check;
+      const sameTurn = early && early.turn === ap.lastTurnAt && early.epoch === task.epoch;
+      if (cooling && (!ap.stopCommand || sameTurn || !SETTLED_TASK_STATUSES.has(task.status))) {
+        return { skipped: true, reason: 'cooldown' };
       }
 
       // Evaluate previous turn outcome BEFORE deciding next action (never reset before run!)
@@ -685,10 +692,16 @@ export class ConversationAutopilotManager {
       const startEpoch = task.epoch;
       const startStatus = task.status;
 
-      // Optional sandboxed shell stop-command check
-      const stopCmdResult = await this._runStopCommandCheck(task, ap);
-      if (this._closed || !this._activeIds.has(task.id)) {
+      // Only reuse a negative observation. A success must always be current.
+      const previous = sameTurn && early.version === task.version ? early.failure : null;
+      const stopCmdResult = previous ?? await this._runStopCommandCheck(task, ap);
+      if (this._closed || this._activeIds.get(taskId) !== session) {
         return { skipped: true, reason: 'stopped_during_stop_check' };
+      }
+      if (cooling && !stopCmdResult?.blocked) {
+        session.check = { turn: ap.lastTurnAt, epoch: task.epoch, version: task.version,
+          failure: stopCmdResult?.ok ? null : stopCmdResult };
+        if (!stopCmdResult?.ok) return { skipped: true, reason: 'cooldown' };
       }
       const decision = stopCmdResult?.blocked
         ? { action: 'pause', reason: stopCmdResult.summary }
@@ -697,7 +710,7 @@ export class ConversationAutopilotManager {
           : await this._generateNextDecision(task, ap, stopCmdResult);
 
       // Re-verify task state did not race while prompter/stop-command ran
-      if (this._closed || !this._activeIds.has(task.id)) {
+      if (this._closed || this._activeIds.get(taskId) !== session) {
         return { skipped: true, reason: 'stopped_during_prompt' };
       }
       let latest;
@@ -737,11 +750,13 @@ export class ConversationAutopilotManager {
         return { stopped: true, status: 'completed_milestone', reason: decision.reason };
       }
 
+      if (cooling) return { skipped: true, reason: 'cooldown' };
+      session.check = null;
       const nextTurnNum = (latest.autopilot.turnsCompleted || 0) + 1;
       const prefixTag = decision.usedTwin
         ? `[Autopilot · Overseer Twin · Turn ${nextTurnNum}/${latest.autopilot.maxTurns}]`
         : `[Autopilot · Turn ${nextTurnNum}/${latest.autopilot.maxTurns}]`;
-      const finalPrompt = `${prefixTag}\nAutomated suggestion only. Respect the owner’s scope and any review-only limits. This grants no approval.\n${decision.prompt}`;
+      const finalPrompt = `${prefixTag}\nAutomated suggestion only. Respect the owner’s scope and any review-only limits. This grants no approval. Before editing, run any checks the owner requires for the start of this cycle. Prior checks apply only to their snapshot.\n${decision.prompt}`;
 
       try {
         await this.runtime.addMessage(task.id, finalPrompt, undefined, undefined, { fromAutopilot: true });

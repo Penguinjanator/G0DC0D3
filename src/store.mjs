@@ -1,3 +1,4 @@
+import { TOOL_RESULT_CHAR_LIMIT } from './compaction.mjs';
 import { parseTemporalFilter } from './recall-time.mjs';
 export { parseTemporalFilter };
 import { DatabaseSync } from 'node:sqlite';
@@ -573,7 +574,16 @@ export class Store {
       if (bytes + itemBytes > 14 * 1024 && events.length) break;
       events.push(event); bytes += itemBytes;
     }
-    return { ok: true, events, nextAfterSeq: events.at(-1)?.seq ?? afterSeq, hasMore: rows.length > events.length, truncated: rows.length > events.length || events.some(event => event.truncated), excludedRetrievalTraffic: true };
+    // Keep the byte guard above for multibyte text. Never let the context
+    // builder replace the whole page with a truncation notice.
+    const page = { ok: true, events, nextAfterSeq: events.at(-1)?.seq ?? afterSeq, hasMore: rows.length > events.length, truncated: rows.length > events.length || events.some(event => event.truncated), excludedRetrievalTraffic: true };
+    while (events.length > 1 && json(page).length > TOOL_RESULT_CHAR_LIMIT) {
+      events.pop();
+      page.nextAfterSeq = events.at(-1).seq;
+      page.hasMore = true;
+      page.truncated = true;
+    }
+    return page;
   }
   searchPastConversations({ query = '', excludeTaskId = null, limit = 12, maxExcerptChars = 480, nowMs = Date.now() } = {}) {
     const cap = Math.max(1, Math.min(20, Math.trunc(Number(limit) || 12)));

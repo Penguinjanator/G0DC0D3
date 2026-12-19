@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Runtime } from '../src/runtime.mjs';
 import { createSubagentSession, driveSubagentSession } from '../src/subagents.mjs';
-import { HttpProvider } from '../src/providers-http.mjs';
+import { HttpProvider, catalogMessages } from '../src/providers-http.mjs';
 import { READ_ONLY_TOOLS } from '../src/broker.mjs';
 import { agentSampling } from '../src/provider-sampling.mjs';
 import { evaluateTurnProgress, decideTurnAction } from '../src/recovery-controller.mjs';
@@ -548,4 +548,132 @@ test('an unchanged patch preserves the file and verification, and a corrected ed
   assert.equal((await patch('different', 'updated')).ok, true);
   assert.equal(await fs.readFile(file, 'utf8'), 'updated');
   assert.equal(rt.getTask(task.id).verification, null);
+});
+
+test('owner review binds acceptance to the files shown and keeps it distinct from checks', async t => {
+  const { rt, task } = await fixture(t, scripted(final));
+  const before = await rt.snapshotTask(task.id);
+  await fs.writeFile(path.join(task.workspace, 'notes.txt'), 'changed after review');
+  await assert.rejects(rt.accept(task.id, before.snapshotHash), { code: 'ACCEPTANCE_STALE' });
+  assert.notEqual(rt.getTask(task.id).status, 'completed');
+  const after = await rt.snapshotTask(task.id);
+  const done = await rt.accept(task.id, after.snapshotHash);
+  assert.equal(done.completionKind, 'user_accepted');
+  assert.equal(done.acceptedSnapshotHash, after.snapshotHash);
+  assert.notEqual(done.verification?.status, 'pass');
+});
+
+test('discovery survives the broker round trip, without granting permission to use a hidden tool', async t => {
+  const { selectProgressiveTools } = await import('../src/tool-selection.mjs');
+  const seen = [];
+  const provider = {
+    id: 'test-loop',
+    async turn(context) {
+      seen.push(selectProgressiveTools(context.tools, context).map(tool => tool.name));
+      return seen.length === 1 ? batch({ id: 'discover', name: 'tools.discover', args: { group: 'browser' } }) : final;
+    },
+  };
+  const { rt, task, result } = await fixture(t, provider);
+  rt.store.updateTask(task.id, s => ({ ...s, permissionRules: [{ tool: 'browser.eval', action: 'deny' }] }));
+  await rt.run(task.id);
+  assert.equal(result('discover').group, 'browser');
+  assert.ok(seen[0].includes('tools.discover') && !seen[0].includes('browser.open'));
+  assert.ok(seen[1].includes('browser.open') && !seen[1].includes('browser.eval'));
+});
+
+test('a reused skip receipt cannot suppress the first fresh command after an edit', () => {
+  const run = id => ({ id, name: 'process.run', args: { command: 'node verify.mjs' } });
+  const next = loop => new ToolLoop(READ_ONLY_TOOLS, loop.turn + 1, [...loop.recent.values()]);
+  const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+  assert.equal(first.take(run('before')), null);
+  const edit = write('edit');
+  assert.equal(first.take(edit), null);
+  first.afterEffect(edit, { ok: true, sha256: 'new' }, 'old');
+  const receipt = first.take(run('after'));
+  assert.equal(receipt.code, 'DEDUPED_IN_BATCH');
+
+  // Reusing the ID returns the stored skip receipt without starting a process.
+  const replay = next(first);
+  assert.equal(replay.take(run('after')), null);
+  replay.afterEffect(run('after'), receipt);
+  const fresh = next(replay);
+  assert.equal(fresh.take(run('fresh')), null);
+  fresh.afterEffect(run('fresh'), { ok: true, exitCode: 0 });
+  assert.equal(fresh.take(run('dup')).code, 'DEDUPED_IN_BATCH');
+  const repeated = next(fresh);
+  assert.equal(repeated.take(run('again')).code, 'REPEAT_DETECTED');
+  assert.equal(next(repeated).take(run('last')).error.code, 'CIRCUIT_BREAKER_TRIGGERED');
+});
+
+test('repeated IDs, errors and uncertain shell results retain the circuit breaker', () => {
+  for (const [result, id] of [
+    [{ ok: true, skipped: true, code: 'DEDUPED_IN_BATCH' }, 'a'],
+    [{ ok: false, error: { code: 'OUTCOME_UNKNOWN' } }, 'b'],
+    [{ ok: true, skipped: true, code: 'REPEAT_DETECTED' }, 'b'],
+    [{ ok: true, exitCode: 1 }, 'b'],
+  ]) {
+    const cmd = { id: 'a', name: 'process.run', args: { command: 'node verify.mjs' } };
+    const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
+    assert.equal(loop.take(cmd), null);
+    loop.afterEffect(cmd, result);
+    const second = new ToolLoop(READ_ONLY_TOOLS, 2, [...loop.recent.values()]);
+    assert.equal(second.take({ ...cmd, id }).code, 'REPEAT_DETECTED');
+  }
+});
+
+test('catalog autopilot carries the cycle boundary outside the system prefix', () => {
+  const context = { task: { objective: 'One release per cycle.' }, history: [], tools: [] };
+  const normal = catalogMessages(context);
+  const scheduled = catalogMessages({ ...context, task: { ...context.task, autopilot: { active: true } } });
+  assert.equal(scheduled[0].content, normal[0].content);
+  assert.equal(normal[1].content, context.task.objective);
+  assert.match(scheduled[1].content, /Only a new follow-up starts another cycle/);
+});
+
+test('a no-op write cannot erase a stall while a real edit still resets recovery', () => {
+  const calls = [write('a')], observations = [{ callId: 'a', result: { ok: true } }];
+  const run = afterSnapshotHash => evaluateTurnProgress({ noEvidenceTurns: 13, noArtifactTurns: 13 }, {
+    calls, observations, beforeSnapshotHash: 'v1', afterSnapshotHash,
+  });
+  assert.equal(run('v1').state.noEvidenceTurns, 14);
+  assert.equal(run('v2').state.noEvidenceTurns, 0);
+  assert.equal(run('v2').madeArtifactProgress, true);
+});
+
+test('restart preserves uncertain steps until each one is reviewed without replay', async t => {
+  const provider = scripted(final);
+  const turn = t.mock.method(provider, 'turn');
+  const { task, workspace, rt } = await fixture(t, provider);
+  const { id } = task;
+  rt.store.updateTask(id, current => ({ ...current, status: 'running' }));
+  for (const callId of ['a', 'b']) rt.store.putOperation({
+    id: id + ':' + callId, taskId: id, callId, name: 'process.run', args: { command: 'node --version' },
+    status: 'outcome_unknown', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  });
+  await rt.close();
+  const restarted = new Runtime({ dataDir: path.join(path.dirname(workspace), 'state'), providers: new Map([[provider.id, provider]]), startScheduler: false });
+  try {
+    assert.equal(restarted.getTask(id).blocker.code, 'RESTART_RECONCILIATION');
+    const mark = (callId, resolution) => restarted.resolveUnknownOperations(id, { operationId: id + ':' + callId, resolution });
+    assert.equal(mark('a', 'succeeded').task.blocker.code, 'OUTCOME_UNKNOWN');
+    assert.throws(() => mark('a', 'failed'), { code: 'REVIEW_STALE' });
+    assert.equal(mark('b', 'failed').task.status, 'paused');
+    assert.equal(restarted.getOperations(id).length, 2);
+    assert.equal(turn.mock.callCount(), 0);
+  } finally { await restarted.close(); }
+});
+
+test('changed denied arguments cannot spin forever, and successful work resets the streak', async t => {
+  const denied = i => batch({ id: 'denied-' + i, name: 'repo.read', args: { path: 'private-' + i } });
+  const provider = scripted(denied(1), denied(2), batch(read('fresh')), denied(3), denied(4), denied(5), final);
+  const { rt, task, reads } = await fixture(t, provider);
+  const turn = t.mock.method(provider, 'turn');
+  rt.store.updateTask(task.id, s => ({ ...s, policy: { ...s.policy, maxNoProgressTurns: 3 },
+    permissionRules: [{ tool: 'repo.read', pattern: 'private-*', action: 'deny' }] }));
+  await rt.run(task.id);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(turn.mock.callCount(), 7);
+  assert.ok(turn.mock.calls.slice(0, -1).every(c => c.arguments[0].tools.length > 0));
+  assert.equal(turn.mock.calls.at(-1).arguments[0].toolChoice, 'none');
+  assert.equal(rt.getEvents(task.id).filter(e => e.data?.code === 'REPEATED_DENIAL').length, 1);
 });

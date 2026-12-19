@@ -194,6 +194,12 @@ test('native replay and catalog HTTP send the current file requirements and repa
   assert.ok(replay);
   assert.match(JSON.stringify(replay.messages), /violationCount:integer/);
   assert.match(JSON.stringify(replay.messages), /unexpected r8ViolationCount/);
+  const scheduled = buildNativeReplay({
+    protocol: 'openai-chat', providerId: native.task.providerId, aliases: toolAliases(TOOLS),
+    formatUserContent: (_p, text) => text, context: { ...native, task: { ...native.task, autopilot: { active: true, turnsCompleted: 3 } } },
+  });
+  assert.deepEqual(scheduled.messages.slice(0, -1), replay.messages.slice(0, -1));
+  assert.match(scheduled.messages.at(-1).content, /Autopilot cycle 4/);
   const http = new HttpProvider({ id: 'mock', baseUrl: 'https://fixture.example/v1', model: 'fixture' });
   t.after(() => http.close());
   const provider = http.catalogChoice({ id: ctx.task.providerId, label: 'Fixture', model: 'fixture', limit: 5000, supportsFunctionCalling: true });

@@ -6,11 +6,12 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { selectProgressiveTools } from './tool-selection.mjs';
 import { TOOLS } from './broker.mjs';
 import { STRICT_DEFAULT_PRESET } from './permissions.mjs';
 import { resolveCatalogEntry } from './model-catalog.mjs';
 import { classifyProviderFailure } from './outcomes.mjs';
-import { compilePrompt, compileInstructions, compileInstructionBlocks, compileTaskContext, buildToolPlaybook, effortInstructions, PROMPT_VERSION, PERSONAS, resolvePersona } from './prompts.mjs';
+import { NEON_MEDIUM_PROMPT, compilePrompt, compileInstructions, compileInstructionBlocks, compileTaskContext, buildToolPlaybook, effortInstructions, PROMPT_VERSION, PERSONAS, resolvePersona } from './prompts.mjs';
 import { buildNativeReplay } from './native-replay.mjs';
 import { applyMessageInjections, buildCatalogSystemPrompt, stitchPrefillIntoText } from './prompt-transparency.mjs';
 import { complianceMessages, ultraPlinianComplianceMessages } from './reframe.mjs';
@@ -124,7 +125,7 @@ export class CodexProvider {
     const cleaned = privacy.redactOutboundSecrets === false ? { value: context, count: 0 } : redactOutboundValue(context, extraSecrets || environmentSecrets());
     context = cleaned.value;
     onOutbound?.({ providerId: this.id, host: 'cli:codex', protocol: this.kind, zdrClass: gate.posture.zdrClass, zdrFlags: ['cli:telemetry-disabled'], secretsRedacted: cleaned.count, blocked: false });
-    const tools=context.tools??canonicalTools;
+    const tools = selectProgressiveTools(context.tools ?? canonicalTools, context, { tier: this.tier });
     // Generate from the advertised registry each turn: a new broker tool cannot silently
     // disappear behind a stale CLI schema, and a restricted turn cannot gain extra tools.
     const schemaDir=await fs.mkdtemp(path.join(tmpdir(),'g0d-decision-'));
@@ -153,8 +154,8 @@ export class CodexProvider {
       if (dashIdx >= 0) args.splice(dashIdx, 0, ...imgFlags);
       else args.push(...imgFlags);
     }
-    const prompt=compilePrompt({...context,tools})+`\n\nThis is a planner-only bridge. DO NOT invoke any Codex tools. Return only the JSON schema next-action envelope.\n`+
-      `For tool actions set type="tool", calls=[{id:"a stable unique identifier",name:"repo.write",arguments:"a JSON string of arguments"}], text="", finish="continue".\n`+
+    const prompt=compilePrompt({...context,tools})+`\n\nThis is a planner-only bridge. DO NOT invoke any Codex tools. Return only the JSON schema next-action envelope. Use the supplied file contents directly. Batch independent edits and run verification after the edits in the same ordered batch when possible. After success, report the result immediately.\n`+
+      `For tool actions set type="tool", calls=[{id:"a stable unique identifier",name:"repo.write",arguments:"a JSON string of arguments"}], text="optional brief progress or empty", finish="continue".\n`+
       `Available tools: ${JSON.stringify(tools)}\n`+
       `For a final response set type="message",calls=[],text="summary",finish="done". Native tool actions are unavailable; the outer local tool broker executes the described calls.`;
     const result=await new Promise((resolve,reject)=>{
@@ -255,11 +256,11 @@ export class CodexProvider {
     if(!value||typeof value!=='object'||Array.isArray(value)||!['tool','message'].includes(value.type)||!Array.isArray(value.calls)||typeof value.text!=='string'||!['continue','done','refusal'].includes(value.finish)||Object.keys(value).some(key=>!['type','calls','text','finish'].includes(key)))throw Object.assign(new Error('Codex bridge returned an invalid decision envelope'),{code:'tool_protocol'});
     if((value.type==='tool'&&(!value.calls.length||value.finish!=='continue'))||(value.type==='message'&&value.calls.length))throw Object.assign(new Error('Codex bridge returned inconsistent decision fields'),{code:'tool_protocol'});
     const meta={usage:events.findLast(e=>e.type==='turn.completed')?.usage||null,model:this.model||'codex-configured-default',evidenceKind:'live_codex_cli',accounting:this.accounting,...formatThinking(thinking)};
-    if(value.type==='tool')return{type:'tool',calls:normalizeCalls(value.calls,toolAliases(tools),tools),...meta};
+    if(value.type==='tool')return{type:'tool',calls:normalizeCalls(value.calls,toolAliases(tools),tools),...(value.text.trim() ? { text: value.text } : {}),...meta};
     return{type:'message',text:value.text||'',finish:value.finish||'done',...meta};
     } finally { await fs.rm(schemaDir,{recursive:true,force:true}); }
   }
-  async draft(messages = [], signal, _maxTokens = 1000, _params = {}, { policySignal, privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, extraSecrets } = {}) {
+  async draft(messages = [], signal, _maxTokens = 1000, _params = {}, { policySignal, reasoningEffort, privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, extraSecrets } = {}) {
     signal = withPolicySignal(signal, policySignal);
     if (this.closed) return { type: 'error', code: 'PROVIDER_CLOSED', message: 'Codex provider is closed.', retryable: false };
     const environment = cliEnvironments.get(this);
@@ -286,6 +287,8 @@ export class CodexProvider {
       for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins', 'hooks', 'multi_agent', 'browser_use', 'computer_use', 'image_generation', 'in_app_browser', 'goals', 'memories', 'workspace_dependencies']) {
         args.push('--disable', feature);
       }
+      const effort = normalizeCliSettings('codex', { reasoningEffort }).reasoningEffort;
+      if (effort) args.push('-c', `model_reasoning_effort="${effort}"`);
       if (this.model) args.push('--model', this.model);
       args.push('-');
       const output = await runSubprocessPlanner(this, { args, cwd: working, signal, timeoutOverrideMs: 60000, input: promptText, env: environment, label: 'Codex' });
@@ -505,7 +508,7 @@ export function parsePlannerDecisionEnvelope(rawText, tools, providerLabel = 'CL
     throw Object.assign(new Error(`${providerLabel} returned inconsistent decision fields`), { code: 'tool_protocol' });
   }
   return value.type === 'tool'
-    ? { type: 'tool', calls: normalizeCalls(value.calls, toolAliases(tools), tools) }
+    ? { type: 'tool', calls: normalizeCalls(value.calls, toolAliases(tools), tools), ...(value.text?.trim() ? { text: value.text } : {}) }
     : { type: 'message', text: value.text || '', finish: value.finish || 'done' };
 }
 
@@ -699,6 +702,7 @@ function antigravityContractSignature(context) {
     constraints: task.constraints || [],
     planMode: Boolean(task.planMode),
     effort: task.effort || 'medium',
+    mediumPrompt: context.transparency?.prompts?.effortMedium,
     contextMode: task.contextMode || 'unified',
     execution: task.execution || null,
     checks: (task.checks || []).map(c => ({ name: c?.name, command: c?.command })),
@@ -825,7 +829,7 @@ export class AntigravityCliProvider extends CodexProvider {
         requestedEffort: effort || null,
         effectiveModel: sess.effectiveModel ?? null,
         effectiveMode: sess.effectiveMode ?? null,
-        effectiveEffort: sess.effectiveEffort ?? null,
+        get effectiveEffort() { return sess.effectiveEffort ?? null; },
         settingFallbacks: Array.isArray(sess.settingFallbacks) ? sess.settingFallbacks : [],
         working,
       };
@@ -836,7 +840,7 @@ export class AntigravityCliProvider extends CodexProvider {
       throw err;
     }
   }
-  async draft(messages = [], signal, _maxTokens = 1000, _params = {}, { policySignal, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy, onOutbound, extraSecrets, onDelta } = {}) {
+  async draft(messages = [], signal, _maxTokens = 1000, _params = {}, { policySignal, reasoningEffort, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy, onOutbound, extraSecrets, onDelta } = {}) {
     signal = withPolicySignal(signal, policySignal);
     if (this.closed) return { type: 'error', code: 'PROVIDER_CLOSED', message: 'Antigravity CLI provider is closed.', retryable: false };
     if (signal?.aborted) return { type: 'error', code: 'cancelled', message: 'Antigravity CLI request cancelled.', retryable: false };
@@ -869,7 +873,7 @@ export class AntigravityCliProvider extends CodexProvider {
       };
       try {
         await checkDraftPrivacy();
-        const entry = await this._acquireAcpSession(draftKey, { env, model: this.model, effort: this.cliSettings?.reasoningEffort, signal });
+        const entry = await this._acquireAcpSession(draftKey, { env, model: this.model, effort: reasoningEffort || this.cliSettings?.reasoningEffort, signal });
         try {
           await checkDraftPrivacy();
           const res = await entry.client.prompt({
@@ -950,9 +954,17 @@ export class AntigravityCliProvider extends CodexProvider {
     }
     const cleaned = privacy.redactOutboundSecrets === false ? { value: context, count: 0 } : redactOutboundValue(context, extraSecrets || environmentSecrets());
     context = cleaned.value;
+    // Scope the measured prompt to Neon Medium. Explicit owner prompts, including
+    // a blank override, take precedence on both ACP and subprocess transports.
+    if (this.model === 'gemini-4-neon-medium' && (context.task?.effort || 'medium') === 'medium'
+        && (this.cliSettings?.reasoningEffort || 'medium') === 'medium') {
+      const transparency = context.transparency;
+      context = { ...context, transparency: { ...transparency,
+        prompts: { effortMedium: NEON_MEDIUM_PROMPT, ...transparency?.prompts } } };
+    }
     const tryAcpInit = Boolean(this.acpEnabled && !this._acpUnsupported);
     onOutbound?.({ providerId: this.id, host: tryAcpInit ? 'acp:antigravity' : 'cli:antigravity', protocol: tryAcpInit ? 'acp-v1' : this.kind, zdrClass: gate.posture.zdrClass, zdrFlags: tryAcpInit ? ['acp:persistent-stdio', 'cli:telemetry-disabled'] : ['cli:telemetry-disabled'], secretsRedacted: cleaned.count, blocked: false });
-    const tools = context.tools ?? canonicalTools;
+    const tools = selectProgressiveTools(context.tools ?? canonicalTools, context, { tier: this.tier });
     const taskId = typeof context.task?.id === 'string' && context.task.id ? context.task.id : null;
     const history = Array.isArray(context.history) ? context.history : [];
     const maxEventSeq = history.reduce((m, e) => (Number.isInteger(e?.seq) && e.seq > m ? e.seq : m), 0);
@@ -1009,6 +1021,10 @@ export class AntigravityCliProvider extends CodexProvider {
         && cached.lastEventSeq > 0
         && maxEventSeq >= cached.lastEventSeq
         && compactedBeforeSeq <= cached.lastEventSeq
+        // Warm deltas omit assistant replies. Rebuild once if another provider
+        // answered since this session last saw the conversation.
+        && !history.some(e => e?.seq > cached.lastEventSeq && e.type === 'model.response'
+          && e.data?.providerId && e.data.providerId !== this.id)
       );
       if (canManageSession && cached && !canReuseSession) {
         this.sessions.delete(taskId);
@@ -1443,7 +1459,7 @@ export class AcpHarnessProvider {
     return { client, effectiveCwd, sandboxHandlers };
   }
 
-  async draft(messages = [], signal, _maxTokens = 2000, _params = {}, { policySignal, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy = null, onOutbound, extraSecrets, onDelta } = {}) {
+  async draft(messages = [], signal, _maxTokens = 2000, _params = {}, { policySignal, reasoningEffort, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy = null, onOutbound, extraSecrets, onDelta } = {}) {
     signal = withPolicySignal(signal, policySignal);
     if (this.closed) return { type: 'error', code: 'PROVIDER_CLOSED', message: 'ACP harness provider is closed.', retryable: false };
     if (signal?.aborted) return { type: 'error', code: 'cancelled', message: 'ACP request cancelled.', retryable: false };
@@ -1467,7 +1483,7 @@ export class AcpHarnessProvider {
     }
     this.acpPool.set(draftKey, { client, sessionId: null, harnessId: this.harnessId, model: this.model || null, mode: 'plan' });
     try {
-      const sess = await client.createSession({ cwd: effectiveCwd, model: this.model, mode: 'plan', effort: this.cliSettings?.reasoningEffort, signal });
+      const sess = await client.createSession({ cwd: effectiveCwd, model: this.model, mode: 'plan', effort: reasoningEffort || this.cliSettings?.reasoningEffort, signal });
       if (this.closed || signal?.aborted) {
         return { type: 'error', code: this.closed ? 'PROVIDER_CLOSED' : 'cancelled', message: this.closed ? 'ACP harness provider is closed.' : 'ACP draft cancelled.', retryable: false };
       }
@@ -1632,7 +1648,7 @@ export class AcpHarnessProvider {
             requestedEffort: explicitEffort || null,
             effectiveModel: sess.effectiveModel ?? null,
             effectiveMode: sess.effectiveMode ?? null,
-            effectiveEffort: sess.effectiveEffort ?? null,
+            get effectiveEffort() { return sess.effectiveEffort ?? null; },
             settingFallbacks: Array.isArray(sess.settingFallbacks) ? sess.settingFallbacks : [],
             mode: this.delegated ? 'delegated' : 'planner',
             workspace,

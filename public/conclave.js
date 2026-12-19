@@ -181,7 +181,7 @@
         <div class="conclave-lenses" role="tablist" aria-label="Conclave views">
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-chamber" aria-controls="conclave-view-chamber" tabindex="-1" data-conclave-lens="chamber">Chamber<span class="chamber-dec-badge hidden" id="conclave-chamber-badge"></span></button>
           <button type="button" class="conclave-lens active" role="tab" aria-selected="true" id="conclave-tab-stage" aria-controls="conclave-view-stage" tabindex="0" data-conclave-lens="stage">Stage</button>
-          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-apps" aria-controls="conclave-view-apps" tabindex="-1" data-conclave-lens="apps">Harnesses</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-apps" aria-controls="conclave-view-apps" tabindex="-1" data-conclave-lens="apps" title="Message Codex, Claude Code or Antigravity · /harness">Connected apps</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-cards" aria-controls="conclave-view-cards" tabindex="-1" data-conclave-lens="cards">Cards</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-timeline" aria-controls="conclave-view-timeline" tabindex="-1" data-conclave-lens="timeline">Timeline</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-roster" aria-controls="conclave-view-roster" tabindex="-1" data-conclave-lens="roster">Roster</button>
@@ -1357,7 +1357,7 @@
     const dock = dockEl();
     const wasInDock = Boolean(dock && dock.contains(document.activeElement));
     isOpenState = false;
-    window.G0DNativeApps.reset();
+    window.G0DNativeApps.hide();
     forceShowLaunchpad = false;
     replayPlaying = false;
     stopDemo();
@@ -1382,8 +1382,12 @@
     }
   }
 
-  function toggle(options = {}) {
-    if (isOpenState) close();
+  async function toggle(options = {}) {
+    const liveTask = options.focus && window.G0DNativeApps.liveTask(currentTaskId);
+    if (liveTask && (!isOpenState || activeLens !== 'apps' || liveTask !== currentTaskId)) {
+      if (liveTask !== currentTaskId) await selectTask(liveTask);
+      if (liveTask === currentTaskId && liveTask === window.G0DApp.getSelectedId()) open({ ...options, lens: 'apps' });
+    } else if (isOpenState) close();
     else open(options);
   }
 
@@ -1394,12 +1398,17 @@
     btn.setAttribute('aria-pressed', String(isOpenState));
     const badge = btn.querySelector('.conclave-btn-count');
     if (!badge) return;
-    const active = data?.stats?.activeWorkers || 0;
+    const chats = window.G0DNativeApps.active();
+    const active = (data?.stats?.activeWorkers || 0) + chats;
     const nav = document.getElementById('conclave-sidebar-btn');
     nav?.setAttribute('aria-expanded', String(isOpenState));
+    if (nav) {
+      nav.title = chats ? `Conclave — ${chats} running in Connected apps` : 'Conclave — coordinate multiple agents';
+      nav.setAttribute('aria-label', nav.title);
+    }
     const count = document.getElementById('conclave-nav-count');
     if (count) {
-      count.textContent = active ? String(active) : '';
+      count.textContent = chats ? active + (isOpenState ? ' live' : ' running') : active ? String(active) : '';
       count.classList.toggle('hidden', !active);
     }
     const view = stageSnapshot();
@@ -2052,7 +2061,7 @@
     const appsOpen = activeLens === 'apps' && isOpenState;
     dockEl().classList.toggle('native-apps-open', appsOpen);
     if (appsOpen) window.G0DNativeApps.show(document.getElementById('conclave-view-apps'), currentTaskId, demoMode);
-    else window.G0DNativeApps.reset();
+    else window.G0DNativeApps.hide();
     const mode = data?.mode || 'standby';
     const modeLabels = { arena: 'Conclave Race', crew: 'Coding Crew', swarm: 'Constellation', diff_race: 'Diff Race', standby: 'Standby' };
     const view = stageSnapshot();
@@ -2911,6 +2920,7 @@
   }
 
   function syncTask(task) {
+    window.G0DNativeApps.syncTask(task);
     const nextId = task?.id || null;
     if (nextId !== currentTaskId) {
       fetchToken += 1;
@@ -3721,6 +3731,7 @@
     toggle,
     setLens,
     syncTask,
+    updateHeaderBadge,
     ingestStreamEvent,
     loadSnapshot,
     loadRoster,

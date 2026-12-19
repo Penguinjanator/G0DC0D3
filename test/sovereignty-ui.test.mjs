@@ -26,7 +26,7 @@ test('first-run local setup, separate recall control and storage disclosure work
   await evaluate("(() => { document.querySelector('#setup-web').value='deny'; document.querySelector('#setup-shell').checked=false; return true; })()");
   await pool.act(id, { action: 'click', selector: '#setup-continue' });
   await waitFor(() => evaluate("document.querySelector('#setup-local').checkVisibility()"), 'connection choices');
-  assert.equal(await evaluate("document.querySelectorAll('.setup-paths button').length"), 3);
+  assert.equal(await evaluate("document.querySelectorAll('#setup-connect .setup-paths button').length"), 3);
   assert.match(await evaluate("$('#setup-saved-shell').textContent"), /Shell is (off|unavailable)/);
   assert.equal(await evaluate("$('#setup-once').checkVisibility()"), false);
   const rules = app.runtime.getGlobalPermissions().rules;

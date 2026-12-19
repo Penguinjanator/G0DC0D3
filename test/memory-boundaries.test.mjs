@@ -198,3 +198,16 @@ test('failed FTS updates roll back memory saves and consolidation', async t => {
   assert.throws(() => memory.consolidateMemories(), /memories_fts/);
   assert.ok(memory.listMemories().memories.some(m => m.id === episode.id));
 });
+
+test('current project recall favors owner corrections over automated prompts and unrelated history', async t => {
+  const { memory, task, workspace } = await fixture(t);
+  const save = (title, content, scope = 'global') => memory.saveMemory({ title, content, scope, kind: 'fact', importance: 0.2 }).memory;
+  save('Old billing note', 'The legacy default currency was EUR.');
+  assert.deepEqual(memory.relevantForTask(task), []);
+  const global = save('Lighthouse defaults', 'Lighthouse uses public assets by default.');
+  const local = save('Lighthouse defaults', 'Lighthouse uses private assets by default.', 'project:' + workspace);
+  const followups = [{ message: 'Use Lighthouse' }, ...Array(6).fill({ source: 'autopilot', message: 'Continue billing' })];
+  const hits = memory.relevantForTask({ ...task, objective: 'Outline '.repeat(200), followups }, { limit: 1 });
+  assert.equal(hits[0]?.id, local.id);
+  assert.notEqual(hits[0]?.id, global.id);
+});

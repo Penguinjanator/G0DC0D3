@@ -6,7 +6,7 @@ import { taskTools } from './broker.mjs';
 import { learningContext } from './learning.mjs';
 import { applyToolOverrides } from './prompt-transparency.mjs';
 import { validateExecution, validateChecks } from './runner.mjs';
-import { maskToolObservation, resolveContextByteLimit } from './compaction.mjs';
+import { maskToolObservation, resolveContextByteLimit, TOOL_RESULT_CHAR_LIMIT } from './compaction.mjs';
 import { redactDiagnostics } from './privacy.mjs';
 import { detectWorkspaceStack, extractProjectGuidance, scrubPortableEvent } from './prompts.mjs';
 export { scrubPortableEvent };
@@ -283,7 +283,7 @@ export function formatTranscript({ task, events = [], operations = [], diffStat 
 }
 
 export function compactToolResultObject(toolName, result) {
-  const limit = 12288;
+  const limit = TOOL_RESULT_CHAR_LIMIT;
   const raw = JSON.stringify(result);
   if (raw.length <= limit) return null;
   if (typeof result !== 'object' || result === null || Array.isArray(result)) {
@@ -470,6 +470,30 @@ export function extractFileMentions(texts = [], files = []) {
   return found;
 }
 
+// Carry short, explicit changes from folded owner text as historical evidence.
+// Derive these from the current branch so rewinds never leave stale pins behind.
+function foldedOwnerUpdates(followups, kept) {
+  const visible = new Set(kept);
+  const updates = new Map();
+  for (const item of followups) {
+    if (item?.source && item.source !== 'owner' && item.source !== 'user') continue;
+    const text = String(item?.message || '').slice(0, 1024).split(/```|<attached_file\b/i, 1)[0];
+    const lines = text.split(/(?<=[.!?])\s+|[\r\n]+/);
+    if (text.length === 1024) lines.pop(); // Avoid quoting a partial decision.
+    for (const line of lines) {
+      const sentence = line.trim();
+      if (sentence.length > 200 || sentence.endsWith('?')) continue;
+      const change = sentence.match(/^(?:please\s+)?(?:replace|change|set|switch|update|rename) (?:the )?(.{1,64}?) (?:with|to) .+/i)
+        || sentence.match(/^(?:the )?(.{1,64}?) is now .+/i);
+      if (!change && !/^(?:correction:|remember |record )/i.test(sentence)) continue;
+      const key = (change?.[1] || sentence).toLowerCase();
+      updates.delete(key);
+      if (!visible.has(item)) updates.set(key, sentence);
+    }
+  }
+  return [...updates.values()].slice(-6);
+}
+
 /** Single-owner follow-up retention: returns follow-ups surviving compaction watermark. */
 export function retainFollowupsForContext(task, history = []) {
   const anchors = new Map();
@@ -483,14 +507,17 @@ export function retainFollowupsForContext(task, history = []) {
   }
   const compactedBeforeSeq = Number(task?.workingSummary?.compactedBeforeSeq || 0);
   const allFollowups = Array.isArray(task?.followups) ? task.followups : [];
+  // Preserve the latest owner correction even after many scheduled turns.
+  const owner = allFollowups.findLast(f => f?.source !== 'autopilot' && f?.source !== 'import');
   const activeFollowups = compactedBeforeSeq > 0
     ? allFollowups.filter((item, idx) => {
+        if (item === owner) return true;
         const seq = anchors.get(item.id);
         if (Number.isInteger(seq)) return seq > compactedBeforeSeq;
-        if (idx === allFollowups.length - 1) return true;
-        return false;
+        return item.source !== 'import' && idx >= allFollowups.length - 4;
       })
     : allFollowups;
+  if (!activeFollowups.length) activeFollowups.push(...allFollowups.slice(-2));
   return { anchors, followups: activeFollowups };
 }
 
@@ -502,17 +529,6 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     : 0;
   const size = value => Buffer.byteLength(JSON.stringify(value));
   const visibleHistory = history.filter(event => !['user.message.queued', 'user.message.removed'].includes(event.type));
-  const followupAnchorSeq = new Map();
-  for (const ev of visibleHistory) {
-    if (!Number.isInteger(ev.seq)) continue;
-    if (ev.type === 'user.message' && ev.data?.id) {
-      followupAnchorSeq.set(ev.data.id, ev.seq);
-    } else if (ev.type === 'user.messages.applied' && Array.isArray(ev.data?.ids)) {
-      for (const fid of ev.data.ids) {
-        if (fid) followupAnchorSeq.set(fid, ev.seq);
-      }
-    }
-  }
   const projected = { ...task };
   // This UI/recovery projection is not sent by taskContextData(). Its cached file
   // observations must not consume model context or force unnecessary compaction.
@@ -520,21 +536,13 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   let foldedFollowupCount = 0;
   if (compactedBeforeSeq > 0 && Array.isArray(projected.followups) && projected.followups.length) {
     const originalCount = projected.followups.length;
-    const kept = [];
-    for (let i = 0; i < projected.followups.length; i++) {
-      const f = projected.followups[i];
-      const anchor = f?.id ? followupAnchorSeq.get(f.id) : undefined;
-      if (anchor !== undefined) {
-        if (anchor > compactedBeforeSeq) kept.push(f);
-      } else if (f?.source !== 'import') {
-        if (i >= projected.followups.length - 4) kept.push(f);
-      }
-    }
-    if (kept.length === 0 && originalCount > 0) {
-      kept.push(...projected.followups.slice(-2));
-    }
+    const { followups: kept } = retainFollowupsForContext(task, visibleHistory);
     foldedFollowupCount = Math.max(0, originalCount - kept.length);
     projected.followups = kept;
+    if (foldedFollowupCount) {
+      const ownerUpdates = foldedOwnerUpdates(task.followups, kept);
+      if (ownerUpdates.length) projected.workingSummary = { ...task.workingSummary, ownerUpdates };
+    }
   }
   if (!task.fixtureId && Array.isArray(projected.followups) && projected.followups.length > 6 && projected.followups.some(f => f?.source === 'import')) {
     const importBudget = Math.floor(byteLimit * 0.45);
@@ -1012,6 +1020,10 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
       if (exactBytes <= byteLimit) break;
     }
   }
+  function trimFollowup(turns) {
+    const auto = turns.findIndex(f => f?.source === 'autopilot');
+    turns.splice(auto >= 0 && auto < turns.length - 1 ? auto : 0, 1);
+  }
   // If an imported multi-turn conversation's historical followups push mandatory context over budget,
   // trim the oldest imported followups from the projected payload (they remain in SQLite & workingSummary).
   if (exactBytes > byteLimit && Array.isArray(context.task?.followups) && context.task.followups.some(f => f?.source === 'import')) {
@@ -1028,7 +1040,7 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   if (exactBytes > byteLimit && !task.fixtureId && Array.isArray(context.task?.followups) && context.task.followups.length > 1) {
     const trimmed = [...context.task.followups];
     while (exactBytes > byteLimit && trimmed.length > 1) {
-      trimmed.shift();
+      trimFollowup(trimmed);
       context.task.followups = trimmed;
       manifest.foldedFollowupCount = (manifest.foldedFollowupCount || 0) + 1;
       refreshManifest();
@@ -1043,7 +1055,7 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   if (manifest.bytes > byteLimit && !task.fixtureId && Array.isArray(context.task?.followups) && context.task.followups.length > 1) {
     const trimmed = [...context.task.followups];
     while (manifest.bytes > byteLimit && trimmed.length > 1) {
-      trimmed.shift();
+      trimFollowup(trimmed);
       context.task.followups = trimmed;
       manifest.foldedFollowupCount = (manifest.foldedFollowupCount || 0) + 1;
       refreshManifest();

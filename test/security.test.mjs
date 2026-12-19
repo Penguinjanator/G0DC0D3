@@ -129,6 +129,7 @@ test('every registered tool returns valid evidence on a disposable Git project',
       covered.add(name);
       return result;
     }
+    assert.equal((await call('tools.discover', { group: 'browser' })).group, 'browser');
     assert.deepEqual((await call('repo.list')).files.map(x => x.path), ['label.txt']);
     const first = await call('repo.read', { path: 'label.txt' });
     assert.equal(first.content, 'alpha\n');

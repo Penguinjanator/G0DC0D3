@@ -219,6 +219,7 @@ function humanizeToolStep(event) {
     return { verb: 'Verifying', target: 'workspace checks & tests', badge: '', badgeKind: 'accent', isErr: false };
   }
   if (event?.type === 'evaluation.completed') {
+    if (data.status === 'unknown') return { verb: 'Review needed', target: data.summary || 'Checks incomplete', badge: '', badgeKind: 'muted', isErr: false };
     const ok = data.status === 'pass';
     return {
       verb: ok ? 'Verified' : 'Check failed',
@@ -424,6 +425,8 @@ function stepIndicator(step, running = false) {
 }
 
 function conversationWork(events, openDetails) {
+  // An absent acceptance plan is explained by the result card. No check ran.
+  events = events.filter(e => e.type !== 'evaluation.completed' || e.data?.code !== 'UNREGISTERED_ACCEPTANCE');
   if (!events.length) return '';
   const key = `work-${events[0].id ?? events[0].seq}`;
   const stepEvents = events.filter((event) => [
@@ -545,6 +548,65 @@ function liveTurnAnchor(task, turnEvents, previous) {
   // reply's clock to old conversation history while the event fetch catches up.
   if (Number.isFinite(boundary) && (!Number.isFinite(started) || started < boundary)) return boundary;
   return Number.isFinite(started) ? started : (streamTurnStartedAt || (Number.isFinite(updated) ? updated : Date.now()));
+}
+
+const pendingStepReviews = new Set();
+
+function projectReviewState(task, changed) {
+  if (!task.sourcePath || task.workspaceMode !== 'copy') return null;
+  const receipt = selectedData?.sourceApplications?.at(-1);
+  if (!receipt && !changed) return null;
+  // The diff is relative to import, even after applying. Only a receipt for
+  // this exact snapshot can tell us how many files still need to be applied.
+  if (receipt && (receipt.snapshotHash !== selectedData?.snapshotHash || !receipt.previewPaths
+    || !['applied', 'undone', 'unchanged'].includes(receipt.status))) {
+    return { note: 'Isolated copy · Review the latest changes against your project', pending: true };
+  }
+  const count = receipt ? Math.max(0, receipt.previewPaths.length - receipt.files.filter(f => f.state === 'applied').length) : changed;
+  return {
+    note: count ? `Isolated copy · ${count} ${count === 1 ? 'file' : 'files'} not applied to your project` : 'Isolated copy · Applied to your project',
+    pending: count > 0,
+  };
+}
+
+function resultSummary(task, events, diff) {
+  const review = needsOwnerReview(task);
+  const verified = task.status === 'completed' && task.completionKind !== 'user_accepted' && checksCurrent(task);
+  const project = projectReviewState(task, diff.length);
+  const accepted = task.status === 'completed' && task.completionKind === 'user_accepted';
+  if (!review && !verified && !(accepted && project)) return '';
+  const lastRun = events.findLast(e => e.type === 'tool.completed' && e.data?.name === 'process.run' && !e.data.result?.skipped);
+  const exit = lastRun?.data.result?.exitCode;
+  const changed = diff.length;
+  const count = task.checks?.length || 0;
+  const configured = count && task.checksContractVersion === (task.contractVersion || 1);
+  const needsShell = configured && !task.execution?.enabled && task.checks.some(c => !VerificationUI.isFile(c.command));
+  const locked = task.sourceBusy || isCrewBusy(task) || task.pendingMessages?.length || task.draining;
+  const disabled = locked ? 'disabled' : '';
+  let checks = count ? 'Checks from an earlier request · Review and save again' : 'No checks configured';
+  if (configured) {
+    const result = task.verification;
+    const status = needsShell ? 'commands off' : !result ? 'not run' : result.snapshotHash !== selectedData?.snapshotHash
+      ? 'out of date' : result.status === 'pass' ? 'passed' : result.status === 'fail' ? 'failed' : 'inconclusive';
+    checks = `${count} ${count === 1 ? 'check' : 'checks'} saved · ${status}`;
+  }
+  const decisions = [];
+  const links = [];
+  if (changed) links.push(`<button type="button" class="button button-quiet" data-tab="changes">Review changes · ${changed}</button>`);
+  else if (project) links.push('<button type="button" class="button button-quiet" data-tab="changes">View receipt</button>');
+  if (Number.isInteger(exit)) links.push(`<button type="button" class="button button-quiet" data-tab="activity">${exit === 0 ? 'Last command passed' : 'Last command failed'}</button>`);
+  if (review) {
+    links.push(`<button type="button" class="button button-quiet" data-review-checks>${needsShell ? 'Review shell access' : count ? 'Edit checks' : 'Add check'}</button>`);
+    if (configured && !needsShell && !task.autopilot?.active && selectedData?.snapshotHash) links.push(`<button type="button" class="button button-secondary" data-run-checks ${disabled}>Run checks</button>`);
+    decisions.push(`<button type="button" class="button ${project?.pending ? 'button-secondary' : 'button-primary'}" data-action="accept" ${disabled}>${project?.pending ? 'Accept without applying' : 'Accept result'}</button>`);
+  } else {
+    links.push('<button type="button" class="button button-quiet" data-mobile-inspector>View evidence</button>');
+  }
+  if (project?.pending && task.importManifest?.sourceIdentity) {
+    decisions.push(`<button type="button" class="button button-primary" data-source-preview ${disabled}>Review &amp; apply</button>`);
+  }
+  const note = verified ? 'Checks passed for this version.' : `${review ? 'Ready for review' : 'Owner accepted'} · ${checks}`;
+  return `<section class="result-summary" data-review-task="${escapeHTML(task.id)}" aria-label="Result"><strong>${note}</strong>${project ? `<div>${project.note}</div>` : ''}<div>${links.join('')}${decisions.length ? `<div class="review-decisions">${decisions.join('')}</div>` : ''}</div></section>`;
 }
 
 function renderTimeline(events, total, task) {
@@ -710,9 +772,10 @@ function renderTimeline(events, total, task) {
       const cd = event.data;
       const cKey = `conclave-done-${event.id ?? event.seq}`;
       const entries = Array.isArray(cd.entries) ? cd.entries : [];
-      const specNames = (cd.specialists || []).map(s => `${s.sigil || '✦'} ${s.name || s.slug}`).join(' · ');
-      const bbHtml = entries.map(e => `<div class="conclave-bb-entry"><div class="conclave-bb-head"><strong>R${escapeHTML(e.round)} · ${escapeHTML(e.agentName || e.role)}</strong><span class="conclave-bb-kind">${escapeHTML(e.kind || 'finding')} · ${escapeHTML(e.modelLabel || 'Auto')}</span></div><p class="conclave-bb-excerpt">${escapeHTML(String(e.excerpt || '').slice(0, 600))}</p></div>`).join('');
-      messages.push(`<details class="overseer-receipt conclave-verdict-receipt" data-disclosure="${escapeHTML(cKey)}" ${openDetails.has(cKey) ? 'open' : ''}><summary><span aria-hidden="true">✦</span><span class="overseer-receipt-title">Conclave · ${escapeHTML(cd.modeLabel || cd.mode || 'Council')} (${escapeHTML(cd.rounds || 2)} rounds)</span><span>${escapeHTML(specNames || `${entries.length} specialist contributions`)}${cd.durationMs ? ` · ${escapeHTML(duration(cd.durationMs))}` : ''}</span></summary><div class="overseer-receipt-body">${bbHtml || '<p class="field-help">No blackboard notes recorded.</p>'}</div></details>`);
+      const submitted = entries.filter(e => e.ok !== false).length;
+      const contributions = entries.length ? `${submitted} of ${entries.length} contributions` : 'No contributions recorded';
+      const bbHtml = entries.map(e => `<div class="conclave-bb-entry"><div class="conclave-bb-head"><strong>R${escapeHTML(e.round)} · ${escapeHTML(e.agentName || e.role)}</strong><span class="conclave-bb-kind">${e.ok === false ? 'Failed' : escapeHTML(e.kind || 'finding')} · ${escapeHTML(e.modelLabel || 'Auto')}</span></div><p class="conclave-bb-excerpt">${escapeHTML(String(e.excerpt || '').slice(0, 600))}</p></div>`).join('');
+      messages.push(`<details class="overseer-receipt conclave-verdict-receipt" data-disclosure="${escapeHTML(cKey)}" ${openDetails.has(cKey) ? 'open' : ''}><summary><span aria-hidden="true">✦</span><span class="overseer-receipt-title">Conclave · ${escapeHTML(cd.modeLabel || cd.mode || 'Council')} (${escapeHTML(cd.rounds || 2)} rounds)</span><span>${contributions}${cd.durationMs ? ` · ${escapeHTML(duration(cd.durationMs))}` : ''}</span></summary><div class="overseer-receipt-body">${bbHtml || '<p class="field-help">No worker notes recorded.</p>'}</div></details>`);
     } else if (event.type === 'conclave.worker_paused' && event.data) {
       flush();
       const paused = event.data;
@@ -763,8 +826,8 @@ function renderTimeline(events, total, task) {
   if (!ACTIVE.has(task.status)) flush();
   if (typeof renderConversationQueue === 'function') messages.push(renderConversationQueue(task, openDetails));
   const visiblePartial = task.outcome?.kind === 'partial' && conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded)?.data?.replyOutcome?.kind === 'partial';
-  const suppressUnregisteredChecks = task.blocker?.code === 'UNREGISTERED_ACCEPTANCE';
-  if (task.blocker?.message && !suppressUnregisteredChecks && !visiblePartial && !ACTIVE.has(task.status) && !TERMINAL.has(task.status)) messages.push(conversationMessage({ role: 'system', text: task.outcome ? `${task.outcome.label}\n\n${task.outcome.detail}` : task.blocker.message, raw: task.outcome ? task.blocker : null, time: task.updatedAt, key: `blocker-${task.id}` }, openDetails));
+  const inlineDecision = task.pendingApproval || task.pendingQuestion || (task.status === 'waiting_input' && needsOwnerReview(task));
+  if (task.blocker?.message && !inlineDecision && !visiblePartial && !ACTIVE.has(task.status) && !TERMINAL.has(task.status)) messages.push(conversationMessage({ role: 'system', text: task.outcome ? `${task.outcome.label}\n\n${task.outcome.detail}` : task.blocker.message, raw: task.outcome ? task.blocker : null, time: task.updatedAt, key: `blocker-${task.id}` }, openDetails));
   // Keep background context compaction silent in main chat prose (auditable in Activity/Details inspector)
   if (ACTIVE.has(task.status)) {
     const lastUserIdx = events.findLastIndex(e => ['user.message', 'user.messages.applied', 'conversation.rewound'].includes(e.type));
@@ -939,8 +1002,19 @@ function renderTimeline(events, total, task) {
   if (task.status === 'paused_budget' && !ACTIVE.has(task.status) && !task.draining && Number(task.policy?.maxCalls || 0) < 10000) {
     messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-action="resume-budget" title="Add 300 more calls and keep going">▶ Continue (+300 calls)</button></div>`;
   }
-  if (task.blocker?.code === 'OUTCOME_UNKNOWN' && !ACTIVE.has(task.status) && !task.draining) {
-    messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-reconcile-unknown="${escapeHTML(task.id)}" title="Mark interrupted shell/tool operations as failed and resume this task">↻ Mark interrupted ops failed &amp; resume</button></div>`;
+  if (['configuration', 'authentication'].includes(task.outcome?.kind) && RESUMABLE.has(task.status)
+      && !task.draining && !inlineDecision && task.status !== 'paused_budget') {
+    messages.__liveRailHtml = `<div class="report-refusal-bar" data-connection-task="${escapeHTML(task.id)}"><button type="button" class="button button-secondary" data-model-settings>Model settings</button><button type="button" class="button button-primary" data-action="resume">Retry</button></div>`;
+  }
+  if (['OUTCOME_UNKNOWN', 'RESTART_RECONCILIATION'].includes(task.blocker?.code)
+      && !ACTIVE.has(task.status) && !task.draining && !task.pendingApproval && !task.pendingQuestion) {
+    const step = selectedData?.operations?.find(op => !['succeeded', 'failed'].includes(op.status));
+    const last = events.findLast(e => e.type === 'tool.completed' && e.data?.result?.ok && !e.data.result.skipped);
+    const label = step ? `Interrupted · ${step.name}` : last ? `Paused after restart · Last step: ${last.data.name}` : 'Paused after restart';
+    const choices = step ? ['succeeded', 'failed'].map(result =>
+      `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="${result}"${pendingStepReviews.has(task.id) ? ' disabled' : ''}>Mark ${result}</button>`).join('')
+      : '<button type="button" class="button button-primary" data-action="resume">Resume</button>';
+    messages.__liveRailHtml = `<div class="report-refusal-bar restart-review"><span>${escapeHTML(label)}</span><button type="button" class="button button-quiet" data-tab="activity">Review activity</button>${choices}</div>`;
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {
@@ -982,6 +1056,11 @@ function renderTimeline(events, total, task) {
     const replyLabel = providerById(replyProv)?.label || replyProv || 'model';
     const showKeepRolling = task.status === 'waiting_input' && (task.blocker?.code === 'VENICE_OUTPUT_LIMIT' || task.outcome?.kind === 'partial');
     messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar">${showKeepRolling ? `<button type="button" class="button button-primary report-refusal-btn" data-continue-output="${escapeHTML(task.id)}" title="Continue seamlessly from where the output stopped">Keep rolling →</button>` : ''}${replyProv ? `<button type="button" class="button button-quiet report-refusal-btn" data-model-pref="pin" data-pref-id="${escapeHTML(replyProv)}" title="Pin ${escapeHTML(replyLabel)} higher in your waterfall">★ Prefer</button><button type="button" class="button button-quiet report-refusal-btn" data-model-pref="demote" data-pref-id="${escapeHTML(replyProv)}" title="Demote ${escapeHTML(replyLabel)} lower in your waterfall">⊘ Demote</button>` : ''}<button type="button" class="button button-quiet report-refusal-btn" data-report-refusal="${escapeHTML(task.id)}" title="Flag the last reply as an over-refusal to trigger G0DM0D3 retry/switch and train local refusal detection">↻ Over-refusal? Retry / Switch</button></div>`;
+  }
+
+  const completedReview = task.status === 'completed' && (task.verification?.status === 'pass' || task.completionKind === 'user_accepted');
+  if (!task.draining && (task.status === 'waiting_input' || completedReview)) {
+    messages.__liveRailHtml = resultSummary(task, conversationEvents.slice(activeTurnStartIdx), selectedData?.diff || []) + (messages.__liveRailHtml || '');
   }
 
   // Incremental DOM reconciliation: keep #timeline-history, #timeline-live-rail, and #stream-slot
@@ -1597,7 +1676,7 @@ function sourceStatus(status) {
 }
 
 function renderSourceControls(task) {
-  if (!task?.sourcePath) return '';
+  if (!task?.sourcePath || task.workspaceMode !== 'copy') return '';
   const locked = ACTIVE.has(task.status) || task.draining || task.sourceBusy || sourceActionBusy || isCrewBusy(task) || task.pendingMessages?.length;
   const receipt = selectedData?.sourceApplications?.at(-1);
   const excluded = Math.max(0, (receipt?.previewPaths?.length || 0) - (receipt?.files?.length || 0));

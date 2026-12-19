@@ -1,4 +1,5 @@
 import { attachmentLimits, queuedMedia } from './attachment-limits.mjs';
+import { isArtifactCheck } from './artifact-checks.mjs';
 import { NativeSessions } from './native-sessions.mjs';
 import { runAnswerRace, validateAnswerRace } from './answer-race.mjs';
 import { cleanInstantTitle } from './title-gen.mjs';
@@ -28,7 +29,7 @@ import { gitAutoCommit, hasGit } from './git.mjs';
 import { MemoryStore } from './memory.mjs';
 import { distillTaskToSkill, extractEpisodicMemories } from './brain.mjs';
 import { saveUserSkill } from './skills.mjs';
-import { validatePermissionRules, evaluatePermission, derivePatternRule, assessToolRisk, DEFAULT_SAFE_PRESET } from './permissions.mjs';
+import { HARD_DENY_SHELL_RULES, validatePermissionRules, evaluatePermission, derivePatternRule, assessToolRisk, DEFAULT_SAFE_PRESET } from './permissions.mjs';
 import { isSandboxSupportedPlatform } from './runner.mjs';
 import {
   WORKSPACE_MODES,
@@ -113,7 +114,7 @@ export class Runtime {
     this.closed = false;
     this._privacyController = new AbortController();
     this.sourceChanges = new SourceChanges(this);
-    for (const task of this.store.listTaskSummaries()) if (active.has(task.status)) this.store.updateTask(task.id, current => { current.status = 'paused'; current.epoch += 1; current.blocker = { code: 'RESTART_RECONCILIATION', message: 'Interrupted runtime. Resume will reconcile pending operations.' }; current.todos = reconcileTodosForStatus(current.todos, 'paused'); return current; }, 'task.restarted', { previousStatus: task.status });
+    for (const task of this.store.listTaskSummaries()) if (active.has(task.status)) this.store.updateTask(task.id, current => { current.status = 'paused'; current.epoch += 1; current.blocker = { code: 'RESTART_RECONCILIATION', message: 'Paused after restart. Review the latest activity before resuming.' }; current.todos = reconcileTodosForStatus(current.todos, 'paused'); return current; }, 'task.restarted', { previousStatus: task.status });
     fs.rm(join(dataDir, 'subagents'), { recursive: true, force: true }).catch(() => {});
     this.crew = new CrewController(this);
     this.outboundAudit = new OutboundAuditLog({ maxEntries: 100 });
@@ -861,20 +862,10 @@ export class Runtime {
         const { attachments: msgAttachments, ...msgRest } = message;
         const followup = { ...msgRest, appliedAt: new Date().toISOString(), contractVersion: current.contractVersion + 1 };
         const pendingRoute = this._resolvePendingProviders(current);
-        const baseForNext = this._ensureLiveProviderTask(pendingRoute
-          ? {
-              ...current,
-              providers: pendingRoute,
-              providerId: pendingRoute[0],
-              providerIndex: 0,
-              routing: { primaryId: pendingRoute[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
-              pendingProviders: null,
-            }
-          : current);
+        const baseForNext = this._ensureLiveProviderTask(this._withProviderRoute(current, pendingRoute));
         const proposed = {
           ...withFollowups(baseForNext, [...(current.followups || []), followup]),
           [queueField]: rest,
-          pendingProviders: null,
           pendingApproval: null,
           status: 'queued',
           attachments: queuedMedia(current.attachments, msgAttachments),
@@ -960,22 +951,31 @@ export class Runtime {
     const valid = [...new Set(raw)].filter(pid => typeof pid === 'string' && Boolean(this.selectedProvider(pid, task.workspaceKind)));
     return valid.length ? valid : null;
   }
+  _withProviderRoute(task, selected, generation) {
+    if (!selected) return task.pendingProviders?.length
+      ? { ...task, pendingProviders: null, pendingEffort: null } : task;
+    const primaryId = selected[0];
+    // A queued route may be cancelled, lose a provider or outlive a sampling edit.
+    generation ??= sanitizeParametersForProviders(
+      selected.map(id => this.selectedProvider(id, task.workspaceKind)), task.generation
+    ).generation;
+    return {
+      ...task, providers: selected, providerId: primaryId, providerIndex: 0, generation,
+      routing: { primaryId, cooldowns: {}, primaryReturnUsed: false, contributions: {} },
+      effort: primaryId === task.pendingProviders?.[0] ? task.pendingEffort ?? task.effort : task.effort,
+      pendingProviders: null, pendingEffort: null,
+    };
+  }
   _promotePendingProviders(id) {
     const current = this.getTask(id);
     if (!current || !Array.isArray(current.pendingProviders) || !current.pendingProviders.length) return null;
     if (active.has(current.status) || current.status === 'cancelled' || this.broker.locks.has(id)) return null;
     const selected = this._resolvePendingProviders(current);
+    const apply = value => this._withProviderRoute(value, selected);
     if (!selected) {
-      return this.store.updateTask(id, value => { value.pendingProviders = null; return value; }, 'providers.queued', { to: null, cleared: true, reason: 'unavailable' });
+      return this.store.updateTask(id, apply, 'providers.queued', { to: null, cleared: true, reason: 'unavailable' });
     }
-    return this.store.updateTask(id, value => {
-      value.providers = selected;
-      value.providerId = selected[0];
-      value.providerIndex = 0;
-      value.routing = { primaryId: selected[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} };
-      value.pendingProviders = null;
-      return value;
-    }, 'providers.updated', { from: current.providers, to: selected, providerId: selected[0], source: 'owner', promotedFromQueue: true });
+    return this.store.updateTask(id, apply, 'providers.updated', { from: current.providers, to: selected, providerId: selected[0], source: 'owner', promotedFromQueue: true });
   }
   _applyPending(id, snapshot) {
     const task = this.getTask(id), messages = task.pendingMessages || [];
@@ -988,20 +988,10 @@ export class Runtime {
       return { ...restMessage, appliedAt, contractVersion: (task.contractVersion || 1) + index + 1 };
     });
     const pendingRoute = this._resolvePendingProviders(task);
-    const baseTask = pendingRoute
-      ? {
-          ...task,
-          providers: pendingRoute,
-          providerId: pendingRoute[0],
-          providerIndex: 0,
-          routing: { primaryId: pendingRoute[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
-          pendingProviders: null,
-        }
-      : task;
+    const baseTask = this._withProviderRoute(task, pendingRoute);
     const proposed = {
       ...withFollowups(baseTask, [...(task.followups || []), ...additions]),
       pendingMessages: [],
-      ...(pendingRoute ? { pendingProviders: null } : {}),
       attachments: queuedMedia(task.attachments, validateAttachments(queuedAttachments)),
     };
     // Preflight the complete new contract before atomically consuming the queue.
@@ -1098,10 +1088,66 @@ export class Runtime {
       parentSignal.removeEventListener('abort', abort);
     }
   }
-  async _verify(id, epoch, signal) {
+  _assertSavedCheckPermissions(task) {
+    const rules = this._effectivePermissionRules(task);
+    if (evaluatePermission(rules, 'check.run', {}).action !== 'allow') throw fault('CHECKS_DENIED', 'Check access is disabled.');
+    for (const check of task.checks) {
+      if (isArtifactCheck(check)) continue;
+      if (!task.execution?.enabled || task.planMode || task.workspaceMode === 'live_ro') {
+        throw fault('CHECKS_DENIED', 'Shell checks are unavailable here. Review shell access or use a file check.');
+      }
+      // The owner confirmed these exact commands once. Never override a deny
+      // or persist a grant for the agent.
+      const args = { command: check.command };
+      const shellRules = [...rules, ...HARD_DENY_SHELL_RULES];
+      const { action } = evaluatePermission(shellRules, 'process.run', args);
+      if (action === 'ask' || action === 'auto') {
+        shellRules.push({ tool: 'process.run', action: 'allow', argsHash: sha256(stableJson(args)) });
+      }
+      if (evaluatePermission(shellRules, 'process.run', args).action !== 'allow') throw fault('CHECKS_DENIED', 'A saved command is blocked by your permissions.');
+    }
+  }
+  async runSavedChecks(id, { expectedEpoch, expectedSnapshotHash, commands } = {}) {
+    if (this.runs.get(id)?.savedChecks) throw fault('TASK_ACTIVE', 'A check request is already in progress.');
+    const task = this._assertOwnerSettingsIdle(id);
+    if (task.status !== 'waiting_input' || task.blocker?.code !== 'UNREGISTERED_ACCEPTANCE'
+        || task.pendingApproval || task.pendingQuestion || task.pendingMessages?.length || task.deferredMessages?.length
+        || task.autopilot?.active || task.crewMember || task.epoch !== expectedEpoch
+        || !task.checks?.length || task.checksContractVersion !== (task.contractVersion || 1)
+        || !expectedSnapshotHash || JSON.stringify(commands) !== JSON.stringify(task.checks.map(c => c.command))) {
+      throw fault('CHECKS_STALE', 'Review the current files and saved checks before running them.');
+    }
+    // Reserve the run across the async snapshot, without committing a check request.
+    const controller = new AbortController();
+    const entry = { controller, promise: null, savedChecks: true };
+    this.runs.set(id, entry);
+    let epoch;
+    entry.promise = this.snapshotTask(id).then(before => {
+      if (before.snapshotHash !== expectedSnapshotHash || controller.signal.aborted
+          || this.closed || this.getTask(id).version !== task.version) {
+        throw fault('CHECKS_STALE', 'Files or task changed since review. Review them again before running checks.');
+      }
+      this._assertSavedCheckPermissions(task);
+      epoch = this.store.updateTask(id, current => {
+        current.epoch += 1;
+        return current;
+      }, 'checks.requested', { source: 'owner' }).epoch;
+      return this._verify(id, epoch, controller.signal, before);
+    }).finally(() => {
+      if (this.runs.get(id) === entry) this.runs.delete(id);
+      if (epoch === undefined || !this._current(id, epoch, controller.signal)) return;
+      if (this.getOperations(id).some(op => !['succeeded', 'failed'].includes(op.status))) {
+        this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Review interrupted checks before continuing.' });
+      } else {
+        this._status(id, epoch, 'waiting_input', { ...task.blocker, message: 'Review the check results and current files before accepting.' });
+      }
+    }).then(() => this.getTask(id));
+    return entry.promise;
+  }
+  async _verify(id, epoch, signal, before = undefined) {
     this._status(id, epoch, 'verifying');
     this.store.updateTask(id, task => { task.verification = null; return task; });
-    const before = await taskSnapshot(this.getTask(id).workspace);
+    before ??= await this.snapshotTask(id);
     if (!this._current(id, epoch, signal) || this.getTask(id).pendingMessages?.length) return { status: 'unknown', snapshotHash: before.snapshotHash, checks: [] };
     const verificationContractVersion = this.getTask(id).contractVersion || 1;
     let result;

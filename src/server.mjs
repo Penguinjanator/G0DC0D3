@@ -629,7 +629,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           .map(p => `${p.id}:${p.label || ''}:${p.model || ''}:${p.available === false ? 0 : 1}:${p.closed ? 1 : 0}:${p.tier || ''}:${p.baseUrl || ''}`)
           .join('|');
         const activeRunSig = `${[...(runtime.runs?.keys?.() || [])].sort().join(',')}|${[...(runtime.broker?.locks?.keys?.() || [])].sort().join(',')}`;
+        const harnessActivity = runtime.nativeSessions.activity();
         const liveInMemorySig = [
+          JSON.stringify(harnessActivity),
           catalog.privacyRevision(),
           runtime.outboundAudit?.revision || 0,
           Number(Boolean(runtime._overwatchSweepRunning)),
@@ -655,7 +657,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if (!cached || cached.fingerprint !== cacheFingerprint) {
           const learning = runtime.getLearning();
           const statePayload = {
-            setup:setupState,
+            setup:setupState, harnessActivity,
             promptCommandRevision:promptCommands.revision,
             veniceConnectionId:[...providers.values()].find(provider=>provider.baseUrl===veniceEndpoint && provider.available && !provider.closed)?.id || null,
             openrouterConnectionId:[...providers.values()].find(provider=>provider.baseUrl==='https://openrouter.ai/api/v1' && provider.available && !provider.closed)?.id || null,
@@ -1207,7 +1209,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res, 200, runtime.broker.browser.getStatus(taskId));
         }
       }
-      const match=url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|pause|resume|cancel|accept|report-refusal|overseer-consult|save-skill|visualize|visualizer|visualizer-telemetry|policy|providers|answer-race|race-crown|message|export|patch|execution|checks|persona|effort|prompt|outbound-request|apply-preview|apply-source|inspect-apply|undo-apply|source-backup|hunk|generation|rewind|plan-mode|context-mode|compact|checkpoints|permissions|approval|question|timers|timers-cancel|reconcile|todos-clear|fork|transcript|commit|title|retitle|file|autopilot|boundary|workspace-grants))?$/);
+      const match=url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|pause|resume|cancel|accept|run-checks|report-refusal|overseer-consult|save-skill|visualize|visualizer|visualizer-telemetry|policy|providers|answer-race|race-crown|message|export|patch|execution|checks|persona|effort|prompt|outbound-request|apply-preview|apply-source|inspect-apply|undo-apply|source-backup|hunk|generation|rewind|plan-mode|context-mode|compact|checkpoints|permissions|approval|question|timers|timers-cancel|reconcile|todos-clear|fork|transcript|commit|title|retitle|file|autopilot|boundary|workspace-grants))?$/);
       if(match) {
         const id=decodeURIComponent(match[1]);
         const action=match[2];
@@ -1331,7 +1333,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST'&&action==='reconcile'){
           const body=await readOptionalBody(req);
-          const result=runtime.resolveUnknownOperations(id,{resolution:body.resolution||'failed',note:body.note,resume:body.resume!==false});
+          const result=runtime.resolveUnknownOperations(id,{operationId:body.operationId,resolution:body.resolution||'failed',note:body.note,resume:body.resume===true});
           return send(res,200,{task:publicTask(result.task,runtime),resolvedCount:result.resolvedCount,resumed:result.resumed});
         }
         if(req.method==='POST'&&action==='todos-clear'){
@@ -1487,7 +1489,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             }
             return { path: file.path, sha256: file.sha256, bytes: file.bytes ?? fileBytes, content: null, omitted: true };
           });
-          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getRecentEvents(id,200)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:runtime.getOperations(id).slice(-100).map(value=>displayValue(value)),files:responseFiles,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(snapshotWarning?{snapshotWarning}:{})});
+          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getRecentEvents(id,200)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:runtime.getOperations(id).slice(-100).map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(snapshotWarning?{snapshotWarning}:{})});
         }
         if(req.method==='DELETE'&&!action) {
           await readBody(req);
@@ -1599,7 +1601,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           const result=await runtime.saveTaskAsSkill(id,{name:body.name||'',description:body.description||'',mode:body.mode||null,instructions:body.instructions||''});
           return send(res,201,result);
         }
-        if(req.method==='POST'&&['run','pause','resume','cancel','accept'].includes(action)) {
+        if(req.method==='POST'&&['run','pause','resume','cancel','accept','run-checks'].includes(action)) {
           const body=await readBody(req);
           if(['run','resume','accept'].includes(action))runtime.crew.assertIdle(id);
           if(['run','resume','accept'].includes(action)&&runtime.sourceChanges.busy(id))return send(res,409,{error:'Source changes are still settling.',code:'SOURCE_BUSY'});
@@ -1622,6 +1624,8 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
               run(id);
             }
           }
+          else if (action === 'run-checks') await runtime.runSavedChecks(id, body);
+          else if (action === 'accept') await runtime.accept(id, body?.expectedSnapshotHash);
           else await runtime[action](id);
           return send(res,200,{task:publicTask(runtime.getTask(id),runtime)});
         }

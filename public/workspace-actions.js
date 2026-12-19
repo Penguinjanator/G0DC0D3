@@ -655,11 +655,7 @@ document.addEventListener('keydown', event => {
     closeUltraPopover(true);
   }
 });
-$('#composer-connect').addEventListener('click', async () => {
-  await openSettings('models', { subtab: 'connections' });
-  $('#api-key-setup')?.scrollIntoView({ block: 'start' });
-  $('#api-key-input')?.focus({ preventScroll: true });
-});
+$('#composer-connect').addEventListener('click', () => window.SetupUI.connect());
 $('#model-refresh')?.addEventListener('click',()=>Promise.all([loadModelConnections(true),loadVeniceCatalog(true)]));
 $('#venice-backup')?.addEventListener('change', async () => {
   const task = settingsTaskId ? selectedData?.task : null;
@@ -1168,7 +1164,6 @@ async function submitApiKey(inputOrKey, feedbackEl, provider = '') {
     if (inputEl) inputEl.value = '';
     else {
       if (feedbackEl === '#api-key-feedback' && $('#api-key-input')) $('#api-key-input').value = '';
-      if (feedbackEl === '#welcome-key-feedback' && $('#welcome-key-input')) $('#welcome-key-input').value = '';
     }
     const providerName = humanize(result.provider || provider || 'provider');
     const storageNote = result.storage === 'keychain' ? ' Key saved in your OS credential store.' : '';
@@ -1256,7 +1251,6 @@ function openFinishedChange(event) {
   dialog.showModal();
 }
 $('#welcome-example')?.addEventListener('click', openFinishedChange);
-$('#welcome-key-form').addEventListener('submit', event => { event.preventDefault(); submitApiKey($('#welcome-key-input'), '#welcome-key-feedback'); });
 let selectedLocalStack = 'ollama';
 let lastDiscoveredLocalModels = [];
 let lastDiscoveredLocalStacks = [];

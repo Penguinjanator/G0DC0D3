@@ -157,6 +157,8 @@ export class RuntimeTurnsMixin {
     if (unknown.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
     let lastTurnProvider = null;
     let repeatedText = null;
+    let deniedOnly = 0;
+    let denialScope;
     let observedWorkspace = task.lastSnapshotHash;
     while (this._current(id, epoch, controller.signal)) {
       task = this.getTask(id);
@@ -315,7 +317,7 @@ export class RuntimeTurnsMixin {
                 utilizationAfterPct: context.manifest.utilizationPct,
                 compactedBeforeSeq: task.workingSummary?.compactedBeforeSeq || 0,
                 foldedEvents: task.workingSummary?.foldedEventCount || 0,
-                semanticDistilled: Boolean(task.workingSummary?.semantic),
+                semanticDistilled: Boolean(task.workingSummary?.semanticDistilled),
                 modifiedFiles: task.workingSummary?.modifiedFiles?.length || 0,
                 failingChecks: task.workingSummary?.latestFailingChecks?.length || 0,
                 source: 'controller',
@@ -387,7 +389,11 @@ export class RuntimeTurnsMixin {
       } else {
         this._lastHyperTuner.delete(id);
       }
-      const synthesize = task.recentToolCalls?.some(entry => entry.escape);
+      // Denied calls never reach ToolLoop. Count only consecutive fully
+      // blocked turns, even when the model varies the command each time.
+      const scope = JSON.stringify([task.providerId, task.contractVersion, snapshot.snapshotHash]);
+      if (scope !== denialScope) deniedOnly = 0;
+      const synthesize = task.recentToolCalls?.some(entry => entry.escape) || deniedOnly >= task.policy.maxNoProgressTurns;
       if (context.tools?.length) {
         context.task.generation = agentSampling(provider, context.task.generation, task.generation, task.recentToolCalls?.length);
       }
@@ -636,7 +642,7 @@ export class RuntimeTurnsMixin {
             (!READ_ONLY_TOOLS.has(row.tool) && row.tool !== 'check.run') || (row.escape && response?.type === 'error'));
         }
         if (synthesize && response?.type !== 'error') {
-          for (const row of current.recentToolCalls) delete row.escape;
+          for (const row of current.recentToolCalls || []) delete row.escape;
         }
         current.routing ||= {}; current.routing.lastTurnDurationMs = turnDurationMs;
         const kvCtx = Number(provider?.contextWindow || provider?.modelMetadata?.contextWindow || 0);
@@ -707,6 +713,7 @@ export class RuntimeTurnsMixin {
           continue;
         }
       } else repeatedText = null;
+      if (response.type !== 'tool' || synthesize) deniedOnly = 0;
       if (response.type === 'tool') {
         try { assertToolCallBatch(response.calls); }
         catch (error) { await this._recover(id, epoch, normalizeProviderErrorIncident(error)); continue; }
@@ -1113,7 +1120,7 @@ export class RuntimeTurnsMixin {
           }
           const closeTrailingBatchCalls = (code, reason) => closeRemainingBatchCalls(idx, code, reason);
           if (effectiveAction === 'deny') {
-            const denyMessage = effectiveReason || `Tool ${call.name} is denied by permission rule.`;
+            const denyMessage = effectiveReason || `Permission denied for ${call.name}. Do not retry variations. Use only authorized actions or report the limitation.`;
             this.store.appendEvent(id, 'permission.denied', { callId: call.id, tool: call.name, target: perm.target, rule: perm.rule, reason: denyMessage });
             this._emitStream(id, { type: 'permission.denied', callId: call.id, tool: call.name, target: perm.target, reason: denyMessage });
             this._recordInterceptedToolError(id, call, epoch, 'PERMISSION_DENIED', denyMessage);
@@ -1362,6 +1369,13 @@ export class RuntimeTurnsMixin {
           current.verification = null;
           return current;
         }, 'workspace.changed');
+        if (deniedInTurn && !writes && !turnObservations.length) {
+          denialScope = scope;
+          deniedOnly++;
+          if (deniedOnly === task.policy.maxNoProgressTurns) {
+            this.store.appendEvent(id, 'recovery.coached', { code: 'REPEATED_DENIAL', calls: task.calls, reason: 'Only blocked tools requested. Asking for a summary.' });
+          }
+        } else deniedOnly = 0;
         if (loop.tripped) continue;
         const isHardToolStop = Boolean(failure) && HARD_TOOL_STOP_CODES.has(failure.code);
         const softToolRecovery = Boolean(failure) && !isHardToolStop;
@@ -1464,7 +1478,7 @@ export class RuntimeTurnsMixin {
                   calls: stalled.calls,
                   compactedBeforeSeq: ws.compactedBeforeSeq || 0,
                   foldedEvents: ws.foldedEventCount || 0,
-                  semanticDistilled: Boolean(ws.semantic),
+                  semanticDistilled: Boolean(ws.semanticDistilled),
                   modifiedFiles: ws.modifiedFiles?.length || 0,
                   failingChecks: ws.latestFailingChecks?.length || 0,
                   source: 'controller',

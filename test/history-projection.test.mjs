@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { compactToolResultObject } from '../src/context-builder.mjs';
 import { Store } from '../src/store.mjs';
 import { Broker } from '../src/broker.mjs';
 import { INTERNAL_REASONING_FIELDS, scrubPortableEvent } from '../src/prompts.mjs';
@@ -57,4 +58,31 @@ test('history still finds ordinary text, preserves task scope, and paginates aft
     assert.ok(page.nextAfterSeq > afterSeq); afterSeq = page.nextAfterSeq;
   }
   assert.deepEqual(found, expected);
+});
+
+test('large history pages survive context assembly without skipping a correction at the boundary', t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'g0d-history-fit-'));
+  const store = new Store(root);
+  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
+  store.createTask({ id: 'large', workspace: root });
+  const expected = [];
+  for (let i = 0; i < 40; i++) {
+    const note = i === 12 ? 'Change the release target to beta.' : 'Status unchanged.';
+    const padding = i < 20 ? 'x'.repeat(850) : 'café 界'.repeat(250);
+    expected.push(store.appendEvent('large', 'user.message', { message: 'release ' + note + padding }).seq);
+  }
+  let afterSeq = 0;
+  const seen = [];
+  do {
+    const page = store.searchEvents('large', { query: 'release', afterSeq, limit: 20 });
+    assert.equal(compactToolResultObject('task.history', page), null);
+    assert.ok(page.nextAfterSeq > afterSeq);
+    assert.equal(page.nextAfterSeq, page.events.at(-1).seq);
+    seen.push(...page.events);
+    if (!page.hasMore) break;
+    assert.ok(page.truncated);
+    afterSeq = page.nextAfterSeq;
+  } while (true);
+  assert.deepEqual(seen.map(e => e.seq), expected);
+  assert.equal(seen.filter(e => e.snippet.includes('target to beta')).length, 1);
 });

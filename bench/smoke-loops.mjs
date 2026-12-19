@@ -35,6 +35,8 @@ try {
   assert.match(await ev(`document.querySelector('.loops-error-banner').textContent`), /goal/i);
   await ev(`(() => { localStorage.setItem('g0dc0d3.defaults', JSON.stringify({policy: {maxCalls: 17}})); return true; })()`);
   await fill('loops-launch-goal', 'Audit this synthetic task and verify the result.');
+  assert.equal(await ev("document.activeElement.id"), 'loops-launch-goal');
+  assert.equal(await ev("!!document.querySelector('#loops-launch-error')"), false);
   await fill('loops-launch-driver', 'twin');
   assert.match(await ev("document.querySelector('#loops-supervision').textContent"), /Overseer Twin.*17 of 17 left.*Overwatch/s);
   await click('#loops-supervision > summary');
@@ -66,8 +68,17 @@ try {
     await fill('loops-steer-note', 'Verify before changing anything.');
     await click('#loops-steer-form button[type="submit"]');
     await until(() => app.runtime.getTask(taskId).autopilot.steeringNote === 'Verify before changing anything.');
+    if (mins === 5) {
+      await click(control(taskId, 'pause'));
+      await until(() => app.runtime.getTask(taskId).autopilot.status === 'paused');
+    }
+    const calls = app.runtime.getTask(taskId).calls;
     await click(control(taskId, 'stop'));
     await until(() => app.runtime.getTask(taskId).autopilot.status === 'stopped_user');
+    if (mins === 5) {
+      assert.equal(app.runtime.getTask(taskId).calls, calls);
+      await until(() => ev("document.querySelector('.loops-item').textContent.includes('Stopped by you')"));
+    }
     console.log(`PASS ${mins}m · Twin · pause/resume · steer · stop`);
   }
   await click('#loops-launch-advanced > summary');

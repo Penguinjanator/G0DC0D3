@@ -206,21 +206,11 @@ export class RuntimeSubagentsConclaveMixin {
           const { attachments: nextAttachments, ...nextRest } = nextMsg;
           const followup = { ...nextRest, appliedAt: new Date().toISOString(), contractVersion: (finished.contractVersion || 1) + 1 };
           const pendingRoute = this._resolvePendingProviders(finished);
-          const baseForNext = pendingRoute
-            ? {
-                ...finished,
-                providers: pendingRoute,
-                providerId: pendingRoute[0],
-                providerIndex: 0,
-                routing: { primaryId: pendingRoute[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
-                pendingProviders: null,
-              }
-            : finished;
+          const baseForNext = this._withProviderRoute(finished, pendingRoute);
           const proposed = {
             ...withFollowups(baseForNext, [...(finished.followups || []), followup]),
             pendingMessages: [],
             deferredMessages: rest,
-            pendingProviders: null,
             status: 'queued',
             attachments: queuedMedia(finished.attachments, nextAttachments),
           };
@@ -1279,6 +1269,7 @@ export class RuntimeSubagentsConclaveMixin {
         blackboard: liveConclave.blackboard.map(e => ({
           id: e.id, workerId: e.workerId, paused: Boolean(e.paused), round: e.round, roundLabel: e.roundLabel, role: e.role,
           agentName: e.agentName, sigil: e.sigil, modelLabel: e.modelLabel,
+          delegatedFrom: e.delegatedFrom, filesRead: e.filesRead,
           kind: e.kind, ok: e.ok, excerpt: String(e.content || '').slice(0, 1200), durationMs: e.durationMs,
         })),
       };
@@ -1306,6 +1297,7 @@ export class RuntimeSubagentsConclaveMixin {
         blackboard: (Array.isArray(durableCs.blackboard) ? durableCs.blackboard : []).map(e => ({
           id: e.id, workerId: e.workerId, paused: Boolean(e.paused), round: e.round, roundLabel: e.roundLabel, role: e.role,
           agentName: e.agentName, sigil: e.sigil, modelLabel: e.modelLabel,
+          delegatedFrom: e.delegatedFrom, filesRead: e.filesRead,
           kind: e.kind, ok: e.ok, excerpt: String(e.excerpt || e.content || '').slice(0, 1200), durationMs: e.durationMs,
         })),
       };

@@ -71,13 +71,15 @@ rl.on('line', async line => {
         sessionId: 'acp-sess-1',
         models: { currentModelId: currentModel, availableModels: [{ modelId: 'gemini-4-neon-medium', name: 'Neon' }] },
         modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'auto' }, { id: 'plan' }] },
-        configOptions: [{ id: 'thought_level', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] }],
+        configOptions: [{ id: 'thought_level', currentValue: 'high', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] }],
       },
     });
     return;
   }
   if (msg.method === 'session/set_model') {
     currentModel = msg.params?.modelId || currentModel;
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: msg.params.sessionId,
+      update: { sessionUpdate: 'config_option_update', configOptions: [{ id: 'thought_level', currentValue: 'medium' }] } } });
     send({ jsonrpc: '2.0', id: msg.id, result: {} });
     return;
   }
@@ -127,10 +129,15 @@ rl.on('line', async line => {
     if (text.includes('PLANNER_ENVELOPE') || text.includes('Delta since your last turn')) {
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Planning next broker tool step...' } } } });
       const isDelta = text.includes('Delta since your last turn');
+      let answer = isDelta ? 'DELTA_REUSED_ACP_OK' : 'FRESH_ACP_OK';
+      if (!isDelta && text.includes('CHECK_EFFORT')) {
+        answer = text.includes('OWNER_GUIDE') ? 'OWNER' : 'STANDARD';
+        if (text.includes('Keep internal thinking concise')) answer = 'CONCISE';
+      }
       const reply = JSON.stringify({
         type: 'message',
         calls: [],
-        text: isDelta ? 'DELTA_REUSED_ACP_OK' : 'FRESH_ACP_OK',
+        text: answer,
         finish: 'done',
       });
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } } });
@@ -253,6 +260,7 @@ test('AntigravityCliProvider reuses persistent ACP session across turns (1 spawn
         tools: [], files: [],
       }, { privacy: { localOnly: false }, onDelta: d => seenReasoning.push(d) });
       assert.equal(t1.text, 'FRESH_ACP_OK');
+      assert.equal(t1.effectiveSettings.effort, 'medium', 'Use the post-selection setting, not the session default');
       assert.equal(t1.transport, 'acp-v1');
       assert.equal(seenReasoning.some(d => d.type === 'thinking'), true);
       assert.match(t1.thinking || '', /Planning next broker tool step/);
@@ -267,11 +275,42 @@ test('AntigravityCliProvider reuses persistent ACP session across turns (1 spawn
         tools: [], files: [],
       }, { privacy: { localOnly: false } });
       assert.equal(t2.text, 'DELTA_REUSED_ACP_OK');
+      assert.equal(t2.effectiveSettings.effort, 'medium');
       assert.equal(t2.usage.cache_read_tokens, 110);
       assert.equal(provider.acpStatus().length, 1);
 
       const spawns = (await fs.readFile(spawnLog, 'utf8')).trim().split('\n').filter(Boolean);
       assert.equal(spawns.length, 1, 'Expected persistent ACP server to spawn exactly once across multi-turn task');
+
+      // Same effort and same task, but another provider supplied the last answer.
+      const history = [
+        { seq: 3, type: 'model.response', data: { providerId: provider.id, response: t2 } },
+        { seq: 4, type: 'model.response', data: { providerId: 'other', response: { type: 'message', text: 'New shipment ID' } } },
+        { seq: 5, type: 'user.message', data: { text: 'Repeat the ID' } },
+      ];
+      const followup = () => provider.turn({
+        task: { id: 'task-acp-1', objective: 'PLANNER_ENVELOPE step 1', contractVersion: 2, recoveries: 0 },
+        history, tools: [], files: [],
+      }, { privacy: { localOnly: false } });
+      const resumed = await followup();
+      assert.equal(resumed.text, 'FRESH_ACP_OK', 'Returning model needs intervening replies');
+      history.push({ seq: 6, type: 'model.response', data: { providerId: provider.id, response: resumed } });
+      assert.equal((await followup()).text, 'DELTA_REUSED_ACP_OK', 'Only refresh once per handoff');
+
+      // Changing an owner prompt must invalidate a warm session, even when cleared.
+      for (const [effort, prompts, expected] of [
+        ['medium', {}, 'CONCISE'],
+        ['medium', { effortMedium: 'OWNER_GUIDE' }, 'OWNER'],
+        ['medium', { effortMedium: '' }, 'STANDARD'],
+        ['high', {}, 'STANDARD'],
+      ]) {
+        const reply = await provider.turn({
+          task: { id: 'effort', objective: 'PLANNER_ENVELOPE CHECK_EFFORT', effort },
+          transparency: { prompts }, history: [{ seq: 1, type: 'user.message', data: {} }],
+          tools: [], files: [],
+        }, { privacy: { localOnly: false } });
+        assert.equal(reply.text, expected);
+      }
     } finally {
       await provider.close();
     }

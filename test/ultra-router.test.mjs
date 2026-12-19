@@ -32,7 +32,7 @@ test('Semantic tool aliases use clean repo__read names while preserving legacy g
   assert.equal(aliases.forward.get('repo.patch'), 'repo__patch');
   assert.equal(aliases.forward.get('process.run'), 'process__run');
   assert.equal(aliases.reverse.get('repo__read'), 'repo.read');
-  assert.equal(PROMPT_VERSION, 'g0dc0d3-worker/19');
+  assert.equal(PROMPT_VERSION, 'g0dc0d3-worker/20');
 
   const prompt = compileInstructions({
     task: { workspaceKind: 'project', persona: 'plinian', execution: { enabled: true, network: false, timeoutMs: 30000 } },

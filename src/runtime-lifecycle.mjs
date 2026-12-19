@@ -402,9 +402,9 @@ export class RuntimeLifecycleMixin {
     }
     if (this.closed || signal?.aborted) return null;
     const anchoredSemantic = mergeAnchoredSemantic(task.workingSummary?.semantic || null, semantic);
-    const finalSummary = anchoredSemantic
-      ? { ...structural, semantic: anchoredSemantic }
-      : structural;
+    // Retaining an earlier summary is not a successful refresh.
+    const finalSummary = { ...structural, semanticDistilled: Boolean(semantic) };
+    if (anchoredSemantic) finalSummary.semantic = anchoredSemantic;
     return this.store.updateTask(id, current => {
       if (expectedEpoch !== null && (current.epoch !== expectedEpoch || current.eventSeq !== task.eventSeq)) {
         return current;
@@ -456,7 +456,7 @@ export class RuntimeLifecycleMixin {
       ...(afterPct !== null ? { utilizationAfterPct: afterPct } : {}),
       compactedBeforeSeq: summary?.compactedBeforeSeq || 0,
       foldedEvents: summary?.foldedEventCount || 0,
-      semanticDistilled: Boolean(summary?.semantic),
+      semanticDistilled: Boolean(summary?.semanticDistilled),
       modifiedFiles: summary?.modifiedFiles?.length || 0,
       failingChecks: summary?.latestFailingChecks?.length || 0,
       source: reason === 'owner' ? 'owner' : 'controller'
@@ -469,6 +469,11 @@ export class RuntimeLifecycleMixin {
     const task = this.getTask(id);
     if (task.status === 'cancelled') throw fault('TASK_TERMINAL', 'Cancelled tasks cannot change effort.');
     return this.store.updateTask(id, current => {
+      // Keep the outgoing model's remaining tool turns on their original settings.
+      if (current.pendingProviders?.length) {
+        current.pendingEffort = normalized;
+        return current;
+      }
       current.effort = normalized;
       if (current.routing?.requestProfiles && typeof current.routing.requestProfiles === 'object') {
         for (const prof of Object.values(current.routing.requestProfiles)) {
@@ -476,7 +481,7 @@ export class RuntimeLifecycleMixin {
         }
       }
       return current;
-    }, 'task.effort', { effort: normalized, source: 'owner' });
+    }, 'task.effort', { effort: normalized, source: 'owner', ...(task.pendingProviders?.length ? { queued: true } : {}) });
   }
   setPlanMode(id, enabled) {
     if (typeof enabled !== 'boolean') throw fault('INVALID_TASK', 'planMode enabled must be a boolean.');
@@ -950,16 +955,7 @@ export class RuntimeLifecycleMixin {
     }
     checkMessageLimit(followups);
     const pendingRoute = this._resolvePendingProviders(task);
-    const baseTask = this._ensureLiveProviderTask(pendingRoute
-      ? {
-          ...task,
-          providers: pendingRoute,
-          providerId: pendingRoute[0],
-          providerIndex: 0,
-          routing: { primaryId: pendingRoute[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
-          pendingProviders: null,
-        }
-      : task);
+    const baseTask = this._ensureLiveProviderTask(this._withProviderRoute(task, pendingRoute));
     const curMaxCalls = Number(baseTask.policy?.maxCalls || 0);
     const curCallsUsed = Number(task.calls || 0);
     // Only grant automatic +300 continuation headroom on default-budget manual follow-ups;
@@ -971,7 +967,6 @@ export class RuntimeLifecycleMixin {
       ...withFollowups(baseTask, followups),
       lastMessageAt: new Date().toISOString(),
       policy: bumpedPolicy,
-      pendingProviders: null,
       pendingApproval: null,
       blocker: null,
       attachments: validAttachments,
@@ -1033,31 +1028,27 @@ export class RuntimeLifecycleMixin {
     const selected = [...new Set(providerIds)];
     const selectedProviders = selected.map(pid => this.selectedProvider(pid, task.workspaceKind)).filter(Boolean);
     const sanitizedGen = sanitizeParametersForProviders(selectedProviders, task.generation || {});
-    const genChanged = sanitizedGen.deactivated.length > 0 || sanitizedGen.adjusted.length > 0;
     if (isActive || completedCoding) {
       const sameAsCurrent = selected[0] === task.providerId
         && Array.isArray(task.providers)
         && selected.length === task.providers.length
         && selected.every((pid, idx) => pid === task.providers[idx]);
       return this.store.updateTask(id, current => {
+        if (sameAsCurrent || current.pendingProviders?.[0] !== selected[0]) current.pendingEffort = null;
         current.pendingProviders = sameAsCurrent ? null : selected;
-        if (genChanged && !sameAsCurrent) current.generation = sanitizedGen.generation;
         return current;
       }, 'providers.queued', sameAsCurrent
         ? { from: task.providers, to: null, providerId: task.providerId, cleared: true, source: 'owner' }
         : { from: task.providers, to: selected, providerId: selected[0], ...(sanitizedGen.deactivated.length ? { deactivatedParameters: sanitizedGen.deactivated } : {}), source: 'owner' });
     }
     return this.store.updateTask(id, current => {
-      current.providers = selected; current.providerId = selected[0]; current.providerIndex = 0;
-      current.pendingProviders = null;
-      if (genChanged) current.generation = sanitizedGen.generation;
-      current.routing = { primaryId: selected[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} };
-      current.epoch += 1; current.blocker = null;
-      current.status = answered ? 'completed' : current.status === 'queued' ? 'queued' : 'paused';
-      return current;
+      const next = this._withProviderRoute(current, selected, sanitizedGen.generation);
+      next.epoch += 1; next.blocker = null;
+      next.status = answered ? 'completed' : current.status === 'queued' ? 'queued' : 'paused';
+      return next;
     }, 'providers.updated', { from: task.providers, to: selected, providerId: selected[0], ...(sanitizedGen.deactivated.length ? { deactivatedParameters: sanitizedGen.deactivated } : {}), source: 'owner' });
   }
-  async accept(id) {
+  async accept(id, expectedSnapshotHash) {
     this.crew.assertIdle(id);
     if (this.sourceChanges.busy(id)) throw fault('SOURCE_BUSY', 'Source changes are still settling.');
     const task = this.getTask(id);
@@ -1065,6 +1056,9 @@ export class RuntimeLifecycleMixin {
     if (active.has(task.status) || this.runs.has(id) || this.broker.locks.has(id)) throw fault('TASK_ACTIVE', 'Pause and settle the task before accepting it.');
     if (task.status === 'cancelled' || task.status === 'completed') return task;
     const snapshot = await taskSnapshot(task.workspace);
+    if (expectedSnapshotHash !== undefined && snapshot.snapshotHash !== expectedSnapshotHash) {
+      throw fault('ACCEPTANCE_STALE', 'Files changed since review. Review the latest changes before accepting.');
+    }
     this.crew.assertIdle(id);
     const current = this.getTask(id);
     if (active.has(current.status) || this.runs.has(id) || this.broker.locks.has(id)) throw fault('TASK_ACTIVE', 'Task started while acceptance was capturing its snapshot; pause and settle it first.');

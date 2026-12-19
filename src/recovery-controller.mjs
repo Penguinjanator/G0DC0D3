@@ -116,7 +116,9 @@ export function evaluateTurnProgress(rawState, {
     const name = String(call?.name || '');
     const obs = obsByCallId.size ? obsByCallId.get(call?.id) : observations[i];
     if (!obs?.result || obs.result.skipped || obs.result.ok === false || obs.result.error) continue;
-    if (ARTIFACT_WRITE_TOOLS.has(name) && obs.result.ok === true) explicitArtifactWrite = true;
+    // A successful write can be a no-op. Prefer a real snapshot comparison
+    // whenever both ends of the turn are available.
+    if ((!beforeSnapshotHash || !afterSnapshotHash) && ARTIFACT_WRITE_TOOLS.has(name) && obs.result.ok === true) explicitArtifactWrite = true;
     if (BOOKKEEPING_TOOLS.has(name)) continue;
     nonBookkeepingCount += 1;
     const evidence = inspectionEvidence(name, obs.result);

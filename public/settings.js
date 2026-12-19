@@ -230,7 +230,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
               <div class="shortcut-row"><span>Send message / New line</span><span class="shortcut-keys"><kbd>Enter</kbd><kbd>Shift + Enter</kbd></span></div>
               <div class="shortcut-row"><span>Accept slash or @file autocomplete</span><kbd>Tab</kbd></div>
               <div class="shortcut-row"><span>Paste screenshot or file into composer</span><kbd>⌘ V</kbd></div>
-              <div class="shortcut-row"><span>Attach folder / project</span><kbd>⌘ ⇧ G</kbd></div>
+              <div class="shortcut-row" data-search-keywords="add project attach repository"><span>Attach folder / project</span><kbd>⌘ ⇧ G</kbd></div>
               <div class="shortcut-row"><span>Toggle Plan / Build mode</span><kbd>⌘ ⇧ P</kbd></div>
               <div class="shortcut-row"><span>Toggle voice dictation (Esc finishes)</span><kbd>⌘ ⇧ M</kbd></div>
               <div class="shortcut-row"><span>Cycle Permission Gate preset</span><kbd>Shift + Tab</kbd></div>
@@ -440,7 +440,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
             </button>
           </div>
           <div class="setting-row"><label for="privacy-ephemeral-session">Pause memory &amp; learning<small>Temporarily stops recall, memory saves and local learning. Saved chats become eligible again when resumed. Choose Clean Slate in a chat to keep it excluded, or delete its saved data.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-ephemeral-session" data-privacy-toggle="ephemeralSession"></div>
-          <div class="setting-row"><label for="privacy-recall-other-chats">Use other chats as context<small>Include other chat titles, summaries and transcript lookups. Turning this off pauses active work using the old policy. Saved notes, learning and content already copied into a chat have separate controls.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-recall-other-chats" data-privacy-toggle="recallOtherChats"></div>
+          <div class="setting-row" data-search-keywords="cross-chat recall recall other chats"><label for="privacy-recall-other-chats">Use other chats as context<small>Include other chat titles, summaries and transcript lookups. Turning this off pauses active work using the old policy. Saved notes, learning and content already copied into a chat have separate controls.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-recall-other-chats" data-privacy-toggle="recallOtherChats"></div>
           <div class="scope-guard-block">
             <div class="scope-guard-head">
               <h5>Rules-of-Engagement Target Scope (Optional)</h5>
@@ -466,7 +466,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           </div>
           <div class="setting-row"><label for="privacy-zdr-routing">ZDR request routing<small>Ask providers not to log or train on prompts (OpenRouter <code>provider.zdr=true</code> + <code>data_collection="deny"</code>, OpenAI <code>store=false</code>).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-zdr-routing" data-privacy-toggle="zdrRouting"></div>
           <div class="setting-row"><label for="privacy-strict-zdr">Strict ZDR Gate<small>Block sending or falling back to providers without verified ZDR (sets <code>allow_fallbacks=false</code> on OpenRouter).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-strict-zdr" data-privacy-toggle="strictZdr"></div>
-          <div class="setting-row"><label for="privacy-local-only">Local endpoints only<small>Allow trusted loopback/LAN endpoints and pause cloud catalogs. Known cloud-backed models are blocked; externally managed servers control their own onward routing.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-local-only" data-privacy-toggle="localOnly"></div>
+          <div class="setting-row" data-search-keywords="airgap air gap local only local-only"><label for="privacy-local-only">Local endpoints only<small>Allow trusted loopback/LAN endpoints and pause cloud catalogs. Known cloud-backed models are blocked; externally managed servers control their own onward routing.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-local-only" data-privacy-toggle="localOnly"></div>
           <div class="setting-row"><label for="privacy-redact-secrets">Outbound secret redaction<small>Automatically scrub recognized API keys and tokens before cloud requests (best effort — always review sensitive files).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-redact-secrets" data-privacy-toggle="redactOutboundSecrets"></div>
           <details class="settings-disclosure">
             <summary>Provider ZDR posture &amp; live outbound network audit</summary>

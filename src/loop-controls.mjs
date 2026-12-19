@@ -13,7 +13,7 @@ export function listLoopRuns({ autopilots = [], dreams = [], schedules = [], nor
         reason: ap.stopReason, driver: ap.useTwin ? 'Overseer Twin' : 'Goal prompter',
         expiresAt: ap.active ? ap.expiresAt : null, remainingMs: ap.remainingMs,
         progress: `${ap.turnsCompleted || 0} / ${ap.maxTurns} turns`,
-        actions: ap.active ? ['pause', 'stop', 'steer'] : ap.status === 'paused' ? ['resume', 'steer'] : [],
+        actions: ap.active ? ['pause', 'stop', 'steer'] : ap.status === 'paused' ? ['resume', 'stop', 'steer'] : [],
       };
     }),
     ...dreams.map(d => ({

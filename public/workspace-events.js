@@ -448,6 +448,8 @@ document.addEventListener('click', (event) => {
   if (toggleDockBtn && lastDetectedArtifact) {
     if (lastDetectedArtifact.source === 'agent-browser' && window.G0DBrowserLive?.toggle) {
       window.G0DBrowserLive.toggle();
+    } else if (artifactDockState.open && $('#artifact-dock').classList.contains('hidden')) {
+      setReviewPreviewHidden(false);
     } else if (artifactDockState.open) {
       closeArtifactDock({ recordDismiss: true });
     } else if (lastDetectedArtifact.source === 'agent-browser') {
@@ -466,16 +468,7 @@ document.addEventListener('click', (event) => {
   }
   const reconcileBtn = event.target.closest('[data-reconcile-unknown]');
   if (reconcileBtn && selectedData?.task) {
-    const tid = reconcileBtn.dataset.reconcileUnknown;
-    reconcileBtn.disabled = true;
-    toast('Reconciling interrupted operations & resuming…');
-    api(`/api/tasks/${encodeURIComponent(tid)}/reconcile`, {
-      method: 'POST',
-      body: JSON.stringify({ resolution: 'failed', resume: true })
-    }).then(() => refresh()).catch(err => {
-      toast(err.message || 'Could not reconcile operations.');
-      reconcileBtn.disabled = false;
-    });
+    void reviewInterruptedStep(reconcileBtn);
     return;
   }
   const continueBtn = event.target.closest('[data-continue-output]');
@@ -740,6 +733,8 @@ document.addEventListener('click', (event) => {
     } catch { toast('Preview failed.'); }
     return;
   }
+  const review = event.target.closest('[data-review-task]');
+  if (review && (review.dataset.reviewTask !== selectedId || selectedData?.task?.id !== selectedId)) return;
   if (event.target.closest('[data-source-preview]')) { openSourceReview(); return; }
   const undoSource = event.target.closest('[data-source-undo]');
   if (undoSource) { openSourceReview('undo', undoSource.dataset.sourceUndo); return; }
@@ -773,12 +768,69 @@ document.addEventListener('click', (event) => {
   if (fixture) { if ($('#settings-dialog')?.open) $('#settings-dialog').close(); openCreate(fixture.dataset.createFixture); return; }
   const source = event.target.closest('[data-create-source]');
   if (source) { setCreateSource(source.dataset.createSource); return; }
+  const connection = event.target.closest('[data-connection-task]');
+  if (connection) {
+    if (connection.dataset.connectionTask !== selectedId || selectedData?.task?.id !== selectedId) return;
+    if (event.target.closest('[data-model-settings]')) { void openSettings('models'); return; }
+  }
+  if (review && event.target.closest('[data-run-checks]')) { void runSavedChecks(selectedData.task); return; }
+  if (event.target.closest('[data-review-checks]')) { void openSettings('tools', { scrollTo: '#checks-form' }); return; }
   const action = event.target.closest('[data-action]');
-  if (action) { taskAction(action.dataset.action); return; }
+  if (action) {
+    if (review && (!needsOwnerReview(selectedData.task) || selectedData.task.sourceBusy || sourceActionBusy || selectedData.task.draining)) return;
+    taskAction(action.dataset.action);
+    return;
+  }
   const tab = event.target.closest('[data-tab]');
   if (tab) { chooseTab(tab.dataset.tab); return; }
   if (event.target.closest('[data-mobile-inspector]')) setInspector(true, true);
 });
+
+async function reviewInterruptedStep(button) {
+  const { reconcileUnknown: id, operation: operationId, resolution } = button.dataset;
+  const step = selectedData?.operations?.find(op => op.id === operationId);
+  if (!step || id !== selectedId || pendingStepReviews.has(id) || !$('#confirm-dialog')) return;
+  const target = step.args?.command || step.args?.path || '';
+  const ok = await confirmModal({
+    title: `Mark this step as ${resolution}?`,
+    message: `${step.name} ${target}\nCheck the actual result first. This records your decision without rerunning anything. The agent stays paused.`,
+    confirmLabel: `Mark ${resolution}`,
+  });
+  if (!ok || selectedId !== id || button.disabled || pendingStepReviews.has(id)) return;
+  const setBusy = busy => {
+    if (busy) pendingStepReviews.add(id);
+    else pendingStepReviews.delete(id);
+    for (const choice of document.querySelectorAll('[data-reconcile-unknown]')) {
+      if (choice.dataset.reconcileUnknown === id) choice.disabled = busy;
+    }
+  };
+  setBusy(true);
+  try {
+    await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
+      method: 'POST', body: JSON.stringify({ operationId, resolution, resume: false }),
+    });
+    if (selectedId === id) await selectTask(id);
+  } catch (error) { toast(error.message); }
+  finally { setBusy(false); }
+}
+
+async function runSavedChecks(task) {
+  if (actionBusy || sourceActionBusy || !needsOwnerReview(task) || !task.checks?.length
+      || task.checksContractVersion !== (task.contractVersion || 1) || !$('#confirm-dialog')) return;
+  const commands = task.checks.map(c => c.command);
+  const expectedSnapshotHash = selectedData?.snapshotHash;
+  const shell = commands.some(command => !VerificationUI.isFile(command));
+  const ok = await confirmModal({
+    title: 'Run saved checks?',
+    message: [shell ? 'Commands may change workspace files.' : 'File checks are read-only.',
+      'The agent stays idle. Nothing is accepted or applied.', ...commands].join('\n'),
+    confirmLabel: 'Run checks',
+  });
+  const current = selectedData?.task;
+  if (!ok || selectedId !== task.id || current?.id !== task.id || current.epoch !== task.epoch
+      || !needsOwnerReview(current) || current.draining || current.sourceBusy || sourceActionBusy) return;
+  await taskAction('run-checks', { expectedEpoch: task.epoch, expectedSnapshotHash, commands });
+}
 
 $('#source-review-confirm').addEventListener('click', confirmSourceReview);
 $('#source-review-files').addEventListener('change', event => {
