@@ -640,6 +640,13 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     .filter(t => contextMode !== 'minimal' || t.name !== 'memory.recall_chats')
     .filter(t => !(effort === 'fast' && task.workspaceKind === 'conversation' && !task.sourcePath && (t.name === 'task.todo' || t.name === 'agent.spawn' || t.name === 'agent.message' || t.name === 'agent.wait' || t.name === 'agent.adopt')))
     .map(({ name, description, parameters }) => ({ name, description, parameters }));
+  // A command-specific exception can keep the shell visible under a default deny.
+  // Never expose rule patterns or hashes. Execution still checks the actual arguments.
+  const shell = rawAdvertisedTools.find(tool => tool.name === 'process.run');
+  if (shell && Array.isArray(permissionRules) &&
+      isToolUnconditionallyDenied(permissionRules.filter(rule => !rule?.pattern && rule?.argsHash === undefined), shell.name)) {
+    shell.description = 'Restricted shell in the copied project. Run each requested check verbatim in its own call. Do not add extra commands without permission. Use inspection for other checks. Omit cwd for root or use a repo-relative directory. No absolute paths, traversal or links. Owner execution and network grants and OS isolation apply to descendants. Inspect exitCode.';
+  }
   const effectiveTransparency = !task.fixtureId ? transparency : null;
   const advertisedTools = applyToolOverrides(rawAdvertisedTools, effectiveTransparency);
   // Prioritize @path/to/file references from objective & owner follow-ups so they
