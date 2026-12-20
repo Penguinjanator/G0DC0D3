@@ -1024,11 +1024,16 @@ function renderTimeline(events, total, task) {
         ? 'The app restarted while this step was running. Confirm whether it finished before resuming.'
         : 'This command timed out or spawned a background process and was stopped. Mark whether it succeeded or failed so you can resume.')
       : 'Confirm the last completed step, then resume when ready.';
+    const overseerReady = Boolean(state?.overseer?.enabled || state?.overseer?.ready);
+    const busyAttr = pendingStepReviews.has(task.id) ? ' disabled' : '';
     const choices = step
       ? [
-          `<button type="button" class="button button-primary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="failed"${pendingStepReviews.has(task.id) ? ' disabled' : ''}>Mark failed</button>`,
-          `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="succeeded"${pendingStepReviews.has(task.id) ? ' disabled' : ''}>Mark succeeded</button>`,
-        ].join('')
+          overseerReady
+            ? `<button type="button" class="button button-primary" data-reconcile-overseer="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}"${busyAttr}>✦ Let Overseer decide</button>`
+            : '',
+          `<button type="button" class="button ${overseerReady ? 'button-secondary' : 'button-primary'}" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="failed"${busyAttr}>Mark failed</button>`,
+          `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="succeeded"${busyAttr}>Mark succeeded</button>`,
+        ].filter(Boolean).join('')
       : '<button type="button" class="button button-primary" data-action="resume">Resume</button>';
     messages.__liveRailHtml = `<section class="restart-review-card" role="region" aria-label="Interrupted step review"><div class="restart-review-head"><strong>${escapeHTML(title)}</strong><span class="restart-review-badge">${escapeHTML(step ? step.name : 'Paused')}</span></div>${stepTarget ? `<code class="restart-review-target">${escapeHTML(stepTarget)}</code>` : ''}<p class="restart-review-note">${escapeHTML(explanation)}</p><div class="restart-review-actions">${choices}<button type="button" class="button button-quiet" data-tab="activity">Review activity</button></div></section>`;
   }

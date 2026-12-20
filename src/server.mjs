@@ -1336,6 +1336,17 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST'&&action==='reconcile'){
           const body=await readOptionalBody(req);
+          if(body.overseer===true){
+            const reqAbort = new AbortController();
+            const onClose = () => { if (!res.writableEnded) reqAbort.abort(); };
+            res.on('close', onClose);
+            try {
+              const result=await runtime.reconcileOperationWithOverseer(id,{operationId:body.operationId,resume:body.resume!==false,signal:reqAbort.signal});
+              return send(res,200,{ok:result.ok,task:publicTask(result.task,runtime),resolvedCount:result.resolvedCount,resumed:result.resumed,resolution:result.resolution,reason:result.reason,providerId:result.providerId});
+            } finally {
+              res.off('close', onClose);
+            }
+          }
           const result=runtime.resolveUnknownOperations(id,{operationId:body.operationId,resolution:body.resolution||'failed',note:body.note,resume:body.resume===true});
           return send(res,200,{task:publicTask(result.task,runtime),resolvedCount:result.resolvedCount,resumed:result.resumed});
         }

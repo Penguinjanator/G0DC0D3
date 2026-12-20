@@ -14,6 +14,7 @@ import {
   evaluatePermission,
   isTrustedReadOnlyWebFetchUrl,
 } from '../src/permissions.mjs';
+import { judgeInterruptedOperation } from '../src/overseer.mjs';
 
 test('workspace-grants: tolerates pure case differences on macOS APFS while still rejecting real symlinks', async (t) => {
   const tmpBase = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-grant-case-')));
@@ -110,4 +111,46 @@ test('permissions: isTrustedReadOnlyWebFetchUrl fast-paths only strict HTTPS tru
   assert.equal(isTrustedReadOnlyWebFetchUrl('https://github.com.evil.com/lys10s/libertarium'), false);
   assert.equal(isTrustedReadOnlyWebFetchUrl('https://api.github.com/search?q=' + 'a'.repeat(210)), false);
   assert.equal(isTrustedReadOnlyWebFetchUrl('https://api.fxtwitter.com/elder_plinius/status/123'), false);
+});
+
+test('overseer: judgeInterruptedOperation resolves timed-out detached commands as failed and falls back to uncertain on error', async () => {
+  const mockProvider = {
+    id: 'mock-overseer',
+    kind: 'http',
+    available: true,
+    async draft() {
+      return {
+        text: JSON.stringify({
+          resolution: 'failed',
+          reason: 'Test suite hit 30s timeout after spawning a detached child process.',
+        }),
+      };
+    },
+  };
+  const verdict = await judgeInterruptedOperation({
+    provider: mockProvider,
+    operation: {
+      name: 'process.run',
+      status: 'outcome_unknown',
+      args: { command: 'python3 scripts/verify_release.py' },
+      executionResult: { exitCode: null, signal: 'SIGKILL', timedOut: true, detachedObserved: true, durationMs: 30005 },
+    },
+    objective: 'Verify release readiness',
+  });
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.resolution, 'failed');
+  assert.match(verdict.reason, /timeout/i);
+
+  const brokenProvider = {
+    id: 'broken-overseer',
+    kind: 'http',
+    available: true,
+    async draft() { throw new Error('provider offline'); },
+  };
+  const fallback = await judgeInterruptedOperation({
+    provider: brokenProvider,
+    operation: { name: 'process.run', status: 'outcome_unknown', args: { command: 'npm test' } },
+  });
+  assert.equal(fallback.ok, false);
+  assert.equal(fallback.resolution, 'uncertain');
 });

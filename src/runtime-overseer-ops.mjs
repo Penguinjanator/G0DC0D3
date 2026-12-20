@@ -9,7 +9,7 @@ import { DEFAULT_BROWSER_SETTINGS, normalizeBrowserSettings, findChromiumBinary 
 import { providerIdentity } from './routing.mjs';
 import { extractDeclineSignature, buildConclaveLeaderboard, eloRankTier, providerDomainStats } from './learning.mjs';
 import { deleteTaskVisualizer } from './visualizer.mjs';
-import { DEFAULT_OVERSEER_SETTINGS, OVERSEER_POSTURES, normalizeOverseerSettings, scoreOverseerSuitability, coachTrajectory } from './overseer.mjs';
+import { DEFAULT_OVERSEER_SETTINGS, OVERSEER_POSTURES, normalizeOverseerSettings, scoreOverseerSuitability, coachTrajectory, judgeInterruptedOperation } from './overseer.mjs';
 import { DEFAULT_OVERWATCH_SETTINGS, OVERWATCH_MODES, OVERWATCH_SCHEDULE_PRESETS, MAX_HISTORY_REPORTS, MAX_ACTIVE_ALERTS, normalizeOverwatchSettings, recommendOverwatchSweepModel, inspectLiveToolEvent, runOverwatchSweep, runTaskOverwatchScan, computeNextOverwatchRun, describeOverwatchSchedule } from './overwatch.mjs';
 import { DEFAULT_ADVISOR_SETTINGS, ADVISOR_MODES, MAX_PROPOSALS, MAX_DISMISSED, normalizeAdvisorSettings, runAdvisorAnalysis, applyAdvisorProposal } from './overseer-advisor.mjs';
 import { DEFAULT_TRANSPARENCY_CONFIG, normalizeTransparencyConfig, buildTransparencySnapshot } from './prompt-transparency.mjs';
@@ -1668,7 +1668,7 @@ export class RuntimeOverseerOpsMixin {
     }
     return { task: finalTask, resumed };
   }
-  resolveUnknownOperations(id, { operationId, resolution = 'failed', note = 'Resolved by owner after interruption.', resume = false } = {}) {
+  resolveUnknownOperations(id, { operationId, resolution = 'failed', note = 'Resolved by owner after interruption.', resume = false, source = 'owner', overseerProviderId = null } = {}) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     this.crew.assertIdle(id);
     if (!['failed', 'succeeded'].includes(resolution)) {
@@ -1692,7 +1692,8 @@ export class RuntimeOverseerOpsMixin {
         result: {
           ...(op.result && typeof op.result === 'object' ? op.result : {}),
           ok: resolution === 'succeeded',
-          reconciledByOwner: true,
+          reconciledByOwner: source === 'owner',
+          ...(source === 'overseer' ? { reconciledByOverseer: true, overseerProviderId } : {}),
           note: String(note || 'Resolved by owner').slice(0, 400),
           resolvedAt,
         },
@@ -1709,10 +1710,64 @@ export class RuntimeOverseerOpsMixin {
       }
       if (next.status === 'blocked' && !next.blocker) next.status = 'paused';
       return next;
-    }, 'operations.reconciled', { count: unresolved.length, operationId, resolution, source: 'owner' });
+    }, 'operations.reconciled', { count: unresolved.length, operationId, resolution, source, ...(overseerProviderId ? { overseerProviderId } : {}) });
     const resumed = Boolean(resume && updated.status === 'queued');
     if (resumed) this.run(id).catch(() => {});
     return { task: updated, resolvedCount: unresolved.length, resumed };
+  }
+  async reconcileOperationWithOverseer(id, { operationId, resume = true, signal } = {}) {
+    if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
+    this.crew.assertIdle(id);
+    const task = this.getTask(id);
+    if (active.has(task.status) || this.runs.has(id) || this.broker.locks.has(id)) {
+      throw fault('TASK_ACTIVE', 'Pause and wait for active work to settle before reconciling operations.');
+    }
+    const pending = this.getOperations(id).filter(op => !['succeeded', 'failed'].includes(op.status));
+    const targetOp = operationId === undefined ? pending[0] : pending.find(op => op.id === operationId);
+    if (!targetOp || task.pendingApproval || task.pendingQuestion) {
+      throw fault('REVIEW_STALE', 'The pending decision changed. Review the latest activity.');
+    }
+    const overseer = this._resolveOverseer();
+    if (!overseer) {
+      throw fault('OVERSEER_UNAVAILABLE', 'Enable an Overseer model in Settings → Agent behavior to let Overseer handle interrupted steps.');
+    }
+    const verdict = await judgeInterruptedOperation({
+      provider: overseer.provider,
+      backupProviders: overseer.backupProviders || [],
+      operation: targetOp,
+      objective: task.objective || '',
+      customInstructions: overseer.settings?.customInstructions || '',
+      privacy: this.getPrivacySettings(),
+      onOutbound: this.outboundOptions().onOutbound,
+      extraSecrets: this.outboundOptions().extraSecrets,
+      signal,
+    });
+    if (!verdict.ok || verdict.resolution === 'uncertain') {
+      return {
+        ok: false,
+        task: this.getTask(id),
+        resolvedCount: 0,
+        resumed: false,
+        resolution: 'uncertain',
+        reason: verdict.reason,
+        providerId: verdict.providerId || overseer.provider?.id || null,
+      };
+    }
+    const resolved = this.resolveUnknownOperations(id, {
+      operationId: targetOp.id,
+      resolution: verdict.resolution,
+      note: `Overseer (${verdict.providerId || overseer.provider?.id || 'overseer'}): ${verdict.reason}`,
+      resume,
+      source: 'overseer',
+      overseerProviderId: verdict.providerId || overseer.provider?.id || null,
+    });
+    return {
+      ok: true,
+      ...resolved,
+      resolution: verdict.resolution,
+      reason: verdict.reason,
+      providerId: verdict.providerId || overseer.provider?.id || null,
+    };
   }
   renameTask(id, title) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
