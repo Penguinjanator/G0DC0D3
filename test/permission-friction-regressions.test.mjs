@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  createSessionDirectoryGrant,
+  probeExternalFolderGrant,
+  resolveTaskTargetRoot,
+  validateCandidateDirectory,
+} from '../src/workspace-grants.mjs';
+import {
+  derivePatternRule,
+  evaluatePermission,
+  isTrustedReadOnlyWebFetchUrl,
+} from '../src/permissions.mjs';
+
+test('workspace-grants: tolerates pure case differences on macOS APFS while still rejecting real symlinks', async (t) => {
+  const tmpBase = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-grant-case-')));
+  t.after(() => fs.rm(tmpBase, { recursive: true, force: true }));
+
+  const wsDir = path.join(tmpBase, 'workspace');
+  const realDir = path.join(tmpBase, 'LIBERTARIUM');
+  const linkDir = path.join(tmpBase, 'symlink-dir');
+  await fs.mkdir(wsDir, { recursive: true });
+  await fs.mkdir(realDir, { recursive: true });
+  await fs.writeFile(path.join(realDir, 'README.md'), '# hello\n');
+  await fs.symlink(realDir, linkDir);
+
+  const task = { workspace: wsDir, extraDirectories: [] };
+
+  // Real symlinks must always be rejected on every platform.
+  await assert.rejects(() => validateCandidateDirectory(linkDir), err => err.code === 'SYMLINK_DENIED');
+  const linkProbe = await probeExternalFolderGrant(task, path.join(linkDir, 'README.md'), { writing: false });
+  assert.equal(linkProbe.needsApproval, false);
+
+  // On macOS case-insensitive APFS, a wrong-cased path with zero symlinks must trigger the inline grant prompt
+  // with the canonical on-disk directory path, and resolve cleanly once granted.
+  const wrongCaseDir = path.join(tmpBase, 'libertarium');
+  let isCaseInsensitive = false;
+  try {
+    await fs.lstat(wrongCaseDir);
+    isCaseInsensitive = true;
+  } catch {}
+
+  if (process.platform === 'darwin' && isCaseInsensitive) {
+    const validated = await validateCandidateDirectory(wrongCaseDir);
+    assert.equal(validated.path, realDir);
+
+    const probe = await probeExternalFolderGrant(task, path.join(wrongCaseDir, 'README.md'), { writing: false });
+    assert.equal(probe.needsApproval, true);
+    assert.equal(probe.targetDir, realDir);
+    assert.equal(probe.requestedAccess, 'ro');
+
+    const grant = await createSessionDirectoryGrant({
+      dirPath: probe.targetDir,
+      access: 'ro',
+      primaryRoot: wsDir,
+      existingGrants: [],
+    });
+    const grantedTask = { workspace: wsDir, extraDirectories: [grant] };
+
+    // Once granted, wrong-cased path must not re-prompt and must resolve to relPath "README.md".
+    const reProbe = await probeExternalFolderGrant(grantedTask, path.join(wrongCaseDir, 'README.md'), { writing: false });
+    assert.equal(reProbe.needsApproval, false);
+
+    const resolved = await resolveTaskTargetRoot(grantedTask, path.join(wrongCaseDir, 'README.md'), { writing: false });
+    assert.equal(resolved.isExtra, true);
+    assert.equal(resolved.root, realDir);
+    assert.equal(resolved.relPath, 'README.md');
+  }
+});
+
+test('permissions: derivePatternRule suggests origin-scoped pattern for web.fetch and browser.open', () => {
+  const fetchRule = derivePatternRule('web.fetch', { url: 'https://api.fxtwitter.com/elder_plinius/status/123' });
+  assert.deepEqual(fetchRule, {
+    tool: 'web.fetch',
+    pattern: 'https://api.fxtwitter.com/*',
+    label: 'api.fxtwitter.com/*',
+  });
+
+  const browserRule = derivePatternRule('browser.open', { url: 'https://docs.example.org/guide/intro' });
+  assert.deepEqual(browserRule, {
+    tool: 'browser.open',
+    pattern: 'https://docs.example.org/*',
+    label: 'docs.example.org/*',
+  });
+
+  // Must not suggest patterns for credentialed URLs or non-HTTP(S) schemes.
+  assert.equal(derivePatternRule('web.fetch', { url: 'https://user:pass@api.fxtwitter.com/foo' }), null);
+  assert.equal(derivePatternRule('web.fetch', { url: 'file:///etc/passwd' }), null);
+
+  // Suggested pattern matches same origin and rejects lookalike suffix hostnames.
+  const rules = [
+    { tool: 'web.fetch', action: 'ask' },
+    { tool: fetchRule.tool, pattern: fetchRule.pattern, action: 'allow' },
+  ];
+  assert.equal(evaluatePermission(rules, 'web.fetch', { url: 'https://api.fxtwitter.com/other/post' }).action, 'allow');
+  assert.equal(evaluatePermission(rules, 'web.fetch', { url: 'https://api.fxtwitter.com.evil.com/post' }).action, 'ask');
+});
+
+test('permissions: isTrustedReadOnlyWebFetchUrl fast-paths only strict HTTPS trusted public dev/docs hosts', () => {
+  assert.equal(isTrustedReadOnlyWebFetchUrl('https://github.com/lys10s/libertarium'), true);
+  assert.equal(isTrustedReadOnlyWebFetchUrl('https://api.github.com/repos/lys10s/libertarium/contents?per_page=100'), true);
+  assert.equal(isTrustedReadOnlyWebFetchUrl('https://developer.mozilla.org/en-US/docs/Web/API'), true);
+
+  assert.equal(isTrustedReadOnlyWebFetchUrl('http://github.com/lys10s/libertarium'), false);
+  assert.equal(isTrustedReadOnlyWebFetchUrl('https://user:token@api.github.com/user'), false);
+  assert.equal(isTrustedReadOnlyWebFetchUrl('https://github.com:8443/lys10s/libertarium'), false);
+  assert.equal(isTrustedReadOnlyWebFetchUrl('https://github.com.evil.com/lys10s/libertarium'), false);
+  assert.equal(isTrustedReadOnlyWebFetchUrl('https://api.github.com/search?q=' + 'a'.repeat(210)), false);
+  assert.equal(isTrustedReadOnlyWebFetchUrl('https://api.fxtwitter.com/elder_plinius/status/123'), false);
+});

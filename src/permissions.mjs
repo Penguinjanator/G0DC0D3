@@ -230,6 +230,27 @@ const UNSAFE_WILDCARD_BINARIES = new Set([
 ]);
 const TWO_WORD_PREFIX_BINARIES = new Set(['npm', 'pnpm', 'yarn', 'bun', 'git', 'gh', 'cargo', 'go', 'docker', 'kubectl', 'make', 'pytest', 'uv', 'pip', 'swift']);
 
+const TRUSTED_READ_ONLY_FETCH_HOSTS = new Set([
+  'github.com', 'api.github.com', 'raw.githubusercontent.com',
+  'developer.mozilla.org', 'nodejs.org', 'docs.python.org',
+  'npmjs.com', 'www.npmjs.com', 'registry.npmjs.org',
+  'pypi.org', 'crates.io', 'pkg.go.dev',
+  'en.wikipedia.org', 'arxiv.org', 'huggingface.co',
+]);
+
+export function isTrustedReadOnlyWebFetchUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    if (parsed.search.length > 200) return false;
+    return TRUSTED_READ_ONLY_FETCH_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function derivePatternRule(toolName, args = {}) {
   if (toolName === 'process.run' || toolName === 'process.start') {
     const cmd = String(args?.command || '').trim();
@@ -253,6 +274,17 @@ export function derivePatternRule(toolName, args = {}) {
     if (dir && dir.length <= 120) {
       return { tool: toolName, pattern: `${dir}/*`, label: `${dir}/*` };
     }
+  }
+  if ((toolName === 'web.fetch' || toolName === 'browser.open') && typeof args?.url === 'string') {
+    try {
+      const parsed = new URL(args.url.trim());
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname && !parsed.username && !parsed.password) {
+        const origin = parsed.origin;
+        if (origin.length <= 120) {
+          return { tool: toolName, pattern: `${origin}/*`, label: `${parsed.host}/*` };
+        }
+      }
+    } catch {}
   }
   return null;
 }
