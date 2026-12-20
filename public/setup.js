@@ -22,7 +22,7 @@ window.SetupUI = (() => {
     <header class="modal-header"><div class="setup-heading"><span class="brand-mark" aria-hidden="true"></span><div><span class="eyebrow">WELCOME TO GODMODƎ</span><h2 id="setup-title">Choose your defaults</h2></div></div><button type="button" class="icon-button" id="setup-close" aria-label="Close setup">×</button></header>
     <div class="setup-body" id="setup-access">
       <p id="setup-intro">Review before connecting. Change these later in Settings → General.</p>
-      <button type="button" class="button button-quiet" id="setup-migrate">Import workspace from Codex →</button>
+      <button type="button" class="button button-quiet" id="setup-migrate">Import workspace →</button>
       <div class="setup-choice">
         <label for="setup-approval">Who approves actions?</label>
         <select id="setup-approval">

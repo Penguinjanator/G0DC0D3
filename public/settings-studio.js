@@ -85,7 +85,7 @@ function renderSettingsSearchResults(rawQuery) {
   // Search shortcuts without opening import discovery or starting a loop.
   for (const item of [
     { tabId: 'models', tabLabel: 'Models & connections', subtab: 'connections', title: 'Connected apps', desc: 'Manage Codex, Claude Code and Antigravity connections', targetEl: $('#model-connections') },
-    { tabId: 'import', tabLabel: 'Memory & instructions', title: 'Import workspace', desc: 'Import history and migrate local chats from Claude Code, Codex, Antigravity, Gemini or a file' },
+    { tabId: 'import', tabLabel: 'Memory & instructions', title: 'Import workspace', desc: 'Import history and migrate local chats from Claude Code, Codex, Antigravity, Gemini CLI, Pi or a file' },
     { tabId: 'schedules', tabLabel: 'Loops', title: 'Open Loops', desc: 'Autopilot, Dreams, schedules, cron and North Star' },
   ]) {
     if ((item.title + ' ' + item.desc).toLowerCase().includes(q)) matches.push(item);
@@ -239,11 +239,11 @@ async function selectSettingsPane(pane, options = {}) {
   if (pane === 'tools') { await Promise.all([loadPermissionsSettings(), loadHooksSettings(), loadBrowserSettings(), loadPrivacySettings(), typeof loadMcpRegistry === 'function' ? loadMcpRegistry() : Promise.resolve(), typeof hydrateG0dCliStatus === 'function' ? hydrateG0dCliStatus() : Promise.resolve()]); }
   if (pane === 'memory') { await Promise.all([loadMemorySettings(options.query), loadSkillsSettings(), loadPromptLibrary().catch(() => {}), loadTransparencySettings().then(renderPersonalInstructionsFromTransparency)]); }
   if (pane === 'import') {
-    const codexOnly = options.migrate === true;
-    $('#show-chat-import').hidden = !codexOnly;
-    $('.import-harness-card').hidden = codexOnly;
-    $('.import-upload-card').hidden = codexOnly;
-    await Promise.all([codexOnly ? null : loadImportDiscovery(), window.WorkspaceImport?.open(codexOnly)]);
+    const workspaceOnly = options.migrate !== false;
+    $('#show-chat-import').hidden = !workspaceOnly;
+    $('.import-harness-card').hidden = workspaceOnly;
+    $('.import-upload-card').hidden = workspaceOnly;
+    await Promise.all([workspaceOnly ? null : loadImportDiscovery(), window.WorkspaceImport?.open()]);
   }
   if (pane !== settingsPane || searchInput?.value) return;
   if (scrollTarget) expandSetting($(scrollTarget));

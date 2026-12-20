@@ -402,20 +402,21 @@ async function runChat(runtime, providers) {
 }
 
 if (command === 'help' || command === '--help' || command === '-h' || hasFlag('help') || hasFlag('h') || positionals.includes('-h')) {
-  process.stdout.write(`G0DC0D3 — controlled coding harness\n\n  node src/cli.mjs fixtures\n  node src/cli.mjs run --fixture task-board [--providers scripted-primary,scripted-fallback] [--workflow standard] [--scenario refusal] [--plan]\n  node src/cli.mjs run --source /path/to/repo --objective "..." --providers ... [--workflow high] [--plan]\n  node src/cli.mjs chat [--source DIR] [--providers ...] [--workflow ...] [--calls N] [--timeout MS] [--plan]\n  node src/cli.mjs list\n  node src/cli.mjs inspect TASK_ID\n  node src/cli.mjs resume TASK_ID [--calls 30]\n  node src/cli.mjs verify TASK_ID\n  node src/cli.mjs migrate codex [--desktop] --preview | --apply REVISION [--all] | --sync REVISION | --undo BATCH\n  node src/cli.mjs cron list|add|run|pause|resume|rm|plist ...\n  node src/cli.mjs bench [--output DIRECTORY]\n\nWorkflows: ${WORKFLOW_NAMES.join(', ')}\nAll task commands accept --data DIRECTORY. G0D_ENABLE_CODEX=1 opts in to the authenticated experimental CLI bridge.\nServer and CLI must use different data directories while running simultaneously.\n`);
+  process.stdout.write(`G0DC0D3 — controlled coding harness\n\n  node src/cli.mjs fixtures\n  node src/cli.mjs run --fixture task-board [--providers scripted-primary,scripted-fallback] [--workflow standard] [--scenario refusal] [--plan]\n  node src/cli.mjs run --source /path/to/repo --objective "..." --providers ... [--workflow high] [--plan]\n  node src/cli.mjs chat [--source DIR] [--providers ...] [--workflow ...] [--calls N] [--timeout MS] [--plan]\n  node src/cli.mjs list\n  node src/cli.mjs inspect TASK_ID\n  node src/cli.mjs resume TASK_ID [--calls 30]\n  node src/cli.mjs verify TASK_ID\n  node src/cli.mjs migrate <codex|claude|antigravity|gemini|pi> [--desktop] --preview | --apply REVISION [--all] | --sync REVISION | --undo BATCH\n  node src/cli.mjs cron list|add|run|pause|resume|rm|plist ...\n  node src/cli.mjs bench [--output DIRECTORY]\n\nWorkflows: ${WORKFLOW_NAMES.join(', ')}\nAll task commands accept --data DIRECTORY. G0D_ENABLE_CODEX=1 opts in to the authenticated experimental CLI bridge.\nServer and CLI must use different data directories while running simultaneously.\n`);
 } else if (command === 'migrate') {
-  if (positionals[0] !== 'codex') throw new Error('Use g0d migrate codex --preview');
-  const { previewWorkspace, migrateWorkspace } = await import('./workspace-import.mjs');
+  const source = positionals[0];
+  const { previewWorkspace, migrateWorkspace, supportedSource } = await import('./workspace-import.mjs');
+  if (!supportedSource(source)) throw new Error('Use g0d migrate <codex|claude|antigravity|gemini|pi> --preview');
   const revision = option('apply') || option('sync');
-  const preview = option('undo') && !hasFlag('review') && !hasFlag('preview') ? null : await previewWorkspace(null);
+  const preview = option('undo') && !hasFlag('review') && !hasFlag('preview') ? null : await previewWorkspace(null, undefined, source);
   if (hasFlag('preview') || hasFlag('review') || (!revision && !option('undo'))) {
     print({ destination: dataDir, ...preview, next: 'Review the plan. Close Godmode before applying to the same data directory. Use --apply REVISION for chats, --all to include skills and paused schedules.' });
   } else {
     if (option('undo') && revision) throw new Error('Choose either apply or undo.');
     const runtime = new Runtime({ dataDir, startScheduler: false });
     try {
-      print(await migrateWorkspace(runtime, undefined, option('undo') ? { undo: option('undo') } : {
-        revision, chats: true, preferences: true, planMode: preview.prefs.sandbox_mode === 'read-only',
+      print(await migrateWorkspace(runtime, undefined, option('undo') ? { source, undo: option('undo') } : {
+        source, revision, chats: true, preferences: true, planMode: preview.prefs.sandbox_mode === 'read-only',
         skills: hasFlag('all') ? preview.skills : [],
         schedules: hasFlag('all') ? preview.schedules.filter(s => !s.reason).map(s => s.id) : [],
       }));

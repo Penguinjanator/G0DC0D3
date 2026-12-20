@@ -879,8 +879,17 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <p>Pick up where you left off. Your original files stay untouched.</p>
       </header>
 
-      <section class="settings-card migration" id="workspace-import" aria-label="Codex workspace">
-        <div class="migration-row"><div><h4>From Codex</h4><p class="field-help">Chats, project folders, skills and schedules</p></div>
+      <section class="settings-card migration" id="workspace-import" aria-label="Local workspace">
+        <div class="migration-row"><div>
+          <label for="workspace-source">Import from</label>
+          <select id="workspace-source">
+            <option value="codex">Codex</option>
+            <option value="claude">Claude Code</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="gemini">Gemini CLI</option>
+            <option value="pi">Pi</option>
+          </select>
+        </div>
           <button type="button" class="button button-primary" id="workspace-scan">Review import</button>
         </div>
         <div id="workspace-review"></div>
@@ -889,7 +898,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <div id="workspace-transcript"></div>
         <div id="workspace-library"></div>
       </section>
-      <button type="button" id="show-chat-import" class="button button-quiet" hidden>Other apps and individual chats</button>
+      <button type="button" id="show-chat-import" class="button button-quiet" hidden>Individual chats and exports</button>
       <section class="settings-card import-harness-card" aria-label="Local harness chat history">
         <div class="settings-card-head import-card-head">
           <div>

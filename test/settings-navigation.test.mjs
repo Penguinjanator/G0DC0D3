@@ -63,6 +63,9 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     })()`);
     assert.equal(await evaluate('window.scans'), 0);
     await evaluate("document.querySelector('.settings-search-hit').click()");
+    await waitFor(() => evaluate("document.querySelector('#show-chat-import').checkVisibility()"), 'workspace picker');
+    assert.equal(await evaluate('window.scans'), 0);
+    await evaluate("document.querySelector('#show-chat-import').click()");
     await waitFor(() => evaluate("window.scans === 1 && document.querySelector('#import-heading').checkVisibility()"), 'import opened explicitly');
     await evaluate("document.querySelector('#settings-import-back').click()");
     assert.equal(await evaluate("document.querySelector('#settings-import-open').checkVisibility()"), true);
@@ -88,8 +91,18 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
   }
   await evaluate("window.scans = 0");
   await evaluate("openSettings('import', { migrate: true })");
+  assert.deepEqual(await evaluate("Array.from(document.querySelector('#workspace-source').options, o => o.value)"),
+    ['codex', 'claude', 'antigravity', 'gemini', 'pi']);
+  await evaluate("document.querySelector('#workspace-scan').click()");
   await waitFor(() => evaluate("!!document.querySelector('#workspace-apply')"), 'workspace preview');
-  assert.equal(await evaluate('window.scans'), 0, 'Codex review should not scan unrelated apps');
+  for (const value of ['claude','antigravity','gemini','pi','codex']) {
+    await evaluate("(() => { const app = document.querySelector('#workspace-source'); app.value = '" + value + "'; app.dispatchEvent(new Event('change')); })()");
+    assert.equal(await evaluate("!!document.querySelector('#workspace-apply')"), false, 'switching apps clears the review');
+    await evaluate("document.querySelector('#workspace-scan').click()");
+    await waitFor(() => evaluate("!!document.querySelector('#workspace-apply')"), value + ' review');
+    assert.equal(await evaluate("document.querySelector('#workspace-apply').disabled"), value !== 'codex');
+  }
+  assert.equal(await evaluate('window.scans'), 0, 'Review should not scan unrelated apps');
   assert.equal(await evaluate("document.querySelector('.settings-body').scrollWidth <= document.querySelector('.settings-body').clientWidth + 2"), true);
   await evaluate("document.querySelector('#workspace-apply').click()");
   await waitFor(() => evaluate("!!document.querySelector('#workspace-library summary')"), 'imported chat');

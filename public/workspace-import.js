@@ -5,11 +5,13 @@ window.WorkspaceImport = (() => {
   const transcript = $('#workspace-transcript');
   const results = $('#workspace-results');
   const library = $('#workspace-library');
+  const source = $('#workspace-source');
+  const label = () => source.selectedOptions[0].textContent;
   const scan = $('#workspace-scan');
   const status = $('#workspace-status');
   const esc = value => escapeHTML(String(value ?? ''));
   const url = '/api/import/workspace';
-  const post = body => api(url, { method: 'POST', body: JSON.stringify({ source: 'codex', ...body }) });
+  const post = body => api(url, { method: 'POST', body: JSON.stringify({ source: source.value, ...body }) });
   const button = (action, text, id = '') => `<button type="button" class="button button-quiet" data-move="${action}" data-ref="${esc(id)}">${esc(text)}</button>`;
   const note = text => `<p class="field-help">${esc(text)}</p>`;
   const warnings = list => list.length ? `<details><summary>Needs attention · ${list.length}</summary>
@@ -38,7 +40,7 @@ window.WorkspaceImport = (() => {
     scan.textContent = 'Rescan';
     review.innerHTML = `<div class="migration-choices">
       ${p.chats ? option('chats', 'all', 'All conversations · ' + p.chats,
-        p.archived + ' archived. Keeps message text locally. Skips tool logs, attachments and internal reasoning.', true) : note('No local Codex conversations found.')}
+        (p.archived ? p.archived + ' archived. ' : '') + 'Keeps message text locally. Skips tool logs, attachments and internal reasoning.', true) : note('No local conversations found for ' + label() + '.')}
       ${p.projects.length ? `<details><summary>Project folders · ${p.projects.length}</summary>
         ${note('Paths only. Review and attach a repository when you open a chat.')}
         <div class="migration-list">${p.projects.map(note).join('')}</div></details>` : ''}
@@ -53,7 +55,7 @@ window.WorkspaceImport = (() => {
           [s.sourcePath, s.expression, dates(s)].filter(Boolean).join(' · '))).join('')}</div></details>` : ''}
       <details><summary>Permissions and connections</summary>
         ${p.chats ? option('plan', 'plan', 'Start in Plan mode', 'Review changes before editing. No permission grants are copied.', prefs.sandbox_mode === 'read-only') : ''}
-        ${note([prefs.sandbox_mode, prefs.approval_policy].filter(Boolean).join(' / ') || 'No Codex permissions found')}
+        ${note([prefs.sandbox_mode, prefs.approval_policy].filter(Boolean).join(' / ') || 'No permission settings found')}
         ${note('Suggested · ' + p.permission + '. Godmode keeps your current defaults. Commands and network start off for imported chats.')}
         ${note('No credentials, tool grants or memory entries are copied.')}
         ${p.mcp.length ? note('Reconnect MCP servers manually · ' + p.mcp.join(', ')) : ''}
@@ -73,8 +75,12 @@ window.WorkspaceImport = (() => {
     apply.disabled = busy || !review.querySelector('input:checked:enabled:not([data-group="preferences"]):not([data-group="plan"])');
   }
 
+  let historyRequest = 0;
   async function list(start = 0) {
-    const data = await api(url + '/history?offset=' + start);
+    const request = ++historyRequest;
+    const app = source.value;
+    const data = await api(url + '/history?source=' + app + '&offset=' + start);
+    if (request !== historyRequest || source.value !== app) return;
     offset = start;
     batch = data.batch;
     library.innerHTML = `${data.chats.length ? `<details><summary>Imported conversations</summary>
@@ -88,10 +94,10 @@ window.WorkspaceImport = (() => {
   }
 
   async function archive(id, start) {
-    const data = await api(url + '/history?id=' + encodeURIComponent(id) + '&offset=' + start);
+    const data = await api(url + '/history?source=' + source.value + '&id=' + encodeURIComponent(id) + '&offset=' + start);
     transcript.innerHTML = `<div class="migration-row"><h4>Transcript · ${data.total} messages</h4>${button('close','Close')}</div>
       <div class="migration-list migration-transcript" tabindex="0">${data.messages.map(m =>
-        `<strong>${m.role === 'user' ? 'You' : 'Codex'}</strong><p>${esc(m.text)}</p>`).join('')}</div>
+        `<strong>${m.role === 'user' ? 'You' : esc(data.label || 'Assistant')}</strong><p>${esc(m.text)}</p>`).join('')}</div>
       ${start ? button('previous','Previous',id) : ''}${start + data.messages.length < data.total ? button('next','Next',id) : ''}`;
     transcript.dataset.offset = String(start);
     transcript.scrollIntoView({ block: 'nearest' });
@@ -101,13 +107,13 @@ window.WorkspaceImport = (() => {
     if (busy) return;
     busy = true;
     root.setAttribute('aria-busy', 'true');
-    scan.disabled = true;
+    source.disabled = scan.disabled = true;
     update();
     try {
       if (action === 'scan') {
         reset();
         results.replaceChildren();
-        status.textContent = 'Checking local Codex files…';
+        status.textContent = 'Checking local ' + label() + ' files…';
         plan = await post({ previewOnly: true });
         renderPlan(plan);
         status.textContent = '';
@@ -119,8 +125,8 @@ window.WorkspaceImport = (() => {
         status.textContent = 'Importing on this device… You can close Settings.';
         const r = await post(selection);
         status.textContent = [
-          r.imported && r.imported + ' new chats', r.updated && r.updated + ' synced',
-          r.archived && r.archived + ' transcripts added', r.skills && r.skills + (r.skills === 1 ? ' skill' : ' skills'),
+          r.imported && r.imported + (r.imported === 1 ? ' new chat' : ' new chats'), r.updated && r.updated + ' synced',
+          r.archived && r.archived + (r.archived === 1 ? ' transcript added' : ' transcripts added'), r.skills && r.skills + (r.skills === 1 ? ' skill' : ' skills'),
           r.schedules && r.schedules + (r.schedules === 1 ? ' paused schedule' : ' paused schedules'),
           r.existing && r.existing + ' already here',
         ].filter(Boolean).join(' · ') || 'No changes';
@@ -130,7 +136,7 @@ window.WorkspaceImport = (() => {
         if (!$('.import-harness-card').hidden) await loadImportDiscovery();
       } else if (action === 'undo' && batch) {
         const undo = batch;
-        if (!await confirmModal({ title: 'Undo last import?', message: 'Remove unchanged copies and roll back the latest sync. Edited chats, attached projects and changed schedules stay here. Codex stays untouched.', confirmLabel: 'Undo import', danger: true })) return;
+        if (!await confirmModal({ title: 'Undo last ' + label() + ' import?', message: 'Remove unchanged copies and roll back the latest sync. Edited chats, attached projects and changed schedules stay here. Original files stay untouched.', confirmLabel: 'Undo import', danger: true })) return;
         const r = await post({ undo });
         reset();
         status.textContent = `${r.removed} changes undone · ${r.kept} kept`;
@@ -157,13 +163,14 @@ window.WorkspaceImport = (() => {
     } finally {
       busy = false;
       root.removeAttribute('aria-busy');
-      scan.disabled = false;
+      source.disabled = scan.disabled = false;
       update();
     }
   }
 
-  $('#show-chat-import').addEventListener('click', () => selectSettingsPane('import'));
+  $('#show-chat-import').addEventListener('click', () => selectSettingsPane('import', { migrate: false }));
   $('#settings-dialog').addEventListener('close', () => {
+    historyRequest++;
     if (!busy) reset();
     transcript.replaceChildren();
     library.replaceChildren();
@@ -175,12 +182,15 @@ window.WorkspaceImport = (() => {
     const el = event.target.closest('[data-move]');
     if (el) execute(el.dataset.move, el.dataset.ref);
   });
-  return { async open(migrate) {
+  async function open() {
     if (busy) return;
     reset();
+    batch = null;
+    library.replaceChildren();
     results.replaceChildren();
     status.textContent = '';
     try { await list(); } catch (e) { status.textContent = e.message; }
-    if (migrate) await execute('scan');
-  } };
+  }
+  source.addEventListener('change', open);
+  return { open };
 })();

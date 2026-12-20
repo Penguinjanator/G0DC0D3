@@ -1,40 +1,48 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { scanCodex, readSession, digest, effortFor } from './codex-workspace.mjs';
+import { scanWorkspace, supportedSource, readSession, digest, effortFor } from './workspace-sources.mjs';
 import { importNormalizedChat, existingImportMap, importedEvents } from './chat-import.mjs';
 import { saveUserSkill, deleteUserSkill } from './skills.mjs';
+
+export { supportedSource };
 
 const busy = new WeakSet();
 const problem = (message, status = 400) => Object.assign(new Error(message), { status, code: 'WORKSPACE_IMPORT' });
 const rows = (store, batch) => store._stmt('SELECT * FROM workspace_imports WHERE batch=? ORDER BY rowid DESC').all(batch);
-const latest = store => store._stmt("SELECT batch FROM workspace_imports WHERE batch NOT LIKE 'kept:%' ORDER BY rowid DESC LIMIT 1").get()?.batch || null;
+// Each app has its own undo stack. Include pre-upgrade Codex receipts.
+const latest = (store, source) => store._stmt(
+  "SELECT batch FROM workspace_imports WHERE batch LIKE ? OR (? = 'codex' AND instr(batch, ':') = 0) ORDER BY rowid DESC LIMIT 1"
+).get(source + ':%', source)?.batch || null;
 const record = (store, batch, kind, ref, source, info) =>
   store._stmt('INSERT INTO workspace_imports(batch,kind,ref,source,info) VALUES(?,?,?,?,?)').run(batch, kind, ref, source, JSON.stringify(info));
 
-export function workspaceHistory(store, { id, offset = 0 } = {}) {
+export function workspaceHistory(store, { id, offset = 0, source = 'codex' } = {}) {
   const start = Math.max(0, Math.trunc(Number(offset) || 0));
+  if (!supportedSource(source)) throw problem('Choose a supported workspace.');
   if (id) {
+    const origin = store._getTaskSlim(id)?.importedFrom;
+    if (origin?.harness !== source) return { total: 0, messages: [], label: null };
     const total = store._stmt('SELECT count(*) AS n FROM workspace_turns WHERE task_id=?').get(id).n;
     const messages = store._stmt('SELECT data FROM workspace_turns WHERE task_id=? AND position>=? ORDER BY position LIMIT 30')
       .all(id, start).map(row => JSON.parse(row.data));
-    return { total, messages };
+    return { total, messages, label: total ? origin.harnessLabel : null };
   }
-  const chats = store._stmt("SELECT ref FROM workspace_imports WHERE kind='chat' GROUP BY ref ORDER BY max(rowid) LIMIT 51 OFFSET ?")
-    .all(start).map(({ ref }) => {
+  const chats = store._stmt("SELECT ref FROM workspace_imports WHERE kind='chat' AND source LIKE ? GROUP BY ref ORDER BY max(rowid) LIMIT 51 OFFSET ?")
+    .all(source + ':%', start).map(({ ref }) => {
       const t = store._getTaskSlim(ref);
       return { id: ref, title: t.title, project: t.importedFrom.sourceCwd, attached: !!t.codeWorkspace };
     });
-  return { batch: latest(store), more: chats.length > 50, chats: chats.slice(0, 50) };
+  return { batch: latest(store, source), more: chats.length > 50, chats: chats.slice(0, 50) };
 }
 
-export async function previewWorkspace(runtime, homeDir) {
-  const { sessions, schedules, skills, titles, ...info } = await scanCodex(homeDir);
+export async function previewWorkspace(runtime, homeDir, source = 'codex') {
+  const { sessions, schedules, skills, titles, ...info } = await scanWorkspace(homeDir, source);
   const permission = info.prefs.sandbox_mode === 'read-only' ? 'Read-only'
     : info.prefs.sandbox_mode === 'workspace-write' ? 'Ask for risky actions' : 'Review permissions';
   return { ...info, permission, chats: sessions.length, archived: sessions.filter(x => x.relative.startsWith('archived_sessions/')).length,
     schedules: schedules.map(({ prompt, ...s }) => s), skills: skills.map(({ name }) => name),
-    zone: Intl.DateTimeFormat().resolvedOptions().timeZone, batch: runtime ? latest(runtime.store) : null };
+    zone: Intl.DateTimeFormat().resolvedOptions().timeZone, batch: runtime ? latest(runtime.store, source) : null };
 }
 
 function unchanged(runtime, id, info) {
@@ -109,9 +117,9 @@ async function skillHash(store, name) {
   return digest(await fs.readFile(file, 'utf8'));
 }
 
-async function undo(runtime, batch, check) {
+async function undo(runtime, batch, check, source) {
   const store = runtime.store;
-  if (typeof batch !== 'string' || !batch || batch !== latest(store)) throw problem('Review the latest import before undoing it.', 409);
+  if (typeof batch !== 'string' || !batch || batch !== latest(store, source)) throw problem('Review the latest import before undoing it.', 409);
   let removed = 0, kept = 0;
   for (const { kind, ref, info: raw } of rows(store, batch)) {
     check();
@@ -137,10 +145,12 @@ async function undo(runtime, batch, check) {
     else store._stmt('DELETE FROM workspace_imports WHERE batch=? AND kind=? AND ref=?').run(batch, kind, ref);
   }
   store.checkpointDeletedData();
-  return { removed, kept, batch: latest(store) };
+  return { removed, kept, batch: latest(store, source) };
 }
 
 export async function migrateWorkspace(runtime, homeDir, input = {}) {
+  const { source = 'codex' } = input;
+  if (!supportedSource(source)) throw problem('Choose a supported workspace.');
   if (busy.has(runtime)) throw problem('An import is already running.', 409);
   const epoch = runtime._burnEpoch;
   const check = () => {
@@ -150,11 +160,11 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
   check();
   busy.add(runtime);
   try {
-    if (input.undo) return await undo(runtime, input.undo, check);
-    const scan = await scanCodex(homeDir);
+    if (input.undo) return await undo(runtime, input.undo, check, source);
+    const scan = await scanWorkspace(homeDir, source);
     check();
-    if (scan.revision !== input.revision) throw problem('Codex changed. Review the workspace again.', 409);
-    const batch = randomUUID(), { store } = runtime;
+    if (scan.revision !== input.revision) throw problem('Source changed. Review the workspace again.', 409);
+    const batch = source + ':' + randomUUID(), { store } = runtime;
     const report = { imported: 0, updated: 0, archived: 0, existing: 0, conflict: 0, skills: 0, schedules: 0, warnings: [...scan.warnings] };
     if (input.chats === true) {
       const importMap = existingImportMap(store);
@@ -164,7 +174,8 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
           const chat = await readSession(item);
           check();
           const id = importMap.get(chat.importKey);
-          if (id) {
+          if (!supportedSource(source)) throw problem('Choose a supported workspace.');
+  if (id) {
             const result = syncChat(runtime, batch, id, chat);
             report[result]++;
             if (result === 'conflict') report.warnings.push('Changes on both sides · ' + chat.title);
@@ -212,6 +223,6 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
         report.schedules++;
       } catch { report.warnings.push('Review schedule · ' + job.name); }
     }
-    return { ...report, batch: latest(store) };
+    return { ...report, batch: latest(store, source) };
   } finally { busy.delete(runtime); }
 }

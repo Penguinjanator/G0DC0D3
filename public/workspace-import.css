@@ -1,4 +1,6 @@
 .migration { overflow-wrap: anywhere; }
+.migration label[for="workspace-source"] { font-size: .8125rem; color: var(--muted); }
+#workspace-source { width: 100%; max-width: 21rem; display: block; margin-top: .35rem; }
 #show-chat-import, #setup-migrate, #settings-pane-import .button { max-width: 100%; white-space: normal; }
 .migration-row {
   display: flex;

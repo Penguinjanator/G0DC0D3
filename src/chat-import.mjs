@@ -30,6 +30,12 @@ export const HARNESS_META = Object.freeze({
     shortLabel: 'Gemini',
     defaultHint: '~/.gemini/tmp',
   },
+  pi: {
+    id: 'pi',
+    label: 'Pi',
+    shortLabel: 'Pi',
+    defaultHint: '~/.pi/agent/sessions',
+  },
   chatgpt: {
     id: 'chatgpt',
     label: 'ChatGPT Export',
@@ -246,8 +252,20 @@ function isClaudeSystemWrapper(text) {
   return false;
 }
 
+// Workspace archives retain visible text only, even for unknown tool block types.
+function visibleContent(value, meta) {
+  if (!meta.archive) return value;
+  return (Array.isArray(value) ? value : [value]).filter(part =>
+    typeof part === 'string' || (typeof part?.text === 'string' && !part.thought && (!part.type || part.type === 'text')));
+}
+
 export function parseClaudeJsonl(rawText, meta = {}) {
-  const lines = String(rawText || '').split('\n');
+  const parser = claudeTranscript(meta);
+  for (const line of String(rawText || '').split('\n')) parser.push(line);
+  return parser.finish(rawText);
+}
+
+export function claudeTranscript(meta) {
   const rawMessages = [];
   let title = '';
   let sessionId = '';
@@ -257,12 +275,12 @@ export function parseClaudeJsonl(rawText, meta = {}) {
   let updatedAt = null;
   let pendingThinking = '';
 
-  for (const line of lines) {
-    if (!line.trim()) continue;
+  function push(line) {
+    if (!line.trim()) return;
     let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (!obj || typeof obj !== 'object') continue;
-    if (obj.isSidechain || obj.isMeta) continue;
+    try { obj = JSON.parse(line); } catch (e) { if (meta.archive) throw e; return; }
+    if (!obj || typeof obj !== 'object') return;
+    if (obj.isSidechain || obj.isMeta || obj.isCompactSummary) return;
     if (!sessionId && typeof obj.sessionId === 'string' && obj.sessionId) sessionId = obj.sessionId;
     if (!cwd && typeof obj.cwd === 'string' && obj.cwd) cwd = obj.cwd;
     const ts = toIso(obj.timestamp);
@@ -273,53 +291,57 @@ export function parseClaudeJsonl(rawText, meta = {}) {
 
     if (obj.type === 'custom-title' && typeof obj.customTitle === 'string' && obj.customTitle.trim()) {
       title = obj.customTitle.trim();
-      continue;
+      return;
     }
     if (obj.type === 'summary' && !title && typeof obj.summary === 'string' && obj.summary.trim()) {
       title = obj.summary.trim();
-      continue;
+      return;
     }
 
     if (obj.type === 'user' && obj.message) {
       pendingThinking = '';
-      const { text } = extractTextParts(obj.message.content);
+      const { text } = extractTextParts(visibleContent(obj.message.content, meta));
       const cleanedUserText = stripTagBlocks(decodeCommonEntities(text), CLAUDE_WRAPPER_TAGS).trim();
       if (cleanedUserText && !isClaudeSystemWrapper(text)) {
         rawMessages.push({ role: 'user', text: cleanedUserText, time: ts });
       }
-      continue;
+      return;
     }
 
     if (obj.type === 'assistant' && obj.message && !obj.isApiErrorMessage) {
       if (typeof obj.message.model === 'string' && obj.message.model && obj.message.model !== '<synthetic>') {
         model = obj.message.model;
       }
-      const { text, thinking } = extractTextParts(obj.message.content, { includeThinking: true });
+      const { text, thinking } = extractTextParts(visibleContent(obj.message.content, meta), { includeThinking: !meta.archive });
       if (thinking && !text) {
         pendingThinking = pendingThinking ? `${pendingThinking}\n\n${thinking}` : thinking;
       } else if (text) {
         const mergedThinking = [pendingThinking, thinking].filter(Boolean).join('\n\n');
         pendingThinking = '';
-        rawMessages.push({ role: 'assistant', text, thinking: mergedThinking, time: ts, model: obj.message.model || model });
+        rawMessages.push({ role: 'assistant', text, thinking: mergedThinking, time: ts, model: meta.archive ? model : obj.message.model || model });
       }
     }
   }
 
-  const messages = mergeConsecutiveTurns(rawMessages);
-  if (!messages.length || !messages.some(m => m.role === 'user')) return null;
-  const resolvedId = sessionId || meta.sourceId || sha16(meta.sourcePath || rawText);
-  return {
-    harness: 'claude',
-    harnessLabel: HARNESS_META.claude.label,
-    sourceId: resolvedId,
-    importKey: `claude:${resolvedId}`,
-    title: deriveTitle(title, messages, 'Claude Code session'),
-    sourceCwd: cwd || meta.sourceCwd || null,
-    originalModel: model,
-    startedAt: startedAt || meta.mtimeIso || new Date().toISOString(),
-    updatedAt: updatedAt || meta.mtimeIso || startedAt || new Date().toISOString(),
-    messages,
-  };
+  function finish(rawText = '') {
+    const messages = mergeConsecutiveTurns(rawMessages);
+    if (!messages.length || !messages.some(m => m.role === 'user')) return null;
+    const resolvedId = sessionId || meta.sourceId || sha16(meta.sourcePath || rawText);
+    return {
+      harness: 'claude',
+      harnessLabel: HARNESS_META.claude.label,
+      sourceId: resolvedId,
+      importKey: `claude:${resolvedId}`,
+      title: deriveTitle(title, messages, 'Claude Code session'),
+      sourceCwd: cwd || meta.sourceCwd || null,
+      originalModel: model,
+      startedAt: startedAt || meta.mtimeIso || new Date().toISOString(),
+      updatedAt: updatedAt || meta.mtimeIso || startedAt || new Date().toISOString(),
+      messages,
+      ...(meta.archive ? { transcript: rawMessages } : {}),
+    };
+  }
+  return { push, finish };
 }
 
 const CODEX_WRAPPER_TAGS = ['environment_context', 'permissions instructions', 'collaboration_mode', 'INSTRUCTIONS', 'user_instructions', 'turn_aborted'];
@@ -446,17 +468,22 @@ function cleanAntigravityUserInput(text) {
 }
 
 export function parseAntigravityJsonl(rawText, meta = {}) {
-  const lines = String(rawText || '').split('\n');
+  const parser = antigravityTranscript(meta);
+  for (const line of String(rawText || '').split('\n')) parser.push(line);
+  return parser.finish(rawText);
+}
+
+export function antigravityTranscript(meta) {
   const rawMessages = [];
   let model = null;
   let startedAt = null;
   let updatedAt = null;
 
-  for (const line of lines) {
-    if (!line.trim()) continue;
+  function push(line) {
+    if (!line.trim()) return;
     let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (!obj || typeof obj !== 'object') continue;
+    try { obj = JSON.parse(line); } catch (e) { if (meta.archive) throw e; return; }
+    if (!obj || typeof obj !== 'object') return;
     const ts = toIso(obj.created_at || obj.timestamp);
     if (ts) {
       if (!startedAt || ts < startedAt) startedAt = ts;
@@ -465,43 +492,54 @@ export function parseAntigravityJsonl(rawText, meta = {}) {
 
     const type = String(obj.type || '').toUpperCase();
     if (type === 'USER_INPUT') {
-      const rawContent = typeof obj.content === 'string' ? obj.content : extractTextParts(obj.content).text;
+      const rawContent = typeof obj.content === 'string' ? obj.content : extractTextParts(visibleContent(obj.content, meta)).text;
       const cleaned = cleanAntigravityUserInput(rawContent);
       if (cleaned) rawMessages.push({ role: 'user', text: cleaned, time: ts });
-      continue;
+      return;
     }
     if (type === 'PLANNER_RESPONSE') {
       if (typeof obj.model === 'string' && obj.model) model = obj.model;
-      const rawResp = typeof obj.content === 'string' ? obj.content : extractTextParts(obj.content).text;
+      const rawResp = typeof obj.content === 'string' ? obj.content : extractTextParts(visibleContent(obj.content, meta)).text;
       const content = rawResp.trim();
-      const thinking = typeof obj.thinking === 'string' ? obj.thinking.trim() : '';
+      const thinking = !meta.archive && typeof obj.thinking === 'string' ? obj.thinking.trim() : '';
       if (content) {
-        rawMessages.push({ role: 'assistant', text: content, thinking, time: ts, model: obj.model || model });
+        rawMessages.push({ role: 'assistant', text: content, thinking, time: ts, model: meta.archive ? model : obj.model || model });
       }
     }
   }
 
-  const messages = mergeConsecutiveTurns(rawMessages);
-  // Skip internal subagent brain directories that never had an interactive USER_INPUT
-  if (!messages.length || !messages.some(m => m.role === 'user')) return null;
-  const resolvedId = meta.sourceId || sha16(meta.sourcePath || rawText);
-  return {
-    harness: 'antigravity',
-    harnessLabel: HARNESS_META.antigravity.label,
-    sourceId: resolvedId,
-    importKey: `antigravity:${resolvedId}`,
-    title: deriveTitle(meta.title || '', messages, 'Antigravity conversation'),
-    sourceCwd: meta.sourceCwd || null,
-    originalModel: model,
-    startedAt: startedAt || meta.mtimeIso || new Date().toISOString(),
-    updatedAt: updatedAt || meta.mtimeIso || startedAt || new Date().toISOString(),
-    messages,
-  };
+  function finish(rawText = '') {
+    const messages = mergeConsecutiveTurns(rawMessages);
+    // Skip internal subagent brain directories that never had an interactive USER_INPUT
+    if (!messages.length || !messages.some(m => m.role === 'user')) return null;
+    const resolvedId = meta.sourceId || sha16(meta.sourcePath || rawText);
+    return {
+      harness: 'antigravity',
+      harnessLabel: HARNESS_META.antigravity.label,
+      sourceId: resolvedId,
+      importKey: `antigravity:${resolvedId}`,
+      title: deriveTitle(meta.title || '', messages, 'Antigravity conversation'),
+      sourceCwd: meta.sourceCwd || null,
+      originalModel: model,
+      startedAt: startedAt || meta.mtimeIso || new Date().toISOString(),
+      updatedAt: updatedAt || meta.mtimeIso || startedAt || new Date().toISOString(),
+      messages,
+      ...(meta.archive ? { transcript: rawMessages } : {}),
+    };
+  }
+  return { push, finish };
 }
 
 export function parseGeminiJson(rawText, meta = {}) {
   let obj;
   try { obj = JSON.parse(rawText); } catch { return null; }
+  return parseSessionMessages(obj, meta, rawText);
+}
+
+// Gemini records and the selected Pi branch both provide an ordered message list.
+export function parseSessionMessages(obj, meta, rawText = '') {
+  const harness = meta.harness === 'pi' ? 'pi' : 'gemini';
+  if (meta.archive && obj?.kind === 'subagent') return null;
   if (!obj || typeof obj !== 'object' || !Array.isArray(obj.messages)) return null;
   const rawMessages = [];
   let model = null;
@@ -511,8 +549,8 @@ export function parseGeminiJson(rawText, meta = {}) {
     const role = t === 'user' ? 'user' : (t === 'gemini' || t === 'model' || t === 'assistant') ? 'assistant' : null;
     if (!role) continue;
     if (typeof m.model === 'string' && m.model) model = m.model;
-    const { text, thinking } = extractTextParts(m.content, { includeThinking: true });
-    const thoughts = Array.isArray(m.thoughts)
+    const { text, thinking } = extractTextParts(visibleContent(m.content, meta), { includeThinking: !meta.archive });
+    const thoughts = !meta.archive && Array.isArray(m.thoughts)
       ? m.thoughts.map(x => (typeof x === 'string' ? x : x?.description || x?.subject || '')).filter(Boolean).join('\n')
       : '';
     if (text) {
@@ -521,26 +559,27 @@ export function parseGeminiJson(rawText, meta = {}) {
         text,
         thinking: thinking || thoughts,
         time: toIso(m.timestamp),
-        model: m.model || model,
+        model: meta.archive ? model : m.model || model,
       });
     }
   }
   const messages = mergeConsecutiveTurns(rawMessages);
-  if (!messages.length) return null;
+  if (!messages.length || (meta.archive && !messages.some(m => m.role === 'user'))) return null;
   const resolvedId = String(obj.sessionId || meta.sourceId || sha16(meta.sourcePath || rawText));
   const startedAt = toIso(obj.startTime, messages[0]?.time || meta.mtimeIso || new Date().toISOString());
   const updatedAt = toIso(obj.lastUpdated, messages.at(-1)?.time || meta.mtimeIso || startedAt);
   return {
-    harness: 'gemini',
-    harnessLabel: HARNESS_META.gemini.label,
+    harness,
+    harnessLabel: HARNESS_META[harness].label,
     sourceId: resolvedId,
-    importKey: `gemini:${resolvedId}`,
-    title: deriveTitle(obj.title || '', messages, 'Gemini CLI session'),
+    importKey: `${harness}:${resolvedId}`,
+    title: deriveTitle(obj.title || obj.summary || '', messages, HARNESS_META[harness].label + ' session'),
     sourceCwd: meta.sourceCwd || null,
     originalModel: model,
     startedAt,
     updatedAt,
     messages,
+    ...(meta.archive ? { transcript: rawMessages, effort: meta.effort } : {}),
   };
 }
 

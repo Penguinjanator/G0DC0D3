@@ -1,0 +1,320 @@
+// Read only the supported local files. No source path, command or credential is
+// accepted from a client. A preview never starts a model, MCP server or job.
+import { constants, promises as fs } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createInterface } from 'node:readline';
+import path from 'node:path';
+import os from 'node:os';
+import { parseGeminiJson } from './chat-import.mjs';
+import { transcriptReader } from './workspace-transcripts.mjs';
+import { previewCronRuns } from './cron.mjs';
+import { parseSkillMarkdown, SKILL_SLUG_RE } from './skills.mjs';
+
+export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const efforts = new Map([['off','fast'],['minimal','fast'],['low','fast'],['high','high'],['xhigh','max'],['max','max']]);
+export const effortFor = value => efforts.get(value) || 'medium';
+const mib = 1024 * 1024;
+
+async function checked(root, relative, dir = false) {
+  let file = root, stat;
+  for (const segment of relative.split('/')) {
+    if (!segment || segment === '.' || segment === '..' || segment.includes(path.sep)) throw Error('Invalid path');
+    file = path.join(file, segment);
+    stat = await fs.lstat(file);
+    if (stat.isSymbolicLink()) throw Error('Linked source skipped');
+  }
+  if (!(dir ? stat.isDirectory() : stat.isFile()) || await fs.realpath(file) !== file) throw Error('Unsupported source');
+  return { file, stat };
+}
+
+async function read(root, relative, limit, fn) {
+  const { file, stat } = await checked(root, relative);
+  if (!stat.size || stat.size > limit) throw Error('File size outside import range');
+  const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  try {
+    const current = await handle.stat();
+    if (!current.isFile() || current.ino !== stat.ino || current.dev !== stat.dev || current.size !== stat.size) throw Error('Source changed');
+    return fn ? await fn(handle, current) : await handle.readFile('utf8');
+  } finally { await handle.close(); }
+}
+
+const stamp = stat => [stat.size, stat.mtimeMs, stat.ino];
+export async function readSession(item) {
+  const json = item.relative.endsWith('.json');
+  return read(item.root, item.relative, (json ? 32 : 256) * mib, async (handle, stat) => {
+    if (digest(stamp(stat)) !== item.stamp) throw Error('Changed since review');
+    const meta = { harness: item.source, archive: true, sourceId: item.sourceId, sourceCwd: item.cwd, mtimeIso: stat.mtime.toISOString() };
+    function validate(chat) {
+      if (!chat || !chat.transcript?.some(m => m.role === 'user')) throw Error('No readable conversation');
+      if (typeof chat.sourceCwd !== 'string' || !path.isAbsolute(chat.sourceCwd)) chat.sourceCwd = null;
+      return chat;
+    }
+    if (json) {
+      const chat = parseGeminiJson(await handle.readFile('utf8'), meta);
+      if (digest(stamp(await handle.stat())) !== item.stamp) throw Error('Changed during import');
+      return validate(chat);
+    }
+    const parser = transcriptReader(meta);
+    const stream = handle.createReadStream({ autoClose: false, end: stat.size - 1 });
+    const lines = createInterface({ input: stream, crlfDelay: Infinity });
+    try {
+      for await (const line of lines) parser.push(line);
+      if (digest(stamp(await handle.stat())) !== item.stamp) throw Error('Changed during import');
+      return validate(parser.finish());
+    } finally { lines.close(); stream.destroy(); }
+  });
+}
+
+// Only simple, unambiguous TOML strings and string lists. Unknown schedule
+// semantics go to manual review rather than guessing a recurrence.
+function fields(text, keys) {
+  const values = Object.create(null);
+  const rows = text.split(/\r?\n/);
+  for (let i = 0; i < rows.length; i++) {
+    const line = rows[i].trim();
+    if (line.startsWith('[')) break;
+    const part = /^([\w-]+)\s*=\s*(.*)$/.exec(line);
+    if (!part) continue;
+    const [, name, raw] = part;
+    let value = raw;
+    if (raw.startsWith('"""') || raw.startsWith("'''")) {
+      const quote = raw.slice(0, 3);
+      const start = i;
+      while (i < rows.length && !(i === start ? raw.slice(3) : rows[i]).trimEnd().endsWith(quote)) i++;
+      if (i >= rows.length) throw Error('Incomplete multiline value');
+      value = [raw, ...rows.slice(start + 1, i + 1)].join('\n').trimEnd().slice(3, -3).replace(/^\n/, '');
+      if (value.includes(quote) || (quote === '"""' && value.includes('\\'))) throw Error('Unsupported multiline value');
+    } else if (keys.includes(name)) {
+      if (/^'[^']*'$/.test(raw)) value = raw.slice(1, -1);
+      else value = JSON.parse(raw);
+    }
+    if (keys.includes(name)) {
+      if (Object.hasOwn(values, name)) throw Error('Duplicate field');
+      values[name] = value;
+    }
+  }
+  return values;
+}
+
+export function translateRule(rule) {
+  const parts = Object.create(null);
+  for (const pair of String(rule).replace(/^RRULE:/i, '').toUpperCase().split(';')) {
+    const match = /^(FREQ|INTERVAL|BYHOUR|BYMINUTE|BYDAY)=(.+)$/.exec(pair);
+    if (!match || parts[match[1]]) return null;
+    parts[match[1]] = match[2];
+  }
+  const { FREQ, BYHOUR, BYMINUTE, BYDAY, INTERVAL = '1' } = parts;
+  if (!/^\d{1,2}$/.test(BYMINUTE) || +BYMINUTE > 59 || INTERVAL !== '1') return null;
+  if (FREQ === 'HOURLY' && !BYDAY && !BYHOUR) return Number(BYMINUTE) + ' * * * *';
+  if (!/^\d{1,2}$/.test(BYHOUR) || +BYHOUR > 23) return null;
+  if (!['DAILY', 'WEEKLY'].includes(FREQ) || (FREQ === 'WEEKLY' && !BYDAY)) return null;
+  const days = BYDAY?.split(',').map(d => ['SU','MO','TU','WE','TH','FR','SA'].indexOf(d));
+  if (days?.includes(-1)) return null;
+  return [Number(BYMINUTE), Number(BYHOUR), '*', '*', days?.join(',') || '*'].join(' ');
+}
+
+function automation(text, id) {
+  const row = fields(text, ['name','prompt','rrule','kind','cwds','timezone','time_zone','thread_id','threadId','reasoning_effort','reasoningEffort','model','execution_environment']);
+  const expression = translateRule(row.rrule);
+  const zone = row.timezone || row.time_zone;
+  const reason = (row.kind && row.kind !== 'cron') || row.thread_id || row.threadId ? 'Needs its original chat or trigger'
+    : zone && zone !== Intl.DateTimeFormat().resolvedOptions().timeZone ? 'Different time zone'
+    : !expression ? 'Unsupported recurrence'
+    : typeof row.prompt !== 'string' || !row.prompt.trim() || row.prompt.length > 16000 ? 'Review prompt'
+    : row.cwds && (!Array.isArray(row.cwds) || row.cwds.length > 1 || (row.cwds.length && (typeof row.cwds[0] !== 'string' || !path.isAbsolute(row.cwds[0]) || row.cwds[0].length > 1024))) ? 'Review project folders'
+    : null;
+  const name = String(row.name || id).slice(0, 120);
+  if (reason) return { id, name, reason };
+  const sourcePath = row.cwds?.[0] || null;
+  return { id, name, expression, prompt: row.prompt, sourcePath, mode: sourcePath ? 'godcode' : 'godmode',
+    effort: effortFor(row.reasoning_effort ?? row.reasoningEffort), model: row.model, next: previewCronRuns(expression) };
+}
+
+const sources = {
+  codex: ['.codex', 'CODEX_HOME'],
+  claude: ['.claude', 'CLAUDE_CONFIG_DIR'],
+  antigravity: ['.gemini'],
+  gemini: ['.gemini'],
+  pi: ['.pi/agent', 'PI_CODING_AGENT_DIR'],
+};
+export const supportedSource = source => typeof source === 'string' && Object.hasOwn(sources, source);
+
+export async function scanWorkspace(homeDir, source = 'codex') {
+  if (!supportedSource(source)) throw Object.assign(Error('Choose a supported workspace.'), { status: 400 });
+  const home = await fs.realpath(homeDir || os.homedir());
+  const [folder, env] = sources[source];
+  const custom = !homeDir && env && process.env[env];
+  const root = path.resolve(custom || path.join(home, folder));
+  const sessions = [], skills = [], schedules = [], warnings = [], mcp = [];
+  const projects = new Set(), titles = new Map();
+  const prefs = {};
+  const warn = (file, detail = 'Could not read') => warnings.push(detail + ' · ' + path.basename(file));
+  async function optional(file, fn) {
+    try { return await fn(); } catch (e) { if (e.code !== 'ENOENT') warn(file); }
+  }
+  async function walk(dir, visit, depth = 0, base = root) {
+    await optional(dir, async () => {
+      const { file } = await checked(base, dir, true);
+      const entries = await fs.readdir(file, { withFileTypes: true });
+      for (const entry of entries) {
+        const relative = dir + '/' + entry.name;
+        if (entry.isSymbolicLink()) { warn(relative, 'Skipped link'); continue; }
+        if (entry.name.startsWith('.')) continue;
+        if (depth && entry.isDirectory()) await walk(relative, visit, depth - 1, base);
+        else await optional(relative, () => visit(relative, entry));
+      }
+    });
+  }
+  async function session(relative, sourceId, cwd) {
+    const json = relative.endsWith('.json');
+    return read(root, relative, (json ? 32 : 256) * mib, async (handle, stat) => {
+      if (['claude','pi','codex'].includes(source)) {
+        const buf = Buffer.alloc(Math.min(stat.size, 65536));
+        await handle.read(buf, 0, buf.length, 0);
+        for (const line of buf.toString().split('\n', 12)) {
+          try {
+            const row = JSON.parse(line);
+            cwd = source === 'codex' ? row.payload?.cwd : row.cwd;
+            if (typeof cwd === 'string' && path.isAbsolute(cwd)) break;
+          } catch {}
+        }
+      }
+      if (typeof cwd === 'string' && path.isAbsolute(cwd)) projects.add(cwd);
+      else cwd = null;
+      sessions.push({ root, relative, source, sourceId, cwd, stamp: digest(stamp(stat)), mtime: stat.mtimeMs });
+      return true;
+    });
+  }
+  function preferences(values) {
+    for (const [k,v] of Object.entries(values)) if (typeof v === 'string' && v.length <= 256) prefs[k] = v;
+  }
+  function connections(data) {
+    for (const name of Object.keys(data?.mcpServers || {})) if (/^[\w .-]{1,100}$/.test(name)) mcp.push(name);
+  }
+  async function config(file, apply, base = root) {
+    await optional(file, async () => apply(JSON.parse(await read(base, file, 4 * mib))));
+  }
+  function skill(name, body, description = '') {
+    name = String(name).toLowerCase();
+    if (!SKILL_SLUG_RE.test(name) || !body?.trim() || skills.some(s => s.name === name)) return warn(name, 'Invalid or duplicate skill');
+    skills.push({ name, body, description });
+  }
+  async function instructions(file, name) {
+    await optional(file, async () => skill(name, await read(root, file, 32000), 'Imported personal instructions. Invoke explicitly.'));
+  }
+  async function prompts(dir, flat = false, base = root) {
+    await walk(dir, async (relative, entry) => {
+      if (flat ? !entry.isFile() || !entry.name.endsWith('.md') : !entry.isDirectory()) return;
+      const file = flat ? relative : relative + '/SKILL.md';
+      const { meta, body } = parseSkillMarkdown(await read(base, file, 32768));
+      const name = meta.name || entry.name.replace(/\.md$/, '');
+      if (dir === 'scheduled-tasks') warnings.push('Prompt only · Recreate the schedule in Loops · ' + name);
+      skill(name, body, meta.description);
+    }, 0, base);
+  }
+
+  if (source === 'codex') {
+    await optional('session_index.jsonl', async () => {
+      const index = await read(root, 'session_index.jsonl', 16 * mib);
+      for (const line of index.split('\n')) {
+        if (!line.trim()) continue;
+        const row = JSON.parse(line);
+        if (typeof row.id === 'string' && typeof row.thread_name === 'string' && row.thread_name.trim())
+          titles.set(row.id, row.thread_name.trim().slice(0, 200));
+      }
+    });
+    for (const dir of ['sessions','archived_sessions']) await walk(dir, async (file, entry) => {
+      if (entry.isFile() && file.endsWith('.jsonl')) await session(file, digest(file));
+    }, 5);
+    await optional('config.toml', async () => {
+      const text = await read(root, 'config.toml', mib);
+      preferences(fields(text, ['approval_policy','sandbox_mode','model','model_reasoning_effort']));
+      for (const match of text.matchAll(/^\s*\[mcp_servers\.["']?([\w.-]+)["']?\]\s*$/gm)) mcp.push(match[1]);
+    });
+    await walk('automations', async (dir, entry) => {
+      if (entry.isDirectory()) schedules.push(automation(await read(root, dir + '/automation.toml', mib), entry.name));
+    });
+    await prompts('skills');
+    await prompts('.agents/skills', false, home);
+    await prompts('prompts', true);
+    await instructions('AGENTS.md', 'codex-instructions');
+  }
+
+  if (source === 'claude' || source === 'pi') {
+    const claude = source === 'claude';
+    await walk(claude ? 'projects' : 'sessions', async (file, entry) => {
+      if (!entry.isFile() || !file.endsWith('.jsonl') || (claude && entry.name.startsWith('agent-'))) return;
+      await session(file, path.basename(file, '.jsonl'));
+    }, 1);
+    await config('settings.json', data => {
+      if (claude) {
+        const mode = data.permissions?.defaultMode;
+        preferences({ model: data.model, model_reasoning_effort: data.effortLevel,
+          approval_policy: mode, sandbox_mode: mode === 'plan' ? 'read-only' : undefined });
+        connections(data);
+      } else preferences({ model: data.defaultModel, model_reasoning_effort: data.defaultThinkingLevel });
+    });
+    if (claude) {
+      if (!custom) await config('.claude.json', connections, home);
+      await instructions('CLAUDE.md', 'claude-instructions');
+      await prompts('scheduled-tasks');
+    }
+    await prompts('skills');
+    await prompts(claude ? 'commands' : 'prompts', true);
+  }
+
+  if (source === 'antigravity') {
+    const seen = new Set(), binary = new Set();
+    for (const app of ['antigravity','antigravity-ide','antigravity-cli']) {
+      await walk(app + '/brain', async (dir, entry) => {
+        if (!entry.isDirectory() || seen.has(entry.name)) return;
+        for (const tail of ['.system_generated/logs/transcript.jsonl','.system_generated/logs/transcript_full.jsonl','transcript.jsonl']) {
+          const file = dir + '/' + tail;
+          if (await optional(file, () => session(file, entry.name))) { seen.add(entry.name); break; }
+        }
+      });
+      await walk(app + '/conversations', (_, entry) => {
+        if (entry.isFile() && entry.name.endsWith('.pb')) binary.add(path.basename(entry.name, '.pb'));
+      });
+      await prompts(app + '/skills');
+      await prompts(app + '/global_workflows', true);
+      await config(app + '/mcp_config.json', connections);
+    }
+    if ([...binary].some(id => !seen.has(id))) warnings.push('Some chats have no readable transcript. Import a Markdown export instead.');
+    await config('config/mcp_config.json', connections);
+    await prompts('config/skills');
+    await prompts('config/workflows', true);
+    await prompts('config/rules', true);
+    await instructions('config/AGENTS.md', 'antigravity-instructions');
+    await instructions('config/GEMINI.md', 'antigravity-gemini');
+    await instructions('GEMINI.md', 'gemini-instructions');
+  }
+
+  if (source === 'gemini') {
+    await walk('tmp', async (dir, entry) => {
+      if (!entry.isDirectory()) return;
+      const marker = dir + '/.project_root';
+      const cwd = await optional(marker, async () => (await read(root, marker, 4096)).trim());
+      await walk(dir + '/chats', async (file, chat) => {
+        if (chat.isFile() && /^session-.*\.jsonl?$/.test(chat.name)) await session(file, chat.name.replace(/\.jsonl?$/, ''), cwd);
+      });
+    });
+    await config('settings.json', data => {
+      preferences({ model: data.model?.name });
+      connections(data);
+    });
+    await prompts('skills');
+    await walk('commands', async (file, entry) => {
+      if (!entry.isFile() || !file.endsWith('.toml')) return;
+      const { prompt } = fields(await read(root, file, 32768), ['prompt']);
+      if (typeof prompt !== 'string' || /[!@]\{|\{\{/.test(prompt)) return warn(file, 'Review dynamic command');
+      skill(path.basename(file, '.toml'), prompt);
+    });
+    await instructions('GEMINI.md', 'gemini-instructions');
+  }
+
+  sessions.sort((a,b) => b.mtime - a.mtime || a.relative.localeCompare(b.relative));
+  const revision = digest([source, root, [...titles], sessions.map(({ relative, stamp, cwd }) => [relative, stamp, cwd]).sort(),
+    skills, prefs, mcp, schedules.map(({ next, ...rest }) => rest)]);
+  return { source, sessions, titles, projects: [...projects], warnings, skills, schedules, prefs, mcp: [...new Set(mcp)], revision };
+}

@@ -6,7 +6,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
-import { translateRule } from '../src/codex-workspace.mjs';
+import { translateRule } from '../src/workspace-sources.mjs';
 
 const line = (type, payload) => JSON.stringify({ type, payload }) + '\n';
 const msg = (role, text) => line('response_item', { type: 'message', role, content: [{ text }] });
@@ -139,14 +139,18 @@ test('Workspace reviews permissions, imports only selected skills and paused sch
 test('Migration CLI preview is read-only and requires review for apply, then supports undo', async t => {
   const f = await fixture(t);
   const dir = path.join(f.tmp, 'cli');
-  const call = (...args) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../bin/g0d.mjs', import.meta.url)), 'migrate', 'codex', '--data', dir, ...args],
-    { encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home, CODEX_HOME: path.join(f.home,'.codex') } }));
-  const p = call('--preview');
-  await assert.rejects(fs.stat(dir));
-  const result = call('--apply', p.revision);
-  assert.equal(result.imported, 1);
-  assert.equal(call('--sync', p.revision).existing, 1);
-  assert.equal(call('--undo', result.batch).removed, 1);
+  await f.write('custom-claude/projects/sample/one.jsonl', JSON.stringify({ type: 'user', message: { content: 'CLI example' } }));
+  const call = (source, ...args) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../bin/g0d.mjs', import.meta.url)), 'migrate', source, '--data', dir, ...args],
+    { encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home, CODEX_HOME: path.join(f.home,'.codex'), CLAUDE_CONFIG_DIR: path.join(f.home,'custom-claude') } }));
+  for (const source of ['codex', 'claude']) {
+    const p = call(source, '--preview');
+    assert.equal(p.source, source);
+    if (source === 'codex') await assert.rejects(fs.stat(dir));
+    const result = call(source, '--apply', p.revision);
+    assert.equal(result.imported, 1);
+    assert.equal(call(source, '--sync', p.revision).existing, 1);
+    assert.equal(call(source, '--undo', result.batch).removed, 1);
+  }
 });
 
 test('Schedule translation rejects rules that cannot be faithfully represented', () => {
@@ -191,4 +195,155 @@ test('Project permissions stay local, ephemeral mode blocks import, and deletion
   assert.equal((await f.history('?id=' + second.id)).total, 0);
   assert.equal((await f.history()).batch, null);
   assert.equal(await fs.readFile(f.file, 'utf8'), chat('one', f.tmp));
+});
+
+const lines = (...records) => records.map(r => JSON.stringify(r) + '\n').join('');
+const secret = 'NEVER_COPY';
+const visible = [{ type: 'text', text: 'Visible answer' }, { type: 'thinking', text: secret },
+  { type: 'tool_use', text: secret }, { type: 'future_block', text: secret }, { text: secret, thought: true }];
+
+test('Changing source invalidates review. Matching IDs, histories, sync and undo are independent across apps', async t => {
+  const f = await fixture(t);
+  const codex = await f.apply();
+  const files = {
+    claude: ['.claude/projects/example/one.jsonl', lines(
+      { type: 'user', sessionId: 'one', cwd: f.tmp, message: { content: 'Hello' } },
+      { type: 'user', isCompactSummary: true, message: { content: secret } },
+      { type: 'assistant', isSidechain: true, message: { content: secret } },
+      { type: 'assistant', message: { model: 'original', content: visible } },
+      { type: 'custom-title', customTitle: 'Sample Claude' }), { type: 'user', message: { content: 'New' } }],
+    antigravity: ['.gemini/antigravity-cli/brain/one/.system_generated/logs/transcript.jsonl', lines(
+      { type: 'USER_INPUT', content: '<USER_REQUEST>Hello</USER_REQUEST><ADDITIONAL_METADATA>' + secret + '</ADDITIONAL_METADATA>' },
+      { type: 'TOOL_RESPONSE', content: secret },
+      { type: 'PLANNER_RESPONSE', model: 'original', content: visible, thinking: secret }),
+    { type: 'USER_INPUT', content: 'New' }],
+    gemini: ['.gemini/tmp/sample/chats/session-one.jsonl', lines(
+      { sessionId: 'one', projectHash: 'sample' },
+      { type: 'user', id: 'a', content: 'Hello' },
+      { type: 'gemini', id: 'b', model: 'original', content: secret },
+      { type: 'user', id: 'c', content: secret },
+      { $rewindTo: 'c' },
+      { $patch: { updates: [{ id: 'b', content: visible }] } }),
+    { type: 'user', id: 'd', content: 'New' }],
+    pi: ['.pi/agent/sessions/example/one.jsonl', lines(
+      { type: 'session', id: 'one', cwd: f.tmp },
+      { type: 'model_change', id: '0', parentId: null, modelId: 'original' },
+      { type: 'message', id: '1', parentId: '0', message: { role: 'user', content: 'Hello' } },
+      { type: 'message', id: '2', parentId: '1', message: { role: 'assistant', content: secret } },
+      { type: 'thinking_level_change', id: '3', parentId: '1', thinkingLevel: 'high' },
+      { type: 'message', id: '4', parentId: '3', message: { role: 'toolResult', content: secret } },
+      { type: 'message', id: '5', parentId: '4', message: { role: 'assistant', content: visible } },
+      { type: 'session_info', id: '6', parentId: '5', name: 'Sample Pi' }),
+    { type: 'message', id: '7', parentId: '6', message: { role: 'user', content: 'New' } }],
+  };
+  for (const [name, text] of Object.values(files)) await f.write(name, text);
+  for (const source of ['__proto__','../.claude','constructor',['pi'],null]) await f.submit({ source, previewOnly: true }, 400);
+  const batches = [];
+  for (const [source,[name,,next]] of Object.entries(files)) {
+    const history = () => f.history('?source=' + source);
+    const preview = () => f.submit({ source, previewOnly: true });
+    const apply = async () => f.submit({ source, revision: (await preview()).revision, chats: true, preferences: true });
+    const plan = await preview();
+    assert.equal(plan.chats, 1, source);
+    assert.equal(plan.source, source);
+    assert.doesNotMatch(JSON.stringify(plan), /Hello|NEVER_COPY/);
+    await f.submit({ source, revision: (await f.preview()).revision, chats: true }, 409);
+    const result = await apply();
+    assert.equal(result.imported, 1, JSON.stringify(result));
+    batches.push({ source, batch: result.batch });
+    assert.equal((await apply()).existing, 1);
+    const { chats, batch } = await history();
+    assert.equal(chats.length, 1);
+    assert.equal(batch, result.batch);
+    const { id } = chats[0], task = f.runtime.getTask(id);
+    assert.equal(task.importedFrom.importKey, source + ':one');
+    assert.equal(task.providerId, 'original');
+    if (source === 'pi') assert.equal(task.effort, 'high');
+    assert.equal(task.execution.enabled, false);
+    assert.equal(task.execution.network, false);
+    assert.equal((await f.history('?id=' + id)).total, 0);
+    const archive = () => f.history('?source=' + source + '&id=' + id);
+    const original = await archive();
+    assert.deepEqual(original.messages.map(m => m.text), ['Hello','Visible answer']);
+    assert.doesNotMatch(JSON.stringify([original, task, f.runtime.store.getEvents(id)]), /NEVER_COPY/);
+    await fs.appendFile(path.join(f.home, name), lines(next));
+    const sync = await apply();
+    assert.equal(sync.updated, 1, source);
+    assert.equal((await archive()).messages[2].text, 'New');
+    await f.submit({ source: 'codex', undo: sync.batch }, 409);
+    assert.equal((await f.submit({ source, undo: sync.batch })).removed, 1);
+    assert.deepEqual(await archive(), original);
+  }
+  assert.equal(f.runtime.store.listTaskSummaries().length, 5);
+  for (const { source, batch } of batches) assert.equal((await f.submit({ source, undo: batch })).removed, 1);
+  assert.equal((await f.history()).batch, codex.batch);
+  assert.equal(f.calls.length, 0);
+});
+
+test('Only reviewed instructions transfer. Prompts do not become active jobs, connections or grants', async t => {
+  const f = await fixture(t);
+  const config = JSON.stringify({ model: 'original', effortLevel: 'high', permissions: { defaultMode: 'plan', allow: [secret] },
+    hooks: { PreToolUse: secret }, mcpServers: { example: { command: secret, env: { TOKEN: secret } } } });
+  await f.write('.claude/settings.json', config);
+  await f.write('.claude/projects/p/agent-x.jsonl', secret);
+  await f.write('.claude/projects/p/session/subagents/sub.jsonl', secret);
+  await f.write('.claude/skills/helper/SKILL.md', 'Use a consistent voice.');
+  await f.write('.claude/commands/write.md', 'Review my draft.');
+  await f.write('.claude/CLAUDE.md', 'Personal instructions');
+  await f.write('.claude/scheduled-tasks/daily/SKILL.md', 'Draft a report.');
+  await f.write('.gemini/config/workflows/review.md', 'Review a change');
+  await f.write('.gemini/antigravity/mcp_config.json', config);
+  await f.write('.gemini/antigravity/conversations/private.pb', secret);
+  await f.write('.gemini/commands/fetch.toml', 'prompt = "!{echo ' + secret + '}"');
+  await f.write('.gemini/commands/brief.toml', 'prompt = "Write a brief"');
+  await f.write('.gemini/settings.json', config);
+  await f.write('.pi/agent/prompts/revise.md', 'Revise a draft.');
+  await f.write('.pi/agent/settings.json', JSON.stringify({ defaultModel: 'original', defaultThinkingLevel: 'high', packages: [secret] }));
+  for (const [source,names] of Object.entries({ claude: ['claude-instructions','daily','helper','write'], antigravity: ['review'], gemini: ['brief'], pi: ['revise'] })) {
+    const p = await f.submit({ source, previewOnly: true });
+    assert.deepEqual(p.skills.sort(), names);
+    assert.equal(p.chats, 0);
+    assert.doesNotMatch(JSON.stringify(p), /NEVER_COPY|Draft a report/);
+    if (source === 'claude') {
+      assert.equal(p.permission, 'Read-only');
+      assert.match(p.warnings.join(), /Recreate the schedule/);
+    }
+    if (source === 'antigravity') assert.match(p.warnings.join(), /no readable transcript/);
+    if (source === 'pi') assert.equal(p.prefs.model_reasoning_effort, 'high');
+    else assert.deepEqual(p.mcp, ['example']);
+    const result = await f.submit({ source, revision: p.revision, skills: [names[0]], schedules: ['daily'] });
+    assert.equal(result.skills, 1);
+    assert.equal(result.schedules, 0);
+    assert.equal((await f.submit({ source, undo: result.batch })).removed, 1);
+  }
+  assert.equal(f.runtime.listScheduledJobs().length, 0);
+  assert.equal(f.calls.length, 0);
+});
+
+test('Gemini JSON, Antigravity full logs, malformed Pi branches and linked files', async t => {
+  const f = await fixture(t);
+  await f.write('.gemini/tmp/demo/.project_root', f.tmp);
+  await f.write('.gemini/tmp/demo/chats/session-older.json', JSON.stringify({ sessionId: 'older', messages: [
+    { type: 'user', content: 'Hi' }, { type: 'gemini', thoughts: [secret], content: visible }] }));
+  await f.write('.gemini/antigravity-ide/brain/id/.system_generated/logs/transcript_full.jsonl', lines({ type: 'USER_INPUT', content: 'Hi' }));
+  await f.write('.pi/agent/sessions/p/broken.jsonl', lines({ type: 'message', id: 'a', parentId: 'a', message: { role: 'user', content: secret } }));
+  await fs.mkdir(path.join(f.home, '.claude/projects/p'), { recursive: true });
+  // Windows runners without Developer Mode may not create file symlinks.
+  await fs.symlink(f.file, path.join(f.home, '.claude/projects/p/skip.jsonl')).catch(async e => {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e;
+    await f.write('.claude/projects/p/invalid.jsonl', '{broken');
+  });
+  for (const source of ['gemini','antigravity','pi','claude']) {
+    const p = await f.submit({ source, previewOnly: true });
+    const result = await f.submit({ source, revision: p.revision, chats: true });
+    if (source === 'pi' || source === 'claude') {
+      assert.equal(result.imported, 0);
+      assert.equal(result.warnings.length, 1);
+    } else {
+      assert.equal(result.imported, 1);
+      const [chat] = (await f.history('?source=' + source)).chats;
+      if (source === 'gemini') assert.equal(chat.project, f.tmp);
+      assert.doesNotMatch(JSON.stringify(await f.history('?source=' + source + '&id=' + chat.id)), /NEVER_COPY/);
+    }
+  }
 });
