@@ -15,6 +15,7 @@ import {
   isTrustedReadOnlyWebFetchUrl,
 } from '../src/permissions.mjs';
 import { judgeInterruptedOperation } from '../src/overseer.mjs';
+import { Runtime } from '../src/runtime.mjs';
 
 test('workspace-grants: tolerates pure case differences on macOS APFS while still rejecting real symlinks', async (t) => {
   const tmpBase = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-grant-case-')));
@@ -153,4 +154,58 @@ test('overseer: judgeInterruptedOperation resolves timed-out detached commands a
   });
   assert.equal(fallback.ok, false);
   assert.equal(fallback.resolution, 'uncertain');
+});
+
+test('runtime: reconcileOperationWithOverseer resolves OUTCOME_UNKNOWN operation end-to-end', async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-overseer-reconcile-'));
+  const mockOverseer = {
+    id: 'mock-overseer',
+    label: 'Mock Overseer',
+    kind: 'http',
+    available: true,
+    async draft() {
+      return {
+        text: JSON.stringify({
+          resolution: 'failed',
+          reason: 'Timed out after detached child process.',
+        }),
+      };
+    },
+  };
+  const runtime = new Runtime({
+    dataDir,
+    providers: new Map([[mockOverseer.id, mockOverseer]]),
+    startScheduler: false,
+  });
+  t.after(async () => {
+    await runtime.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+  runtime.updateOverseer({ enabled: true, providerId: mockOverseer.id });
+  const wsDir = path.join(dataDir, 'ws');
+  await fs.mkdir(wsDir, { recursive: true });
+  const task = await runtime.createTask({ objective: 'Verify release', workspace: wsDir, providerId: mockOverseer.id });
+  const opId = `${task.id}:call-1`;
+  runtime.store.putOperation({
+    id: opId,
+    taskId: task.id,
+    callId: 'call-1',
+    name: 'process.run',
+    args: { command: 'python3 scripts/verify_release.py' },
+    status: 'outcome_unknown',
+    executionResult: { exitCode: null, signal: 'SIGKILL', timedOut: true, detachedObserved: true },
+  });
+  runtime.store.updateTask(task.id, cur => ({
+    ...cur,
+    status: 'blocked',
+    blocker: { code: 'OUTCOME_UNKNOWN', message: 'Detached activity observed.' },
+  }));
+
+  const res = await runtime.reconcileOperationWithOverseer(task.id, { operationId: opId, resume: false });
+  assert.equal(res.ok, true);
+  assert.equal(res.resolution, 'failed');
+  assert.equal(res.resolvedCount, 1);
+  assert.equal(runtime.getTask(task.id).status, 'paused');
+  assert.equal(runtime.getTask(task.id).blocker, null);
+  assert.equal(runtime.getOperations(task.id)[0].status, 'failed');
 });

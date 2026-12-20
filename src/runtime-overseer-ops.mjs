@@ -1731,15 +1731,16 @@ export class RuntimeOverseerOpsMixin {
     if (!overseer) {
       throw fault('OVERSEER_UNAVAILABLE', 'Enable an Overseer model in Settings → Agent behavior to let Overseer handle interrupted steps.');
     }
+    const { privacy, onOutbound, extraSecrets } = this.outboundOptions();
     const verdict = await judgeInterruptedOperation({
       provider: overseer.provider,
       backupProviders: overseer.backupProviders || [],
       operation: targetOp,
       objective: task.objective || '',
       customInstructions: overseer.settings?.customInstructions || '',
-      privacy: this.getPrivacySettings(),
-      onOutbound: this.outboundOptions().onOutbound,
-      extraSecrets: this.outboundOptions().extraSecrets,
+      privacy,
+      onOutbound,
+      extraSecrets,
       signal,
     });
     if (!verdict.ok || verdict.resolution === 'uncertain') {
