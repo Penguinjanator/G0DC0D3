@@ -1041,6 +1041,20 @@ async function updateOverseerSettings(patch) {
   }
 }
 
+function shellNetworkBlock(task) {
+  const privacy = state.privacy?.settings;
+  if (!privacy || (selectedId && !task)) return 'Loading permissions…';
+  if (privacy.privateOnly) return 'Blocked while Private mode is on.';
+  if (privacy.localOnly) return 'Blocked while Local Only is on.';
+  if (!state.executionAvailable) return 'Sandboxed Shell is unavailable on this device.';
+  if (task ? task.planMode : draftPlanMode) return 'Switch to Build mode to allow command network access.';
+  if (task?.status === 'cancelled') return 'Permissions are locked for cancelled chats.';
+  if (task && ACTIVE.has(task.status)) return 'Pause this chat before changing command network access.';
+  if (task?.draining || task?.sourceBusy || isCrewBusy(task)) return 'Wait for current work to finish.';
+  if (!task && messageBusyTasks.has('welcome')) return 'Starting chat…';
+  return '';
+}
+
 let lastHarnessPrivacy;
 function syncSecurityPostureChrome(privacyData = null) {
   if (privacyData) state.privacy = privacyData;
@@ -1063,11 +1077,11 @@ function syncSecurityPostureChrome(privacyData = null) {
   const denyLen = Array.isArray(s.scopeDeny) ? s.scopeDeny.length : 0;
   const hasScope = allowLen > 0 || denyLen > 0;
   const activeTask = selectedId && selectedData?.task?.id === selectedId ? selectedData.task : null;
-  const savedPrefs = typeof RecoveryUI !== 'undefined' && typeof RecoveryUI.preferences === 'function' ? RecoveryUI.preferences() : {};
-  const shellEnabled = activeTask
-    ? Boolean(activeTask.execution?.enabled)
-    : Boolean(state.executionAvailable && !selectedId && savedPrefs.executionEnabled === true);
-  const shellNetOn = Boolean(!restricted && !activeTask?.planMode && state.executionAvailable && activeTask?.execution?.enabled && activeTask?.execution?.network);
+  if (restricted || selectedId || draftPlanMode || !state.executionAvailable) draftShellNetwork = false;
+  const execution = activeTask ? activeTask.execution : !selectedId && draftExecution();
+  const shellEnabled = Boolean(execution?.enabled);
+  const shellNetOn = Boolean(!restricted && !activeTask?.planMode && state.executionAvailable && shellEnabled && execution?.network);
+  const blocked = shellNetworkBlock(activeTask);
   if (headerAirgap) {
     headerAirgap.classList.remove('hidden');
     headerAirgap.classList.toggle('is-airgap', isAirgap);
@@ -1106,14 +1120,12 @@ function syncSecurityPostureChrome(privacyData = null) {
   const shellToggle = $('#net-pop-shell');
   if (shellToggle) {
     shellToggle.checked = shellNetOn;
-    shellToggle.disabled = restricted || !activeTask || activeTask.planMode || !shellEnabled || !state.executionAvailable;
+    shellToggle.disabled = Boolean(blocked || shellPermissionBusy);
   }
   setText('#net-pop-badge', isAirgap ? 'Local Only' : isPrivate ? 'Private' : shellNetOn ? 'Cloud + shell' : 'Cloud allowed');
-  setText('#net-pop-shell-note', isPrivate ? 'Blocked while Private mode is on.' : isAirgap
-    ? 'Blocked while Local-Only Airgap is active.'
-    : !activeTask
-      ? 'Open or start a chat to enable shell command network.'
-      : activeTask.planMode ? 'Blocked in Plan mode.' : !shellEnabled ? 'Turn on Shell for this chat first.' : 'Allow sandboxed commands to use the network in this chat.');
+  setText('#net-pop-shell-note', blocked || (!shellEnabled
+    ? 'Shell is off. Turn on both for this chat only.'
+    : 'Allow sandboxed commands to use the network for this chat only.'));
   if (!pill) return;
   const show = prof !== 'standard' || hasScope || Boolean(s.strictZdr);
   pill.classList.toggle('hidden', !show);

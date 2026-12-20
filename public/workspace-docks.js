@@ -2426,6 +2426,7 @@ async function selectTask(id, { carryDraft = false } = {}) {
   disconnectStream();
   welcomeRequested = false;
   selectedId = id;
+  draftShellNetwork = false;
   selectedData = null;
   detailSignature = '';
   checkpointsData = [];

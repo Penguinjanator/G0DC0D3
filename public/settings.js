@@ -375,7 +375,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <p id="settings-tools-empty" class="settings-callout">Open a chat or project workspace first to configure per-task command execution and checks.</p>
         <section id="settings-execution-section"><form id="execution-form">
           <div class="setting-row"><label for="settings-execution">Allow terminal commands<small>Run commands inside this task’s sandboxed working copy.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-execution"></div>
-          <div class="setting-row"><label for="settings-network">Allow command network access<small>Let shell commands reach localhost services and the internet (off by default).</small></label><input type="checkbox" role="switch" class="toggle" id="settings-network"></div>
+          <div class="setting-row"><label for="settings-network">Allow command network access<small>Turn on terminal commands first. This lets commands reach local services and the internet for this chat only.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-network"></div>
           <div class="setting-row"><label for="settings-command-timeout">Command timeout<small>Maximum seconds a single shell command may run before stopping.</small></label><input id="settings-command-timeout" type="number" min="0.1" max="120" step="0.1" required></div>
         </form><form id="checks-form"><textarea id="settings-checks" rows="3" aria-label="Verification checks, one per line" placeholder="npm test&#10;@file README.md" hidden></textarea><button class="button button-secondary" type="submit">Save checks</button></form></section>
         <p id="settings-tools-locked" class="field-help"></p>

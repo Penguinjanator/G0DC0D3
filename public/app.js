@@ -100,6 +100,9 @@ const composerDrafts = new Map();
 const composerDraftTimes = new Map();
 let draftStorageAvailable = true;
 let draftPlanMode = false;
+// A one-chat grant. Never write this into the saved Shell default.
+let draftShellNetwork = false;
+let shellPermissionBusy = false;
 let planModeBusy = false;
 let draftContextMode = 'unified';
 let contextModeBusy = false;
