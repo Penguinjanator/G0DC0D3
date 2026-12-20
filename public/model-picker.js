@@ -31,6 +31,7 @@
     { cmd: '/rename', hint: 'Rename the current conversation (/rename New Title)' },
     { cmd: '/fork', hint: 'Fork this conversation into a new task (/fork [title])' },
     { cmd: '/export', hint: 'Copy Markdown transcript to clipboard' },
+    { cmd: '/migrate', hint: 'Review a Codex workspace before importing chats, skills and schedules' },
     { cmd: '/import', hint: 'Migrate chat history from Claude Code, Codex, Antigravity, Gemini or exports' },
     { cmd: '/overwatch', hint: 'Configure Overseer Overwatch security sweeps (Off / Daily / Active)' },
     { cmd: '/sweep', hint: 'Run an immediate Overseer Overwatch security sweep' },

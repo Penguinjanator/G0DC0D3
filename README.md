@@ -101,6 +101,8 @@ CLI: `node src/cli.mjs --help` · Tests: `npm test` · Deep Smoke: `npm run smok
 
 ## First run and permissions
 
+Coming from Codex? Type `/migrate` to [import a workspace](docs/import-workspace.md). Review chats, project folders, skills and paused schedules before copying anything. Your originals stay in Codex.
+
 Open **Settings → General → Review setup** to revisit these choices. **Take a quick tour** walks through the controls without sending a prompt. You can skip setup without saving changes. **Save & continue** applies the choices immediately, before you connect a model.
 
 | Control | Fresh setup | What you are allowing |

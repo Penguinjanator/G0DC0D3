@@ -1,0 +1,186 @@
+// Local workspace preview. Only the reviewed identifiers go back to the server.
+window.WorkspaceImport = (() => {
+  const root = $('#workspace-import');
+  const review = $('#workspace-review');
+  const transcript = $('#workspace-transcript');
+  const results = $('#workspace-results');
+  const library = $('#workspace-library');
+  const scan = $('#workspace-scan');
+  const status = $('#workspace-status');
+  const esc = value => escapeHTML(String(value ?? ''));
+  const url = '/api/import/workspace';
+  const post = body => api(url, { method: 'POST', body: JSON.stringify({ source: 'codex', ...body }) });
+  const button = (action, text, id = '') => `<button type="button" class="button button-quiet" data-move="${action}" data-ref="${esc(id)}">${esc(text)}</button>`;
+  const note = text => `<p class="field-help">${esc(text)}</p>`;
+  const warnings = list => list.length ? `<details><summary>Needs attention · ${list.length}</summary>
+    <div class="migration-list">${list.map(note).join('')}</div></details>` : '';
+  const option = (type, key, title, detail, checked = false) => `<label class="migration-check">
+    <input type="checkbox" data-group="${type}" value="${esc(key)}" ${checked ? 'checked' : ''}>
+    <span>${esc(title)}<small>${esc(detail)}</small></span></label>`;
+  let busy = false, plan = null, batch = null, offset = 0;
+  function reset() {
+    plan = null;
+    transcript.replaceChildren();
+    scan.classList.replace('button-secondary', 'button-primary');
+    review.replaceChildren();
+    scan.textContent = 'Review import';
+  }
+
+  function renderPlan(p) {
+    const prefs = p.prefs;
+    const schedules = p.schedules.filter(s => !s.reason);
+    const exceptions = p.schedules.filter(s => s.reason).map(s => s.name + ' · ' + s.reason);
+    const zone = p.zone;
+    const dates = s => s.next.map(d => new Date(d).toLocaleString(undefined, {
+      timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    })).join(' · ');
+    scan.classList.replace('button-primary', 'button-secondary');
+    scan.textContent = 'Rescan';
+    review.innerHTML = `<div class="migration-choices">
+      ${p.chats ? option('chats', 'all', 'All conversations · ' + p.chats,
+        p.archived + ' archived. Keeps message text locally. Skips tool logs, attachments and internal reasoning.', true) : note('No local Codex conversations found.')}
+      ${p.projects.length ? `<details><summary>Project folders · ${p.projects.length}</summary>
+        ${note('Paths only. Review and attach a repository when you open a chat.')}
+        <div class="migration-list">${p.projects.map(note).join('')}</div></details>` : ''}
+      ${p.chats ? option('preferences', 'match', 'Match models and reasoning',
+        'Use an exact connected model when available. Check the selected model before sending.', true) : ''}
+      ${p.skills.length ? `<details><summary>Skills and saved prompts · ${p.skills.length}</summary>
+        ${note('Choose trusted instructions to save as local skills. Existing names are skipped.')}
+        <div class="migration-list">${p.skills.map(name => option('skills', name, name, 'Markdown only')).join('')}</div></details>` : ''}
+      ${schedules.length ? `<details><summary>Schedules · ${schedules.length}</summary>
+        ${note('Imported paused and read-only. Runs start fresh in Loops. Pause the original before enabling a copy. Next runs in ' + zone + '.')}
+        <div class="migration-list">${schedules.map(s => option('schedules', s.id, s.name,
+          [s.sourcePath, s.expression, dates(s)].filter(Boolean).join(' · '))).join('')}</div></details>` : ''}
+      <details><summary>Permissions and connections</summary>
+        ${p.chats ? option('plan', 'plan', 'Start in Plan mode', 'Review changes before editing. No permission grants are copied.', prefs.sandbox_mode === 'read-only') : ''}
+        ${note([prefs.sandbox_mode, prefs.approval_policy].filter(Boolean).join(' / ') || 'No Codex permissions found')}
+        ${note('Suggested · ' + p.permission + '. Godmode keeps your current defaults. Commands and network start off for imported chats.')}
+        ${note('No credentials, tool grants or memory entries are copied.')}
+        ${p.mcp.length ? note('Reconnect MCP servers manually · ' + p.mcp.join(', ')) : ''}
+      </details>
+      ${warnings([...p.warnings, ...exceptions])}
+    </div>
+    <div class="migration-row"><span class="field-help">Sync skips chats you continued here.</span>
+    <div>${button('cancel','Cancel')}<button type="button" id="workspace-apply" class="button button-primary" data-move="apply">Import selected</button></div></div>`;
+    update();
+  }
+
+  function update() {
+    const apply = $('#workspace-apply');
+    if (!apply) return;
+    const chats = review.querySelector('[data-group="chats"]');
+    for (const pref of review.querySelectorAll('[data-group="preferences"],[data-group="plan"]')) pref.disabled = !chats?.checked;
+    apply.disabled = busy || !review.querySelector('input:checked:enabled:not([data-group="preferences"]):not([data-group="plan"])');
+  }
+
+  async function list(start = 0) {
+    const data = await api(url + '/history?offset=' + start);
+    offset = start;
+    batch = data.batch;
+    library.innerHTML = `${data.chats.length ? `<details><summary>Imported conversations</summary>
+      <div class="migration-list">${data.chats.map(c => `<div class="migration-row">
+        <div>${esc(c.title)}${c.project ? note(c.project) : ''}</div>
+        <div>${button('archive','Transcript',c.id)}${c.project && !c.attached ? button('project','Review folder',c.id) : ''}
+        ${button('open','Open',c.id)}</div></div>`).join('')}</div>
+      ${start ? button('back','Previous') : ''}${data.more ? button('more','Next') : ''}</details>` : ''}
+      ${batch ? button('undo','Undo last import') : ''}`;
+    if (start) library.querySelector('details').open = true;
+  }
+
+  async function archive(id, start) {
+    const data = await api(url + '/history?id=' + encodeURIComponent(id) + '&offset=' + start);
+    transcript.innerHTML = `<div class="migration-row"><h4>Transcript · ${data.total} messages</h4>${button('close','Close')}</div>
+      <div class="migration-list migration-transcript" tabindex="0">${data.messages.map(m =>
+        `<strong>${m.role === 'user' ? 'You' : 'Codex'}</strong><p>${esc(m.text)}</p>`).join('')}</div>
+      ${start ? button('previous','Previous',id) : ''}${start + data.messages.length < data.total ? button('next','Next',id) : ''}`;
+    transcript.dataset.offset = String(start);
+    transcript.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function execute(action, id) {
+    if (busy) return;
+    busy = true;
+    root.setAttribute('aria-busy', 'true');
+    scan.disabled = true;
+    update();
+    try {
+      if (action === 'scan') {
+        reset();
+        results.replaceChildren();
+        status.textContent = 'Checking local Codex files…';
+        plan = await post({ previewOnly: true });
+        renderPlan(plan);
+        status.textContent = '';
+      } else if (action === 'apply' && plan) {
+        const selected = group => [...review.querySelectorAll(`[data-group="${group}"]:checked`)].map(el => el.value);
+        const selection = { revision: plan.revision, chats: !!selected('chats').length, preferences: !!selected('preferences').length, planMode: !!selected('plan').length,
+          skills: selected('skills'), schedules: selected('schedules') };
+        reset();
+        status.textContent = 'Importing on this device… You can close Settings.';
+        const r = await post(selection);
+        status.textContent = [
+          r.imported && r.imported + ' new chats', r.updated && r.updated + ' synced',
+          r.archived && r.archived + ' transcripts added', r.skills && r.skills + (r.skills === 1 ? ' skill' : ' skills'),
+          r.schedules && r.schedules + (r.schedules === 1 ? ' paused schedule' : ' paused schedules'),
+          r.existing && r.existing + ' already here',
+        ].filter(Boolean).join(' · ') || 'No changes';
+        results.innerHTML = warnings(r.warnings) + button('permissions', 'Review permissions') + (r.schedules ? button('loops','Open Loops') : '');
+        await list();
+        await refresh();
+        if (!$('.import-harness-card').hidden) await loadImportDiscovery();
+      } else if (action === 'undo' && batch) {
+        const undo = batch;
+        if (!await confirmModal({ title: 'Undo last import?', message: 'Remove unchanged copies and roll back the latest sync. Edited chats, attached projects and changed schedules stay here. Codex stays untouched.', confirmLabel: 'Undo import', danger: true })) return;
+        const r = await post({ undo });
+        reset();
+        status.textContent = `${r.removed} changes undone · ${r.kept} kept`;
+        results.replaceChildren();
+        await list();
+        await refresh();
+        if (!$('.import-harness-card').hidden) await loadImportDiscovery();
+      } else if (action === 'cancel') reset();
+      else if (action === 'close') transcript.replaceChildren();
+      else if (action === 'archive') await archive(id, 0);
+      else if (action === 'next' || action === 'previous') await archive(id, Number(transcript.dataset.offset) + (action === 'next' ? 30 : -30));
+      else if (action === 'back' || action === 'more') {
+        await list(offset + (action === 'more' ? 50 : -50));
+        library.querySelector('details').open = true;
+      } else if (action === 'permissions') await selectSettingsPane('tools', { scrollTo: '#permission-gate-section' });
+      else if (action === 'loops') await selectSettingsPane('schedules');
+      else if (action === 'open' || action === 'project') {
+        $('#settings-dialog').close();
+        await selectTask(id);
+        if (action === 'project' && selectedId === id) $('#open-worktrees')?.click();
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      busy = false;
+      root.removeAttribute('aria-busy');
+      scan.disabled = false;
+      update();
+    }
+  }
+
+  $('#show-chat-import').addEventListener('click', () => selectSettingsPane('import'));
+  $('#settings-dialog').addEventListener('close', () => {
+    if (!busy) reset();
+    transcript.replaceChildren();
+    library.replaceChildren();
+    results.replaceChildren();
+  });
+  scan.addEventListener('click', () => execute('scan'));
+  review.addEventListener('change', update);
+  root.addEventListener('click', event => {
+    const el = event.target.closest('[data-move]');
+    if (el) execute(el.dataset.move, el.dataset.ref);
+  });
+  return { async open(migrate) {
+    if (busy) return;
+    reset();
+    results.replaceChildren();
+    status.textContent = '';
+    try { await list(); } catch (e) { status.textContent = e.message; }
+    if (migrate) await execute('scan');
+  } };
+})();

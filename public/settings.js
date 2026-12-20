@@ -777,7 +777,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <p>Manage saved notes, personal instructions and reusable commands.</p>
         <div class="settings-shortcuts">
           <button type="button" class="button button-secondary" id="settings-memory-controls">Memory controls</button>
-          <button type="button" class="button button-secondary" id="settings-import-open">Import history</button>
+          <button type="button" class="button button-secondary" id="settings-import-open">Import workspace</button>
         </div>
       </header>
       <section class="settings-card personal-rules-section">
@@ -875,14 +875,25 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
     <section id="settings-pane-import" aria-labelledby="import-heading" hidden>
       <header class="settings-pane-head">
         <button type="button" class="button button-quiet" id="settings-import-back">← Memory &amp; instructions</button>
-        <h3 id="import-heading">Import history <span id="settings-badge-import" class="settings-nav-badge hidden"></span></h3>
-        <p>Bring conversations from <strong>Claude Code</strong>, <strong>OpenAI Codex</strong>, <strong>Antigravity</strong>, <strong>Gemini CLI</strong>, or <strong>ChatGPT / Claude.ai</strong> exports directly into your local SQLite vault — read-only on source files, deduplicated automatically, and ready to continue with any model.</p>
+        <h3 id="import-heading">Import workspace</h3>
+        <p>Pick up where you left off. Your original files stay untouched.</p>
       </header>
 
+      <section class="settings-card migration" id="workspace-import" aria-label="Codex workspace">
+        <div class="migration-row"><div><h4>From Codex</h4><p class="field-help">Chats, project folders, skills and schedules</p></div>
+          <button type="button" class="button button-primary" id="workspace-scan">Review import</button>
+        </div>
+        <div id="workspace-review"></div>
+        <p role="status" class="field-help" id="workspace-status"></p>
+        <div id="workspace-results"></div>
+        <div id="workspace-transcript"></div>
+        <div id="workspace-library"></div>
+      </section>
+      <button type="button" id="show-chat-import" class="button button-quiet" hidden>Other apps and individual chats</button>
       <section class="settings-card import-harness-card" aria-label="Local harness chat history">
         <div class="settings-card-head import-card-head">
           <div>
-            <h4>Auto-Discovered Local Harnesses <span class="acp-proto-badge">Read-Only</span></h4>
+            <h4>Individual chats <span id="settings-badge-import" class="settings-nav-badge hidden"></span></h4>
             <p>Scans local session folders on this device (<code>~/.claude/projects</code>, <code>~/.codex/sessions</code>, <code>~/.gemini/antigravity/brain</code>, <code>~/.gemini/tmp</code>). Nothing leaves your machine.</p>
           </div>
           <button type="button" class="button button-secondary" id="import-rescan-btn">Rescan</button>
@@ -899,7 +910,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <div class="import-toolbar">
           <input type="search" id="import-search-input" class="import-search-input" placeholder="Search discovered sessions by title, prompt, project, or model…" aria-label="Search discovered sessions" autocomplete="off" spellcheck="false">
           <div class="import-select-actions">
-            <button type="button" class="button button-quiet" id="import-select-new">Select new</button>
+            <button type="button" class="button button-quiet" id="import-select-new">Select visible</button>
             <button type="button" class="button button-quiet" id="import-select-none">Clear</button>
           </div>
         </div>
@@ -909,7 +920,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         </div>
 
         <div class="import-commit-bar">
-          <label class="import-opt-check"><input type="checkbox" id="import-extract-memories"><span>Also extract reusable facts into Memory 3.0</span></label>
+          <label class="import-opt-check"><input type="checkbox" id="import-extract-memories"><span>Save reusable facts to memory</span></label>
           <div class="import-commit-right">
             <span id="import-selected-count" class="field-help" role="status">0 selected</span>
             <button type="button" class="button button-primary" id="import-commit-btn" disabled>Import selected</button>

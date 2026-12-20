@@ -22,6 +22,7 @@ window.SetupUI = (() => {
     <header class="modal-header"><div class="setup-heading"><span class="brand-mark" aria-hidden="true"></span><div><span class="eyebrow">WELCOME TO GODMODƎ</span><h2 id="setup-title">Choose your defaults</h2></div></div><button type="button" class="icon-button" id="setup-close" aria-label="Close setup">×</button></header>
     <div class="setup-body" id="setup-access">
       <p id="setup-intro">Review before connecting. Change these later in Settings → General.</p>
+      <button type="button" class="button button-quiet" id="setup-migrate">Import workspace from Codex →</button>
       <div class="setup-choice">
         <label for="setup-approval">Who approves actions?</label>
         <select id="setup-approval">
@@ -334,6 +335,7 @@ window.SetupUI = (() => {
     } finally {
       submitting = false; controls();
     }
+    if (target === 'migration') return openSettings('import', { migrate: true });
     if (target) await connectionSettings(target, !fromComposer);
   }
   async function connectionSettings(target, offerTour = false) {
@@ -414,6 +416,7 @@ window.SetupUI = (() => {
     if (focus?.isConnected) focus.focus({ preventScroll: true });
   });
   $('#setup-once').addEventListener('click', () => dialog.close());
+  $('#setup-migrate').addEventListener('click', () => defer('migration'));
   $('#setup-close').addEventListener('click', () => defer());
   $('#setup-skip').addEventListener('click', () => defer());
   $('#setup-apps').addEventListener('click', () => {

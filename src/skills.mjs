@@ -213,7 +213,7 @@ export async function discoverSkills({ dataDir, workspace, sourcePath } = {}) {
   return [...skillsByName.values()].sort((a, b) => a.name.localeCompare(b.name, 'en'));
 }
 
-export async function saveUserSkill(dataDir, { name, description = '', body, mode = null } = {}) {
+export async function saveUserSkill(dataDir, { name, description = '', body, mode = null } = {}, { exclusive = false } = {}) {
   if (typeof dataDir !== 'string' || !dataDir) throw error('INVALID_SKILL', 'dataDir is required.');
   if (typeof name !== 'string' || !SKILL_SLUG_RE.test(name.trim())) {
     throw error('INVALID_SKILL', 'Skill name must match ^[a-z0-9][a-z0-9_-]{0,48}$.');
@@ -270,7 +270,10 @@ export async function saveUserSkill(dataDir, { name, description = '', body, mod
     await handle.sync();
     await handle.close();
     handle = undefined;
-    await fs.rename(tmpPath, target);
+    if (exclusive) {
+      await fs.link(tmpPath, target);
+      await fs.unlink(tmpPath);
+    } else await fs.rename(tmpPath, target);
     await fs.chmod(target, 0o600).catch(() => {});
   } catch (cause) {
     if (handle) await handle.close().catch(() => {});

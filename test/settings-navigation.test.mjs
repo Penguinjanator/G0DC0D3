@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,7 +9,12 @@ import { waitFor } from './helpers/wait-for.mjs';
 
 test('Settings keeps import opt-in, opens folded search hits and fits desktop and compact windows', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'settings-nav-'));
-  const app = await createApp({ dataDir: dir, providers: new Map(), auth: false, startScheduler: false,
+  const home = join(dir, 'fixture-home');
+  await mkdir(join(home, '.codex', 'sessions'), { recursive: true });
+  await writeFile(join(home, '.codex', 'sessions', 'one.jsonl'), JSON.stringify({
+    type: 'event_msg', payload: { type: 'user_message', message: 'My synthetic project' },
+  }));
+  const app = await createApp({ dataDir: dir, importHomeDir: home, providers: new Map(), auth: false, startScheduler: false,
     cliDiscovery: { home: dir, environment: { HOME: dir, PATH: '' } } });
   const pool = new BrowserPool();
   t.after(async () => {
@@ -81,4 +86,15 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     await waitFor(() => evaluate("!document.querySelector('#settings-dialog').open && G0DLoops.isOpen()"), 'legacy schedules shortcut');
     await evaluate('G0DLoops.close()');
   }
+  await evaluate("window.scans = 0");
+  await evaluate("openSettings('import', { migrate: true })");
+  await waitFor(() => evaluate("!!document.querySelector('#workspace-apply')"), 'workspace preview');
+  assert.equal(await evaluate('window.scans'), 0, 'Codex review should not scan unrelated apps');
+  assert.equal(await evaluate("document.querySelector('.settings-body').scrollWidth <= document.querySelector('.settings-body').clientWidth + 2"), true);
+  await evaluate("document.querySelector('#workspace-apply').click()");
+  await waitFor(() => evaluate("!!document.querySelector('#workspace-library summary')"), 'imported chat');
+  await evaluate("document.querySelector('#workspace-library summary').click()");
+  await evaluate("document.querySelector('[data-move=archive]').click()");
+  await waitFor(() => evaluate("document.querySelector('#workspace-transcript').innerText.includes('My synthetic project')"), 'archived transcript');
+  assert.equal(await evaluate('window.scans'), 0);
 });

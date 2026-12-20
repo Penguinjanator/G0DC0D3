@@ -416,7 +416,7 @@
   };
   get('open-worktrees').onclick = () => {
     const task = selectedData?.task;
-    const activeRepo = task?.sourcePath || task?.codeWorkspace?.root || '';
+    const activeRepo = task?.sourcePath || task?.codeWorkspace?.root || (task?.importedFrom?.workspaceImport ? task.importedFrom.sourceCwd : '') || '';
     Promise.resolve(openView(task?.workspaceKind === 'conversation' ? task : null)).then(() => {
       const folderInput = get('tree-folder');
       if (folderInput && !folderInput.value && activeRepo) folderInput.value = activeRepo;

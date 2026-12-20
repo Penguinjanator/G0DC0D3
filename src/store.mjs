@@ -39,6 +39,9 @@ export class Store {
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL, event_seq INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS task_snapshots(task_id TEXT PRIMARY KEY, initial_snapshot TEXT, import_manifest TEXT);
+      CREATE TABLE IF NOT EXISTS workspace_turns(task_id TEXT, position INTEGER, data TEXT NOT NULL, PRIMARY KEY(task_id,position));
+      CREATE TABLE IF NOT EXISTS workspace_imports(batch TEXT, kind TEXT, ref TEXT, source TEXT, info TEXT NOT NULL, PRIMARY KEY(batch,kind,ref));
+      CREATE INDEX IF NOT EXISTS workspace_import_ref ON workspace_imports(kind,ref);
       CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT, data TEXT NOT NULL, UNIQUE(task_id,seq));
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, task_id TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS local_state(key TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -1023,6 +1026,8 @@ export class Store {
     });
   }
   _purgeSingleTaskRows(taskId) {
+    this._stmt('DELETE FROM workspace_turns WHERE task_id=?').run(taskId);
+    this._stmt("DELETE FROM workspace_imports WHERE kind='chat' AND ref=?").run(taskId);
     this.removeChatTurnsFromFts(taskId);
     const apps = this._stmt('SELECT id FROM source_applications WHERE task_id=?').all(taskId);
     for (const row of apps) {
@@ -1087,6 +1092,7 @@ export class Store {
   deleteScheduledJob(id) {
     return this.transaction(() => {
       this._stmt('DELETE FROM scheduled_runs WHERE job_id=?').run(id);
+      this._stmt("DELETE FROM workspace_imports WHERE kind='schedule' AND ref=?").run(id);
       this._stmt('DELETE FROM scheduled_jobs WHERE id=?').run(id);
       return true;
     });

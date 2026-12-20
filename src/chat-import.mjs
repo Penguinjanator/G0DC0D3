@@ -328,18 +328,23 @@ function stripCodexUserWrapper(text) {
   const out = String(text || '').trim();
   if (!out) return '';
   // Strip pure Codex system-context tags injected as user messages (linear-time, ReDoS-safe)
-  const stripped = stripTagBlocks(out, CODEX_WRAPPER_TAGS).trim();
+  const stripped = stripTagBlocks(out, CODEX_WRAPPER_TAGS, out.length).trim();
   if (!stripped) return '';
   if (/^(?:#+\s*)?AGENTS\.md instructions\b/i.test(stripped)) return '';
   return stripped;
 }
 
 export function parseCodexJsonl(rawText, meta = {}) {
-  const lines = String(rawText || '').split('\n');
+  const parser = codexTranscript(meta);
+  for (const line of String(rawText || '').split('\n')) parser.push(line);
+  return parser.finish(rawText);
+}
+
+export function codexTranscript(meta = {}) {
   const rawMessages = [];
   let sessionId = '';
   let cwd = null;
-  let model = null;
+  let model = null, effort = null;
   let startedAt = null;
   let updatedAt = null;
   let sawEventUserMessages = false;
@@ -347,11 +352,11 @@ export function parseCodexJsonl(rawText, meta = {}) {
   const eventUserMsgs = [];
   const responseMessages = [];
 
-  for (const line of lines) {
-    if (!line.trim()) continue;
+  function push(line) {
+    if (!line.trim()) return;
     let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (!obj || typeof obj !== 'object') continue;
+    try { obj = JSON.parse(line); } catch { if (meta.archive) throw new Error("Malformed session line"); return; }
+    if (!obj || typeof obj !== 'object') return;
     const ts = toIso(obj.timestamp);
     if (ts) {
       if (!startedAt || ts < startedAt) startedAt = ts;
@@ -365,28 +370,31 @@ export function parseCodexJsonl(rawText, meta = {}) {
       if (!cwd && typeof obj.payload.cwd === 'string') cwd = obj.payload.cwd;
       const metaTs = toIso(obj.payload.timestamp);
       if (metaTs && (!startedAt || metaTs < startedAt)) startedAt = metaTs;
-      continue;
+      return;
     }
 
     if (obj.type === 'turn_context' && obj.payload) {
-      if (typeof obj.payload.model === 'string' && obj.payload.model) model = obj.payload.model;
+      effort = obj.payload.effort ?? obj.payload.reasoning_effort ?? effort;
+      if (typeof obj.payload.model === 'string' && obj.payload.model) model = obj.payload.model.slice(0, 256);
       if (!cwd && typeof obj.payload.cwd === 'string') cwd = obj.payload.cwd;
-      continue;
+      return;
     }
 
     if (obj.type === 'event_msg' && obj.payload) {
       if (obj.payload.type === 'user_message' && typeof obj.payload.message === 'string' && obj.payload.message.trim()) {
+        const text = stripCodexUserWrapper(obj.payload.message);
+        if (!text) return;
         sawEventUserMessages = true;
-        eventUserMsgs.push({ role: 'user', text: obj.payload.message.trim(), time: ts });
+        eventUserMsgs.push({ role: 'user', text, time: ts });
       } else if (obj.payload.type === 'agent_message' && typeof obj.payload.message === 'string' && obj.payload.message.trim()) {
         eventUserMsgs.push({ role: 'assistant', text: obj.payload.message.trim(), time: ts, model });
       }
-      continue;
+      return;
     }
 
     if (obj.type === 'response_item' && obj.payload && obj.payload.type === 'message') {
       const role = obj.payload.role;
-      if (role !== 'user' && role !== 'assistant') continue;
+      if (role !== 'user' && role !== 'assistant') return;
       const { text } = extractTextParts(obj.payload.content);
       const cleaned = role === 'user' ? stripCodexUserWrapper(text) : text;
       if (cleaned) {
@@ -395,26 +403,30 @@ export function parseCodexJsonl(rawText, meta = {}) {
     }
   }
 
-  // Prefer response_item timeline if it has both user & assistant messages; fallback to event_msg stream
-  const hasRespBoth = responseMessages.some(m => m.role === 'user') && responseMessages.some(m => m.role === 'assistant');
-  const chosen = hasRespBoth ? responseMessages : (sawEventUserMessages && eventUserMsgs.length >= responseMessages.length ? eventUserMsgs : responseMessages);
-  for (const m of chosen) rawMessages.push(m);
+  function finish(rawText = '') {
+    // Prefer response_item timeline if it has both user & assistant messages; fallback to event_msg stream
+    const hasRespBoth = responseMessages.some(m => m.role === 'user') && responseMessages.some(m => m.role === 'assistant');
+    const chosen = hasRespBoth ? responseMessages : (sawEventUserMessages && eventUserMsgs.length >= responseMessages.length ? eventUserMsgs : responseMessages);
+    for (const m of chosen) rawMessages.push(m);
 
-  const messages = mergeConsecutiveTurns(rawMessages);
-  if (!messages.length || !messages.some(m => m.role === 'user')) return null;
-  const resolvedId = sessionId || meta.sourceId || sha16(meta.sourcePath || rawText);
-  return {
-    harness: 'codex',
-    harnessLabel: HARNESS_META.codex.label,
-    sourceId: resolvedId,
-    importKey: `codex:${resolvedId}`,
-    title: deriveTitle('', messages, 'Codex session'),
-    sourceCwd: cwd || meta.sourceCwd || null,
-    originalModel: model,
-    startedAt: startedAt || meta.mtimeIso || new Date().toISOString(),
-    updatedAt: updatedAt || meta.mtimeIso || startedAt || new Date().toISOString(),
-    messages,
-  };
+    const messages = mergeConsecutiveTurns(rawMessages);
+    if (!messages.length || !messages.some(m => m.role === 'user')) return null;
+    const resolvedId = sessionId || meta.sourceId || sha16(meta.sourcePath || rawText);
+    return {
+      harness: 'codex',
+      ...(meta.archive ? { transcript: chosen, effort } : {}),
+      harnessLabel: HARNESS_META.codex.label,
+      sourceId: resolvedId,
+      importKey: `codex:${resolvedId}`,
+      title: deriveTitle('', messages, 'Codex session'),
+      sourceCwd: cwd || meta.sourceCwd || null,
+      originalModel: model,
+      startedAt: startedAt || meta.mtimeIso || new Date().toISOString(),
+      updatedAt: updatedAt || meta.mtimeIso || startedAt || new Date().toISOString(),
+      messages,
+    };
+  }
+  return { push, finish };
 }
 
 function cleanAntigravityUserInput(text) {
@@ -1129,10 +1141,10 @@ async function parseCandidateFile(cand, maxBytes = MAX_PREVIEW_BYTES, { fullStre
   return null;
 }
 
-function existingImportMap(store) {
+export function existingImportMap(store) {
   const map = new Map();
-  if (!store || typeof store.listTasks !== 'function') return map;
-  for (const task of store.listTasks()) {
+  if (!store) return map;
+  for (const task of store.listTaskSummaries?.() ?? []) {
     const key = task?.importedFrom?.importKey;
     if (typeof key === 'string' && key) map.set(key, task.id);
   }
@@ -1238,7 +1250,7 @@ export async function importNormalizedChat({ runtime, store, dataDir, chat, opti
   const activeStore = store || runtime?.store;
   if (!activeStore) throw Object.assign(new Error('Store is required for chat import.'), { status: 500, code: 'STORE_REQUIRED' });
 
-  const importedByKey = existingImportMap(activeStore);
+  const importedByKey = options.importMap ?? existingImportMap(activeStore);
   const existingTaskId = importedByKey.get(chat.importKey) || null;
   if (existingTaskId && !options.allowDuplicates) {
     return { status: 'skipped', reason: 'already_imported', taskId: existingTaskId, importKey: chat.importKey, title: chat.title };
@@ -1292,58 +1304,20 @@ export async function importNormalizedChat({ runtime, store, dataDir, chat, opti
 
   const workspace = path.join(path.resolve(dataDir), 'workspaces', randomUUID());
   await fs.mkdir(workspace, { recursive: true, mode: 0o700 });
-  try { await gitInit(workspace); } catch {}
+  if (!options.deferGit) { try { await gitInit(workspace); } catch {} }
   const realWorkspace = await fs.realpath(workspace);
 
   const liveProviders = selectDefaultLiveProviders(runtime);
+  if (typeof options.matchModel === 'string' && options.matchModel) {
+    const pool = runtime._privacyFilteredProviders?.() ?? runtime.providers;
+    const match = [...pool].find(([id, provider]) => (id === options.matchModel || provider.model === options.matchModel)
+      && provider.kind !== 'scripted' && provider.available !== false && !provider.closed);
+    if (match) liveProviders.splice(0, liveProviders.length, match[0]);
+  }
   const primaryProvider = liveProviders[0] || null;
   const taskId = randomUUID();
 
-  const followups = [];
-  const timelineEvents = [];
-  let contractVersion = 1;
-  const harnessBadge = chat.harnessLabel || HARNESS_META[chat.harness]?.label || chat.harness || 'Imported';
-
-  for (let i = 0; i < rest.length; i++) {
-    const turn = rest[i];
-    const turnTime = toIso(turn.time, updatedAt);
-    if (turn.role === 'user') {
-      contractVersion += 1;
-      const msgId = `imp-${i + 1}-${randomUUID().slice(0, 8)}`;
-      const msgText = cleanText(turn.text, MAX_FOLLOWUP_CHARS);
-      const followup = {
-        id: msgId,
-        message: msgText,
-        createdAt: turnTime,
-        appliedAt: turnTime,
-        contractVersion,
-        source: 'import',
-      };
-      followups.push(followup);
-      timelineEvents.push({
-        type: 'user.message',
-        time: turnTime,
-        data: followup,
-      });
-    } else if (turn.role === 'assistant') {
-      const modelTag = turn.model || chat.originalModel;
-      const providerLabel = modelTag ? `${harnessBadge} · ${modelTag}` : harnessBadge;
-      timelineEvents.push({
-        type: 'model.response',
-        time: turnTime,
-        data: {
-          providerId: providerLabel,
-          imported: true,
-          response: {
-            type: 'message',
-            text: cleanText(turn.text, MAX_ASSISTANT_CHARS),
-            finish: 'done',
-            ...(turn.thinking ? { thinking: cleanText(turn.thinking, MAX_THINKING_CHARS) } : {}),
-          },
-        },
-      });
-    }
-  }
+  const { followups, timelineEvents, contractVersion, harnessBadge } = importedEvents(chat, rest, updatedAt);
 
   const task = {
     id: taskId,
@@ -1390,9 +1364,9 @@ export async function importNormalizedChat({ runtime, store, dataDir, chat, opti
     checks: [],
     checksContractVersion: 1,
     persona: 'plinian',
-    effort: 'medium',
+    effort: options.importEffort || 'medium',
     generation: {},
-    planMode: false,
+    planMode: options.planMode === true,
     todos: [],
     pendingApproval: null,
     permissionRules: null,
@@ -1400,6 +1374,7 @@ export async function importNormalizedChat({ runtime, store, dataDir, chat, opti
     recentToolCalls: [],
     ...(workingSummary ? { workingSummary } : {}),
     importedFrom: {
+      ...(options.deferGit ? { workspaceImport: true } : {}),
       harness: chat.harness,
       harnessLabel: harnessBadge,
       shortLabel: HARNESS_META[chat.harness]?.shortLabel || harnessBadge,
@@ -1415,6 +1390,7 @@ export async function importNormalizedChat({ runtime, store, dataDir, chat, opti
 
   try {
     activeStore.transaction(() => {
+      options.beforeCreate?.();
       activeStore.createTask(task);
       for (const ev of timelineEvents) {
         activeStore._appendEvent(taskId, ev.type, ev.data, ev.time);
@@ -1426,6 +1402,7 @@ export async function importNormalizedChat({ runtime, store, dataDir, chat, opti
         messageCount: chat.messages.length,
         originalModel: chat.originalModel || null,
       }, now);
+      options.onCreate?.(taskId);
     });
   } catch (err) {
     await fs.rm(workspace, { recursive: true, force: true }).catch(() => {});
@@ -1509,4 +1486,54 @@ export async function importDiscoveredSessions({ runtime, store, dataDir, homeDi
     totalMemories,
     results,
   };
+}
+
+export function importedEvents(chat, rest, updatedAt, start = 1) {
+  const followups = [];
+  const timelineEvents = [];
+  let contractVersion = start;
+  const harnessBadge = chat.harnessLabel || HARNESS_META[chat.harness]?.label || chat.harness || 'Imported';
+
+  for (let i = 0; i < rest.length; i++) {
+    const turn = rest[i];
+    const turnTime = toIso(turn.time, updatedAt);
+    if (turn.role === 'user') {
+      contractVersion += 1;
+      const msgId = `imp-${i + 1}-${randomUUID().slice(0, 8)}`;
+      const msgText = cleanText(turn.text, MAX_FOLLOWUP_CHARS);
+      const followup = {
+        id: msgId,
+        message: msgText,
+        createdAt: turnTime,
+        appliedAt: turnTime,
+        contractVersion,
+        source: 'import',
+      };
+      followups.push(followup);
+      timelineEvents.push({
+        type: 'user.message',
+        time: turnTime,
+        data: followup,
+      });
+    } else if (turn.role === 'assistant') {
+      const modelTag = turn.model || chat.originalModel;
+      const providerLabel = modelTag ? `${harnessBadge} · ${modelTag}` : harnessBadge;
+      timelineEvents.push({
+        type: 'model.response',
+        time: turnTime,
+        data: {
+          providerId: providerLabel,
+          imported: true,
+          response: {
+            type: 'message',
+            text: cleanText(turn.text, MAX_ASSISTANT_CHARS),
+            finish: 'done',
+            ...(turn.thinking ? { thinking: cleanText(turn.thinking, MAX_THINKING_CHARS) } : {}),
+          },
+        },
+      });
+    }
+  }
+
+  return { followups, timelineEvents, contractVersion, harnessBadge };
 }
