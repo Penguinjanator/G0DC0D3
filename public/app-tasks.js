@@ -983,7 +983,7 @@ async function executeSlashCommand(raw) {
   }
   if (cmd === '/import' || cmd === '/migrate') {
     clearInput();
-    openSettings('import');
+    openSettings('import', { migrate: cmd === '/migrate' });
     return { handled: true };
   }
   if (cmd === '/overwatch' || cmd === '/sweep') {

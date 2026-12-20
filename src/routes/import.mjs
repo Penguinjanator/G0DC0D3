@@ -1,3 +1,4 @@
+import { migrateWorkspace, previewWorkspace, supportedSource, workspaceHistory } from '../workspace-import.mjs';
 import {
   discoverHarnessChats,
   importDiscoveredSessions,
@@ -8,6 +9,21 @@ import {
 const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
 
 export async function handleImportRoutes({ req, res, url, readBody, send, runtime, dataDir, importHomeDir }) {
+  if (req.method === 'POST' && url.pathname === '/api/import/workspace') {
+    const input = await readBody(req, 512 * 1024);
+    if (!supportedSource(input?.source)) {
+      send(res, 400, { error: 'Choose a supported workspace.' });
+      return true;
+    }
+    const result = input.previewOnly ? await previewWorkspace(runtime, importHomeDir, input.source, input)
+      : await migrateWorkspace(runtime, importHomeDir, input);
+    send(res, 200, result);
+    return true;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/import/workspace/history') {
+    send(res, 200, workspaceHistory(runtime.store, { source: url.searchParams.get('source') ?? 'codex', id: url.searchParams.get('id'), offset: url.searchParams.get('offset') }));
+    return true;
+  }
   const isEphemeral = () => runtime.getPrivacy().settings.ephemeralSession === true;
 
   if (req.method === 'GET' && url.pathname === '/api/import/discover') {

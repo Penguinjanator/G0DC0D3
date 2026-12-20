@@ -14,7 +14,7 @@ import { hasEnabledMcpServersSync } from './mcp-registry.mjs';
 import { evaluateOverseerConsensus } from './overseer-consensus.mjs';
 import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, auditCompletion, coachTrajectory } from './overseer.mjs';
 import { replyOutcome } from './outcomes.mjs';
-import { gitAutoCommit, hasGit } from './git.mjs';
+import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
 import { evaluatePermission, derivePatternRule, assessToolRisk } from './permissions.mjs';
 import { probeExternalFolderGrant, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { discoverHooks, runLifecycleHooks } from './hooks.mjs';
@@ -146,6 +146,10 @@ export async function restoreCheckpointSnapshot(workspace, rawCheckpoint) {
 export class RuntimeTurnsMixin {
   async _run(id, controller) {
     let task = this.store.updateTask(id, current => { current.status = 'running'; current.epoch += 1; current.blocker = null; return current; }, 'task.status', { status: 'running' });
+    // Bulk migrations can contain thousands of idle chats. Initialize only on first use.
+    if (task.importedFrom?.workspaceImport && task.calls === 0 && !task.codeWorkspace) {
+      try { if (!(await fs.readdir(task.workspace)).length) await gitInit(task.workspace); } catch {}
+    }
     if (task.crewMember) this._emitStream(task.crewMember.parentId, { type: 'conclave.update', kind: 'crew' });
     const epoch = task.epoch;
     if (isCatalogModel(task.providerId) || task.answerRace) await this.catalog?.list();

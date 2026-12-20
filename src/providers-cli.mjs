@@ -791,6 +791,15 @@ export class AntigravityCliProvider extends CodexProvider {
     await this.acpPool.closeAll().catch(() => {});
     return super.close();
   }
+  historyClient(cwd) {
+    const env = cliEnvironments.get(this);
+    if (!env || this.closed) throw Error('Antigravity connection closed');
+    return new AcpClient({
+      binary: this.binary, args: ['acp', '--sandbox', '--disable-telemetry'], cwd,
+      env: antigravitySubscriptionEnvironment(env),
+      permissionHandler: () => ({ outcome: { outcome: 'cancelled' } }),
+    });
+  }
   async _acquireAcpSession(poolKey, { env, model, effort, signal } = {}) {
     if (this.closed) throw Object.assign(new Error('Antigravity CLI provider is closed.'), { code: 'PROVIDER_CLOSED', retryable: false });
     const existing = this.acpPool.get(poolKey);

@@ -6,7 +6,7 @@
  *   g0d                         Launch interactive ANSI TUI in current repo
  *   g0d "fix failing tests"     One-shot streaming run in current repo
  *   g0d chat --plan             Interactive TUI in read-only Plan Mode
- *   g0d run|list|inspect|cron|bench|help|--version
+ *   g0d run|list|inspect|migrate|cron|bench|help|--version
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const SUBCOMMANDS = new Set([
   'chat', 'tui', 'run', 'fixtures', 'list', 'inspect', 'resume',
-  'verify', 'cron', 'bench', 'help', '--help', '-h', '--version', '-v', 'version'
+  'verify', 'migrate', 'cron', 'bench', 'help', '--help', '-h', '--version', '-v', 'version'
 ]);
 
 const args = process.argv.slice(2);

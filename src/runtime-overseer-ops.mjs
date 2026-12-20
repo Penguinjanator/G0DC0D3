@@ -1281,6 +1281,7 @@ export class RuntimeOverseerOpsMixin {
     this._privacyController.abort();
     this._privacyController = new AbortController();
     this._burnEpoch += 1;
+    if (includeTasks) this.store.db.exec('DELETE FROM workspace_turns; DELETE FROM workspace_imports;');
     this.memoryRecallStatus = { state: 'not_checked' };
     this._lastOutboundRequest = null;
     this._lastOutboundRequests?.clear?.();

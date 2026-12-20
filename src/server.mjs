@@ -82,6 +82,8 @@ const STATIC_FILES = Object.freeze({
   '/visualizer.js': ['visualizer.js', 'text/javascript'],
   '/verification.js': ['verification.js', 'text/javascript'],
   '/settings.js': ['settings.js', 'text/javascript'],
+  '/workspace-import.js': ['workspace-import.js', 'text/javascript'],
+  '/workspace-import.css': ['workspace-import.css', 'text/css'],
   '/settings-studio.js': ['settings-studio.js', 'text/javascript'],
   '/styles.css': ['styles.css', 'text/css'],
   '/workspace.css': ['workspace.css', 'text/css'],

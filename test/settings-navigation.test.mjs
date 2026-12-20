@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,7 +9,12 @@ import { waitFor } from './helpers/wait-for.mjs';
 
 test('Settings keeps import opt-in, opens folded search hits and fits desktop and compact windows', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'settings-nav-'));
-  const app = await createApp({ dataDir: dir, providers: new Map(), auth: false, startScheduler: false,
+  const home = join(dir, 'fixture-home');
+  await mkdir(join(home, '.codex', 'sessions'), { recursive: true });
+  await writeFile(join(home, '.codex', 'sessions', 'one.jsonl'), JSON.stringify({
+    type: 'event_msg', payload: { type: 'user_message', message: 'My synthetic project' },
+  }));
+  const app = await createApp({ dataDir: dir, importHomeDir: home, providers: new Map(), auth: false, startScheduler: false,
     cliDiscovery: { home: dir, environment: { HOME: dir, PATH: '' } } });
   const pool = new BrowserPool();
   t.after(async () => {
@@ -58,6 +63,9 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     })()`);
     assert.equal(await evaluate('window.scans'), 0);
     await evaluate("document.querySelector('.settings-search-hit').click()");
+    await waitFor(() => evaluate("document.querySelector('#show-chat-import').checkVisibility()"), 'workspace picker');
+    assert.equal(await evaluate('window.scans'), 0);
+    await evaluate("document.querySelector('#show-chat-import').click()");
     await waitFor(() => evaluate("window.scans === 1 && document.querySelector('#import-heading').checkVisibility()"), 'import opened explicitly');
     await evaluate("document.querySelector('#settings-import-back').click()");
     assert.equal(await evaluate("document.querySelector('#settings-import-open').checkVisibility()"), true);
@@ -81,4 +89,25 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     await waitFor(() => evaluate("!document.querySelector('#settings-dialog').open && G0DLoops.isOpen()"), 'legacy schedules shortcut');
     await evaluate('G0DLoops.close()');
   }
+  await evaluate("window.scans = 0");
+  await evaluate("openSettings('import', { migrate: true })");
+  assert.deepEqual(await evaluate("Array.from(document.querySelector('#workspace-source').options, o => o.value)"),
+    ['codex', 'claude', 'antigravity', 'gemini', 'pi']);
+  await evaluate("document.querySelector('#workspace-scan').click()");
+  await waitFor(() => evaluate("!!document.querySelector('#workspace-apply')"), 'workspace preview');
+  for (const value of ['claude','antigravity','gemini','pi','codex']) {
+    await evaluate("(() => { const app = document.querySelector('#workspace-source'); app.value = '" + value + "'; app.dispatchEvent(new Event('change')); })()");
+    assert.equal(await evaluate("!!document.querySelector('#workspace-apply')"), false, 'switching apps clears the review');
+    await evaluate("document.querySelector('#workspace-scan').click()");
+    await waitFor(() => evaluate("!!document.querySelector('#workspace-apply')"), value + ' review');
+    assert.equal(await evaluate("document.querySelector('#workspace-apply').disabled"), value !== 'codex');
+  }
+  assert.equal(await evaluate('window.scans'), 0, 'Review should not scan unrelated apps');
+  assert.equal(await evaluate("document.querySelector('.settings-body').scrollWidth <= document.querySelector('.settings-body').clientWidth + 2"), true);
+  await evaluate("document.querySelector('#workspace-apply').click()");
+  await waitFor(() => evaluate("!!document.querySelector('#workspace-library summary')"), 'imported chat');
+  await evaluate("document.querySelector('#workspace-library summary').click()");
+  await evaluate("document.querySelector('[data-move=archive]').click()");
+  await waitFor(() => evaluate("document.querySelector('#workspace-transcript').innerText.includes('My synthetic project')"), 'archived transcript');
+  assert.equal(await evaluate('window.scans'), 0);
 });
