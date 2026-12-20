@@ -1384,7 +1384,14 @@ function openNetworkPopover(anchorBtn) {
     function reveal() {
       const rect = button.getBoundingClientRect();
       if (!rect.width || !button.dataset.hint) return hideHint();
+      const description = button.getAttribute('aria-description');
+      hint.classList.toggle('has-description', Boolean(description));
       hint.textContent = button.dataset.hint;
+      if (description) {
+        const detail = document.createElement('span');
+        detail.textContent = description;
+        hint.append(detail);
+      }
       document.body.append(hint);
       hint.showPopover?.();
       const { offsetWidth: width, offsetHeight: height } = hint;

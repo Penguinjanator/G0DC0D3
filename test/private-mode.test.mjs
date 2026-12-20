@@ -124,7 +124,9 @@ test('top bar switches the whole app, filters the picker and restores other pref
       const hint = document.querySelector('.toolbar-hint');
       const bounds = hint.getBoundingClientRect();
       const inside = bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;
-      return hint.textContent === button.dataset.hint && hint.parentElement === document.body &&
+      const description = button.getAttribute('aria-description');
+      return hint.firstChild.textContent === button.dataset.hint && description &&
+        hint.querySelector('span')?.textContent === description && hint.parentElement === document.body &&
         (!hint.showPopover || hint.matches(':popover-open')) && getComputedStyle(hint).pointerEvents === 'none' &&
         inside && bounds.width > 0 && bounds.height > 0 && bounds.top > button.closest('.app-header').getBoundingClientRect().bottom;
     })()`), selector + ' hint clears the header');
@@ -134,6 +136,17 @@ test('top bar switches the whole app, filters the picker and restores other pref
     assert.equal(await evaluate("!!document.querySelector('.toolbar-hint')"), false);
   }
   await evaluate("document.querySelector('.app-header').style.removeProperty('overflow')");
+  if (await evaluate('state.executionAvailable')) {
+    await evaluate("($('#header-airgap-pill').focus(), true)");
+    await pool.act(id, { action: 'press', key: 'Tab' });
+    assert.equal(await evaluate("document.activeElement.id"), 'header-shell-pill');
+    const help = await evaluate("$('.toolbar-hint').innerText");
+    assert.match(help, /New chat default/);
+    assert.match(help, /run commands.*change files/);
+    assert.match(help, /Network off.*Shift-click/);
+    await pool.act(id, { action: 'press', key: 'Escape' });
+    assert.equal(await evaluate("!$('.toolbar-hint') && document.activeElement.id === 'header-shell-pill'"), true);
+  }
   assert.ok(await evaluate(`document.getElementById('header-network-label').offsetWidth === 0 &&
     document.getElementById('header-airgap-pill').dataset.hint === 'Privacy' &&
     [...document.querySelectorAll('.header-actions > button')].every(b=>b.dataset.hint && b.getAttribute('aria-label') && !b.title)`));
@@ -149,6 +162,7 @@ test('top bar switches the whole app, filters the picker and restores other pref
   assert.deepEqual(await evaluate('selectableModels(null).map(p=>p.id)'), ['venice-catalog:alpha']);
   assert.deepEqual(await evaluate('newConversationProviders()'), ['venice-catalog:alpha']);
   assert.equal(await evaluate("document.getElementById('net-pop-shell').disabled"), true);
+  assert.match(await evaluate("$('#header-shell-pill').getAttribute('aria-description')"), /Private mode blocks network access/);
   assert.equal(await evaluate("document.getElementById('header-network-label').textContent"), 'Private');
   assert.equal(await evaluate("document.getElementById('header-airgap-pill').dataset.hint"), 'Privacy · Private mode on');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.private-check')).display !== 'none'"), true);
@@ -181,6 +195,8 @@ test('shell network switch grants just one chat, confirms enabling Shell and res
   const taskId = await read('selectedId');
   const execution = () => app.runtime.getTask(taskId).execution;
   assert.equal(execution().network, true);
+  assert.match(await read("$('#header-shell-pill').dataset.hint"), /This chat/);
+  assert.match(await read("$('#header-shell-pill').getAttribute('aria-description')"), /Network on/);
   await click('#header-airgap-pill');
   await click(toggle);
   await waitFor(() => !execution().network, 'revoked network');

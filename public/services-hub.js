@@ -1044,8 +1044,8 @@ async function updateOverseerSettings(patch) {
 function shellNetworkBlock(task) {
   const privacy = state.privacy?.settings;
   if (!privacy || (selectedId && !task)) return 'Loading permissions…';
-  if (privacy.privateOnly) return 'Blocked while Private mode is on.';
-  if (privacy.localOnly) return 'Blocked while Local Only is on.';
+  if (privacy.privateOnly) return 'Private mode blocks network access for commands.';
+  if (privacy.localOnly) return 'Local Only blocks network access for commands.';
   if (!state.executionAvailable) return 'Sandboxed Shell is unavailable on this device.';
   if (task ? task.planMode : draftPlanMode) return 'Switch to Build mode to allow command network access.';
   if (task?.status === 'cancelled') return 'Permissions are locked for cancelled chats.';
@@ -1104,9 +1104,16 @@ function syncSecurityPostureChrome(privacyData = null) {
     headerShell.classList.toggle('is-shell-off', !shellEnabled);
     headerShell.setAttribute('aria-pressed', String(shellEnabled));
     setText('#header-shell-label', shellEnabled ? (shellNetOn ? 'Shell+Net' : 'Shell') : 'Shell off');
-    headerShell.dataset.hint = !shellEnabled ? 'Shell · Off' : shellNetOn ? 'Shell · Network on' : 'Shell · Network off';
-    headerShell.setAttribute('aria-label', 'Toggle sandboxed shell' + (shellEnabled && shellNetOn ? ' with network access' : ''));
-    headerShell.setAttribute('aria-description', 'Right-click or Shift-click for network options.');
+    const scope = activeTask || (draftShellNetwork && !RecoveryUI.preferences().executionEnabled) ? 'This chat' : 'New chat default';
+    const planning = activeTask ? activeTask.planMode : draftPlanMode;
+    const status = !shellEnabled ? 'off' : planning ? 'paused' : 'on';
+    headerShell.dataset.hint = `Shell ${status} · ${scope}`;
+    headerShell.setAttribute('aria-label', `Shell · ${scope}`);
+    const network = planning ? 'Commands are blocked in Plan mode.'
+      : restricted ? blocked
+      : `Network ${shellNetOn ? 'on' : 'off'}. Right-click or Shift-click for options.`;
+    headerShell.setAttribute('aria-description',
+      `Let Godmode run commands to test code, build apps or change files.\n${network}`);
   }
   const webToggle = $('#net-pop-web');
   if (webToggle) {
@@ -1124,8 +1131,8 @@ function syncSecurityPostureChrome(privacyData = null) {
   }
   setText('#net-pop-badge', isAirgap ? 'Local Only' : isPrivate ? 'Private' : shellNetOn ? 'Cloud + shell' : 'Cloud allowed');
   setText('#net-pop-shell-note', blocked || (!shellEnabled
-    ? 'Shell is off. Turn on both for this chat only.'
-    : 'Allow sandboxed commands to use the network for this chat only.'));
+    ? 'Shell is off. Enable both to let commands go online in this chat only.'
+    : 'Let commands connect to the internet or local services in this chat. For example, they can download tools your project needs.'));
   if (!pill) return;
   const show = prof !== 'standard' || hasScope || Boolean(s.strictZdr);
   pill.classList.toggle('hidden', !show);
