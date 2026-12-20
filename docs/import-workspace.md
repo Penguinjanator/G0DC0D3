@@ -7,22 +7,36 @@ Choose **Import workspace** during setup, type `/migrate`, or open **Settings �
 3. Choose **Import selected**. Keep Godmode running until the import finishes. Under **Imported conversations**, use **Transcript** to read the saved text or **Open** to continue. Check the model before sending. Its provider receives the conversation context.
 4. Use **Review folder** when a project path is available. Check the path and branch before attaching. The worktree starts at the current Git commit. Uncommitted files stay in the original folder.
 
-**Sync** by repeating the import. Godmode adds new chats and extends untouched ones. It skips divergent histories, including conversations continued in Godmode. **Undo last import** removes unchanged copies and rolls back the latest sync for the selected app. Changed items stay in Godmode. Neither action writes to the source.
+**Sync** by repeating the import. Godmode adds new chats and extends untouched ones. It skips divergent histories, including conversations continued in Godmode. **Undo last import** removes unchanged copies and rolls back the latest sync for the selected app. Changed items stay in Godmode. Godmode leaves the original files in place. Optional Antigravity CLI replay runs the connected app, which can update its own state.
 
 ## What transfers
 
 | App | Conversations | Optional extras |
 | --- | --- | --- |
 | Codex | Active and archived JSONL sessions in `~/.codex` or `CODEX_HOME`, including saved titles | Markdown prompts, personal skills, `~/.agents/skills`, personal `AGENTS.md` and compatible automations |
-| Claude Code | Top-level project sessions under `~/.claude/projects` or `CLAUDE_CONFIG_DIR/projects`, excluding subagents | Personal skills, flat Markdown commands, `CLAUDE.md` and local scheduled-task prompts. Recreate the timing in Loops. |
-| Antigravity | Readable brain transcripts under `~/.gemini/{antigravity,antigravity-ide,antigravity-cli}` | Local skills, Markdown workflows and global instructions. For binary-only history, use `/import` with a Markdown transcript. |
+| Claude Code | Top-level project sessions under `~/.claude/projects` or `CLAUDE_CONFIG_DIR/projects`, excluding subagents | Personal skills, flat Markdown commands, `CLAUDE.md` and supported Desktop or project schedules |
+| Antigravity | Readable brain transcripts under `~/.gemini/{antigravity,antigravity-ide,antigravity-cli}` | Local skills, Markdown workflows, global instructions and optional CLI history replay |
 | Gemini CLI | Session JSON and JSONL under `~/.gemini/tmp/*/chats`, including log edits and rewinds | Personal skills, `GEMINI.md` and simple static TOML prompts |
 | Pi | Current branch of session trees in `~/.pi/agent/sessions` or `PI_CODING_AGENT_DIR/sessions` | Personal skills, Markdown prompts and supported thinking levels |
 
 - **History** keeps supported user and assistant text in a local transcript. Long chats use a shorter working history. Raw tool events, private reasoning blocks and attachments are excluded. Message text can still contain sensitive information. Existing individual imports can gain a transcript without replacing their conversation. The limit is 256 MiB per JSONL file and 32 MiB per Gemini JSON file. Linked and unreadable files are skipped.
 - **Models and permissions** can match exact connected models and map supported reasoning levels. Check the fallback model if no match is available. Godmode retains its privacy and memory settings. Credentials, hooks and grants stay behind. MCP names are reminders to reconnect manually.
 - **Skills** save selected prompts and personal instructions as local Markdown skills. Review the original text before selecting it. Existing names are skipped. Companion files and scripts are excluded.
-- **Schedules** come from Codex `automations/*/automation.toml` with simple hourly, daily or weekly rules and explicit times. Check the next three local runs. Copies start paused and read-only in **Loops → Run on a schedule**. Check the model and permissions and pause the original before enabling a copy. Jobs start fresh while Godmode runs. Chat-bound jobs, multiple projects, different time zones and unsupported rules need manual review. The importer does not follow paths from chat history into projects to find jobs.
+- **Schedules** start paused and read-only. Check the preview, then review the model, project and permissions in **Loops → Run on a schedule**. Jobs start fresh while Godmode runs. Pause the original before enabling a copy. Codex supports simple hourly, daily and weekly rules with explicit times.
+
+## Claude schedules
+
+Godmode matches local Desktop prompts in `scheduled-tasks/*/SKILL.md` to the timing in the app’s `claude-code-sessions/*/*/scheduled-tasks.json` manifests. It previews up to three local runs for supported five-field cron schedules or the exact time for a future one-time task. Unmatched prompts remain available as optional skills. Old, ambiguous, session-bound and incompatible schedules need review. Approval rules, notifications and execution history stay in Claude.
+
+For project jobs, choose **Add project schedules** and select the project’s `.claude/scheduled_tasks.json` file (up to 480 KiB). Godmode accepts explicitly recurring entries. Select a project folder in Loops if needed. Godmode never searches repositories using paths from chat history. Session-only or cloud jobs without local records are unavailable.
+
+## Older Antigravity conversations
+
+Start with **Review import**. This reads local transcripts without starting Antigravity. If chats are missing, choose **Check CLI history** in the desktop app. This requires a connected Antigravity CLI with ACP enabled. Godmode lists sessions for review and rechecks the list on import. Only missing chats are replayed. No prompt is sent, and Godmode denies tool requests.
+
+This optional step runs the installed CLI in a temporary folder with telemetry disabled. The CLI can contact Google, run configured hooks or migrate older extension sessions into its own store. Private, local-only, strict ZDR and ephemeral modes prevent CLI replay.
+
+Google’s [ACP interface](https://antigravity.google/docs/ide/extensions/acp/) only exposes supported CLI history. For an App chat, [import a copy into the CLI](https://antigravity.google/docs/search/) with `/resume` → **Other**, then check CLI history again. For IDE-only chats without readable logs, use `/import` with a Markdown transcript. Godmode does not decode opaque databases or binary files.
 
 Use `/import` for individual chats and exports. For a live link to an existing thread, see [Conclave → Harnesses](conclave-workflows.md#use-installed-apps).
 

@@ -1,4 +1,4 @@
-// Local workspace preview. Only the reviewed identifiers go back to the server.
+// Local workspace preview. A selected Claude project file stays in this dialog until apply.
 window.WorkspaceImport = (() => {
   const root = $('#workspace-import');
   const review = $('#workspace-review');
@@ -34,13 +34,17 @@ window.WorkspaceImport = (() => {
     const exceptions = p.schedules.filter(s => s.reason).map(s => s.name + ' · ' + s.reason);
     const zone = p.zone;
     const dates = s => s.next.map(d => new Date(d).toLocaleString(undefined, {
-      timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+      timeZone: zone, ...(s.kind === 'once' ? { year: 'numeric' } : {}), month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
     })).join(' · ');
     scan.classList.replace('button-primary', 'button-secondary');
     scan.textContent = 'Rescan';
     review.innerHTML = `<div class="migration-choices">
       ${p.chats ? option('chats', 'all', 'All conversations · ' + p.chats,
         (p.archived ? p.archived + ' archived. ' : '') + 'Keeps message text locally. Skips tool logs, attachments and internal reasoning.', true) : note('No local conversations found for ' + label() + '.')}
+      ${p.source === 'antigravity' ? (p.includeCli
+        ? note(p.cliChats + (p.cliChats === 1 ? ' additional conversation' : ' additional conversations') + ' from Antigravity CLI. Rescan to use local files only.')
+        : p.canReplay ? button('cli', 'Check CLI history') + note('Starts your connected Antigravity CLI to list chats. Only missing conversations are replayed on import. The CLI may contact Google or run its configured hooks.')
+        : note('To include older chats, connect Antigravity CLI in Models & connections. Your privacy settings must allow it.')) : ''}
       ${p.projects.length ? `<details><summary>Project folders · ${p.projects.length}</summary>
         ${note('Paths only. Review and attach a repository when you open a chat.')}
         <div class="migration-list">${p.projects.map(note).join('')}</div></details>` : ''}
@@ -49,10 +53,13 @@ window.WorkspaceImport = (() => {
       ${p.skills.length ? `<details><summary>Skills and saved prompts · ${p.skills.length}</summary>
         ${note('Choose trusted instructions to save as local skills. Existing names are skipped.')}
         <div class="migration-list">${p.skills.map(name => option('skills', name, name, 'Markdown only')).join('')}</div></details>` : ''}
+      ${p.source === 'claude' ? (p.projectTasks
+        ? note('Project schedules included. Choose a folder in Loops before enabling them. Rescan to remove the file.')
+        : button('project-file', 'Add project schedules') + note('Optional · Choose .claude/scheduled_tasks.json from a project.')) : ''}
       ${schedules.length ? `<details><summary>Schedules · ${schedules.length}</summary>
         ${note('Imported paused and read-only. Runs start fresh in Loops. Pause the original before enabling a copy. Next runs in ' + zone + '.')}
         <div class="migration-list">${schedules.map(s => option('schedules', s.id, s.name,
-          [s.sourcePath, s.expression, dates(s)].filter(Boolean).join(' · '))).join('')}</div></details>` : ''}
+          [s.sourcePath, s.kind === 'once' ? 'Once' : s.expression, dates(s)].filter(Boolean).join(' · '))).join('')}</div></details>` : ''}
       <details><summary>Permissions and connections</summary>
         ${p.chats ? option('plan', 'plan', 'Start in Plan mode', 'Review changes before editing. No permission grants are copied.', prefs.sandbox_mode === 'read-only') : ''}
         ${note([prefs.sandbox_mode, prefs.approval_policy].filter(Boolean).join(' / ') || 'No permission settings found')}
@@ -103,23 +110,45 @@ window.WorkspaceImport = (() => {
     transcript.scrollIntoView({ block: 'nearest' });
   }
 
+  async function readProjectTasks(file) {
+    if (file.size > 480 * 1024) throw Error('Choose a Claude schedule file under 480 KB.');
+    let tasks;
+    try { tasks = JSON.parse(await file.text()).tasks; } catch {}
+    if (!Array.isArray(tasks) || !tasks.length || tasks.some(t => !t || typeof t !== 'object')) throw Error('Choose a project’s .claude/scheduled_tasks.json file.');
+    return tasks.map(({ id, name, prompt, cron, recurring, timezone, timeZone, runAt, fireAt, oneShot, sessionId, agentId, threadId }) =>
+      ({ id, name, prompt, cron, recurring, timezone, timeZone, runAt, fireAt, oneShot, sessionId, agentId, threadId }));
+  }
+
   async function execute(action, id) {
     if (busy) return;
+    if (action === 'project-file') {
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = '.json';
+      picker.onchange = () => {
+        if (picker.files[0] && source.value === 'claude') execute('project-tasks', picker.files[0]);
+      };
+      picker.click();
+      return;
+    }
     busy = true;
     root.setAttribute('aria-busy', 'true');
     source.disabled = scan.disabled = true;
     update();
     try {
-      if (action === 'scan') {
+      if (action === 'scan' || action === 'cli' || action === 'project-tasks') {
+        const projectTasks = action === 'project-tasks' ? await readProjectTasks(id) : undefined;
         reset();
         results.replaceChildren();
-        status.textContent = 'Checking local ' + label() + ' files…';
-        plan = await post({ previewOnly: true });
+        status.textContent = action === 'cli' ? 'Checking CLI history…' : 'Checking local ' + label() + ' files…';
+        plan = await post({ previewOnly: true, includeCli: action === 'cli', projectTasks });
+        if (!$('#settings-dialog').open) return reset();
+        plan.projectTasks = projectTasks;
         renderPlan(plan);
         status.textContent = '';
       } else if (action === 'apply' && plan) {
         const selected = group => [...review.querySelectorAll(`[data-group="${group}"]:checked`)].map(el => el.value);
-        const selection = { revision: plan.revision, chats: !!selected('chats').length, preferences: !!selected('preferences').length, planMode: !!selected('plan').length,
+        const selection = { revision: plan.revision, includeCli: plan.includeCli, projectTasks: plan.projectTasks, chats: !!selected('chats').length, preferences: !!selected('preferences').length, planMode: !!selected('plan').length,
           skills: selected('skills'), schedules: selected('schedules') };
         reset();
         status.textContent = 'Importing on this device… You can close Settings.';
@@ -171,7 +200,7 @@ window.WorkspaceImport = (() => {
   $('#show-chat-import').addEventListener('click', () => selectSettingsPane('import', { migrate: false }));
   $('#settings-dialog').addEventListener('close', () => {
     historyRequest++;
-    if (!busy) reset();
+    if (!busy || plan) reset();
     transcript.replaceChildren();
     library.replaceChildren();
     results.replaceChildren();

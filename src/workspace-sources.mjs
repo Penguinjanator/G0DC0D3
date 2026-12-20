@@ -130,6 +130,88 @@ function automation(text, id) {
     effort: effortFor(row.reasoning_effort ?? row.reasoningEffort), model: row.model, next: previewCronRuns(expression) };
 }
 
+// Pair Desktop timing with an already inspected prompt. A manifest cannot tell
+// the importer to open an arbitrary file, project, hook or worktree.
+async function claudeSchedules({ home, root, walk, config, skill, warn, schedules, projectTasks }) {
+  const prompts = new Map(), matched = new Set(), jobs = new Map();
+  await walk('scheduled-tasks', async (dir, entry) => {
+    if (!entry.isDirectory()) return;
+    const { meta, body } = parseSkillMarkdown(await read(root, dir + '/SKILL.md', 32768));
+    prompts.set(entry.name, { name: meta.name || entry.name, body, description: meta.description });
+  });
+
+  function collect(data, origin) {
+    const desktop = Array.isArray(data?.scheduledTasks);
+    const rows = desktop ? data.scheduledTasks : data?.tasks;
+    if (!Array.isArray(rows)) return warn(origin, 'Unknown schedule format');
+    for (const task of rows) {
+      if (typeof task?.id !== 'string' || !task.id || task.id.length > 256) {
+        warn(origin, 'Missing schedule ID');
+        continue;
+      }
+      const id = 'claude:' + digest([origin, task.id, origin === 'selected-project' ? task.prompt : null]);
+      const key = typeof task.filePath === 'string' && task.filePath ? path.basename(path.dirname(task.filePath)) : task.id;
+      const saved = desktop && prompts.get(key);
+      const expected = saved && path.join(root, 'scheduled-tasks', key, 'SKILL.md');
+      const file = typeof task.filePath === 'string' ? task.filePath.replace(/^~(?=[\\/])/, () => home) : '';
+      const prompt = desktop ? saved?.body : task.prompt;
+      const name = [task.displayName, saved?.name, task.name, task.id].find(v => typeof v === 'string' && v.trim())?.slice(0, 120) || 'Claude task';
+      const sourcePath = desktop ? task.cwd || null : null;
+      const zone = task.timezone ?? task.timeZone;
+      const expression = desktop ? task.cronExpression : task.cron;
+      const once = desktop && task.fireAt != null;
+      const target = once && Number.isSafeInteger(task.fireAt) ? new Date(task.fireAt) : null;
+      const runAt = target && target.getTime() > Date.now() ? target.toISOString() : null;
+      const recurring = desktop ? task.recurring !== false : task.recurring === true;
+      let reason = null;
+      if (desktop && (!saved || (task.filePath && (!file || path.normalize(file) !== expected)))) reason = 'Check the original prompt file';
+      else if (once && (!runAt || expression || task.lastRunAt || task.recurring === true)) reason = 'Review one-time task';
+      else if (task.runAt || (!once && (!recurring || task.fireAt != null || task.oneShot))) reason = 'Review one-time task';
+      else if (task.sessionId || task.threadId || task.agentId) reason = 'Needs its original session';
+      else if (zone && zone !== Intl.DateTimeFormat().resolvedOptions().timeZone) reason = 'Different time zone';
+      else if (sourcePath && (typeof sourcePath !== 'string' || !path.isAbsolute(sourcePath) || sourcePath.includes('\0') || sourcePath.length > 1024)) reason = 'Review project folder';
+      else if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 16000) reason = 'Review prompt';
+      let next = once ? [runAt] : null;
+      if (!reason && !once) {
+        try {
+          if (typeof expression !== 'string' || expression.trim().split(/\s+/).length !== 5) throw Error('Expected five cron fields');
+          next = previewCronRuns(expression);
+        } catch { reason = 'Unsupported recurrence'; }
+      }
+      if (jobs.has(id)) reason = 'Duplicate schedule ID';
+      if (reason) jobs.set(id, { id, name, reason });
+      else {
+        if (desktop) matched.add(key);
+        jobs.set(id, { id, name, ...(once ? { kind: 'once', runAt } : { expression }), next, prompt,
+          sourcePath, mode: sourcePath ? 'godcode' : 'godmode' });
+      }
+    }
+  }
+
+  // Only the two account directories and the known manifest are traversed.
+  const bases = ['Library/Application Support/Claude', 'AppData/Roaming/Claude', '.config/Claude'];
+  for (const base of bases) {
+    await walk(base + '/claude-code-sessions', async (org, entry) => {
+      if (!entry.isDirectory()) return;
+      await walk(org, async (account, user) => {
+        if (!user.isDirectory()) return;
+        const file = account + '/scheduled-tasks.json';
+        await config(file, data => collect(data, file), home);
+      }, 0, home);
+    }, 0, home);
+  }
+  for (const file of ['scheduled-tasks.json','scheduled_tasks.json']) await config(file, data => collect(data, file));
+  // A project manifest comes only from the owner's file picker. Never walk
+  // paths from a transcript or take a working directory from an uploaded task.
+  if (Array.isArray(projectTasks)) collect({ tasks: projectTasks }, 'selected-project');
+  for (const job of jobs.values()) schedules.push(job);
+  for (const [key, item] of prompts) {
+    if (matched.has(key)) continue;
+    warn(item.name, 'Prompt only · Recreate the schedule in Loops');
+    skill(item.name, item.body, item.description);
+  }
+}
+
 const sources = {
   codex: ['.codex', 'CODEX_HOME'],
   claude: ['.claude', 'CLAUDE_CONFIG_DIR'],
@@ -139,7 +221,7 @@ const sources = {
 };
 export const supportedSource = source => typeof source === 'string' && Object.hasOwn(sources, source);
 
-export async function scanWorkspace(homeDir, source = 'codex') {
+export async function scanWorkspace(homeDir, source = 'codex', { history, projectTasks } = {}) {
   if (!supportedSource(source)) throw Object.assign(Error('Choose a supported workspace.'), { status: 400 });
   const home = await fs.realpath(homeDir || os.homedir());
   const [folder, env] = sources[source];
@@ -208,7 +290,6 @@ export async function scanWorkspace(homeDir, source = 'codex') {
       const file = flat ? relative : relative + '/SKILL.md';
       const { meta, body } = parseSkillMarkdown(await read(base, file, 32768));
       const name = meta.name || entry.name.replace(/\.md$/, '');
-      if (dir === 'scheduled-tasks') warnings.push('Prompt only · Recreate the schedule in Loops · ' + name);
       skill(name, body, meta.description);
     }, 0, base);
   }
@@ -257,12 +338,13 @@ export async function scanWorkspace(homeDir, source = 'codex') {
     if (claude) {
       if (!custom) await config('.claude.json', connections, home);
       await instructions('CLAUDE.md', 'claude-instructions');
-      await prompts('scheduled-tasks');
+      await claudeSchedules({ home, root, walk, config, skill, warn, schedules, projectTasks });
     }
     await prompts('skills');
     await prompts(claude ? 'commands' : 'prompts', true);
   }
 
+  let cliChats = 0;
   if (source === 'antigravity') {
     const seen = new Set(), binary = new Set();
     for (const app of ['antigravity','antigravity-ide','antigravity-cli']) {
@@ -274,13 +356,23 @@ export async function scanWorkspace(homeDir, source = 'codex') {
         }
       });
       await walk(app + '/conversations', (_, entry) => {
-        if (entry.isFile() && entry.name.endsWith('.pb')) binary.add(path.basename(entry.name, '.pb'));
+        if (entry.isFile() && /\.(pb|db)$/.test(entry.name)) binary.add(path.parse(entry.name).name);
       });
       await prompts(app + '/skills');
       await prompts(app + '/global_workflows', true);
       await config(app + '/mcp_config.json', connections);
     }
-    if ([...binary].some(id => !seen.has(id))) warnings.push('Some chats have no readable transcript. Import a Markdown export instead.');
+    if (history) {
+      for (const item of history.sessions.values()) {
+        if (seen.has(item.sourceId)) continue;
+        seen.add(item.sourceId);
+        if (item.cwd) projects.add(item.cwd);
+        sessions.push({ ...item, cli: true, relative: item.sourceId, stamp: digest(item), mtime: Date.parse(item.updatedAt) || 0 });
+        cliChats++;
+      }
+    }
+    const missing = [...binary].filter(id => !seen.has(id)).length;
+    if (missing) warnings.push(missing + ' with no readable transcript. For App chats, use /resume → Other in Antigravity CLI to import a copy, then check CLI history here. For IDE-only chats, use a Markdown export.');
     await config('config/mcp_config.json', connections);
     await prompts('config/skills');
     await prompts('config/workflows', true);
@@ -314,7 +406,7 @@ export async function scanWorkspace(homeDir, source = 'codex') {
   }
 
   sessions.sort((a,b) => b.mtime - a.mtime || a.relative.localeCompare(b.relative));
-  const revision = digest([source, root, [...titles], sessions.map(({ relative, stamp, cwd }) => [relative, stamp, cwd]).sort(),
+  const revision = digest([source, root, !!history, [...titles], sessions.map(({ relative, stamp, cwd }) => [relative, stamp, cwd]).sort(),
     skills, prefs, mcp, schedules.map(({ next, ...rest }) => rest)]);
-  return { source, sessions, titles, projects: [...projects], warnings, skills, schedules, prefs, mcp: [...new Set(mcp)], revision };
+  return { source, cliChats, sessions, titles, projects: [...projects], warnings, skills, schedules, prefs, mcp: [...new Set(mcp)], revision };
 }

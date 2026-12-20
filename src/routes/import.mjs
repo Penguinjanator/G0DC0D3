@@ -15,7 +15,7 @@ export async function handleImportRoutes({ req, res, url, readBody, send, runtim
       send(res, 400, { error: 'Choose a supported workspace.' });
       return true;
     }
-    const result = input.previewOnly ? await previewWorkspace(runtime, importHomeDir, input.source)
+    const result = input.previewOnly ? await previewWorkspace(runtime, importHomeDir, input.source, input)
       : await migrateWorkspace(runtime, importHomeDir, input);
     send(res, 200, result);
     return true;

@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { scanWorkspace, supportedSource, readSession, digest, effortFor } from './workspace-sources.mjs';
 import { importNormalizedChat, existingImportMap, importedEvents } from './chat-import.mjs';
+import { canReplay, openHistory } from './antigravity-history.mjs';
 import { saveUserSkill, deleteUserSkill } from './skills.mjs';
 
 export { supportedSource };
@@ -36,11 +37,18 @@ export function workspaceHistory(store, { id, offset = 0, source = 'codex' } = {
   return { batch: latest(store, source), more: chats.length > 50, chats: chats.slice(0, 50) };
 }
 
-export async function previewWorkspace(runtime, homeDir, source = 'codex') {
-  const { sessions, schedules, skills, titles, ...info } = await scanWorkspace(homeDir, source);
+export async function previewWorkspace(runtime, homeDir, source = 'codex', { includeCli, projectTasks } = {}) {
+  const history = source === 'antigravity' && includeCli === true ? await openHistory(runtime) : null;
+  let scan;
+  try {
+    scan = await scanWorkspace(homeDir, source, { history, projectTasks });
+    history?.check();
+  } finally { await history?.close(); }
+  const { sessions, schedules, skills, titles, ...info } = scan;
   const permission = info.prefs.sandbox_mode === 'read-only' ? 'Read-only'
     : info.prefs.sandbox_mode === 'workspace-write' ? 'Ask for risky actions' : 'Review permissions';
-  return { ...info, permission, chats: sessions.length, archived: sessions.filter(x => x.relative.startsWith('archived_sessions/')).length,
+  return { ...info, permission, includeCli: !!history, canReplay: source === 'antigravity' && canReplay(runtime),
+    chats: sessions.length, archived: sessions.filter(x => x.relative.startsWith('archived_sessions/')).length,
     schedules: schedules.map(({ prompt, ...s }) => s), skills: skills.map(({ name }) => name),
     zone: Intl.DateTimeFormat().resolvedOptions().timeZone, batch: runtime ? latest(runtime.store, source) : null };
 }
@@ -152,8 +160,10 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
   const { source = 'codex' } = input;
   if (!supportedSource(source)) throw problem('Choose a supported workspace.');
   if (busy.has(runtime)) throw problem('An import is already running.', 409);
+  let history;
   const epoch = runtime._burnEpoch;
   const check = () => {
+    history?.check();
     if (runtime.closed || runtime._burnEpoch !== epoch || runtime.getPrivacy().settings.ephemeralSession)
       throw problem('Persistent imports are paused. Review again outside Burn Bag.', 403);
   };
@@ -161,7 +171,8 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
   busy.add(runtime);
   try {
     if (input.undo) return await undo(runtime, input.undo, check, source);
-    const scan = await scanWorkspace(homeDir, source);
+    if (source === 'antigravity' && input.includeCli === true) history = await openHistory(runtime);
+    const scan = await scanWorkspace(homeDir, source, { history, projectTasks: input.projectTasks });
     check();
     if (scan.revision !== input.revision) throw problem('Source changed. Review the workspace again.', 409);
     const batch = source + ':' + randomUUID(), { store } = runtime;
@@ -171,7 +182,7 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
       for (const item of scan.sessions) {
         check();
         try {
-          const chat = await readSession(item);
+          const chat = item.cli ? await history.load(item) : await readSession(item);
           check();
           const id = importMap.get(chat.importKey);
           if (!supportedSource(source)) throw problem('Choose a supported workspace.');
@@ -224,5 +235,5 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
       } catch { report.warnings.push('Review schedule · ' + job.name); }
     }
     return { ...report, batch: latest(store, source) };
-  } finally { busy.delete(runtime); }
+  } finally { await history?.close(); busy.delete(runtime); }
 }
