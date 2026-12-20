@@ -64,9 +64,9 @@ export async function openHistory(runtime) {
     throw problem('Could not list CLI conversations. Check your Antigravity CLI connection or review local files only.');
   }
 
-  async function load({ sourceId, title, updatedAt, cwd: sourceCwd }) {
+  async function load({ sourceId, title, updatedAt, cwd: sourceCwd, app }) {
     check();
-    if (!sessions.has(sourceId)) throw Error('Unknown session');
+    if (!app && !sessions.has(sourceId)) throw Error('Unknown session');
     const parser = antigravityTranscript({ archive: true, sourceId, sourceCwd, title, mtimeIso: updatedAt });
     let type, messageId, size = 0, chunks = [];
     function flush() {
@@ -92,7 +92,7 @@ export async function openHistory(runtime) {
       if (size > 256 * 1024 * 1024) throw Error('History too large');
       flush();
       const chat = parser.finish();
-      if (!chat) throw Error('No readable messages');
+      if (!chat) throw Object.assign(Error('No readable messages'), { code: 'EMPTY_REPLAY' });
       return chat;
     } finally {
       client.sessionListeners.delete(sourceId);

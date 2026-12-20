@@ -567,3 +567,113 @@ test('Tightening privacy during CLI replay stops the import and closes the child
   assert.equal(f.runtime.store.listTaskSummaries().length, 0);
   assert.equal(f.calls.length, 0);
 });
+
+const appId = '8efb5041-b279-4687-9acf-132e4a033000';
+async function appHistory(t, { listed = true, native = false } = {}) {
+  const f = await fixture(t);
+  const { file, log } = await mockHistory(f);
+  const { DatabaseSync } = await import('node:sqlite');
+  const base = path.join(f.home, '.gemini');
+  const dir = path.join(base, 'antigravity-cli/conversations');
+  const target = path.join(dir, appId + '.db');
+  await fs.mkdir(dir, { recursive: true });
+  const source = await f.write('.gemini/antigravity/conversations/' + appId + '.db', '');
+  const db = new DatabaseSync(source);
+  db.exec("CREATE TABLE trajectory_meta(cascade_id TEXT); CREATE TABLE steps(step_type TEXT, step_payload TEXT); INSERT INTO steps VALUES('PLANNER_RESPONSE','First answer')");
+  db.close();
+  await fs.writeFile(file, JSON.stringify({ sessions: listed ? [{ sessionId: appId, title: 'App chat' }] : [], appId, target, native }));
+  const request = { source: 'antigravity', includeCli: true };
+  const preview = () => f.submit({ ...request, previewOnly: true });
+  const apply = (plan, options = {}, status = 200) => f.submit({ ...request, revision: plan.revision, copyApp: true, ...options }, status);
+  return { ...f, DatabaseSync, source, target, dir, log, preview, apply };
+}
+
+test('Antigravity App import is opt-in, snapshots committed WAL content and preserves both external copies on undo', async t => {
+  const f = await appHistory(t);
+  const db = new f.DatabaseSync(f.source);
+  try {
+    db.exec("PRAGMA journal_mode=WAL; INSERT INTO steps VALUES ('PLANNER_RESPONSE','Answer in WAL')");
+    const before = await fs.readFile(f.source);
+    const wal = await fs.readFile(f.source + '-wal');
+    const p = await f.preview();
+    assert.equal(p.appChats, 1);
+    assert.equal(p.cliChats, 1); // the synthetic CLI-only 'local' entry
+    assert.equal(p.chats, 1);
+    assert.doesNotMatch(JSON.stringify(p), /Answer in WAL|\.db|\.gemini/);
+    assert.equal((await f.apply(p, { copyApp: false })).imported, 0);
+    await assert.rejects(fs.stat(f.target));
+    const result = await f.apply(p);
+    assert.equal(result.copied, 1, JSON.stringify(result));
+    assert.equal(result.imported, 1, JSON.stringify(result));
+    assert.deepEqual(await fs.readFile(f.source), before);
+    assert.deepEqual(await fs.readFile(f.source + '-wal'), wal);
+    const [chat] = (await f.history('?source=antigravity')).chats;
+    const archive = await f.history('?source=antigravity&id=' + chat.id);
+    assert.deepEqual(archive.messages.map(m => m.text), ['Synthetic App question', 'Answer in WAL']);
+    assert.equal((await f.preview()).appChats, 0);
+    await f.apply(p, {}, 409);
+    const cli = await fs.readFile(f.target);
+    const undo = await f.submit({ source: 'antigravity', undo: result.batch });
+    assert.equal(undo.removed, 1);
+    assert.deepEqual(await fs.readFile(f.target), cli);
+    assert.equal((await f.log()).filter(m => m.method === 'session/load').length, 2);
+    assert.ok(!(await fs.readdir(f.dir)).some(n => n.startsWith('.godmode-')));
+  } finally { db.close(); }
+});
+
+test('Unlisted App sessions load by reviewed UUID. Native replay avoids copying when supported', async t => {
+  for (const options of [{ listed: false }, { native: true }]) {
+    const f = await appHistory(t, options);
+    const p = await f.preview();
+    const result = await f.apply(p);
+    assert.equal(result.imported, 1, JSON.stringify(result));
+    assert.equal(result.copied || 0, options.native ? 0 : 1);
+    if (options.native) await assert.rejects(fs.stat(f.target));
+    else assert.deepEqual(await fs.readFile(f.target), await fs.readFile(f.source));
+    const repeat = await f.apply(await f.preview(), { chats: !options.native });
+    assert.equal(repeat.imported, 0);
+    assert.equal(repeat.existing, 1);
+  }
+});
+
+test('App imports do not overwrite CLI chats, accept stale reviews or publish malformed databases', async t => {
+  const f = await appHistory(t);
+  const initial = await f.preview();
+  await fs.writeFile(f.target, 'original CLI data');
+  await f.apply(initial, {}, 409);
+  assert.equal((await f.preview()).appChats, 0);
+  assert.equal(await fs.readFile(f.target, 'utf8'), 'original CLI data');
+  await fs.unlink(f.target);
+  await fs.writeFile(f.source, 'invalid');
+  await f.apply(initial, {}, 409);
+  const invalid = await f.apply(await f.preview());
+  assert.equal(invalid.imported, 0);
+  assert.equal(invalid.warnings.length, 1);
+  assert.deepEqual(await fs.readdir(f.dir), []);
+  await f.runtime.updatePrivacy({ privateOnly: true });
+  await f.apply(initial, {}, 403);
+  assert.deepEqual(await fs.readdir(f.dir), []);
+});
+
+test('Copy checks source and destination again after review, rejects linked inputs and never publishes on cancellation', async t => {
+  const f = await appHistory(t, { listed: false });
+  const { scanWorkspace, copyAppConversation } = await import('../src/workspace-sources.mjs');
+  const scan = () => scanWorkspace(f.home, 'antigravity', { history: { sessions: new Map() } });
+  const item = (await scan()).sessions.find(s => s.app);
+  const stop = () => { throw Error('Stopped'); };
+  await assert.rejects(copyAppConversation(item, stop), /Stopped/);
+  await assert.rejects(fs.stat(f.target));
+  await fs.writeFile(f.target, 'new CLI chat');
+  await assert.rejects(copyAppConversation(item, () => {}), /changed/);
+  assert.equal(await fs.readFile(f.target, 'utf8'), 'new CLI chat');
+  await fs.unlink(f.target);
+  await fs.link(f.source, f.source + '.linked');
+  assert.equal((await scan()).appChats, 0);
+  await fs.unlink(f.source + '.linked');
+  await fs.writeFile(f.target + '-wal', 'unrelated');
+  assert.equal((await scan()).appChats, 0);
+  await fs.unlink(f.target + '-wal');
+  await fs.appendFile(f.source, 'changed');
+  await assert.rejects(copyAppConversation(item, () => {}), /changed/);
+  assert.deepEqual(await fs.readdir(f.dir), []);
+});

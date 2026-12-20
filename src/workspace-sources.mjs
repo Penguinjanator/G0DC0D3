@@ -1,6 +1,8 @@
 // Read only the supported local files. No source path, command or credential is
 // accepted from a client. A preview never starts a model, MCP server or job.
-import { constants, promises as fs } from 'node:fs';
+import { constants, createWriteStream, promises as fs } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
@@ -39,6 +41,73 @@ async function read(root, relative, limit, fn) {
 }
 
 const stamp = stat => [stat.size, stat.mtimeMs, stat.ino];
+// Only a UUID-named App conversation can be copied. Neither client input nor
+// an ID returned by ACP can choose a source file or destination.
+const appDatabase = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.db$/i;
+const cliDirectory = 'antigravity-cli/conversations';
+
+async function exists(file) {
+  try { await fs.lstat(file); return true; }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+
+async function appSnapshot(root, name) {
+  if (!appDatabase.test(name)) throw Error('Unknown App conversation');
+  const relative = 'antigravity/conversations/' + name;
+  const { file, stat } = await checked(root, relative);
+  if (!stat.size || stat.nlink !== 1 || await exists(file + '-journal')) throw Error('Busy or linked database');
+  const wal = await exists(file + '-wal') ? (await checked(root, relative + '-wal')).stat : null;
+  if (wal && wal.nlink !== 1) throw Error('Linked write-ahead log');
+  await checked(root, 'antigravity-cli', true);
+  const dir = path.join(root, cliDirectory);
+  if (await exists(dir)) await checked(root, cliDirectory, true);
+  const target = path.join(dir, name);
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    if (await exists(target + suffix)) return null;
+  }
+  if (await exists(target.slice(0, -3) + '.pb')) return null;
+  return { relative, target, wal: !!wal?.size, version: digest([stamp(stat), wal && stamp(wal)]) };
+}
+
+// Snapshot the database and any WAL together. SQLite opens only our private
+// staging copy. Publish with an exclusive link so a racing CLI write wins.
+export async function copyAppConversation(item, check) {
+  const { root, sourceId, version } = item;
+  const snapshot = async () => {
+    const entry = await appSnapshot(root, sourceId + '.db');
+    if (!entry || entry.version !== version) throw Error('App or CLI changed');
+    return entry;
+  };
+  check();
+  const { relative, target, wal } = await snapshot();
+  const directory = path.dirname(target);
+  check();
+  await fs.mkdir(directory, { mode: 0o700 }).catch(e => { if (e.code !== 'EEXIST') throw e; });
+  await checked(root, cliDirectory, true);
+  const stage = await fs.mkdtemp(path.join(directory, '.godmode-'));
+  const file = path.join(stage, 'chat.db');
+  try {
+    for (const suffix of wal ? ['', '-wal'] : ['']) {
+      check();
+      await read(root, relative + suffix, Number.MAX_SAFE_INTEGER, async (handle, stat) => {
+        await pipeline(handle.createReadStream({ autoClose: false, end: stat.size - 1 }),
+          createWriteStream(file + suffix, { flags: 'wx', mode: 0o600 }));
+      });
+    }
+    check();
+    const db = new DatabaseSync(file, { enableLoadExtension: false });
+    try {
+      db.exec('PRAGMA trusted_schema=OFF; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA query_only=ON');
+      if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') throw Error('Invalid database');
+      db.exec('SELECT cascade_id FROM trajectory_meta LIMIT 0; SELECT step_type, step_payload FROM steps LIMIT 0');
+    } finally { db.close(); }
+    if (await exists(file + '-wal') && (await fs.stat(file + '-wal')).size) throw Error('Incomplete snapshot');
+    await snapshot();
+    check();
+    await fs.link(file, target);
+  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+}
+
 export async function readSession(item) {
   const json = item.relative.endsWith('.json');
   return read(item.root, item.relative, (json ? 32 : 256) * mib, async (handle, stat) => {
@@ -344,7 +413,7 @@ export async function scanWorkspace(homeDir, source = 'codex', { history, projec
     await prompts(claude ? 'commands' : 'prompts', true);
   }
 
-  let cliChats = 0;
+  let cliChats = 0, appChats = 0;
   if (source === 'antigravity') {
     const seen = new Set(), binary = new Set();
     for (const app of ['antigravity','antigravity-ide','antigravity-cli']) {
@@ -363,6 +432,27 @@ export async function scanWorkspace(homeDir, source = 'codex', { history, projec
       await config(app + '/mcp_config.json', connections);
     }
     if (history) {
+      // Some CLI versions list App titles but replay no messages until a
+      // database is present. Offer these separately from ordinary CLI chats.
+      await walk('antigravity/conversations', async (_, entry) => {
+        const sourceId = path.parse(entry.name).name;
+        if (!entry.isFile() || !appDatabase.test(entry.name) || seen.has(sourceId)) return;
+        const snapshot = await appSnapshot(root, entry.name);
+        if (!snapshot) {
+          // After copying, some versions only list the new ID on restart.
+          // A verified matching file can still be replayed directly.
+          if (!history.sessions.has(sourceId)) {
+            const { stat } = await checked(root, cliDirectory + '/' + entry.name);
+            if (stat.nlink === 1) history.sessions.set(sourceId, { sourceId, version: digest(stamp(stat)) });
+          }
+          return;
+        }
+        const meta = history.sessions.get(sourceId);
+        const { relative, version } = snapshot;
+        sessions.push({ ...meta, app: true, root, sourceId, relative, version, stamp: digest([meta, version]), mtime: 0 });
+        seen.add(sourceId);
+        appChats++;
+      });
       for (const item of history.sessions.values()) {
         if (seen.has(item.sourceId)) continue;
         seen.add(item.sourceId);
@@ -372,7 +462,9 @@ export async function scanWorkspace(homeDir, source = 'codex', { history, projec
       }
     }
     const missing = [...binary].filter(id => !seen.has(id)).length;
-    if (missing) warnings.push(missing + ' with no readable transcript. For App chats, use /resume → Other in Antigravity CLI to import a copy, then check CLI history here. For IDE-only chats, use a Markdown export.');
+    if (missing) warnings.push(missing + ' with no readable transcript. ' + (history
+      ? 'Use a Markdown export for unsupported formats.'
+      : 'Check App and CLI history for additional chats.'));
     await config('config/mcp_config.json', connections);
     await prompts('config/skills');
     await prompts('config/workflows', true);
@@ -408,5 +500,5 @@ export async function scanWorkspace(homeDir, source = 'codex', { history, projec
   sessions.sort((a,b) => b.mtime - a.mtime || a.relative.localeCompare(b.relative));
   const revision = digest([source, root, !!history, [...titles], sessions.map(({ relative, stamp, cwd }) => [relative, stamp, cwd]).sort(),
     skills, prefs, mcp, schedules.map(({ next, ...rest }) => rest)]);
-  return { source, cliChats, sessions, titles, projects: [...projects], warnings, skills, schedules, prefs, mcp: [...new Set(mcp)], revision };
+  return { source, cliChats, appChats, sessions, titles, projects: [...projects], warnings, skills, schedules, prefs, mcp: [...new Set(mcp)], revision };
 }

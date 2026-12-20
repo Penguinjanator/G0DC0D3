@@ -30,6 +30,7 @@ window.WorkspaceImport = (() => {
 
   function renderPlan(p) {
     const prefs = p.prefs;
+    const hasChats = p.chats || p.appChats;
     const schedules = p.schedules.filter(s => !s.reason);
     const exceptions = p.schedules.filter(s => s.reason).map(s => s.name + ' · ' + s.reason);
     const zone = p.zone;
@@ -39,16 +40,18 @@ window.WorkspaceImport = (() => {
     scan.classList.replace('button-primary', 'button-secondary');
     scan.textContent = 'Rescan';
     review.innerHTML = `<div class="migration-choices">
-      ${p.chats ? option('chats', 'all', 'All conversations · ' + p.chats,
-        (p.archived ? p.archived + ' archived. ' : '') + 'Keeps message text locally. Skips tool logs, attachments and internal reasoning.', true) : note('No local conversations found for ' + label() + '.')}
+      ${p.chats ? option('chats', 'all', (p.appChats ? 'Available conversations · ' : 'All conversations · ') + p.chats,
+        (p.archived ? p.archived + ' archived. ' : '') + 'Keeps message text locally. Skips tool logs, attachments and internal reasoning.', true) : p.appChats ? '' : note('No local conversations found for ' + label() + '.')}
       ${p.source === 'antigravity' ? (p.includeCli
-        ? note(p.cliChats + (p.cliChats === 1 ? ' additional conversation' : ' additional conversations') + ' from Antigravity CLI. Rescan to use local files only.')
-        : p.canReplay ? button('cli', 'Check CLI history') + note('Starts your connected Antigravity CLI to list chats. Only missing conversations are replayed on import. The CLI may contact Google or run its configured hooks.')
+        ? (p.appChats ? option('copyApp', 'app', 'Import App chats · ' + p.appChats,
+          'When needed, copy full chat databases into Antigravity CLI, including tool history. Copies remain in the CLI after undo. Godmode saves message text only.') : '')
+          + (p.cliChats ? note(p.cliChats + (p.cliChats === 1 ? ' additional conversation' : ' additional conversations') + ' from Antigravity CLI.') : '')
+        : p.canReplay ? button('cli', 'Check App and CLI history') + note('Lists older chats using your connected CLI. The CLI may contact Google or run its configured hooks. You choose what to import.')
         : note('To include older chats, connect Antigravity CLI in Models & connections. Your privacy settings must allow it.')) : ''}
       ${p.projects.length ? `<details><summary>Project folders · ${p.projects.length}</summary>
         ${note('Paths only. Review and attach a repository when you open a chat.')}
         <div class="migration-list">${p.projects.map(note).join('')}</div></details>` : ''}
-      ${p.chats ? option('preferences', 'match', 'Match models and reasoning',
+      ${hasChats ? option('preferences', 'match', 'Match models and reasoning',
         'Use an exact connected model when available. Check the selected model before sending.', true) : ''}
       ${p.skills.length ? `<details><summary>Skills and saved prompts · ${p.skills.length}</summary>
         ${note('Choose trusted instructions to save as local skills. Existing names are skipped.')}
@@ -61,7 +64,7 @@ window.WorkspaceImport = (() => {
         <div class="migration-list">${schedules.map(s => option('schedules', s.id, s.name,
           [s.sourcePath, s.kind === 'once' ? 'Once' : s.expression, dates(s)].filter(Boolean).join(' · '))).join('')}</div></details>` : ''}
       <details><summary>Permissions and connections</summary>
-        ${p.chats ? option('plan', 'plan', 'Start in Plan mode', 'Review changes before editing. No permission grants are copied.', prefs.sandbox_mode === 'read-only') : ''}
+        ${hasChats ? option('plan', 'plan', 'Start in Plan mode', 'Review changes before editing. No permission grants are copied.', prefs.sandbox_mode === 'read-only') : ''}
         ${note([prefs.sandbox_mode, prefs.approval_policy].filter(Boolean).join(' / ') || 'No permission settings found')}
         ${note('Suggested · ' + p.permission + '. Godmode keeps your current defaults. Commands and network start off for imported chats.')}
         ${note('No credentials, tool grants or memory entries are copied.')}
@@ -77,8 +80,8 @@ window.WorkspaceImport = (() => {
   function update() {
     const apply = $('#workspace-apply');
     if (!apply) return;
-    const chats = review.querySelector('[data-group="chats"]');
-    for (const pref of review.querySelectorAll('[data-group="preferences"],[data-group="plan"]')) pref.disabled = !chats?.checked;
+    const chats = review.querySelector('[data-group="chats"]:checked, [data-group="copyApp"]:checked');
+    for (const pref of review.querySelectorAll('[data-group="preferences"],[data-group="plan"]')) pref.disabled = !chats;
     apply.disabled = busy || !review.querySelector('input:checked:enabled:not([data-group="preferences"]):not([data-group="plan"])');
   }
 
@@ -140,7 +143,7 @@ window.WorkspaceImport = (() => {
         const projectTasks = action === 'project-tasks' ? await readProjectTasks(id) : undefined;
         reset();
         results.replaceChildren();
-        status.textContent = action === 'cli' ? 'Checking CLI history…' : 'Checking local ' + label() + ' files…';
+        status.textContent = action === 'cli' ? 'Checking App and CLI history…' : 'Checking local ' + label() + ' files…';
         plan = await post({ previewOnly: true, includeCli: action === 'cli', projectTasks });
         if (!$('#settings-dialog').open) return reset();
         plan.projectTasks = projectTasks;
@@ -149,7 +152,7 @@ window.WorkspaceImport = (() => {
       } else if (action === 'apply' && plan) {
         const selected = group => [...review.querySelectorAll(`[data-group="${group}"]:checked`)].map(el => el.value);
         const selection = { revision: plan.revision, includeCli: plan.includeCli, projectTasks: plan.projectTasks, chats: !!selected('chats').length, preferences: !!selected('preferences').length, planMode: !!selected('plan').length,
-          skills: selected('skills'), schedules: selected('schedules') };
+          copyApp: !!selected('copyApp').length, skills: selected('skills'), schedules: selected('schedules') };
         reset();
         status.textContent = 'Importing on this device… You can close Settings.';
         const r = await post(selection);
@@ -157,7 +160,7 @@ window.WorkspaceImport = (() => {
           r.imported && r.imported + (r.imported === 1 ? ' new chat' : ' new chats'), r.updated && r.updated + ' synced',
           r.archived && r.archived + (r.archived === 1 ? ' transcript added' : ' transcripts added'), r.skills && r.skills + (r.skills === 1 ? ' skill' : ' skills'),
           r.schedules && r.schedules + (r.schedules === 1 ? ' paused schedule' : ' paused schedules'),
-          r.existing && r.existing + ' already here',
+          r.copied && r.copied + ' copied to Antigravity CLI', r.existing && r.existing + ' already here',
         ].filter(Boolean).join(' · ') || 'No changes';
         results.innerHTML = warnings(r.warnings) + button('permissions', 'Review permissions') + (r.schedules ? button('loops','Open Loops') : '');
         await list();
@@ -165,7 +168,7 @@ window.WorkspaceImport = (() => {
         if (!$('.import-harness-card').hidden) await loadImportDiscovery();
       } else if (action === 'undo' && batch) {
         const undo = batch;
-        if (!await confirmModal({ title: 'Undo last ' + label() + ' import?', message: 'Remove unchanged copies and roll back the latest sync. Edited chats, attached projects and changed schedules stay here. Original files stay untouched.', confirmLabel: 'Undo import', danger: true })) return;
+        if (!await confirmModal({ title: 'Undo last ' + label() + ' import?', message: 'Remove unchanged copies and roll back the latest sync. Edited chats, attached projects and changed schedules stay here. ' + (source.value === 'antigravity' ? 'Copies in Antigravity CLI stay there.' : 'Original files stay untouched.'), confirmLabel: 'Undo import', danger: true })) return;
         const r = await post({ undo });
         reset();
         status.textContent = `${r.removed} changes undone · ${r.kept} kept`;

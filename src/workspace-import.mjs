@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { scanWorkspace, supportedSource, readSession, digest, effortFor } from './workspace-sources.mjs';
+import { scanWorkspace, copyAppConversation, supportedSource, readSession, digest, effortFor } from './workspace-sources.mjs';
 import { importNormalizedChat, existingImportMap, importedEvents } from './chat-import.mjs';
 import { canReplay, openHistory } from './antigravity-history.mjs';
 import { saveUserSkill, deleteUserSkill } from './skills.mjs';
@@ -48,7 +48,7 @@ export async function previewWorkspace(runtime, homeDir, source = 'codex', { inc
   const permission = info.prefs.sandbox_mode === 'read-only' ? 'Read-only'
     : info.prefs.sandbox_mode === 'workspace-write' ? 'Ask for risky actions' : 'Review permissions';
   return { ...info, permission, includeCli: !!history, canReplay: source === 'antigravity' && canReplay(runtime),
-    chats: sessions.length, archived: sessions.filter(x => x.relative.startsWith('archived_sessions/')).length,
+    chats: sessions.length - info.appChats, archived: sessions.filter(x => x.relative.startsWith('archived_sessions/')).length,
     schedules: schedules.map(({ prompt, ...s }) => s), skills: skills.map(({ name }) => name),
     zone: Intl.DateTimeFormat().resolvedOptions().timeZone, batch: runtime ? latest(runtime.store, source) : null };
 }
@@ -177,16 +177,32 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
     if (scan.revision !== input.revision) throw problem('Source changed. Review the workspace again.', 409);
     const batch = source + ':' + randomUUID(), { store } = runtime;
     const report = { imported: 0, updated: 0, archived: 0, existing: 0, conflict: 0, skills: 0, schedules: 0, warnings: [...scan.warnings] };
-    if (input.chats === true) {
+    const copyApp = !!history && input.copyApp === true;
+    if (input.chats === true || copyApp) {
       const importMap = existingImportMap(store);
       for (const item of scan.sessions) {
+        if (item.app ? !copyApp : input.chats !== true) continue;
         check();
+        let copied = false;
         try {
-          const chat = item.cli ? await history.load(item) : await readSession(item);
+          let chat;
+          if (item.app) {
+            // Prefer native replay whenever it actually returns messages.
+            if (history.sessions.has(item.sourceId)) {
+              try { chat = await history.load(item); }
+              catch (e) { if (e.code !== 'EMPTY_REPLAY' && e.rpcCode !== -32002) throw e; }
+            }
+            if (!chat) {
+              await copyAppConversation(item, check);
+              copied = true;
+              report.copied = (report.copied || 0) + 1;
+              check();
+              chat = await history.load(item);
+            }
+          } else chat = item.cli ? await history.load(item) : await readSession(item);
           check();
           const id = importMap.get(chat.importKey);
-          if (!supportedSource(source)) throw problem('Choose a supported workspace.');
-  if (id) {
+          if (id) {
             const result = syncChat(runtime, batch, id, chat);
             report[result]++;
             if (result === 'conflict') report.warnings.push('Changes on both sides · ' + chat.title);
@@ -201,7 +217,11 @@ export async function migrateWorkspace(runtime, homeDir, input = {}) {
           } });
           importMap.set(chat.importKey, result.taskId);
           report.imported++;
-        } catch { check(); report.warnings.push('Skipped unreadable or changed chat · ' + path.basename(item.relative)); }
+        } catch {
+          check();
+          report.warnings.push((copied ? 'Copied to CLI. Retry replay after restarting Antigravity CLI · '
+            : 'Skipped unreadable or changed chat · ') + path.basename(item.relative));
+        }
       }
     }
     for (const skill of scan.skills) {

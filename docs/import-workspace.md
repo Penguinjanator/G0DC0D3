@@ -7,7 +7,7 @@ Choose **Import workspace** during setup, type `/migrate`, or open **Settings �
 3. Choose **Import selected**. Keep Godmode running until the import finishes. Under **Imported conversations**, use **Transcript** to read the saved text or **Open** to continue. Check the model before sending. Its provider receives the conversation context.
 4. Use **Review folder** when a project path is available. Check the path and branch before attaching. The worktree starts at the current Git commit. Uncommitted files stay in the original folder.
 
-**Sync** by repeating the import. Godmode adds new chats and extends untouched ones. It skips divergent histories, including conversations continued in Godmode. **Undo last import** removes unchanged copies and rolls back the latest sync for the selected app. Changed items stay in Godmode. Godmode leaves the original files in place. Optional Antigravity CLI replay runs the connected app, which can update its own state.
+**Sync** by repeating the import. Godmode adds new chats and extends untouched ones. It skips divergent histories, including conversations continued in Godmode. **Undo last import** removes unchanged copies and rolls back the latest sync for the selected app. Changed items stay in Godmode. Godmode leaves the original files in place. Optional Antigravity replay runs the connected CLI, which can update its own state. Copies made in the CLI stay there after Godmode undo.
 
 ## What transfers
 
@@ -32,13 +32,15 @@ For project jobs, choose **Add project schedules** and select the project’s `.
 
 ## Older Antigravity conversations
 
-Start with **Review import**. This reads local transcripts without starting Antigravity. If chats are missing, choose **Check CLI history** in the desktop app. This requires a connected Antigravity CLI with ACP enabled. Godmode lists sessions for review and rechecks the list on import. Only missing chats are replayed. No prompt is sent, and Godmode denies tool requests.
+1. Choose **Antigravity → Review import**. This reads local transcripts without starting the CLI.
+2. If conversations are missing, choose **Check App and CLI history** in Godmode. This lists sessions using your connected Antigravity CLI with ACP enabled. The check doesn’t copy chat databases.
+3. Select **Import App chats** to include supported App conversations without a readable local transcript or existing CLI copy. Choose **Import selected**. Godmode tries native replay first when the CLI lists a conversation. If needed, it copies the App’s conversation database into the CLI and requests the messages there. No manual copy is needed for compatible chats.
 
-This optional step runs the installed CLI in a temporary folder with telemetry disabled. The CLI can contact Google, run configured hooks or migrate older extension sessions into its own store. Private, local-only, strict ZDR and ephemeral modes prevent CLI replay.
+**Where the data goes.** The CLI copy contains the full conversation database, including tool history. Godmode retains supported message text. Undo in Godmode leaves CLI copies intact. Copies are independent snapshots. Future imports never replace an existing CLI database, so later edits to the App original may need a fresh transcript.
 
-Google’s [ACP interface](https://antigravity.google/docs/ide/extensions/acp/) only exposes supported CLI history. For an App chat, [import a copy into the CLI](https://antigravity.google/docs/search/) with `/resume` → **Other**, then check CLI history again. For IDE-only chats without readable logs, use `/import` with a Markdown transcript. Godmode does not decode opaque databases or binary files.
+The CLI runs in a temporary working folder with telemetry disabled. It can contact Google, run configured hooks or migrate older extension sessions. Godmode sends no model prompt and denies tool requests. Private, local-only, strict ZDR and ephemeral modes prevent CLI replay.
 
-Use `/import` for individual chats and exports. For a live link to an existing thread, see [Conclave → Harnesses](conclave-workflows.md#use-installed-apps).
+**Compatibility.** Google’s [ACP interface](https://antigravity.google/docs/ide/extensions/acp/) covers CLI history. The optional copy uses [compatible local App databases](https://github.com/google-antigravity/antigravity-cli/issues/1672) in `~/.gemini/antigravity/conversations`. This is version-dependent. If an App database changes during import, let the conversation finish and review again. For unsupported formats, try [Antigravity’s own picker](https://antigravity.google/docs/cli/commands/resume/) or use `/import` with a Markdown transcript. IDE-only binary files and legacy `.pb` files are excluded from copying.
 
 ## Ask an agent to prepare the move
 
