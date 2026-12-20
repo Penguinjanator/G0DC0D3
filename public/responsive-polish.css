@@ -1588,11 +1588,59 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
   visibility: hidden;
   transition: none;
 }
-.report-refusal-bar.restart-review {
-  flex-wrap: wrap;
+.restart-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--signal) 42%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--signal) 7%, var(--panel-soft));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
+}
+.restart-review-head {
+  display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.restart-review-head strong {
+  font-size: .86rem;
+  color: var(--text);
+}
+.restart-review-badge {
+  font-size: .72rem;
+  font-family: var(--mono);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-secondary);
+}
+.restart-review-target {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--panel);
+  border: 1px solid var(--line-subtle);
+  font-size: .76rem;
+  color: var(--code);
   overflow-wrap: anywhere;
+}
+.restart-review-note {
+  margin: 0;
+  font-size: .8rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.restart-review-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
 }
 #confirm-message {
   white-space: pre-wrap;

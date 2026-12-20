@@ -466,6 +466,17 @@ document.addEventListener('click', (event) => {
     openLivePreview({ taskId: selectedId, entry: wsPreviewBtn.dataset.workspacePreview });
     return;
   }
+  const toggleRawBtn = event.target.closest('[data-toggle-raw]');
+  if (toggleRawBtn) {
+    const key = toggleRawBtn.dataset.toggleRaw;
+    const panel = toggleRawBtn.closest('.message-main')?.querySelector(`[data-raw-panel="${CSS.escape(key)}"]`);
+    const nextOpen = !openDetails.has(key);
+    if (nextOpen) openDetails.add(key);
+    else openDetails.delete(key);
+    toggleRawBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    panel?.classList.toggle('hidden', !nextOpen);
+    return;
+  }
   const reconcileBtn = event.target.closest('[data-reconcile-unknown]');
   if (reconcileBtn && selectedData?.task) {
     void reviewInterruptedStep(reconcileBtn);
@@ -809,6 +820,7 @@ async function reviewInterruptedStep(button) {
     await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
       method: 'POST', body: JSON.stringify({ operationId, resolution, resume: false }),
     });
+    toast(`Step marked ${resolution} — click Resume to continue.`);
     if (selectedId === id) await selectTask(id);
   } catch (error) { toast(error.message); }
   finally { setBusy(false); }
