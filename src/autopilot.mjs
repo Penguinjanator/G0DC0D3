@@ -273,11 +273,14 @@ export class ConversationAutopilotManager {
         source,
       }
     );
-    this._activeIds.set(updated.id, {});
+    const activation = {};
+    this._activeIds.set(updated.id, activation);
     this._configuredIds.add(updated.id);
 
     if (source !== 'agent_tool' && SETTLED_TASK_STATUSES.has(updated.status) && !this.runtime.runs.has(updated.id)) {
       setTimeout(() => {
+        // Stop, reconfiguration or an earlier step retires this kickoff.
+        if (this._activeIds.get(updated.id) !== activation || activation.stepped) return;
         this.stepTask(updated.id).catch(() => {});
       }, 250).unref?.();
     }
@@ -625,6 +628,8 @@ export class ConversationAutopilotManager {
   async stepTask(taskId) {
     if (this._closed || this._inFlight.has(taskId)) return { skipped: true, reason: 'in_flight' };
     this._inFlight.add(taskId);
+    const activation = this._activeIds.get(taskId);
+    if (activation) activation.stepped = true;
     try {
       let task;
       try {
