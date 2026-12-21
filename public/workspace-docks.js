@@ -345,7 +345,7 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
     const isDocument = !isPdf && !isImage;
     const iframeTag = isPdf
       ? `<iframe class="artifact-iframe artifact-pdf-frame" title="PDF preview of ${escapeHTML(label)}" src="${escapeHTML(session.url)}"></iframe>`
-      : `<iframe class="artifact-iframe" sandbox="allow-scripts allow-pointer-lock" title="Live preview of ${escapeHTML(label)}" src="${escapeHTML(session.url)}"></iframe>`;
+      : `<iframe class="artifact-iframe" sandbox="allow-scripts allow-pointer-lock allow-forms" title="Live preview of ${escapeHTML(label)}" src="${escapeHTML(session.url)}"></iframe>`;
     dock.innerHTML = `
       ${G0DPreviewTabs.toolbar({ label, entry: session.entry, fileCount, isDocument, viewport: artifactDockState.viewport })}
       <div class="artifact-stage vp-${isDocument ? escapeHTML(artifactDockState.viewport) : 'desktop'}">

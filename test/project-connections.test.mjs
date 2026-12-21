@@ -142,6 +142,11 @@ test('agent discovers a saved connection, requests approval in the UI and loses 
   await waitFor(()=>hits===2 && !rt.runs.has(id),'two project requests under one grant',35000);
   assert.match(descriptions[1],/venice \(approved\)/);
   assert.ok(!JSON.stringify([rt.getEvents(id),rt.getOperations(id),rt.getTask(id)]).includes(key));
+  // The runner can finish while the browser still shows the busy task. Wait
+  // for its final posture before aiming at controls below the shell explanation.
+  await waitFor(() => read(`!refreshing && !approvalBusy &&
+    selectedData?.task?.id === '${id}' && selectedData.task.status === '${rt.getTask(id).status}' &&
+    !selectedData.task.draining && selectedData.task.projectConnections?.some(c => c.granted)`), 'settled grant in browser');
   await pool.act(sid,{action:'click',selector:'#header-airgap-pill'});
   await waitFor(()=>read("!!$('#net-pop-revoke').offsetWidth"),'revoke button');
   await pool.act(sid,{action:'click',selector:'#net-pop-revoke'});

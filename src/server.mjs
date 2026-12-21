@@ -45,7 +45,7 @@ import { createConversationTask, createFixtureTask, createImportedTask, previewW
 import { classifyBoundaryError, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { resolveWorkflow, listWorkflows, WORKFLOW_NAMES } from './workflows.mjs';
 import { PERMISSION_PRESETS } from './permissions.mjs';
-import { createPreviewRegistry } from './preview.mjs';
+import { createPreviewRegistry, MAX_PREVIEW_REQUEST_BYTES } from './preview.mjs';
 import { Worker } from 'node:worker_threads';
 import { prepareVideo } from './video-attachments.mjs';
 import { attachmentLimits, hasClips, messageBytes } from './attachment-limits.mjs';
@@ -702,7 +702,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
       if (await handleProviderRoutes(routeCtx)) return;
       if (await handleImportRoutes(routeCtx)) return;
       if(req.method==='POST' && url.pathname==='/api/preview/session') {
-        const body=await readBody(req, 1200 * 1024);
+        const body=await readBody(req, MAX_PREVIEW_REQUEST_BYTES);
         return send(res,201,await previews.createSession(body));
       }
       if(req.method==='POST' && url.pathname==='/api/preview/export') {

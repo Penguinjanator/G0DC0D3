@@ -1603,3 +1603,23 @@ test('v0.3.6 Wave 6 Behavioral Regressions: draft() sampling clamping, nativeRep
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Autopilot startup timer belongs only to the activation that scheduled it', async t => {
+  const { ConversationAutopilotManager } = await import('../src/autopilot.mjs');
+  const task = { id: 'test', status: 'completed' };
+  const runtime = {
+    getTask: () => task, runs: new Map(),
+    store: { updateTask: (_, update) => update(task) },
+  };
+  const manager = new ConversationAutopilotManager({ runtime, startTimer: false });
+  const step = t.mock.method(manager, 'stepTask', async () => {});
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  manager.configure(task.id, {});
+  t.mock.timers.tick(200);
+  manager.stop(task.id);
+  manager.configure(task.id, {});
+  t.mock.timers.tick(50);
+  assert.equal(step.mock.callCount(), 0, 'a previous activation must not step the new one');
+  t.mock.timers.tick(200);
+  assert.equal(step.mock.callCount(), 1, 'the current activation still starts');
+});
