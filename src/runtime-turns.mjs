@@ -12,7 +12,7 @@ import { extractDeclineSignature } from './learning.mjs';
 import { selectHyperTunerParams } from './hypertuner.mjs';
 import { hasEnabledMcpServersSync } from './mcp-registry.mjs';
 import { evaluateOverseerConsensus } from './overseer-consensus.mjs';
-import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, auditCompletion, coachTrajectory } from './overseer.mjs';
+import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permissionSandboxContext, auditCompletion, coachTrajectory } from './overseer.mjs';
 import { replyOutcome } from './outcomes.mjs';
 import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
 import { evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl } from './permissions.mjs';
@@ -1082,7 +1082,9 @@ export class RuntimeTurnsMixin {
                 if (!this._autoPermissionCache) this._autoPermissionCache = new Map();
                 let taskCache = this._autoPermissionCache.get(id);
                 if (!taskCache) { taskCache = new Map(); this._autoPermissionCache.set(id, taskCache); }
-                const cacheKey = `${overseer.provider.id}:${call.name}:${sha256(stableJson(call.args || {}))}`;
+                const outbound = this.outboundOptions();
+                const sandboxContext = permissionSandboxContext(permTask, call, outbound.privacy);
+                const cacheKey = `${overseer.provider.id}:${call.name}:${sha256(stableJson([call.args || {}, sandboxContext]))}`;
                 const cached = taskCache.get(cacheKey);
                 if (cached && (Date.now() - cached.at) < 10 * 60 * 1000) {
                   effectiveAction = 'allow';
@@ -1101,11 +1103,6 @@ export class RuntimeTurnsMixin {
                     target: perm.target,
                     overseerProviderId: overseer.provider.id,
                   });
-                  const sandboxContext = {
-                    networkMode: permTask.execution?.network ? (permTask.execution?.networkMode || 'unrestricted') : 'offline',
-                    workspaceMode: permTask.workspaceMode || 'copy',
-                    extraDirectories: (permTask.extraDirectories || []).slice(0, 12).map(g => ({ alias: g.alias, path: g.path, access: g.access || 'ro' })),
-                  };
                   const verdict = await judgePermissionRisk({
                     provider: overseer.provider,
                     backupProviders: overseer.backupProviders,
@@ -1115,7 +1112,7 @@ export class RuntimeTurnsMixin {
                     objective: permTask.objective,
                     customInstructions: overseer.settings.customInstructions,
                     sandboxContext,
-                    ...this.outboundOptions(),
+                    ...outbound,
                     signal: controller.signal
                   });
                   if (!this._current(id, epoch, controller.signal)) break;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { compileInstructions, taskContextData, formatCompactTurnContext, formatUnifiedContextBlock,
   buildToolPlaybook, buildCompactFastPlaybook } from '../src/prompts.mjs';
 import { buildCatalogSystemPrompt } from '../src/prompt-transparency.mjs';
-import { judgePermissionRisk, OVERSEER_MAX_TARGET_CHARS, OVERSEER_MAX_ARGS_CHARS } from '../src/overseer.mjs';
+import { judgePermissionRisk, permissionSandboxContext, OVERSEER_MAX_TARGET_CHARS, OVERSEER_MAX_ARGS_CHARS } from '../src/overseer.mjs';
 import { evaluateOverseerConsensus } from '../src/overseer-consensus.mjs';
 import { cleanInstantTitle, generateWittyChatTitle } from '../src/title-gen.mjs';
 import { runInNewContext } from 'node:vm';
@@ -261,4 +261,21 @@ test('visualizer file activity excludes unsuccessful operations', async () => {
   })));
   assert.equal(many.touchedFileCount,40);
   assert.equal(many.touchedFiles.length,30);
+});
+
+test('permission review describes effective Shell and worker boundaries without unrelated paths', () => {
+  const task = { execution: { enabled: true, network: true }, workspaceMode: 'live_rw',
+    extraDirectories: [{alias: 'docs', path: '/private/client', access: 'ro'}, {alias: 'other', path: '/private/other', access: 'rw'}] };
+  const run = { name: 'process.run', args: { command: 'npm test' } };
+  for (const [policy, mode] of [[{}, 'unrestricted'], [{ scopeDeny: ['example.org'] }, 'scoped'],
+    [{ scopeAllow: ['example.org'] }, 'scoped'], [{ localOnly: true }, 'offline'], [{ privateOnly: true }, 'offline']]) {
+    assert.deepEqual(permissionSandboxContext(task, run, policy), { workspaceMode: 'live_rw', networkMode: mode, extraDirectories: [] });
+  }
+  const read = { name: 'repo.read', args: { path: '@extra/docs/README.md' } };
+  assert.deepEqual(permissionSandboxContext(task, read, {}, 'read_only'), {
+    workerMode: 'read_only', workspaceMode: 'live_rw', networkMode: 'offline', extraDirectories: [{alias: 'docs', access: 'ro'}],
+  });
+  assert.deepEqual(permissionSandboxContext(task, run, {}, 'worktree'), {
+    workerMode: 'worktree', workspaceMode: 'copy', networkMode: 'unrestricted', extraDirectories: [],
+  });
 });
