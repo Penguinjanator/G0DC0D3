@@ -1495,12 +1495,17 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   overflow-y: auto;
 }
 .approval-reason {
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--muted);
   font-size: .78rem;
   line-height: 1.45;
 }
 .approval-overseer-note {
+  min-width: 0;
+  max-height: min(14rem, 26vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 5px;
