@@ -72,6 +72,7 @@ const STATIC_FILES = Object.freeze({
   '/moon.js': ['moon.js', 'text/javascript'],
   '/app.js': ['app.js', 'text/javascript'],
   '/app-tasks.js': ['app-tasks.js', 'text/javascript'],
+  '/notifications-inbox.js': ['notifications-inbox.js', 'text/javascript'],
   '/services-hub.js': ['services-hub.js', 'text/javascript'],
   '/timeline.js': ['timeline.js', 'text/javascript'],
   '/preview-tabs.js': ['preview-tabs.js', 'text/javascript'],

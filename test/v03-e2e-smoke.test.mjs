@@ -444,6 +444,15 @@ test('Desktop UI E2E in real headless Chromium: live token/cost meter, Live Prev
   const uiReady = async expression => JSON.parse((await pool.evaluate('ui-smoke', { expression })).result);
   // The initial refresh can open setup after the task button first appears.
   await waitFor(() => uiReady(`Boolean(window.G0DApp && !refreshing && state.setup && !document.querySelector('#initial-loading')?.checkVisibility())`), 'initial workspace state and setup');
+  // Verify that the served inbox script actually bound the sidebar control.
+  assert.equal(await uiReady(`(() => {
+    const bell = document.querySelector('#notifications-toggle');
+    const inbox = document.querySelector('#notifications-popover');
+    bell.click();
+    const opened = bell.getAttribute('aria-expanded') === 'true' && !inbox.classList.contains('hidden');
+    bell.click();
+    return opened && bell.getAttribute('aria-expanded') === 'false' && inbox.classList.contains('hidden');
+  })()`), true, 'notification bell opens and closes the inbox');
   // If sidebar is collapsed or first-run setup is open, handle it before clicking our task.
   const diag = JSON.parse((await pool.evaluate('ui-smoke', {
     expression: `({
