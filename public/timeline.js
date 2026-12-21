@@ -595,6 +595,15 @@ function resultSummary(task, events, diff) {
       ? 'out of date' : result.status === 'pass' ? 'passed' : result.status === 'fail' ? 'failed' : 'inconclusive';
     checks = `${count} ${count === 1 ? 'check' : 'checks'} saved · ${status}`;
   }
+  if (changed && project?.pending) {
+    const finish = review ? `<button type="button" class="button button-quiet" data-action="accept" ${disabled}>Finish without applying</button>` : '';
+    const status = verified ? 'Checks passed' : accepted ? 'Owner accepted' : checks;
+    return `<section class="result-summary result-project" data-review-task="${escapeHTML(task.id)}" aria-label="Result">
+      <strong>${project.note}</strong><small>${status}</small>
+      <div class="coding-actions"><button type="button" class="button button-primary" data-tab="changes">Review ${changed} ${changed === 1 ? 'file' : 'files'}</button>
+      <button type="button" class="button button-quiet" data-review-checks>Checks</button>
+      ${finish ? `<details><summary aria-label="More result actions">•••</summary>${finish}</details>` : ''}</div></section>`;
+  }
   const decisions = [];
   const links = [];
   if (changed) links.push(`<button type="button" class="button button-quiet" data-tab="changes">Review changes · ${changed}</button>`);
@@ -1528,11 +1537,14 @@ function renderDiffLineCode(text, lang, intraHtml) {
 }
 
 const reviewedHunks = new Set();
+function reviewKey(path, index) {
+  return JSON.stringify([selectedId, selectedData?.snapshotHash, path, index]);
+}
 
 function renderInlineCommentBox(filePath, lineNum, side = 'new') {
   if (!diffCommentTarget || diffCommentTarget.path !== filePath || diffCommentTarget.line !== lineNum) return '';
   if (diffCommentTarget.side && diffCommentTarget.side !== side) return '';
-  return `<form class="diff-comment-box" data-diff-comment-form data-comment-path="${escapeHTML(filePath)}" data-comment-line="${lineNum}" autocomplete="off"><span class="diff-comment-ref">@${escapeHTML(filePath)}:L${lineNum}</span><input type="text" class="diff-comment-input" name="note" maxlength="1000" placeholder="Add review feedback for line ${lineNum}…" aria-label="Review comment for ${escapeHTML(filePath)} line ${lineNum}" required><button type="submit" class="button button-primary">Send to composer</button><button type="button" class="button button-quiet" data-diff-comment-cancel>Cancel</button></form>`;
+  return `<form class="diff-comment-box" data-diff-comment-form data-comment-path="${escapeHTML(filePath)}" data-comment-line="${lineNum}" autocomplete="off"><label class="diff-comment-ref">${side === 'old' ? 'Before' : 'After'} · L${lineNum}–<input aria-label="Through line" type="number" name="end" min="${lineNum}" value="${lineNum}" required></label><input type="text" class="diff-comment-input" name="note" maxlength="1000" placeholder="Add review feedback for line ${lineNum}…" aria-label="Review comment for ${escapeHTML(filePath)} line ${lineNum}" required><button type="submit" class="button button-primary">Attach note</button><button type="button" class="button button-quiet" data-diff-comment-cancel>Cancel</button></form>`;
 }
 
 function renderUnifiedDiff(hunks, file) {
@@ -1543,8 +1555,8 @@ function renderUnifiedDiff(hunks, file) {
   return hunks.map((hunk, idx) => {
     const oldCount = hunk.lines.filter(l => l.type !== 'add').length;
     const newCount = hunk.lines.filter(l => l.type !== 'remove').length;
-    const isReviewed = reviewedHunks.has(`${selectedId}:${file.path}:${idx}`);
-    const buttons = canEdit && hunks.length > 0 ? `<span class="hunk-actions"><button type="button" class="hunk-btn hunk-accept" data-hunk-index="${idx}" data-hunk-action="accept" data-hunk-path="${escapeHTML(file.path)}" aria-pressed="${isReviewed ? 'true' : 'false'}" title="Accept this change">&#10003;</button><button type="button" class="hunk-btn hunk-reject" data-hunk-index="${idx}" data-hunk-action="reject" data-hunk-path="${escapeHTML(file.path)}" title="Reject this change">&#10005;</button></span>` : '';
+    const isReviewed = reviewedHunks.has(reviewKey(file.path, idx));
+    const buttons = canEdit && hunks.length > 0 ? `<span class="hunk-actions"><button type="button" class="hunk-btn hunk-accept" data-hunk-index="${idx}" data-hunk-action="accept" data-hunk-path="${escapeHTML(file.path)}" aria-pressed="${isReviewed ? 'true' : 'false'}" title="Mark reviewed" aria-label="Mark reviewed">&#10003;</button><button type="button" class="hunk-btn hunk-reject" data-hunk-index="${idx}" data-hunk-action="reject" data-hunk-path="${escapeHTML(file.path)}" title="Reject this change">&#10005;</button></span>` : '';
     const paired = pairHunkLines(hunk.lines);
     const body = paired.map(row => {
       if (row.kind === 'equal') {
@@ -1575,8 +1587,8 @@ function renderSplitDiff(hunks, file) {
   return hunks.map((hunk, idx) => {
     const oldCount = hunk.lines.filter(l => l.type !== 'add').length;
     const newCount = hunk.lines.filter(l => l.type !== 'remove').length;
-    const isReviewed = reviewedHunks.has(`${selectedId}:${file.path}:${idx}`);
-    const buttons = canEdit && hunks.length > 0 ? `<span class="hunk-actions"><button type="button" class="hunk-btn hunk-accept" data-hunk-index="${idx}" data-hunk-action="accept" data-hunk-path="${escapeHTML(file.path)}" aria-pressed="${isReviewed ? 'true' : 'false'}" title="Accept this change">&#10003;</button><button type="button" class="hunk-btn hunk-reject" data-hunk-index="${idx}" data-hunk-action="reject" data-hunk-path="${escapeHTML(file.path)}" title="Reject this change">&#10005;</button></span>` : '';
+    const isReviewed = reviewedHunks.has(reviewKey(file.path, idx));
+    const buttons = canEdit && hunks.length > 0 ? `<span class="hunk-actions"><button type="button" class="hunk-btn hunk-accept" data-hunk-index="${idx}" data-hunk-action="accept" data-hunk-path="${escapeHTML(file.path)}" aria-pressed="${isReviewed ? 'true' : 'false'}" title="Mark reviewed" aria-label="Mark reviewed">&#10003;</button><button type="button" class="hunk-btn hunk-reject" data-hunk-index="${idx}" data-hunk-action="reject" data-hunk-path="${escapeHTML(file.path)}" title="Reject this change">&#10005;</button></span>` : '';
     const rows = pairHunkLines(hunk.lines).map(row => {
       const leftCls = row.left ? (row.kind === 'equal' ? 'diff-equal' : 'diff-remove') : 'diff-pad';
       const rightCls = row.right ? (row.kind === 'equal' ? 'diff-equal' : 'diff-add') : 'diff-pad';
@@ -1638,7 +1650,7 @@ function renderChanges(diff) {
   }
   const sourceControls = renderSourceControls(task);
   if (!diff.some(file => file.path === changeSelections.get(selectedId))) changeSelections.set(selectedId, diff[0]?.path);
-  const signature = JSON.stringify([selectedId, diff, task?.status, task?.draining, sourceControls, changeSelections.get(selectedId), commitFormOpen, commitBusy, diffViewMode, diffCommentTarget, diffFileFilter]);
+  const signature = JSON.stringify([selectedId, selectedData?.snapshotHash, diff, task?.status, task?.draining, sourceControls, changeSelections.get(selectedId), commitFormOpen, commitBusy, diffViewMode, diffCommentTarget, diffFileFilter]);
   if (signature === changesSignature) return;
   changesSignature = signature;
   const settled = task && !ACTIVE.has(task.status) && !task.draining;
@@ -1646,7 +1658,7 @@ function renderChanges(diff) {
     const emptyActions = task
       ? `<div class="changes-empty-actions"><button type="button" class="button button-secondary copy-transcript-btn" data-copy-transcript>Copy transcript</button></div>`
       : '';
-    panel.innerHTML = sourceControls + `<div class="panel-empty"><div><h3>No changes yet</h3><p>Edits will appear here for review.</p>${emptyActions}</div></div>`;
+    panel.innerHTML = sourceControls + `<div class="panel-empty"><div><h3>No changes in this view</h3><p>Edits will appear here for review.</p>${emptyActions}</div></div>`;
     return;
   }
   const statsByPath = new Map();
@@ -1677,10 +1689,10 @@ function renderChanges(diff) {
       }).join('')
     : '<p class="field-help">No files match filter.</p>');
   const patchActions = settled
-    ? `<div class="changes-actions"><button type="button" class="button button-secondary" data-commit-toggle ${commitBusy ? 'disabled' : ''}>Commit</button><button type="button" class="button button-secondary copy-pr-btn" data-copy-pr-summary title="Copy GitHub PR summary markdown">Copy PR summary</button><button type="button" class="button button-secondary copy-transcript-btn" data-copy-transcript>Copy transcript</button><button type="button" class="button button-secondary copy-patch-btn" data-copy-patch>Copy patch</button><a class="button button-secondary" href="/api/tasks/${encodeURIComponent(task.id)}/patch" download>Export patch</a></div>`
+    ? `<div class="changes-actions"><button type="button" class="button button-secondary" data-commit-toggle ${commitBusy ? 'disabled' : ''}>Checkpoint</button><details class="handoff"><summary>Export</summary><button type="button" class="button button-secondary copy-pr-btn" data-copy-pr-summary title="Copy GitHub PR summary markdown">Copy PR summary</button><button type="button" class="button button-secondary copy-transcript-btn" data-copy-transcript>Copy transcript</button><button type="button" class="button button-secondary copy-patch-btn" data-copy-patch>Copy patch</button><a class="button button-secondary" href="/api/tasks/${encodeURIComponent(task.id)}/patch" download>Export patch</a></details></div>`
     : `<div class="changes-actions"><button type="button" class="button button-secondary copy-transcript-btn" data-copy-transcript>Copy transcript</button></div>`;
   const commitBar = settled && commitFormOpen
-    ? `<form class="changes-commit-bar" id="changes-commit-form" autocomplete="off"><input id="changes-commit-message" type="text" maxlength="500" placeholder="Checkpoint commit message (default: checkpoint)" aria-label="Checkpoint commit message"><button type="submit" class="button button-primary" ${commitBusy ? 'disabled' : ''}>${commitBusy ? 'Committing…' : 'Save checkpoint'}</button><button type="button" class="button button-quiet" data-commit-cancel ${commitBusy ? 'disabled' : ''}>Cancel</button></form>`
+    ? `<form class="changes-commit-bar" id="changes-commit-form" autocomplete="off"><small>All uncommitted workspace changes, including files outside this filter. No push.</small><input id="changes-commit-message" type="text" maxlength="500" placeholder="Checkpoint commit message (default: checkpoint)" aria-label="Checkpoint commit message"><button type="submit" class="button button-primary" ${commitBusy ? 'disabled' : ''}>${commitBusy ? 'Committing…' : 'Save checkpoint'}</button><button type="button" class="button button-quiet" data-commit-cancel ${commitBusy ? 'disabled' : ''}>Cancel</button></form>`
     : '';
   const diffModeSwitch = `<span class="diff-mode-switch" role="group" aria-label="Diff view mode"><button type="button" class="diff-mode-btn ${diffViewMode === 'unified' ? 'active' : ''}" data-diff-view-mode="unified" aria-pressed="${diffViewMode === 'unified'}">Unified</button><button type="button" class="diff-mode-btn ${diffViewMode === 'split' ? 'active' : ''}" data-diff-view-mode="split" aria-pressed="${diffViewMode === 'split'}">Split</button></span>`;
   const prevViewerScroll = $('.diff-viewer', panel)?.scrollTop || 0;
@@ -1688,7 +1700,7 @@ function renderChanges(diff) {
   const prevCommitDraft = $('#changes-commit-message', panel)?.value ?? null;
   const prevCommentDraft = $('.diff-comment-input', panel)?.value ?? null;
   const renderedDiff = hunks ? (diffViewMode === 'split' ? renderSplitDiff(hunks, file) : renderUnifiedDiff(hunks, file)) : (file.binary ? renderUnifiedDiff([], file) : `<div class="diff-grid"><div class="diff-side before"><div class="diff-label">Before</div><pre tabindex="0">${escapeHTML(file.before ?? 'File did not exist')}</pre></div><div class="diff-side after"><div class="diff-label">After</div><pre tabindex="0">${escapeHTML(file.after ?? 'File deleted')}</pre></div></div>`);
-  panel.innerHTML = sourceControls + `<div class="changes-toolbar"><span class="change-summary">${diff.length} changed ${diff.length === 1 ? 'file' : 'files'} ${totalStatsHtml}</span>${patchActions}</div>${commitBar}<div class="diff-layout"><aside class="diff-file-list" aria-label="Changed files">${fileListHtml}</aside><section class="diff-viewer" tabindex="0" role="region" aria-label="Diff for ${escapeHTML(file.path)}"><h3 class="diff-viewer-header"><span>${escapeHTML(file.path)}</span><span class="diff-header-right">${diffModeSwitch}<span class="file-size">${fileLabel} ${fileStatsHtml}</span></span></h3>${renderedDiff}</section></div>`;
+  panel.innerHTML = sourceControls + `<div class="changes-toolbar"><span class="change-summary">${diff.length} changed ${diff.length === 1 ? 'file' : 'files'} ${totalStatsHtml}</span>${patchActions}</div>${commitBar}<div class="diff-layout"><aside class="diff-file-list" aria-label="Changed files" ${diff.length === 1 ? 'hidden' : ''}>${fileListHtml}</aside><section class="diff-viewer" tabindex="0" role="region" aria-label="Diff for ${escapeHTML(file.path)}"><h3 class="diff-viewer-header"><span>${escapeHTML(file.path)}</span><span class="diff-header-right">${file.after != null ? `<button type="button" class="button button-quiet" data-editor-line="${hunks?.[0]?.newStart || 1}" data-editor-path="${escapeHTML(file.path)}">${codingPane.editorLabel()}</button>` : ''}${diffModeSwitch}<span class="file-size">${fileLabel} ${fileStatsHtml}</span></span></h3>${renderedDiff}</section></div>`;
   const nextViewer = $('.diff-viewer', panel);
   const nextList = $('.diff-file-list', panel);
   if (nextViewer && prevViewerScroll > 0) nextViewer.scrollTop = prevViewerScroll;
@@ -1707,8 +1719,8 @@ function renderSourceControls(task) {
   const receipt = selectedData?.sourceApplications?.at(-1);
   const excluded = Math.max(0, (receipt?.previewPaths?.length || 0) - (receipt?.files?.length || 0));
   const uncertain = receipt?.files?.some(file => ['writing', 'undoing', 'uncertain'].includes(file.state));
-  const hint = !task.importManifest?.sourceIdentity ? 'Re-import to apply, or download a patch.' : isCrewBusy(task) ? 'Finish or dismiss the crew first.' : task.pendingMessages?.length ? 'Resume or remove queued instructions first.' : locked ? 'Pause and wait before applying.' : 'Review before applying. Originals are backed up.';
-  return `<section class="source-controls" aria-label="Apply changes to original project"><h3>Apply to your project</h3><p class="source-destination">${escapeHTML(task.sourcePath)}</p><p>${escapeHTML(hint)}</p><button type="button" class="button button-primary" data-source-preview ${locked || !task.importManifest?.sourceIdentity ? 'disabled' : ''}>Review source changes</button>${receipt ? `<div class="source-receipt"><strong>${escapeHTML(sourceStatus(receipt.status))}</strong><p>${receipt.files.filter(file => file.state === 'applied').length} of ${receipt.files.length} selected files currently recorded as applied. ${excluded ? `${excluded} other ${excluded === 1 ? 'file was' : 'files were'} excluded from this application.` : ''} ${receipt.error ? escapeHTML(receipt.error) : ''}</p><details><summary>File receipt</summary><ul>${receipt.files.map(file => `<li><code>${escapeHTML(file.path)}</code><span>${escapeHTML(humanize(file.state))}</span></li>`).join('')}</ul></details><div class="source-actions">${['interrupted', 'needs_review', 'partial'].includes(receipt.status) ? `<button type="button" class="button button-secondary" data-source-inspect="${escapeHTML(receipt.id)}" ${locked ? 'disabled' : ''}>Inspect interrupted apply</button>` : ''}${receipt.files.some(file => file.state === 'applied') && !uncertain ? `<button type="button" class="button button-secondary" data-source-undo="${escapeHTML(receipt.id)}" ${locked ? 'disabled' : ''}>Review undo</button>` : ''}<a class="button button-quiet" href="/api/tasks/${encodeURIComponent(task.id)}/source-backup?id=${encodeURIComponent(receipt.id)}" download>Download original-file backup ↓</a></div>${uncertain ? '<p>Inspect the receipt to reconcile recorded effects. If a file differs from both versions, resolve it in your editor using the backup, then inspect again. Nothing is replayed automatically.</p>' : ''}</div>` : ''}</section>`;
+  const hint = !task.importManifest?.sourceIdentity ? 'Re-import to apply, or download a patch.' : isCrewBusy(task) ? 'Finish or dismiss the crew first.' : task.pendingMessages?.length ? 'Resume or remove queued instructions first.' : locked ? 'Pause and wait before applying.' : 'Review files before applying. Originals are backed up.';
+  return `<section class="source-controls" aria-label="Apply changes to original project"><div class="destination-copy"><details><summary>Original · ${escapeHTML(projectBaseName(task.sourcePath))}</summary><p class="source-destination">${escapeHTML(task.sourcePath)}</p></details><small>${escapeHTML(hint)}</small></div><button type="button" class="button button-primary" data-source-preview ${locked || !task.importManifest?.sourceIdentity ? 'disabled' : ''}>Review destination</button>${receipt ? `<div class="source-receipt"><strong>${escapeHTML(sourceStatus(receipt.status))}</strong><p>${receipt.files.filter(file => file.state === 'applied').length} of ${receipt.files.length} selected files currently recorded as applied. ${excluded ? `${excluded} other ${excluded === 1 ? 'file was' : 'files were'} excluded from this application.` : ''} ${receipt.error ? escapeHTML(receipt.error) : ''}</p><details><summary>File receipt</summary><ul>${receipt.files.map(file => `<li><code>${escapeHTML(file.path)}</code><span>${escapeHTML(humanize(file.state))}</span></li>`).join('')}</ul></details><div class="source-actions">${['interrupted', 'needs_review', 'partial'].includes(receipt.status) ? `<button type="button" class="button button-secondary" data-source-inspect="${escapeHTML(receipt.id)}" ${locked ? 'disabled' : ''}>Inspect interrupted apply</button>` : ''}${receipt.files.some(file => file.state === 'applied') && !uncertain ? `<button type="button" class="button button-secondary" data-source-undo="${escapeHTML(receipt.id)}" ${locked ? 'disabled' : ''}>Review undo</button>` : ''}<a class="button button-quiet" href="/api/tasks/${encodeURIComponent(task.id)}/source-backup?id=${encodeURIComponent(receipt.id)}" download>Download original-file backup ↓</a></div>${uncertain ? '<p>Inspect the receipt to reconcile recorded effects. If a file differs from both versions, resolve it in your editor using the backup, then inspect again. Nothing is replayed automatically.</p>' : ''}</div>` : ''}</section>`;
 }
 
 function updateSourceSelection() {

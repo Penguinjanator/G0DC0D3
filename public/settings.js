@@ -1392,7 +1392,7 @@ const settingsTask = () => settingsTaskId && selectedData?.task?.id === settings
 
 function renderTaskSettings(task) {
   const commands = (selectedData?.operations || []).filter(op => op.name === 'process.run');
-  const panel = $('#panel-commands');
+  const panel = $('#agent-output');
   if (panel) {
     const nextHtml = commands.length ? `<div class="terminal-emulator" role="log" aria-label="Terminal output">${commands.map(op => {
       const result = op.result || {};

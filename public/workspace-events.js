@@ -790,7 +790,7 @@ document.addEventListener('click', (event) => {
     if (event.target.closest('[data-model-settings]')) { void openSettings('models'); return; }
   }
   if (review && event.target.closest('[data-run-checks]')) { void runSavedChecks(selectedData.task); return; }
-  if (event.target.closest('[data-review-checks]')) { void openSettings('tools', { scrollTo: '#checks-form' }); return; }
+  if (event.target.closest('[data-review-checks]')) { chooseTab('checks'); return; }
   const action = event.target.closest('[data-action]');
   if (action) {
     if (review && (!needsOwnerReview(selectedData.task) || selectedData.task.sourceBusy || sourceActionBusy || selectedData.task.draining)) return;
@@ -955,19 +955,16 @@ $('#panel-changes').addEventListener('submit', event => {
   event.preventDefault();
   const note = form.querySelector('.diff-comment-input')?.value?.trim();
   if (!note) return;
-  const ref = `@${form.dataset.commentPath}:L${form.dataset.commentLine}`;
-  const input = $('#composer-input');
-  if (input) {
-    const prefix = input.value.trim() ? input.value.trimEnd() + '\n' : '';
-    input.value = `${prefix}${ref} ${note}`;
-    captureComposerDraft();
-    resizeComposer();
-    renderComposer();
-  }
+  const target = diffCommentTarget;
+  const end = Number(form.elements.end.value);
+  const file = selectedData?.diff?.find(f => f.path === target?.path);
+  const content = target?.side === 'old' ? file?.before : file?.after;
+  if (!target || !Number.isInteger(end) || end < target.line || end > (content?.split('\n').length || 0)) return toast('Choose a line in this version of the file.');
+  codingPane.attach(target, note, end);
   diffCommentTarget = null;
   changesSignature = '';
   if (selectedData) renderChanges(selectedData.diff || []);
-  toast(`Queued review note for ${ref} in composer.`);
+
 });
 document.addEventListener('click', event => {
   const splitBtn = event.target.closest('[data-split-view]');
@@ -994,6 +991,7 @@ document.addEventListener('click', event => {
   const diffCommentBtn = event.target.closest('[data-diff-comment]');
   if (diffCommentBtn) {
     diffCommentTarget = {
+      hash: selectedData?.snapshotHash,
       path: diffCommentBtn.dataset.commentPath,
       line: Number(diffCommentBtn.dataset.commentLine) || 1,
       side: diffCommentBtn.dataset.commentSide || 'new',
@@ -1039,7 +1037,7 @@ document.addEventListener('click', event => {
     const action = hunkBtn.dataset.hunkAction;
     if (action === 'accept') {
       const hunkEl = hunkBtn.closest('.diff-hunk');
-      const rKey = `${selectedId}:${filePath}:${hunkIndex}`;
+      const rKey = reviewKey(filePath, hunkIndex);
       const reviewed = hunkEl?.classList.toggle('is-reviewed');
       if (reviewed) reviewedHunks.add(rKey);
       else reviewedHunks.delete(rKey);

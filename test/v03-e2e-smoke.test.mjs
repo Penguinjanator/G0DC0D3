@@ -442,9 +442,8 @@ test('Desktop UI E2E in real headless Chromium: live token/cost meter, Live Prev
   );
 
   const uiReady = async expression => JSON.parse((await pool.evaluate('ui-smoke', { expression })).result);
-  // The initial refresh can open setup after the task button first appears.
-  await waitFor(() => uiReady(`Boolean(window.G0DApp && !refreshing && state.setup && !document.querySelector('#initial-loading')?.checkVisibility())`), 'initial workspace state and setup');
-  // If sidebar is collapsed or first-run setup is open, handle it before clicking our task.
+  // Deferred setup.js can load after the workspace and sidebar are ready.
+  await waitFor(() => uiReady(`Boolean(window.G0DApp && !refreshing && document.querySelector('#setup-dialog[open]') && !document.querySelector('#initial-loading')?.checkVisibility())`), 'first-run setup dialog and workspace');
   const diag = JSON.parse((await pool.evaluate('ui-smoke', {
     expression: `({
       hasBtn: Boolean(document.querySelector('[data-select-task="${task.id}"]')),
@@ -456,10 +455,8 @@ test('Desktop UI E2E in real headless Chromium: live token/cost meter, Live Prev
     })`,
   })).result);
   assert.ok(diag.hasBtn, `expected task button in DOM, got diag=${JSON.stringify(diag)} text=${opened.text.slice(0, 250)}`);
-  if (diag.dialogs.length) {
-    await pool.act('ui-smoke', { action: 'press', key: 'Escape', waitMs: 0 }, { privacy: { localOnly: true } });
-    await waitFor(() => uiReady(`!document.querySelector('dialog[open]') && state.setup?.status === 'deferred'`), 'setup acknowledgement and dialog closure');
-  }
+  await pool.act('ui-smoke', { action: 'press', key: 'Escape', waitMs: 0 }, { privacy: { localOnly: true } });
+  await waitFor(() => uiReady(`!document.querySelector('dialog[open]') && state.setup?.status === 'deferred'`), 'setup acknowledgement and dialog closure');
   assert.equal(delayedSetupReplies, 1, 'the slow setup acknowledgement must be exercised');
   if (!diag.btnRect || diag.btnRect.w < 2) {
     await pool.act('ui-smoke', { action: 'click', selector: '#sidebar-toggle', waitMs: 300 }, { privacy: { localOnly: true } });

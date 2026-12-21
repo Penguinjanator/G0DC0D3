@@ -475,6 +475,13 @@ function renderProjectPopover() {
       ${hasNativeBrowse ? '<button type="button" class="button button-secondary" data-project-browse>Browse…</button>' : ''}
       <button type="submit" class="button button-primary">Attach</button>
     </form>
+    ${!task && !state.privacy?.settings?.privateOnly && !state.privacy?.settings?.localOnly && !state.privacy?.settings?.strictZdr ? `
+    <details class="ssh-folder"><summary>SSH workspace</summary>
+      <p>Use an SSHFS folder mounted on this computer. Commands run locally on an isolated copy. Your OS handles the connection and credentials.</p>
+      <label>Mounted folder<input data-ssh-folder placeholder="/Volumes/project" autocomplete="off"></label>
+      <button type="button" class="button button-secondary" data-attach-ssh>Attach as copy</button>
+      <p>For a new mount, use your SSH client first. Only choose a folder you trust. Reading a mount can contact the server.</p>
+    </details>` : ''}
     <div class="project-pop-section-label"><span>Recent projects</span><span>${recent.length ? `${recent.length}/8` : ''}</span></div>
     ${recentHtml}
     <div class="ultra-popover-foot">
@@ -502,6 +509,14 @@ function toggleProjectPopover(force) {
 $('#project-popover')?.addEventListener('click', event => {
   event.stopPropagation();
   if (event.target.closest('[data-close-project-popover]')) { closeProjectPopover(); return; }
+  if (event.target.closest('[data-attach-ssh]')) {
+    const policy = state.privacy?.settings;
+    if (policy?.privateOnly || policy?.localOnly || policy?.strictZdr) return toast('SSH folders are unavailable in this mode.');
+    const path = normalizeProjectPath($('#project-popover [data-ssh-folder]').value);
+    if (!/^(?:\/|[a-zA-Z]:[\\/])/.test(path)) return toast('Enter the local path of your mounted SSH folder.');
+    setPendingProject(path,'copy',{notify:true});
+    return;
+  }
   if (event.target.closest('[data-project-browse]')) { window.G0DDesktopBrowse?.('popover'); return; }
   if (event.target.closest('[data-project-detach]')) { setPendingProject(null, 'copy', { notify: true }); return; }
   const modeBtn = event.target.closest('[data-project-mode]');

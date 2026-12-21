@@ -176,18 +176,29 @@ payload=$(du -Ask "$dmg_root")
 payload_kib=${payload%%[[:space:]]*}
 volume_mib=$(( (payload_kib + 1023) / 1024 + 128 ))
 echo "Creating ${volume_mib} MiB installer volume for ${payload_kib} KiB of files"
-hdiutil create -volname "G0DM0D3" -size "${volume_mib}m" -srcfolder "$dmg_root" -ov -format UDZO "$dmg"
-# macOS can briefly hold the new image open after create returns. Retry only
-# that transient error, and still require verification before signing.
-if verification=$(LC_ALL=C hdiutil verify "$dmg" 2>&1); then
-  printf '%s\n' "$verification"
-else
-  printf '%s\n' "$verification" >&2
-  case "$verification" in
-    *"Resource temporarily unavailable"*) sleep 2; hdiutil verify "$dmg" ;;
-    *) exit 1 ;;
-  esac
-fi
+# macOS can briefly lock the volume or image during creation and verification.
+# Retry only lock errors. A failed verification must still stop signing.
+retry_hdiutil() {
+  attempt=1
+  while :; do
+    if output=$(LC_ALL=C hdiutil "$@" 2>&1); then
+      printf '%s\n' "$output"
+      return 0
+    else
+      status=$?
+    fi
+    printf '%s\n' "$output" >&2
+    case "$output" in
+      *"Resource busy"*|*"Resource temporarily unavailable"*) [ "$attempt" -lt 3 ] || return "$status" ;;
+      *) return "$status" ;;
+    esac
+    sleep "$((attempt * 2))"
+    attempt=$((attempt + 1))
+  done
+}
+
+retry_hdiutil create -volname "G0DM0D3" -size "${volume_mib}m" -srcfolder "$dmg_root" -ov -format UDZO "$dmg"
+retry_hdiutil verify "$dmg"
 
 if [ "$sign_identity" != "-" ]; then
   codesign --force --timestamp --sign "$sign_identity" "$dmg"

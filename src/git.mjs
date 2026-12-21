@@ -200,6 +200,15 @@ export async function gitCheckpoints(workspace, { limit = 25 } = {}) {
   } catch { return []; }
 }
 
+// Only read an automatic turn that belongs to this workspace's recent history.
+export async function gitTurnDiff(workspace, hash) {
+  if (!/^[0-9a-f]{40}$/.test(hash) ||
+      !(await gitCheckpoints(workspace)).some(cp => cp.hash === hash && /^turn \d+ \[/.test(cp.subject)))
+    throw Object.assign(new Error('Choose a recent edit turn.'), { status: 409 });
+  const patch = await run(['diff','--no-ext-diff','--no-textconv','--no-color', hash + '^', hash, '--'], { cwd: workspace });
+  return { hash, patch };
+}
+
 export async function gitRewind(workspace, stepsOrOptions = 1) {
   const opts = typeof stepsOrOptions === 'object' && stepsOrOptions !== null ? stepsOrOptions : { steps: stepsOrOptions };
   const hasHash = opts.hash !== undefined && opts.hash !== null;

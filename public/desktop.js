@@ -256,6 +256,8 @@
     clearBlob();
     dialog.dataset.project = 'open';
     project = fresh;
+    index.hidden = true;
+    index.replaceChildren();
     selected.clear();
     get('tree-new-names').value = (project.review?.inputs || []).filter(i => i.hash === null && !project.files.includes(i.path)).map(i => i.path).join('\n');
     get('tree-new-paths').open = !!get('tree-new-names').value;
@@ -619,6 +621,46 @@
       if (activeFile) await showFile(activeFile);
       status('Patch applied to ' + project.branch + '.');
     });
+  const index = get('branch-index');
+  const gitAction = request => act(async () => {
+    const id = project.id;
+    const state = await post(route('git'), request);
+    if (id !== project?.id) return;
+    index.hidden = false;
+    const staged = state.rows.filter(row => ![' ', '?'].includes(row.index)).map(row => row.path);
+    index.innerHTML = '<strong>' + escape(state.branch) + ' · ' + staged.length + ' staged</strong> <button type="button" class="button button-quiet" data-refresh-index>Refresh</button><button type="button" class="button button-quiet" data-close-index>Close</button>';
+    index.querySelector('[data-refresh-index]').onclick = () => gitAction({});
+    index.querySelector('[data-close-index]').onclick = () => { index.hidden = true; };
+    for (const row of state.rows) {
+      const line = document.createElement('div');
+      line.innerHTML = '<code>' + escape(row.index + row.work + ' ' + row.path) + '</code>';
+      function add(label, action) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'button button-secondary';
+        button.textContent = label;
+        button.onclick = () => gitAction({action, path:row.path, version:state.version});
+        line.append(button);
+      }
+      if (row.work !== ' ') add('Stage', 'stage');
+      if (![' ', '?'].includes(row.index)) add('Unstage', 'unstage');
+      index.append(line);
+    }
+    if (staged.length) {
+      const bar = document.createElement('div');
+      bar.innerHTML = '<input placeholder="Commit message" aria-label="Commit message" maxlength="500"><button type="button" class="button button-primary">Commit staged</button>';
+      const input = bar.firstChild;
+      bar.lastChild.onclick = () => {
+        const message = input.value.trim();
+        if (!message) return input.focus();
+        if (project?.id === id && window.confirm(['Commit to ' + state.branch + '?', message, ...staged, 'Only staged changes. No push.'].join('\n')))
+          gitAction({action:'commit', version:state.version, files:staged, message});
+      };
+      index.append(bar);
+    }
+    status(request.action === 'commit' ? 'Committed to ' + state.branch : state.rows.length ? 'Review staged files before committing.' : 'Working tree clean.');
+  });
+  get('tree-git').onclick = () => gitAction({});
   get('tree-check-form').onsubmit = (e) => {
     e.preventDefault();
     act(async () => {

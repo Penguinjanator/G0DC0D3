@@ -222,6 +222,7 @@ function closeArtifactDock({ recordDismiss = true } = {}) {
   artifactDockState.fullscreen = false;
   artifactDockState.inspectMode = false;
   artifactDockState.session = null;
+  window.codingPane?.sync();
   artifactDockState.logs = [];
   const dock = $('#artifact-dock');
   const splitter = $('#artifact-splitter');
@@ -336,9 +337,11 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
     dock.classList.remove('hidden', 'is-fullscreen');
     splitter?.classList.remove('hidden');
     document.body.classList.add('artifact-open');
-    if (auto && currentTab === 'changes') setReviewPreviewHidden(true);
+    if (auto && currentTab !== 'timeline') setReviewPreviewHidden(true);
+    else if (!auto && currentTab !== 'timeline') chooseTab('timeline');
 
     const label = artifactDockState.title;
+    codingPane.sync();
     const mediaKind = session.mediaKind || 'html';
     const isPdf = mediaKind === 'pdf';
     const isImage = mediaKind === 'image';
@@ -1008,7 +1011,7 @@ function renderFilePreview() {
     const ext = file.path.includes('.') ? file.path.split('.').pop().toLowerCase() : '';
     const sliceLines = lines.slice(start, start + pageSize);
     const hlLines = highlightSlice(sliceLines, ext);
-    $('#file-preview').innerHTML = `<header class="file-preview-header"><code title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code>${livePreviewBtn}<button type="button" class="button button-quiet" data-mention-file="${escapeHTML(file.path)}" title="Mention @${escapeHTML(file.path)} in chat">@ Mention</button><button type="button" class="button button-quiet" data-copy-file>Copy file</button><button type="button" class="button button-quiet" data-split-view title="Open another file in split view">Split</button></header><div class="file-code" tabindex="0" role="region" aria-label="File contents"><pre>${sliceLines.map((line, i) => { const ln = start + i + 1; return `<span class="code-line${targetLine === ln ? ' is-target-line' : ''}" data-file-line="${ln}"><span class="line-number" aria-hidden="true">${ln}</span><span class="line-content">${hlLines[i] || ' '}</span></span>`; }).join('')}</pre></div><footer class="file-preview-footer"><span>${lines.length > pageSize ? `Lines ${start + 1}–${Math.min(start + pageSize, lines.length)} of ${lines.length}` : `${lines.length} lines`} · Read only</span>${lines.length > pageSize ? `<div><button type="button" class="button button-quiet" data-file-page="-1" ${page === 0 ? 'disabled' : ''}>Previous</button><button type="button" class="button button-quiet" data-file-page="1" ${start + pageSize >= lines.length ? 'disabled' : ''}>Next</button></div>` : ''}</footer>`;
+    $('#file-preview').innerHTML = `<header class="file-preview-header"><code title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code>${livePreviewBtn}<button type="button" class="button button-quiet" data-editor-line="${targetLine || 1}">${codingPane.editorLabel()}</button><button type="button" class="button button-quiet" data-mention-file="${escapeHTML(file.path)}" title="Mention @${escapeHTML(file.path)} in chat">@ Mention</button><button type="button" class="button button-quiet" data-copy-file>Copy file</button><button type="button" class="button button-quiet" data-split-view title="Open another file in split view">Split</button></header><div class="file-code" tabindex="0" role="region" aria-label="File contents"><pre>${sliceLines.map((line, i) => { const ln = start + i + 1; return `<span class="code-line${targetLine === ln ? ' is-target-line' : ''}" data-file-line="${ln}"><span class="line-number" aria-hidden="true">${ln}</span><span class="line-content">${hlLines[i] || ' '}</span></span>`; }).join('')}</pre></div><footer class="file-preview-footer"><span>${lines.length > pageSize ? `Lines ${start + 1}–${Math.min(start + pageSize, lines.length)} of ${lines.length}` : `${lines.length} lines`} · Read only</span>${lines.length > pageSize ? `<div><button type="button" class="button button-quiet" data-file-page="-1" ${page === 0 ? 'disabled' : ''}>Previous</button><button type="button" class="button button-quiet" data-file-page="1" ${start + pageSize >= lines.length ? 'disabled' : ''}>Next</button></div>` : ''}</footer>`;
     if (typeof file.content === 'string' && richDocument(file.path) && !/\.html?$/i.test(file.path)) {
       const sourceMode = sourceViewFiles.has(key) || Boolean(targetLine);
       const toggle = document.createElement('button');
@@ -1148,9 +1151,9 @@ function renderCommands() {
       { kind: 'action', title: task.autopilot?.active ? 'Configure / Stop Autopilot' : 'Conversation Autopilot (/autopilot)', detail: 'Self-prompt for 1h–12h or until milestone (with Overseer Twin)', keywords: 'autopilot loop twin self prompt overnight /autopilot', run: () => openAutopilotDialog(task.id) },
       { kind: 'action', title: 'Model route', detail: 'Preferred model and fallbacks', keywords: 'model picker route', run: () => $('#composer-model')?.click() },
       { kind: 'action', title: 'Task details', detail: 'Checks, checkpoints, and usage', keywords: 'inspector evidence', run: () => setInspector(true, true) },
-      ...['timeline', 'changes', 'files', 'commands', 'activity'].map(tab => ({
+      ...['timeline', 'changes', 'files', 'checks', 'commands', 'activity'].map(tab => ({
         kind: 'action',
-        title: tab === 'timeline' ? 'Conversation' : humanize(tab),
+        title: tab === 'timeline' ? 'Conversation' : tab === 'commands' ? 'Terminal · Commands' : humanize(tab),
         detail: 'Switch task view',
         keywords: `tab view ${tab}`,
         run: () => { chooseTab(tab); $(`[data-tab="${tab}"]`)?.focus(); }
@@ -1388,6 +1391,7 @@ function renderSelected(data, force = false, opts = {}) {
   if (window.G0DVisualizer?.isOpen?.()) window.G0DVisualizer.scheduleTelemetryPush?.();
   const oldTaskId = $('#selected-id').dataset.fullId;
   const taskChanged = oldTaskId !== task.id;
+  if (taskChanged) codingPane.reset();
   if (taskChanged && !artifactDockState.open && !document.body.classList.contains('inspector-open') && !window.G0DConclave?.isOpen?.() && !window.G0DBrowserLive?.isOpen?.() && !window.G0DVisualizer?.isOpen?.()) {
     window.restoreChatCode?.(task);
   }
@@ -1456,11 +1460,11 @@ function renderSelected(data, force = false, opts = {}) {
   setText('#command-count', cmdCount);
   setText('#feed-label', ACTIVE.has(task.status) ? 'Working' : '');
   const showRepoTabs = task.workspaceKind !== 'conversation' || Boolean(task.codeWorkspace) || diff.length > 0 || files.length > 0 || cmdCount > 0;
-  for (const tabName of ['changes', 'files', 'commands']) {
+  for (const tabName of ['changes', 'files', 'checks', 'commands']) {
     const tabBtn = $(`.workspace-tab[data-tab="${tabName}"]`);
     if (tabBtn) tabBtn.classList.toggle('hidden', !showRepoTabs);
   }
-  if (!showRepoTabs && ['changes', 'files', 'commands'].includes(currentTab)) chooseTab('timeline');
+  if (!showRepoTabs && ['changes', 'files', 'checks', 'commands'].includes(currentTab)) chooseTab('timeline');
   const progress = $('#task-progress');
   if (progress) progress.classList.toggle('hidden', !ACTIVE.has(task.status));
   renderTimeline(events, eventCount, task);
@@ -1500,6 +1504,7 @@ function renderSelected(data, force = false, opts = {}) {
   }
   updateLatestButton();
   syncArtifactDockForTask(data, taskChanged);
+  codingPane.sync();
 }
 
 function findTrailingUnclosedFence(text) {
@@ -2240,7 +2245,7 @@ function manageStream(task) {
             const phaseEl = $('.activity-phase-text') || $('.activity-label');
             if (phaseEl) phaseEl.textContent = toolPhaseLabel(delta.name, delta.args).replace(/…$/, '');
           } else if (delta.type === 'command.chunk' && delta.text) {
-            const panel = $('#panel-commands');
+            const panel = $('#agent-output');
             if (panel && selectedId === task.id) {
               let live = panel.querySelector('.terminal-live-block');
               if (live && live.dataset.taskId && live.dataset.taskId !== task.id) {
