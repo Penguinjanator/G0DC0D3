@@ -52,6 +52,7 @@ test('HTTP POST /api/tasks/:id/approval { action: "explain" } is advisory and va
   const wsDir = path.join(dataDir, 'ws');
   await fs.mkdir(wsDir, { recursive: true });
   const mockOverseer = {
+    baseUrl: 'https://primary.invalid/v1',
     id: 'mock-overseer',
     label: 'Mock Overseer',
     kind: 'http',
@@ -67,9 +68,12 @@ test('HTTP POST /api/tasks/:id/approval { action: "explain" } is advisory and va
       };
     },
   };
+  let backupCalls = 0;
+  const backup = { ...mockOverseer, id: 'mock-backup', baseUrl: 'https://backup.invalid/v1',
+    async draft() { backupCalls++; return { text: '{"recommendation":"allow"}' }; } };
   const app = await createApp({
     dataDir,
-    providers: new Map([[mockOverseer.id, mockOverseer]]),
+    providers: new Map([[mockOverseer.id, mockOverseer], [backup.id, backup]]),
     auth: false,
     startScheduler: false,
     cliDiscovery: { home: dataDir, environment: { HOME: dataDir, PATH: '' } },
@@ -114,4 +118,36 @@ test('HTTP POST /api/tasks/:id/approval { action: "explain" } is advisory and va
     body: JSON.stringify({ action: 'explain', approvalId: 'wrong-id' }),
   });
   assert.equal(staleRes.status, 409);
+  await assert.rejects(app.runtime.explainPendingApproval(task.id), { code: 'APPROVAL_STALE' });
+
+  app.runtime.updateOverseer({ enabled: true, providerId: mockOverseer.id, backupProviderId: backup.id });
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  mockOverseer.draft = async (_, signal) => {
+    started.resolve(signal);
+    await release.promise;
+    return { type: 'error', message: 'unavailable' };
+  };
+  const pending = fetch(`${baseUrl}/api/tasks/${task.id}/approval`, {
+    method: 'POST', headers, body: JSON.stringify({ action: 'explain', approvalId: approval.id }),
+  });
+  const signal = await Promise.race([started.promise, pending.then(() => assert.fail('Reviewer did not start'))]);
+  try {
+    await app.runtime.updatePrivacy({ privateOnly: true });
+    assert.ok(signal.aborted);
+  } finally { release.resolve(); }
+  assert.equal((await pending).status, 409);
+  assert.equal(backupCalls, 0);
+  assert.equal(app.runtime.getTask(task.id).pendingApproval.id, approval.id);
+});
+
+test('Overseer never recommends allowing an incomplete approval', async () => {
+  let calls = 0;
+  const provider = { id: 'bounded-review', kind: 'http', async draft() { calls++; return { text: '{"recommendation":"allow"}' }; } };
+  for (const approval of [{ target: 'x'.repeat(401) }, { args: { command: 'x'.repeat(900) } }, { reason: 'x'.repeat(301) }]) {
+    const result = await explainPendingApproval({ provider, approval });
+    assert.equal(result.recommendation, 'caution');
+    assert.match(result.recommendationReason, /manually/);
+  }
+  assert.equal(calls, 0);
 });

@@ -1453,7 +1453,7 @@ $('#global-approval-bar')?.addEventListener('click', event => {
   if (tid && typeof selectTask === 'function') selectTask(tid);
 });
 
-const approvalExplainCache = new Map();
+let approvalExplanation = null;
 let approvalExplainBusyKey = '';
 
 function renderApprovalOverseerNote(noteEl, entry) {
@@ -1509,6 +1509,10 @@ function renderApprovalBanner(task, loading = false) {
     moreBtn?.setAttribute('aria-expanded', 'false');
     if (banner.contains(document.activeElement)) document.activeElement.blur();
   }
+  if (!show || banner.dataset.requestKey !== requestKey || !state.overseer?.ready) {
+    approvalExplanation = null;
+    renderApprovalOverseerNote($('#approval-overseer-note'), null);
+  }
   banner.dataset.requestKey = requestKey;
   if (!show) return;
   const isFolderGrant = approval.kind === 'folder_grant';
@@ -1555,8 +1559,8 @@ function renderApprovalBanner(task, loading = false) {
   $$('[data-approval-decision]', banner).forEach(btn => { btn.disabled = disabled; });
   const explainBtn = $('#approval-explain-btn');
   const noteEl = $('#approval-overseer-note');
-  const overseerReady = Boolean(state?.overseer?.enabled || state?.overseer?.ready);
-  const cachedExplain = approvalExplainCache.get(requestKey) || null;
+  const overseerReady = Boolean(state.overseer?.ready);
+  const cachedExplain = approvalExplanation;
   const explainingThis = approvalExplainBusyKey === requestKey;
   if (explainBtn) {
     explainBtn.classList.toggle('hidden', !overseerReady);
@@ -1573,15 +1577,16 @@ async function explainPendingApprovalAction() {
   const requestKey = JSON.stringify([task.id, approval.id, approval.argsHash]);
   if (approvalExplainBusyKey === requestKey) return;
   approvalExplainBusyKey = requestKey;
+  approvalExplanation = null;
   renderApprovalBanner(task, false);
   try {
     const res = await api(`/api/tasks/${encodeURIComponent(task.id)}/approval`, {
       method: 'POST',
       body: JSON.stringify({ action: 'explain', approvalId: approval.id }),
     });
-    if (res?.ok) {
-      approvalExplainCache.set(requestKey, res);
-      if (approvalExplainCache.size > 40) approvalExplainCache.delete(approvalExplainCache.keys().next().value);
+    if ($('#approval-banner')?.dataset.requestKey !== requestKey || res?.approvalId !== approval.id) return;
+    if (res.ok) {
+      approvalExplanation = res;
     } else {
       toast(res?.recommendationReason || 'Overseer could not explain this approval right now.');
     }
