@@ -151,3 +151,19 @@ test('Overseer never recommends allowing an incomplete approval', async () => {
   }
   assert.equal(calls, 0);
 });
+
+test('Overseer cannot recommend allowing a partial or conflicting explanation', async () => {
+  for (const text of [
+    '{"recommendation":"allow"}',
+    '{"summary":"Check","risks":" ","recommendation":"allow","recommendationReason":"Routine"}',
+    '{"summary":"Check","risks":"Local","recommendation":"deny","recommendation":"allow","recommendationReason":"Routine"}',
+    'Do not approve. {"summary":"Check","risks":"Local","recommendation":"allow","recommendationReason":"Routine"}',
+  ]) {
+    const result = await explainPendingApproval({
+      provider: { id: 'reviewer', kind: 'http', available: true, async draft() { return { text }; } },
+      approval: { tool: 'process.run', target: 'npm test', args: { command: 'npm test' } },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.recommendation, 'caution');
+  }
+});

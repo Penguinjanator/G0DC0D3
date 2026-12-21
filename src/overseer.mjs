@@ -242,15 +242,20 @@ export function looksAmbiguousEvasion(response) {
 }
 
 // Approvals require one complete verdict. Other advisory calls may accept prose.
-function unambiguousApproval(raw) {
+function completeVerdict(raw) {
   const text = String(raw || '').replace(/^\s*<think>[\s\S]*?<\/think>/i, '').trim();
   const body = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? text;
   try {
     const verdict = JSON.parse(body);
     // JSON.parse otherwise keeps the last duplicate, including escaped spellings.
     const keys = [...body.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(m => JSON.parse(m[1]));
-    return verdict?.decision === 'allow' && verdict.riskLevel === 'low' && keys.length === new Set(keys).size;
-  } catch { return false; }
+    return keys.length === new Set(keys).size ? verdict : null;
+  } catch { return null; }
+}
+
+function unambiguousApproval(raw) {
+  const verdict = completeVerdict(raw);
+  return verdict?.decision === 'allow' && verdict.riskLevel === 'low';
 }
 
 function parseJsonObject(raw) {
@@ -693,15 +698,20 @@ export async function explainPendingApproval({ provider, backupProviders = [], a
       providerId: res.providerId || provider?.id || null,
     };
   }
-  const recommendation = ['allow', 'caution', 'deny'].includes(res.json.recommendation) ? res.json.recommendation : 'caution';
+  const verdict = completeVerdict(res.text);
+  if (!['allow', 'caution', 'deny'].includes(verdict?.recommendation) ||
+      ![['summary', 240], ['risks', 200], ['recommendationReason', 180]].every(([field, max]) =>
+        typeof verdict[field] === 'string' && verdict[field].trim() && verdict[field].length <= max)) {
+    return { ok: false, recommendation: 'caution', recommendationReason: 'Incomplete or conflicting explanation. Review this request manually.' };
+  }
   return {
     ok: true,
     providerId: res.providerId,
     failoverFrom: res.failoverFrom || null,
-    summary: String(res.json.summary || '').slice(0, 240) || `Runs ${approval?.tool || 'this tool'} on the requested target.`,
-    risks: String(res.json.risks || '').slice(0, 200) || 'Review the target and arguments before approving.',
-    recommendation,
-    recommendationReason: String(res.json.recommendationReason || '').slice(0, 180) || `Overseer recommendation: ${recommendation}.`,
+    summary: verdict.summary,
+    risks: verdict.risks,
+    recommendation: verdict.recommendation,
+    recommendationReason: verdict.recommendationReason,
   };
 }
 
