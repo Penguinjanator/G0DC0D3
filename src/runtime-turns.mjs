@@ -1101,6 +1101,11 @@ export class RuntimeTurnsMixin {
                     target: perm.target,
                     overseerProviderId: overseer.provider.id,
                   });
+                  const sandboxContext = {
+                    networkMode: permTask.execution?.network ? (permTask.execution?.networkMode || 'unrestricted') : 'offline',
+                    workspaceMode: permTask.workspaceMode || 'copy',
+                    extraDirectories: (permTask.extraDirectories || []).slice(0, 12).map(g => ({ alias: g.alias, path: g.path, access: g.access || 'ro' })),
+                  };
                   const verdict = await judgePermissionRisk({
                     provider: overseer.provider,
                     backupProviders: overseer.backupProviders,
@@ -1109,6 +1114,7 @@ export class RuntimeTurnsMixin {
                     target: perm.target,
                     objective: permTask.objective,
                     customInstructions: overseer.settings.customInstructions,
+                    sandboxContext,
                     ...this.outboundOptions(),
                     signal: controller.signal
                   });

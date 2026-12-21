@@ -1272,6 +1272,11 @@ export async function driveSubagentSession(session, {
               subEffectiveAction = 'ask';
               subEffectiveReason = 'AI Screened mode requires Overseer to be enabled in Settings → Agent behavior';
             } else {
+              const sandboxContext = {
+                networkMode: freshParent?.execution?.network ? (freshParent?.execution?.networkMode || 'unrestricted') : 'offline',
+                workspaceMode: freshParent?.workspaceMode || 'copy',
+                extraDirectories: (freshParent?.extraDirectories || []).slice(0, 12).map(g => ({ alias: g.alias, path: g.path, access: g.access || 'ro' })),
+              };
               const verdict = await judgePermissionRisk({
                 provider: overseer.provider,
                 backupProviders: overseer.backupProviders,
@@ -1280,6 +1285,7 @@ export async function driveSubagentSession(session, {
                 target: perm.target,
                 objective: freshParent?.objective || session.prompt || '',
                 customInstructions: overseer.settings.customInstructions,
+                sandboxContext,
                 ...(typeof runtime?.outboundOptions === 'function' ? runtime.outboundOptions() : {}),
                 signal: activeSignal
               });

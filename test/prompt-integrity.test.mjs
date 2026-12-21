@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { compileInstructions, taskContextData, formatCompactTurnContext, formatUnifiedContextBlock,
   buildToolPlaybook, buildCompactFastPlaybook } from '../src/prompts.mjs';
 import { buildCatalogSystemPrompt } from '../src/prompt-transparency.mjs';
-import { judgePermissionRisk } from '../src/overseer.mjs';
+import { judgePermissionRisk, OVERSEER_MAX_TARGET_CHARS, OVERSEER_MAX_ARGS_CHARS } from '../src/overseer.mjs';
 import { evaluateOverseerConsensus } from '../src/overseer-consensus.mjs';
 import { cleanInstantTitle, generateWittyChatTitle } from '../src/title-gen.mjs';
 import { runInNewContext } from 'node:vm';
@@ -189,9 +189,9 @@ test('failed operations stay failed through masking, folding and provider handof
 test('a partial action cannot receive a low-risk verdict', async () => {
   const seen = [];
   const reviewer = provider({decision:'allow',riskLevel:'low'},seen);
-  const args = {command:'x'.repeat(980)};
+  const args = {command:'x'.repeat(OVERSEER_MAX_ARGS_CHARS - 20)};
   for (const tail of ['a','b']) {
-    for (const [target,action] of [['run',{command:'x'.repeat(1000)+tail}],['x'.repeat(400)+tail,args]]) {
+    for (const [target,action] of [['run',{command:'x'.repeat(OVERSEER_MAX_ARGS_CHARS)+tail}],['x'.repeat(OVERSEER_MAX_TARGET_CHARS)+tail,args]]) {
       const verdict = await judgePermissionRisk({provider:reviewer,toolName:'process.run',target,args:action});
       assert.equal(verdict.decision,'ask');
       assert.equal(verdict.ok,false);
