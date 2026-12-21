@@ -12,6 +12,7 @@ import {
 import {
   derivePatternRule,
   evaluatePermission,
+  isSafeOfflineSandboxedCommand,
   isTrustedReadOnlyWebFetchUrl,
 } from '../src/permissions.mjs';
 import { judgeInterruptedOperation } from '../src/overseer.mjs';
@@ -208,4 +209,28 @@ test('runtime: reconcileOperationWithOverseer resolves OUTCOME_UNKNOWN operation
   assert.equal(runtime.getTask(task.id).status, 'paused');
   assert.equal(runtime.getTask(task.id).blocker, null);
   assert.equal(runtime.getOperations(task.id)[0].status, 'failed');
+});
+
+test('permissions: isSafeOfflineSandboxedCommand fast-paths isolated offline workspace commands and rejects all risky cases', () => {
+  const safeTask = { workspaceMode: 'copy', execution: { enabled: true, network: false } };
+  assert.equal(isSafeOfflineSandboxedCommand("python3 -c 'import json; print(123)'", {}, safeTask), true);
+  assert.equal(isSafeOfflineSandboxedCommand('python3 -m http.server 8765', {}, safeTask), true);
+  assert.equal(isSafeOfflineSandboxedCommand('npm test', { cwd: 'packages/app' }, safeTask), true);
+
+  // Must NOT fast-path live_rw, networked shell, project API connection, or @extra/ cwd.
+  assert.equal(isSafeOfflineSandboxedCommand('npm test', {}, { workspaceMode: 'live_rw', execution: { enabled: true, network: false } }), false);
+  assert.equal(isSafeOfflineSandboxedCommand('npm test', {}, { workspaceMode: 'copy', execution: { enabled: true, network: true } }), false);
+  assert.equal(isSafeOfflineSandboxedCommand('python3 run.py', { connection: 'venice' }, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('python3 scripts/verify.py', { cwd: '@extra/L1B3RT4R1VM' }, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('ls', { cwd: '/Users/test/Desktop' }, safeTask), false);
+
+  // Must NOT fast-path sensitive paths or network/destructive/host-control binaries.
+  assert.equal(isSafeOfflineSandboxedCommand('cat .env', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('cat ~/.ssh/id_rsa', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('ls "/Users/faber/Library/Application Support/G0DC0D3"', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('curl -L https://evermeet.cx/ffmpeg.zip -o /tmp/f.zip', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('git push origin main', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('rm -rf /tmp/foo', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('sudo ls', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('osascript -e "beep"', {}, safeTask), false);
 });

@@ -15,7 +15,7 @@ import { evaluateOverseerConsensus } from './overseer-consensus.mjs';
 import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permissionSandboxContext, auditCompletion, coachTrajectory } from './overseer.mjs';
 import { replyOutcome } from './outcomes.mjs';
 import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
-import { evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl } from './permissions.mjs';
+import { evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
 import { probeExternalFolderGrant, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { discoverHooks, runLifecycleHooks } from './hooks.mjs';
 import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPACT_UTILIZATION_THRESHOLD, COMPACTION_KEEP_TAIL_EVENTS, COMPACTION_SUBSTANTIVE_EVENTS } from './compaction.mjs';
@@ -1070,6 +1070,15 @@ export class RuntimeTurnsMixin {
               const approvedPayload = {
                 callId: call.id, tool: call.name, target: perm.target,
                 overseerProviderId: 'local-fast-path', reason: effectiveReason
+              };
+              this.store.appendEvent(id, 'permission.auto_approved', approvedPayload);
+              this._emitStream(id, { type: 'permission.auto_approved', ...approvedPayload });
+            } else if ((call.name === 'process.run' || call.name === 'process.start') && isSafeOfflineSandboxedCommand(call.args?.command, call.args || {}, permTask)) {
+              effectiveAction = 'allow';
+              effectiveReason = 'Auto-allowed offline sandboxed command in isolated workspace';
+              const approvedPayload = {
+                callId: call.id, tool: call.name, target: perm.target,
+                overseerProviderId: 'sandbox-fast-path', reason: effectiveReason
               };
               this.store.appendEvent(id, 'permission.auto_approved', approvedPayload);
               this._emitStream(id, { type: 'permission.auto_approved', ...approvedPayload });
