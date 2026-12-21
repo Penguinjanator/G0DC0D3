@@ -1127,6 +1127,7 @@ body[data-app-mode="godcode"] #composer-ultra-state {
   background: var(--panel-soft);
   cursor: pointer;
 }
+#net-pop-project { cursor: default; align-items: center; }
 .net-pop-row > span {
   display: flex;
   flex-direction: column;

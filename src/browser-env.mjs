@@ -486,9 +486,10 @@ class CdpSession {
       };
       proc.stderr?.on('data', onData);
       proc.once('error', err => { clearTimeout(timer); reject(fault('BROWSER_LAUNCH_FAILED', err.message)); });
-      proc.once('exit', code => {
+      proc.once('exit', (code, signal) => {
         clearTimeout(timer);
-        reject(fault('BROWSER_LAUNCH_FAILED', `Contained browser exited early (code ${code}). ${stderrBuf.slice(-300)}`));
+        const reason = signal ? `signal ${signal}` : `code ${code}`;
+        reject(fault('BROWSER_LAUNCH_FAILED', `Contained browser exited early (${reason}). ${stderrBuf.slice(-300)}`));
       });
     });
     if (this.closed) throw fault('BROWSER_CLOSED', 'Contained browser session closed.');

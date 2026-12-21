@@ -7,8 +7,8 @@ import { Runtime } from '../src/runtime.mjs';
 import { workerThread } from '../src/conclave-threads.mjs';
 
 for (const resumeEarly of [false, true]) test(`Lead & Team worker pause, resume ${resumeEarly ? 'in the same pool' : 'after restart'}, delegation and conversation continuity`,
-  // Windows CI sets up the protected SQLite directory again on restart.
-  { timeout: process.platform === 'win32' && !resumeEarly ? 45000 : 15000 }, async t => {
+  // Both paths reopen the protected SQLite directory for the final persistence checks on Windows.
+  { timeout: process.platform === 'win32' ? 45000 : 15000 }, async t => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'team-threads-'));
     const workspace = path.join(dataDir, 'project');
     await fs.mkdir(workspace);

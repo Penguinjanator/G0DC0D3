@@ -1897,6 +1897,21 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   pointer-events: none;
   animation: header-hint-in 120ms ease-out;
 }
+.toolbar-hint.has-description {
+  max-width: min(19.5rem, calc(100vw - 24px));
+  padding: 10px 12px;
+  text-align: start;
+  font-weight: 650;
+}
+.toolbar-hint.has-description span {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: pre-line;
+  text-wrap: pretty;
+}
 @keyframes header-hint-in { from { transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) {
   .toolbar-hint { animation: none; }

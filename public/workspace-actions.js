@@ -110,6 +110,8 @@ async function scanPendingProjectPreview(folderPath, { notifyOnResult = false } 
     // Never leave an invalid/rejected path attached or persisted to Recent Projects!
     if (pendingProject?.path === clean) {
       pendingProject = null;
+      draftShellNetwork = false;
+      syncSecurityPostureChrome();
       try { localStorage.removeItem(PENDING_PROJECT_KEY); } catch {}
     }
     syncWorkspaceContext(null);
@@ -120,6 +122,10 @@ async function scanPendingProjectPreview(folderPath, { notifyOnResult = false } 
 
 function setPendingProject(folderPath, mode = 'copy', { notify = false } = {}) {
   const clean = normalizeProjectPath(folderPath);
+  if (draftShellNetwork && (pendingProject?.path !== clean || pendingProject?.mode !== mode)) {
+    draftShellNetwork = false;
+    syncSecurityPostureChrome();
+  }
   if (!clean) {
     pendingProject = null;
     pendingProjectPreview = null;

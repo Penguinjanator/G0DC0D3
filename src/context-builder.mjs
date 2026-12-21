@@ -522,7 +522,7 @@ export function retainFollowupsForContext(task, history = []) {
 }
 
 /** Byte-bounded observable context with dynamic model-window scaling and watermark folding. */
-export function buildContext({ task, history, files, snapshotHash, learning, memories = [], unifiedContext = null, transparency = null, provider = null, byteLimit = resolveContextByteLimit(provider, task), totalHistoryCount = history.length, hasEnabledMcpServers = true, permissionRules = task.permissionRules, allowChatRecall = true }) {
+export function buildContext({ task, history, files, snapshotHash, learning, memories = [], unifiedContext = null, transparency = null, provider = null, byteLimit = resolveContextByteLimit(provider, task), totalHistoryCount = history.length, hasEnabledMcpServers = true, permissionRules = task.permissionRules, allowChatRecall = true, projectConnections = [] }) {
   history = activeHistory(task, history);
   const compactedBeforeSeq = Number.isInteger(task?.workingSummary?.compactedBeforeSeq) && task.workingSummary.compactedBeforeSeq > 0
     ? task.workingSummary.compactedBeforeSeq
@@ -654,6 +654,18 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   if (shell && Array.isArray(permissionRules) &&
       isToolUnconditionallyDenied(permissionRules.filter(rule => !rule?.pattern && rule?.argsHash === undefined), shell.name)) {
     shell.description = 'Restricted shell in the copied project. Run each requested check verbatim in its own call. Do not add extra commands without permission. Use inspection for other checks. Omit cwd for root or use a repo-relative directory. No absolute paths, traversal or links. Owner execution and network grants and OS isolation apply to descendants. Inspect exitCode.';
+  }
+  if (shell) {
+    const properties = { ...shell.parameters.properties };
+    if (projectConnections.length && task.execution?.network) {
+      properties.connection = { type: 'string', enum: projectConnections.map(c => c.name) };
+      const names = projectConnections.map(c => `${c.name} (${c.granted ? 'approved' : 'ask owner'})`).join(', ');
+      shell.description += ` For project API requests only, set connection to ${names}. First use asks permission for this chat. Use the chosen provider's uppercase prefix (VENICE or OPENROUTER) with _BASE_URL and _API_KEY from the command environment for non-streaming POST /chat/completions. Both values are temporary. Never print, save or forward credentials.`;
+    } else {
+      delete properties.connection;
+      if (projectConnections.length) shell.description += ` Saved project connections: ${projectConnections.map(c => c.label).join(', ')}. If the owner requests one, ask them to enable Shell command network in Privacy first. Never ask for an API key in chat.`;
+    }
+    shell.parameters = { ...shell.parameters, properties };
   }
   const effectiveTransparency = !task.fixtureId ? transparency : null;
   const advertisedTools = applyToolOverrides(rawAdvertisedTools, effectiveTransparency);

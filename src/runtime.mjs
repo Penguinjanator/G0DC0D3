@@ -541,6 +541,7 @@ export class Runtime {
   _buildDispatchContext(id, { task, snapshot, provider, trackMemoryAccess = false } = {}) {
     const privacy = this.getPrivacy().settings;
     let context = buildContext({
+      projectConnections: this.broker.projectConnections?.list(task, privacy, { includeOffline: true }) || [],
       allowChatRecall: allowsCrossChatRecall(task, privacy),
       permissionRules: this._effectivePermissionRules(task),
       task: { ...task, calls: task.calls + 1, ...(privacy.ephemeralSession ? { contextMode: 'clean' } : {}) },
@@ -1284,6 +1285,7 @@ export class Runtime {
     this.runs.get(id)?.controller.abort(); return changed;
   }
   cancel(id) {
+    this.broker.projectConnections?.revoke(id);
     this._turnPreempted.delete(id);
     this.timers?.clearTask(id, 'Task cancelled');
     this._abortTaskSidecars(id);
@@ -1373,6 +1375,7 @@ export class Runtime {
   }
   updateExecution(id, patch) {
     const task = this._assertOwnerSettingsIdle(id), execution = normalizeExecution(patch, task.execution);
+    if (!execution.enabled || !execution.network) this.broker.projectConnections?.revoke(id);
     this._autoPermissionCache?.delete(id);
     return this.store.updateTask(id, current => {
       current.execution = execution; current.executionSource = 'session'; current.epoch += 1; current.verification = null;
