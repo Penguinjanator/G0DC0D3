@@ -154,19 +154,19 @@ try {
   const pool = new BrowserPool();
   const sid = 'smoke-deep-ui';
   try {
-    // Page load can finish before the first workspace refresh wires up the UI.
+    // Both deferred scripts and the first workspace refresh must finish before interaction.
     const openWorkspace = async (session, width, height) => {
       await pool.open(session, { url: `${baseUrl}/`, viewport: { width, height }, waitMs: 0 }, { privacy: { localOnly: false } });
       const deadline = Date.now() + 10000;
       do {
-        const ready = await pool.evaluate(session, { expression: `Boolean(window.G0DApp?.getState()?.version &&
+        const ready = await pool.evaluate(session, { expression: `Boolean(document.readyState === 'complete' && window.G0DApp?.getState()?.version &&
           !refreshing && document.querySelector('#initial-loading.hidden') && typeof window.openSettings === 'function')` });
         if (ready.result === 'true') return;
         await new Promise(resolve => setTimeout(resolve, 50));
       } while (Date.now() < deadline);
       throw new Error(`Workspace failed to initialize at ${width}×${height} within 10s`);
     };
-    await pool.open(sid, { url: `${baseUrl}/`, viewport: { width: 1280, height: 800 }, waitMs: 900 }, { privacy: { localOnly: false } });
+    await openWorkspace(sid, 1280, 800);
     // Await browser-side work before serializing: JSON.stringify(Promise) loses
     // the pending request and makes subsequent UI checks race its completion.
     const ev = async (expr) => JSON.parse((await pool.evaluate(sid, { expression: `(async () => JSON.stringify((await (${expr})) ?? null))()` })).result);
@@ -930,7 +930,7 @@ try {
     });
 
     await runCheck('Layer 9b · Compressed-Chat Geometry Gate (Visualizer Open + Stacked Approvals + Action Strip)', async () => {
-      await pool.open(vpSid, { url: `${baseUrl}/`, viewport: { width: 1024, height: 720 }, waitMs: 500 }, { privacy: { localOnly: false } });
+      await openWorkspace(vpSid, 1024, 720);
       try {
         const res = JSON.parse((await pool.evaluate(vpSid, { expression: `(() => {
           // Select first task and open Visualizer dock to compress the chat column (~380-420px)
