@@ -677,3 +677,50 @@ test('changed denied arguments cannot spin forever, and successful work resets t
   assert.equal(turn.mock.calls.at(-1).arguments[0].toolChoice, 'none');
   assert.equal(rt.getEvents(task.id).filter(e => e.data?.code === 'REPEATED_DENIAL').length, 1);
 });
+
+test('browser.eval polls across turns without tripping circuit breaker, and browser/server actions clear prior process.run', () => {
+  // 1. browser.eval is a live poll: deduped within a batch, never tripped across turns.
+  let recent = [];
+  for (let turn = 1; turn <= 5; turn++) {
+    const loop = new ToolLoop(READ_ONLY_TOOLS, turn, recent);
+    const poll1 = { id: `eval-${turn}-a`, name: 'browser.eval', args: { expression: 'window.__recState' } };
+    const poll2 = { id: `eval-${turn}-b`, name: 'browser.eval', args: { expression: 'window.__recState' } };
+    assert.equal(loop.take(poll1), null);
+    assert.equal(loop.take(poll2)?.code, 'DEDUPED_IN_BATCH');
+    assert.equal(loop.tripped, null);
+    recent = [...loop.recent.values()];
+  }
+
+  // 2. process.run is invalidated after a browser.eval / browser.act / process.start step.
+  let loop1 = new ToolLoop(READ_ONLY_TOOLS, 1, []);
+  const checkCmd = id => ({ id, name: 'process.run', args: { command: 'ls -la out.mp4' } });
+  assert.equal(loop1.take(checkCmd('p1')), null);
+  loop1.afterEffect(checkCmd('p1'), { ok: true, exitCode: 0 });
+  const evalCall = { id: 'e1', name: 'browser.eval', args: { expression: 'exportVideo()' } };
+  assert.equal(loop1.take(evalCall), null);
+  loop1.afterEffect(evalCall, { ok: true, result: 'done' });
+  const loop2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...loop1.recent.values()]);
+  assert.equal(loop2.take(checkCmd('p2')), null);
+});
+
+test('status polls do not reset command protection, and browser actions invalidate earlier observations', () => {
+  const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+  const cmd = { id: 'c', name: 'process.run', args: {command:'npm test'} };
+  first.take(cmd);
+  for (const call of [
+    {id:'poll', name:'browser.eval', args:{expression:'window.status'}},
+    {id:'wait', name:'agent.wait', args:{}},
+  ]) {
+    first.take(call);
+    first.afterEffect(call, {ok:true});
+  }
+  const next = new ToolLoop(READ_ONLY_TOOLS, 2, [...first.recent.values()]);
+  assert.equal(next.take({...cmd,id:'again'}).code, 'REPEAT_DETECTED');
+  const snap = { id:'s', name:'browser.snapshot', args:{} };
+  const action = { id:'a', name:'browser.eval', args:{expression:'button.click()'} };
+  next.take(snap);
+  assert.equal(next.take(action), null);
+  assert.equal(next.take({...snap,id:'s2'}), null);
+  const final = new ToolLoop(READ_ONLY_TOOLS, 3, [...next.recent.values()]);
+  assert.equal(final.take({...action,id:'a2'}).code, 'REPEAT_DETECTED');
+});
