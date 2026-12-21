@@ -487,6 +487,7 @@ export class RuntimeLifecycleMixin {
     if (typeof enabled !== 'boolean') throw fault('INVALID_TASK', 'planMode enabled must be a boolean.');
     const task = this._assertOwnerSettingsIdle(id);
     if (task.status === 'completed' && task.workspaceKind !== 'conversation') throw fault('TASK_TERMINAL', 'Completed tasks are read-only; send a follow-up message to continue in Plan or Build mode.');
+    if (enabled) this.broker.projectConnections?.revoke(id);
     return this.store.updateTask(id, current => {
       current.planMode = enabled;
       current.epoch += 1;

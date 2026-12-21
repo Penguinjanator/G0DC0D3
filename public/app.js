@@ -100,6 +100,9 @@ const composerDrafts = new Map();
 const composerDraftTimes = new Map();
 let draftStorageAvailable = true;
 let draftPlanMode = false;
+// A one-chat grant. Never write this into the saved Shell default.
+let draftShellNetwork = false;
+let shellPermissionBusy = false;
 let planModeBusy = false;
 let draftContextMode = 'unified';
 let contextModeBusy = false;
@@ -1510,8 +1513,9 @@ function renderApprovalBanner(task, loading = false) {
   if (!show) return;
   const isFolderGrant = approval.kind === 'folder_grant';
   const isCommandGrant = approval.kind === 'command_grant';
-  const isSessionGrant = isFolderGrant || isCommandGrant;
-  setText('#approval-title', isFolderGrant ? 'Folder access requested' : isCommandGrant ? 'Command execution requested' : 'Approval required');
+  const isConnection = approval.kind === 'project_connection';
+  const isSessionGrant = isFolderGrant || isCommandGrant || isConnection;
+  setText('#approval-title', isConnection ? 'Use a saved API connection?' : isFolderGrant ? 'Folder access requested' : isCommandGrant ? 'Command execution requested' : 'Approval required');
   setText('#approval-tool', approval.tool || 'tool');
   const riskLevel = approval.risk?.level || '';
   banner.dataset.risk = riskLevel || 'low';
@@ -1528,7 +1532,8 @@ function renderApprovalBanner(task, loading = false) {
       : isCommandGrant
         ? 'Enable sandboxed commands for session'
         : 'Allow once';
-    onceBtn.textContent = label;
+    onceBtn.textContent = isConnection ? 'Allow for this chat' : label;
+    onceBtn.dataset.approvalDecision = isConnection ? 'allow_connection' : 'once';
   }
   if (moreBtn) {
     moreBtn.classList.toggle('hidden', isSessionGrant);
@@ -1594,7 +1599,7 @@ $('#approval-explain-btn')?.addEventListener('click', () => {
 
 async function resolveApprovalAction(task, decision) {
   if (!task || !task.pendingApproval || approvalBusy || actionBusy) return false;
-  if (!['once', 'always', 'always_pattern', 'deny'].includes(decision)) return false;
+  if (!['once', 'always', 'always_pattern', 'deny', 'allow_connection'].includes(decision)) return false;
   const isFolderGrant = task.pendingApproval.kind === 'folder_grant';
   const isCommandGrant = task.pendingApproval.kind === 'command_grant';
   const requestedAccess = task.pendingApproval.requestedAccess;
@@ -1633,7 +1638,7 @@ async function resolveApprovalAction(task, decision) {
             always_pattern: 'Allowed matching pattern for this chat — resuming.',
             deny: 'Tool call denied — resuming with feedback.',
           };
-    toast(labels[decision] || 'Approval recorded.');
+    toast(decision === 'allow_connection' ? 'Project access granted. Revoke it in Privacy.' : labels[decision] || 'Approval recorded.');
     await refresh();
     return true;
   } catch (error) {

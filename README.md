@@ -116,6 +116,21 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 
 Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Privacy & access** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
 
+### Use a saved API connection in a project
+
+With **Shell** and **Privacy → Shell command network** on, ask Godmode to test a project with your saved Venice or OpenRouter connection. Choose **Allow for this chat** when prompted. Commands using that connection can send project data and spend API credits. Only approve code you trust. Normal command approvals still apply.
+
+For a foreground `process.run` call, the agent selects `connection: "venice"` or `connection: "openrouter"`. Configure your client to read **both** environment variables for that provider.
+
+| Provider | Temporary API address | Temporary token |
+| --- | --- | --- |
+| Venice | `VENICE_BASE_URL` | `VENICE_API_KEY` |
+| OpenRouter | `OPENROUTER_BASE_URL` | `OPENROUTER_API_KEY` |
+
+The local address includes `/v1` and accepts non-streaming `POST /chat/completions`. Each command gets its own temporary token. Godmode supplies the saved key to the provider directly. Background servers, other chats and deployments need their own setup. Private mode, Local Only, strict ZDR and scoped networks disable project access.
+
+Use **Privacy → Project API access → Revoke** to stop access for this chat. Grants also expire when you quit Godmode, change the saved key or turn off Shell networking.
+
 ### Private mode
 
 Open the shield in the top bar and turn on **Private mode**. Godmode pauses active work and limits chats, fallbacks and background requests to two destinations.

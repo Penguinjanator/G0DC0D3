@@ -1240,6 +1240,7 @@ export class RuntimeOverseerOpsMixin {
     if (privacyPolicyTightened(current, next)) {
       // Revoke the old policy before awaiting anything. Existing requests keep
       // this signal through retries; new requests capture the new policy.
+      this.broker.projectConnections?.revoke();
       this._privacyController.abort();
       this._privacyController = new AbortController();
       const reason = 'Paused because privacy restrictions changed. Resume to use the new policy.';
@@ -1278,6 +1279,7 @@ export class RuntimeOverseerOpsMixin {
       try { await work(); return true; }
       catch (cause) { failures.push({ area, code: String(cause?.code || 'CLEANUP_FAILED').slice(0, 80) }); return false; }
     };
+    this.broker.projectConnections?.revoke();
     this._privacyController.abort();
     this._privacyController = new AbortController();
     this._burnEpoch += 1;
@@ -1538,8 +1540,8 @@ export class RuntimeOverseerOpsMixin {
   resolveApproval(id, { decision, approvalId, argsHash, resume = true } = {}) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     this.crew.assertIdle(id);
-    if (!['once', 'always', 'always_pattern', 'deny'].includes(decision)) {
-      throw fault('INVALID_APPROVAL', 'Approval decision must be "once", "always", "always_pattern", or "deny".');
+    if (!['once', 'always', 'always_pattern', 'deny', 'allow_connection'].includes(decision)) {
+      throw fault('INVALID_APPROVAL', 'Unsupported approval decision.');
     }
     if (typeof approvalId !== 'string' || !approvalId.trim() || typeof argsHash !== 'string' || !argsHash.trim()) {
       throw Object.assign(fault('APPROVAL_BINDING_REQUIRED', 'Approval decision must include approvalId and argsHash bound to the displayed request.'), { status: 400 });
@@ -1567,6 +1569,13 @@ export class RuntimeOverseerOpsMixin {
     } else {
       throw fault('NO_PENDING_APPROVAL', 'This task has no pending tool approval.');
     }
+    const connection = approval.kind === 'project_connection';
+    if (decision !== 'deny' && connection !== (decision === 'allow_connection')) {
+      throw fault('INVALID_APPROVAL', 'Project API access requires a separate chat approval.');
+    }
+    const grant = decision === 'allow_connection'
+      ? this.broker.projectConnections?.prepareGrant(existing, approval, this.getPrivacy().settings) : null;
+    if (decision === 'allow_connection' && !grant) throw fault('APPROVAL_STALE', 'Reconnect the provider and retry.');
     const now = new Date().toISOString();
     const updated = this.store.updateTask(id, current => {
       if (!current.pendingApproval) throw fault('NO_PENDING_APPROVAL', 'This task has no pending tool approval.');
@@ -1624,6 +1633,7 @@ export class RuntimeOverseerOpsMixin {
       source: 'owner',
       ...(decision === 'deny' ? { guidance: 'The owner denied this tool call. Choose a different approach or explain what is blocked.' } : {})
     });
+    grant?.();
     if (decision === 'deny') {
       this._recordInterceptedToolError(
         id,

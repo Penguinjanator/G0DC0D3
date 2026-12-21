@@ -419,7 +419,7 @@ function runDetails(task, events = []) {
   const b = task && describeEffectiveBoundary(task);
   const max = task ? task.policy?.maxCalls : RecoveryUI.policy(null)?.maxCalls;
   const shell = !state.executionAvailable ? 'Unavailable' : task?.planMode ? 'Blocked in Plan mode'
-    : (task ? b.cmdEnabled : RecoveryUI.preferences().executionEnabled === true) ? 'On' : 'Off';
+    : (task ? b.cmdEnabled : draftExecution().enabled) ? 'On' : 'Off';
   const last = events.findLast(e => ['overseer.audited','overseer.consensus','overseer.audit_skipped'].includes(e.type));
   const verdict = last?.type === 'overseer.consensus' ? (last.data.consensusReached ? 'Consensus reached' : 'Reviewers disagreed')
     : last?.type === 'overseer.audit_skipped' ? (last.data.reason === 'brief' ? 'Skipped for a short task' : 'Reviewer unavailable')
@@ -705,6 +705,7 @@ async function togglePlanMode(task, explicitEnabled) {
   const next = typeof explicitEnabled === 'boolean' ? explicitEnabled : !(target ? Boolean(target.planMode) : draftPlanMode);
   if (!target) {
     draftPlanMode = next;
+    syncSecurityPostureChrome();
     renderComposer();
     toast(next ? 'New conversation will start in Plan Mode (read-only).' : 'Switched to Build Mode.');
     return true;
@@ -1535,6 +1536,7 @@ function newConversation({ keepPendingProject = false } = {}) {
   if (typeof clearComposerAttachments === 'function') clearComposerAttachments();
   disconnectStream();
   welcomeRequested = true;
+  draftShellNetwork = false;
   selectedId = null;
   selectedData = null;
   selectionVersion += 1;
@@ -1550,6 +1552,7 @@ function newConversation({ keepPendingProject = false } = {}) {
   chooseTab('timeline');
   renderTasks(true);
   renderEmpty();
+  syncSecurityPostureChrome();
   window.G0DConclave?.syncTask(null);
   window.G0DBrowserLive?.syncTask?.(null);
   window.G0DVisualizer?.onTaskChanged?.(null);
@@ -1691,6 +1694,20 @@ function newConversationDefaults() {
     effort: draftEffort, contextMode: draftContextMode, policy: RecoveryUI.policy(null) };
 }
 
+function draftExecution() {
+  const privacy = state.privacy?.settings;
+  const network = Boolean(draftShellNetwork && state.executionAvailable && privacy && !privacy.privateOnly && !privacy.localOnly && !draftPlanMode);
+  const enabled = Boolean(state.executionAvailable && (network || RecoveryUI.preferences().executionEnabled === true));
+  return { enabled, network, timeoutMs: 30000 };
+}
+
+// Consume before the request so a retry or parallel start cannot reuse the grant.
+function takeDraftExecution() {
+  const execution = draftExecution();
+  draftShellNetwork = false;
+  return execution;
+}
+
 async function projectCopySource(attached) {
   let preview = pendingProjectPreview && pendingProjectPreview.sourceInput === attached.path && pendingProjectPreview.snapshotHash
     ? pendingProjectPreview
@@ -1714,7 +1731,7 @@ async function startHarnessProject(attached) {
   const source = copy ? await projectCopySource(attached) : { workspaceKind: 'conversation' };
   if (attached !== pendingProject || version !== selectionVersion) return;
   const { task } = await api('/api/tasks', { method: 'POST', body: JSON.stringify({
-    ...source, ...newConversationDefaults(), providerIds, planMode: draftPlanMode,
+    ...source, ...newConversationDefaults(), providerIds, planMode: draftPlanMode, ...(draftShellNetwork ? { execution: takeDraftExecution() } : {}),
     objective: 'Project chat', autoRun: false, projectChat: true,
   }) });
   if (!copy) {
@@ -1762,10 +1779,12 @@ async function startConversation(raw, message = raw.trim()) {
     try { preferences = JSON.parse(localStorage.getItem('g0dc0d3.defaults') || '{}'); } catch {}
     const attached = pendingProject?.path ? pendingProject : null;
     if (attached && attached.mode === 'copy') {
+      const source = await projectCopySource(attached);
+      if (version !== selectionVersion || pendingProject !== attached) throw new Error('Project changed. Review the draft before sending.');
       const { task } = await api('/api/tasks', {
         method: 'POST',
         body: JSON.stringify({
-          ...await projectCopySource(attached),
+          ...source,
           objective: message,
           providerIds,
           persona: preferences.persona || 'plinian',
@@ -1773,7 +1792,7 @@ async function startConversation(raw, message = raw.trim()) {
           contextMode: draftContextMode,
           planMode,
           policy: RecoveryUI.policy(null),
-          execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 },
+          execution: takeDraftExecution(),
           checks: [],
           ...(composerAttachments.length ? { attachments: composerAttachments.slice() } : {}),
         }),
@@ -1794,18 +1813,12 @@ async function startConversation(raw, message = raw.trim()) {
       await refresh();
       return;
     }
-    const { task } = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ objective: message, providerIds, ...newConversationDefaults(), answerRace:preferences.answerRace || null, ultraplinian: Boolean(preferences.answerRace), planMode, execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 }, ...(composerAttachments.length ? { attachments: composerAttachments.slice() } : {}) }) });
+    const { task } = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ objective: message, providerIds, ...newConversationDefaults(), answerRace:preferences.answerRace || null, ultraplinian: Boolean(preferences.answerRace), planMode, execution: takeDraftExecution(), ...(composerAttachments.length ? { attachments: composerAttachments.slice() } : {}) }) });
     createdId = task.id;
     if (version === selectionVersion) draftPlanMode = false;
     if (attached && attached.mode === 'worktree') {
       try {
         await api(`/api/conversations/${encodeURIComponent(task.id)}/repository`, { method: 'POST', body: JSON.stringify({ repository: attached.path }) });
-        if (state.executionAvailable && preferences.executionEnabled === true) {
-          await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
-            method: 'PATCH',
-            body: JSON.stringify({ enabled: true, network: false, timeoutMs: 30000 }),
-          }).catch(() => {});
-        }
         recordRecentProject(attached.path, 'worktree');
       } catch (wtErr) {
         toast(`Chat started — worktree note: ${wtErr.message}`);
@@ -1839,6 +1852,7 @@ async function startConversation(raw, message = raw.trim()) {
     }
   } finally {
     messageBusyTasks.delete('welcome');
+    syncSecurityPostureChrome();
     renderComposer();
   }
 }
@@ -1848,6 +1862,7 @@ function openModels() {
   return openModelPicker(selectedId, $('#composer-model'));
 }
 let veniceRefreshing = false;
+let veniceCatalogRequest = 0;
 async function loadVeniceCatalog(force = false) {
   if (force) {
     if (veniceRefreshing) return;
@@ -1855,10 +1870,16 @@ async function loadVeniceCatalog(force = false) {
     renderVeniceCatalog();
     if ($('#model-picker')?.open) renderModelPicker();
   }
+  // A privacy change can start a new catalog load before the old response arrives.
+  const request = ++veniceCatalogRequest;
+  const connection = veniceCatalogConnection;
+  const current = () => request === veniceCatalogRequest && connection === veniceCatalogConnection;
   try {
-    veniceCatalog = await api('/api/providers/venice-models' + (force ? '?refresh=1' : ''));
-  } catch (error) { veniceCatalog = {...veniceCatalog, connected:Boolean(state.veniceConnectionId), stale:true, warning:error.message}; }
-  finally { if (force) veniceRefreshing = false; }
+    const catalog = await api('/api/providers/venice-models' + (force ? '?refresh=1' : ''));
+    if (current()) veniceCatalog = catalog;
+  } catch (error) {
+    if (current()) veniceCatalog = { ...veniceCatalog, connected: Boolean(state.veniceConnectionId), stale: true, warning: error.message };
+  } finally { if (force) veniceRefreshing = false; }
   renderVeniceCatalog();
   if ($('#model-picker')?.open) renderModelPicker();
   if ($('#settings-dialog')?.open) renderModelSettings();
