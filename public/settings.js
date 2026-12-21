@@ -1446,7 +1446,7 @@ function workspacePermissionChoices() {
   return [
     { id: 'review', icon: '◎', label: 'Review', badge: 'Strict', badgeClass: 'risk-strict', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
     { id: 'balanced', icon: '⛨', label: 'Balanced', badge: 'Default', badgeClass: 'risk-balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
-    { id: 'autonomous', icon: '✦', label: 'Overseer', badge: 'AI Screened', badgeClass: 'risk-elevated', desc: 'Same local access as Balanced. Overseer AI screens commands, browser actions and integrations; you decide if unavailable.' },
+    { id: 'auto', icon: '✦', label: 'Overseer', badge: 'AI Screened', badgeClass: 'risk-elevated', desc: 'Auto-allows edits and safe offline commands; Overseer AI screens other shell commands, deletes, fetches, browser actions and integrations.' },
     { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', badgeClass: 'risk-high', desc: 'Runs edits and workspace commands automatically without confirmation prompts (hard security protections still apply).' },
   ];
 }
@@ -1542,7 +1542,7 @@ function renderPermissionsSection() {
   setText('#permission-gate-scope-note', `${baseScopeNote}${autoOverseerHint}`);
   setText('#permission-gate-badge', permissionSummary(activeRules));
 
-  const visualPreset = preset === 'auto' ? 'autonomous' : preset === 'default' ? 'review' : (preset === 'safe' || preset === 'acceptEdits') ? 'balanced' : preset;
+  const visualPreset = preset === 'autonomous' ? 'auto' : preset === 'default' ? 'review' : (preset === 'safe' || preset === 'acceptEdits') ? 'balanced' : preset;
   $$('[data-permission-preset]').forEach(btn => {
     const active = btn.dataset.permissionPreset === visualPreset;
     btn.classList.toggle('active', active);
