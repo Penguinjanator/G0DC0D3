@@ -1,3 +1,4 @@
+import { veniceEndpoint } from './venice-catalog.mjs';
 import { actionEffect, permissionPrompt } from './permission-review.mjs';
 import { clipMiddle } from './prompt-text.mjs';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
@@ -314,7 +315,10 @@ function parseJsonObject(raw) {
   return lastValid;
 }
 
-async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy = null, onOutbound, extraSecrets, signal, maxTokens = 900, timeoutMs = null, interactiveTimeout = false }) {
+const cliReviewer = provider => ['antigravity-cli', 'codex', 'claude', 'gemini-cli', 'copilot-cli', 'grok-cli'].includes(provider?.kind);
+const interactiveBudget = provider => cliReviewer(provider) ? 18000 : 12000;
+
+async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy = null, onOutbound, extraSecrets, signal, maxTokens = 900, timeoutMs = null, permissionDeadline = null, interactiveTimeout = false }) {
   if (!provider || provider.available === false || provider.closed) {
     return { ok: false, error: 'Overseer provider unavailable.' };
   }
@@ -334,19 +338,21 @@ async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PR
     return { ok: false, blocked: true, code: gate.code, error: gate.message };
   }
   if (signal?.aborted) return { ok: false, error: 'Overseer call cancelled.' };
-  const isCliProvider = ['antigravity-cli', 'codex', 'claude', 'gemini-cli', 'copilot-cli', 'grok-cli'].includes(provider.kind);
-  const effectiveTimeoutMs = Number.isInteger(timeoutMs) && timeoutMs > 0
-    ? timeoutMs
-    : interactiveTimeout
-      ? (isCliProvider ? 18000 : 12000)
-      : (isCliProvider ? 60000 : 30000);
+  const effectiveTimeoutMs = permissionDeadline
+    ? Math.ceil(permissionDeadline - performance.now())
+    : Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs
+    : interactiveTimeout ? interactiveBudget(provider)
+    : cliReviewer(provider) ? 60000 : 30000;
+  const timeout = () => ({ ok: false, timedOut: true, error: permissionDeadline
+    ? 'Permission review timed out.'
+    : `Overseer ${provider.id} timed out after ${Math.round(effectiveTimeoutMs / 1000)}s.` });
+  if (effectiveTimeoutMs <= 0) return timeout();
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, effectiveTimeoutMs);
   const onAbort = () => controller.abort();
   signal?.addEventListener?.('abort', onAbort, { once: true });
   try {
-    let text = '';
     const limits = (() => { try { return parameterLimits(provider); } catch { return null; } })();
     const limitMaxTokens = limits?.fields?.max_tokens?.max;
     const ceilings = [maxTokens, provider.maxOutputTokensCeiling, limitMaxTokens].filter(v => Number.isInteger(v) && v > 0);
@@ -358,34 +364,19 @@ async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PR
       ? { temperature: Math.min(tempField.max ?? 2, Math.max(tempField.min ?? 0, 0.2)) }
       : {};
     const outOpts = { privacy: livePrivacy, ...(typeof getPrivacy === 'function' ? { getPrivacy } : {}), onOutbound, ...(extraSecrets ? { extraSecrets } : {}) };
+    // Short permission verdicts only. Keep chat and longer reviews on their usual effort.
+    if (permissionDeadline && provider.baseUrl === veniceEndpoint && provider.protocol === 'openai-chat' &&
+        provider.modelMetadata?.supportsLowReasoningEffort === true) {
+      outOpts.reasoningEffort = 'low';
+    }
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+    let request;
     if (typeof provider.draft === 'function') {
-      const res = await provider.draft(
-        [{ role: 'system', content: system }, { role: 'user', content: user }],
-        controller.signal,
-        clampedTokens,
-        tempParams,
-        outOpts
-      );
-      if (res?.type === 'error') {
-        if (timedOut) return { ok: false, timedOut: true, error: `Overseer ${provider.id} timed out after ${Math.round(effectiveTimeoutMs / 1000)}s.` };
-        return { ok: false, error: res.message || res.code || 'Overseer error' };
-      }
-      text = String(res?.text || '');
+      request = provider.draft(messages, controller.signal, clampedTokens, tempParams, outOpts);
     } else if (typeof provider.plainChat === 'function' && provider.protocol === 'openai-chat') {
-      const res = await provider.plainChat(
-        provider,
-        [{ role: 'system', content: system }, { role: 'user', content: user }],
-        controller.signal,
-        { max_tokens: clampedTokens, ...tempParams },
-        outOpts
-      );
-      if (res?.type === 'error') {
-        if (timedOut) return { ok: false, timedOut: true, error: `Overseer ${provider.id} timed out after ${Math.round(effectiveTimeoutMs / 1000)}s.` };
-        return { ok: false, error: res.message || res.code || 'Overseer error' };
-      }
-      text = String(res?.text || '');
+      request = provider.plainChat(provider, messages, controller.signal, { max_tokens: clampedTokens, ...tempParams }, outOpts);
     } else if (typeof provider.turn === 'function') {
-      const res = await provider.turn({
+      request = provider.turn({
         task: {
           id: 'overseer-advisory',
           title: 'Overseer Advisory',
@@ -401,15 +392,24 @@ async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PR
         events: [],
         tools: []
       }, { signal: controller.signal, ...outOpts });
-      if (res?.type === 'error') {
-        if (timedOut) return { ok: false, timedOut: true, error: `Overseer ${provider.id} timed out after ${Math.round(effectiveTimeoutMs / 1000)}s.` };
-        return { ok: false, error: res.message || res.code || 'Overseer error' };
-      }
-      text = String(res?.text || '');
     } else {
       return { ok: false, error: 'Overseer provider has no compatible chat method.' };
     }
+    // Some adapters ignore cancellation or return partial output on abort.
+    const cancelled = new Promise(resolve => {
+      if (controller.signal.aborted) resolve(null);
+      else controller.signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
+    const res = await Promise.race([request, cancelled]);
+    controller.signal.throwIfAborted();
+    if (permissionDeadline && performance.now() >= permissionDeadline) return timeout();
+    if (res?.type === 'error') return { ok: false, error: res.message || res.code || 'Overseer error' };
+    const text = String(res?.text || '');
     const json = parseJsonObject(text);
+    // A partial or malformed verdict requires the owner, even with a backup.
+    if (permissionDeadline && (!json || res?.type === 'tool' || (res?.finish && !['done', 'stop'].includes(res.finish)))) {
+      return { ok: false, incomplete: true, error: 'Incomplete permission review. Please confirm manually.' };
+    }
     // If the Overseer itself declined instead of returning structured routing JSON, mark refused so failover triggers!
     if (!json && detectRefusal({ type: 'message', text, finish: 'done' })) {
       return { ok: false, refused: true, error: `Overseer ${provider.id} declined the diagnostic request.` };
@@ -419,7 +419,7 @@ async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PR
     }
     return { ok: true, providerId: provider.id, text, json };
   } catch (err) {
-    if (timedOut) return { ok: false, timedOut: true, error: `Overseer ${provider.id} timed out after ${Math.round(effectiveTimeoutMs / 1000)}s.` };
+    if (timedOut) return timeout();
     return { ok: false, error: err?.message || 'Overseer call failed.' };
   } finally {
     clearTimeout(timer);
@@ -430,7 +430,7 @@ async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PR
 const overseerCooldowns = new Map();
 export function resetOverseerCooldowns() { overseerCooldowns.clear(); }
 
-export async function callOverseerChain({ provider, backupProviders = [], system, user, privacy, getPrivacy = null, onOutbound, extraSecrets, signal, maxTokens, timeoutMs = null, interactiveTimeout = false, maxProviders = Infinity }) {
+export async function callOverseerChain({ provider, backupProviders = [], system, user, privacy, getPrivacy = null, onOutbound, extraSecrets, signal, maxTokens, timeoutMs = null, permissionDeadline = null, interactiveTimeout = false, maxProviders = Infinity }) {
   const rawChain = [provider, ...backupProviders].filter(Boolean);
   const now = Date.now();
   const deduped = [];
@@ -450,7 +450,8 @@ export async function callOverseerChain({ provider, backupProviders = [], system
   let failedPrimaryId = null;
   for (const candidate of ordered) {
     if (signal?.aborted) break;
-    const res = await callSingleOverseer({ provider: candidate, system, user, privacy, getPrivacy, onOutbound, extraSecrets, signal, maxTokens, timeoutMs, interactiveTimeout });
+    const res = await callSingleOverseer({ provider: candidate, system, user, privacy, getPrivacy, onOutbound, extraSecrets, signal, maxTokens, timeoutMs, permissionDeadline, interactiveTimeout });
+    if (permissionDeadline && (res.timedOut || res.incomplete)) return res;
     if (res.ok) {
       overseerCooldowns.delete(candidate.id);
       return { ...res, failoverFrom: failedPrimaryId };
@@ -601,12 +602,14 @@ export async function judgePermissionRisk({ provider, backupProviders = [], tool
     tool: toolName, target: actionTarget, args,
     effect: actionEffect(toolName, args, browser),
   };
+  // Share a single user-facing wait across failover and optional evidence inspection.
+  const permissionDeadline = performance.now() + interactiveBudget(provider);
   const screen = (reviewer, inspected = false) => callOverseerChain({
     provider: reviewer, backupProviders: inspected ? [] : backupProviders,
     system: buildOverseerSystem(permissionPrompt(toolName, Boolean(inspection && !inspected)), customInstructions),
     user: JSON.stringify(inspected ? { ...request, inspection } : request),
     privacy, getPrivacy, onOutbound, extraSecrets, signal,
-    maxTokens: 1024, interactiveTimeout: true, maxProviders: inspected ? 1 : 3,
+    maxTokens: 1024, permissionDeadline, maxProviders: inspected ? 1 : 3,
   });
   let res = await screen(provider);
   // A single optional follow-up, using only precomputed metadata. A reviewer
