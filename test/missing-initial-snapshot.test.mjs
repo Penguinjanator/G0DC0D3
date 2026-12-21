@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 
-test('GET /api/tasks/:id and /patch succeed when a legacy or migrated task has no initialSnapshot', async (t) => {
+test('Legacy tasks remain readable without exporting unchanged files or allowing ungrounded hunk edits', async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-missing-init-snap-'));
   const app = await createApp({ dataDir, auth: false, startScheduler: false, cliDiscovery: { disabled: true } });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -20,6 +20,7 @@ test('GET /api/tasks/:id and /patch succeed when a legacy or migrated task has n
   // whose initialSnapshot is undefined.
   const workspace = path.join(dataDir, 'ws');
   await fs.mkdir(workspace, { recursive: true });
+  await fs.writeFile(path.join(workspace, 'original.txt'), 'pre-existing content');
   const task = await app.runtime.createTask({ title: 'Migrated task', objective: 'Say hi', workspace });
   app.runtime.store.db.prepare('DELETE FROM task_snapshots WHERE task_id = ?').run(task.id);
   const raw = app.runtime.store.getTask(task.id);
@@ -36,12 +37,20 @@ test('GET /api/tasks/:id and /patch succeed when a legacy or migrated task has n
   assert.equal(detail.task.id, task.id);
   assert.ok(Array.isArray(detail.files));
   assert.ok(detail.files.some((f) => f.path === 'hello.txt'));
-  assert.ok(detail.diff.some((d) => d.path === 'hello.txt'));
+  assert.deepEqual(detail.diff, []);
+  assert.equal(detail.missingBaseline, true);
+  assert.throws(() => app.runtime.sourceChanges.base(raw), { code: 'MISSING_BASELINE' });
 
   const patchRes = await fetch(`${baseUrl}/api/tasks/${encodeURIComponent(task.id)}/patch`, {
     headers: { 'x-g0d-request': '1' },
   });
-  assert.equal(patchRes.status, 200);
-  const patchText = await patchRes.text();
-  assert.match(patchText, /hello\.txt/);
+  assert.equal(patchRes.status, 409);
+  assert.doesNotMatch(await patchRes.text(), /pre-existing content/);
+  const edit = await fetch(`${baseUrl}/api/tasks/${task.id}/hunk`, {
+    method: 'POST',
+    headers: { 'x-g0d-request': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({ path: 'original.txt', content: '' }),
+  });
+  assert.equal(edit.status, 409);
+  assert.equal(await fs.readFile(path.join(task.workspace, 'original.txt'), 'utf8'), 'pre-existing content');
 });

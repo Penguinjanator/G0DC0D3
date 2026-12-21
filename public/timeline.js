@@ -1631,6 +1631,11 @@ function formatPrSummaryMarkdown(task, diff, statsByPath) {
 
 function renderChanges(diff) {
   const panel = $('#panel-changes'), task = selectedData?.task;
+  if (selectedData?.missingBaseline) {
+    changesSignature = null;
+    panel.innerHTML = '<div class="panel-empty"><div><h3>Comparison unavailable</h3><p>The starting snapshot is missing. You can still browse files or open a fresh project to track changes.</p></div></div>';
+    return;
+  }
   const sourceControls = renderSourceControls(task);
   if (!diff.some(file => file.path === changeSelections.get(selectedId))) changeSelections.set(selectedId, diff[0]?.path);
   const signature = JSON.stringify([selectedId, diff, task?.status, task?.draining, sourceControls, changeSelections.get(selectedId), commitFormOpen, commitBusy, diffViewMode, diffCommentTarget, diffFileFilter]);

@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { requireInitialFiles } from './source-changes.mjs';
 import { Runtime } from './runtime.mjs';
 import { NorthStarManager } from './northstar.mjs';
 import { evaluateTask } from './evaluator.mjs';
@@ -1270,7 +1271,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           const snapshot=await runtime.snapshotTask(id);
           const current=runtime.getTask(id);
           if(current.epoch!==task.epoch||unsettled())return send(res,409,{error:'Task changed during export. Try again after it settles.'});
-          const patch=createGitPatch(fileDiff(task.initialSnapshot?.files||[],snapshot.files));
+          const patch=createGitPatch(fileDiff(requireInitialFiles(task),snapshot.files));
           if(!patch)return send(res,409,{error:'There are no changes to export.'});
           res.writeHead(200,{'content-type':'text/x-diff; charset=utf-8','cache-control':'no-store',
             'content-disposition':`attachment; filename="g0dc0d3-${task.id}.patch"`,'x-g0d-snapshot':snapshot.snapshotHash});
@@ -1419,7 +1420,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             const liveTask=runtime.getTask(id);
             if(liveTask.epoch!==task.epoch||['running','recovering','verifying','cancelled'].includes(liveTask.status)||runtime.runs.has(id))
               throw Object.assign(new Error('Task changed while preparing hunk edit.'),{status:409});
-            const diff=fileDiff(liveTask.initialSnapshot?.files||[],snapshot.files);
+            const diff=fileDiff(requireInitialFiles(liveTask),snapshot.files);
             if(!diff.find(d=>d.path===filePath))throw Object.assign(new Error('File not in diff.'),{status:404});
             await resolveTaskTargetRoot(liveTask, filePath, { writing: true });
             const wsFile=await scopedPath(liveTask.workspace,filePath,{writing:true});
@@ -1447,7 +1448,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             }
             runtime.store.updateTask(id,current=>{current.epoch+=1;current.verification=null;if(current.status==='completed'){current.status='paused';current.completionKind=null;delete current.completedAt;delete current.acceptedSnapshotHash;}return current;},'workspace.hunk_edited',{path:filePath,source:'owner'});
             const newSnapshot=await runtime.snapshotTask(id);
-            return fileDiff(liveTask.initialSnapshot?.files||[],newSnapshot.files);
+            return fileDiff(requireInitialFiles(liveTask),newSnapshot.files);
           });
           return send(res,200,{diff:newDiff});
         }
@@ -1501,7 +1502,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             else if (e.code === 'SNAPSHOT_LIMIT' || e.code === 'SNAPSHOT_UNSUPPORTED') { snapshot = { files: [], snapshotHash: '' }; snapshotWarning = e.message; snapshotFailed = true; }
             else throw e;
           }
-          const diffList = (workspaceExpired||snapshotFailed)?[]:fileDiff(task.initialSnapshot?.files||[],snapshot.files);
+          // A missing baseline is different from a genuinely empty starting folder.
+          const missingBaseline = !Array.isArray(task.initialSnapshot?.files);
+          const diffList = (workspaceExpired || snapshotFailed || missingBaseline) ? [] : fileDiff(task.initialSnapshot.files, snapshot.files);
           const changedPaths = new Set(diffList.map(entry => entry.path));
           let inlineFileBytes = 0;
           const MAX_INLINE_TASK_FILE_BYTES = 4 * 1024 * 1024;
@@ -1514,7 +1517,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             }
             return { path: file.path, sha256: file.sha256, bytes: file.bytes ?? fileBytes, content: null, omitted: true };
           });
-          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getRecentEvents(id,200)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:runtime.getOperations(id).slice(-100).map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(snapshotWarning?{snapshotWarning}:{})});
+          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getRecentEvents(id,200)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:runtime.getOperations(id).slice(-100).map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(missingBaseline?{missingBaseline:true}:{}),...(snapshotWarning?{snapshotWarning}:{})});
         }
         if(req.method==='DELETE'&&!action) {
           await readBody(req);

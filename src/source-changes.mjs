@@ -6,6 +6,12 @@ import { publishablePath } from './workspaces.mjs';
 import { pathsEqual } from './win-native.mjs';
 
 const fail = (code, message) => Object.assign(new Error(message), { code, status: 409 });
+export function requireInitialFiles(task) {
+  if (!Array.isArray(task.initialSnapshot?.files)) {
+    throw fail('MISSING_BASELINE', 'The starting snapshot is missing. Open a fresh project to compare changes.');
+  }
+  return task.initialSnapshot.files;
+}
 const caseInsensitiveFs = process.platform === 'darwin' || process.platform === 'win32';
 const normPath = p => caseInsensitiveFs ? String(p || '').toLowerCase() : String(p || '');
 const overlap = (a, b) => {
@@ -104,7 +110,7 @@ export class SourceChanges {
     return { content, hash: sha256(bytes), mode: stat.mode & 0o777, identity: identity(stat), parents };
   }
   base(task) {
-    const files = new Map((task.initialSnapshot?.files || []).map(file => [file.path, file.content]));
+    const files = new Map(requireInitialFiles(task).map(file => [file.path, file.content]));
     for (const application of this.store.getSourceApplications(task.id)) for (const file of application.files) {
       if (file.state === 'applied') { if (file.after === null) files.delete(file.path); else files.set(file.path, file.after); }
       if (file.state === 'undone') { if (file.before === null) files.delete(file.path); else files.set(file.path, file.before); }
@@ -193,6 +199,7 @@ export class SourceChanges {
       if (!same(requested, previous.files.map(file => file.path))) throw fail('SOURCE_SELECTION_MISMATCH', 'This preview already has a recorded selection. Review again to apply a different batch.');
       return applicationSummary(previous);
     }
+    requireInitialFiles(task);
     const plan = this.plans.get(previewId);
     if (!plan || plan.taskId !== id || plan.expiresAt < Date.now()) throw fail('SOURCE_PREVIEW_EXPIRED', 'Preview expired or the runtime restarted. Preview again before applying.');
     const previewPaths = plan.files.map(file => file.path), selected = new Set(selectedPaths(paths, previewPaths));
