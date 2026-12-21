@@ -1432,7 +1432,14 @@ function openNetworkPopover(anchorBtn) {
     function reveal() {
       const rect = button.getBoundingClientRect();
       if (!rect.width || !button.dataset.hint) return hideHint();
+      const description = button.getAttribute('aria-description');
+      hint.classList.toggle('has-description', Boolean(description));
       hint.textContent = button.dataset.hint;
+      if (description) {
+        const detail = document.createElement('span');
+        detail.textContent = description;
+        hint.append(detail);
+      }
       document.body.append(hint);
       hint.showPopover?.();
       const { offsetWidth: width, offsetHeight: height } = hint;
@@ -1489,15 +1496,18 @@ $('#header-shell-pill')?.addEventListener('click', async (event) => {
   const task = selectedData?.task;
   if (selectedId && task?.id !== selectedId) return;
   const savedPrefs = RecoveryUI.preferences();
-  const currentOn = selectedId ? Boolean(task.execution?.enabled) : savedPrefs.executionEnabled === true;
+  if (shellPermissionBusy) return;
+  const currentOn = selectedId ? Boolean(task.execution?.enabled) : draftExecution().enabled;
   const nextOn = !currentOn;
   if (!selectedId) {
     try { localStorage.setItem('g0dc0d3.defaults', JSON.stringify({ ...savedPrefs, executionEnabled: nextOn })); }
     catch { toast('Could not save the shell default.'); return; }
+    draftShellNetwork = false;
     if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome();
     toast(nextOn ? 'Sandboxed Shell ON (default for new chats).' : 'Sandboxed Shell OFF (remembered for new chats).');
     return;
   }
+  shellPermissionBusy = true;
   if (btn) btn.disabled = true;
   try {
     const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
@@ -1505,12 +1515,13 @@ $('#header-shell-pill')?.addEventListener('click', async (event) => {
       body: JSON.stringify({ enabled: nextOn, network: nextOn ? Boolean(task.execution?.network) : false, timeoutMs: task.execution?.timeoutMs || 30000 }),
     });
     if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
-    if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome();
     toast(nextOn ? 'Sandboxed Shell ON for this chat.' : 'Sandboxed Shell OFF for this chat.');
   } catch (err) {
     toast(err?.message || 'Could not update shell permission.');
   } finally {
+    shellPermissionBusy = false;
     if (btn) btn.disabled = false;
+    syncSecurityPostureChrome();
   }
 });
 $('#header-shell-pill')?.addEventListener('contextmenu', (event) => {
@@ -1553,28 +1564,53 @@ $('#net-pop-web')?.addEventListener('change', async (event) => {
   }
 });
 $('#net-pop-shell')?.addEventListener('change', async (event) => {
-  const input = event.target;
-  const task = selectedData?.task || null;
-  if (!selectedId || task?.id !== selectedId || !task.execution?.enabled || state.privacy?.settings?.localOnly || state.privacy?.settings?.privateOnly) {
-    input.checked = false;
-    return;
-  }
-  const allowNet = Boolean(input.checked);
-  input.disabled = true;
+  const task = selectedId && selectedData?.task?.id === selectedId ? selectedData.task : null;
+  if (shellPermissionBusy || shellNetworkBlock(task)) return syncSecurityPostureChrome();
+  const allowNet = event.target.checked;
+  if (!allowNet && task && !task.execution?.enabled) return syncSecurityPostureChrome();
+  const version = selectionVersion;
+  const project = pendingProject;
+  shellPermissionBusy = true;
+  event.target.disabled = true;
   try {
+    if (allowNet && !(task ? task.execution?.enabled : draftExecution().enabled)) {
+      event.target.checked = false;
+      const confirmed = $('#confirm-dialog') && await confirmModal({
+        title: 'Enable Shell and network?',
+        message: 'Allow sandboxed commands to run and access the network in this chat only. Your defaults stay unchanged.',
+        confirmLabel: 'Enable both',
+      });
+      if (!confirmed || version !== selectionVersion || (!task && project !== pendingProject)
+        || shellNetworkBlock(task ? selectedData?.task : null)) return;
+    }
+    if (!task) {
+      draftShellNetwork = allowNet;
+      return;
+    }
     const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
       method: 'PATCH',
-      body: JSON.stringify({ enabled: task.execution.enabled, network: allowNet, timeoutMs: task.execution?.timeoutMs || 30000 }),
+      body: JSON.stringify({ enabled: true, network: allowNet, timeoutMs: selectedData.task.execution?.timeoutMs || 30000 }),
     });
     if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
-    if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome();
     toast(allowNet ? 'Shell command network enabled for this chat.' : 'Shell command network disabled for this chat.');
   } catch (err) {
-    input.checked = !allowNet;
     toast(err?.message || 'Could not update shell network permission.');
   } finally {
-    if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome();
+    shellPermissionBusy = false;
+    syncSecurityPostureChrome();
   }
+});
+$('#net-pop-revoke')?.addEventListener('click', async event => {
+  const id = selectedId;
+  if (!id || selectedData?.task?.id !== id) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const { task } = await api(`/api/tasks/${encodeURIComponent(id)}/project-access`, { method: 'DELETE' });
+    if (selectedData?.task?.id === id) renderSelected({ ...selectedData, task }, true);
+    toast('Project API access revoked for this chat.');
+  } catch (err) { toast(err.message || 'Could not revoke project access.'); }
+  finally { button.disabled = false; }
 });
 $('#net-pop-settings')?.addEventListener('click', () => {
   $('#network-popover')?.classList.add('hidden');

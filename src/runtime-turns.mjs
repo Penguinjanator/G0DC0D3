@@ -1171,8 +1171,11 @@ export class RuntimeTurnsMixin {
               // Fail closed: keep required approval if output path cannot be verified as isolated.
             }
           }
-          if (effectiveAction === 'ask') {
-            const approvedOnce = permTask.approvedOnceCall
+          // Connection consent never substitutes for command approval, including in auto mode.
+          const connectionRequest = call.name === 'process.run' && call.args?.connection && effectiveAction !== 'deny'
+            ? this.broker.projectConnections?.request(permTask, call.args.connection, this.getPrivacy().settings) : null;
+          if (effectiveAction === 'ask' || connectionRequest) {
+            const approvedOnce = !connectionRequest && permTask.approvedOnceCall
               && permTask.approvedOnceCall.tool === call.name
               && permTask.approvedOnceCall.argsHash === sha256(stableJson(call.args || {}));
             if (approvedOnce) {
@@ -1187,7 +1190,8 @@ export class RuntimeTurnsMixin {
                 target: perm.target,
                 rule: perm.rule,
                 reason: effectiveReason,
-                suggestedPattern: derivePatternRule(call.name, call.args || {}),
+                suggestedPattern: connectionRequest ? null : derivePatternRule(call.name, call.args || {}),
+                ...connectionRequest,
                 risk: assessToolRisk(call.name, call.args || {}),
                 trailingCalls: response.calls.slice(idx).map(c => ({ id: c.id, name: c.name })),
                 createdAt: new Date().toISOString()

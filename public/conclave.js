@@ -984,6 +984,7 @@
       if (typeof window.toast === 'function') {
         const msg = decision === 'deny'
           ? (isFolderGrant ? 'Folder access denied — resuming.' : 'Denied — resuming with feedback.')
+          : decision === 'allow_connection' ? 'Project access granted. Revoke it in Privacy.'
           : (isFolderGrant ? 'Folder access granted for this session — resuming.' : 'Allowed once — resuming.');
         window.toast(msg);
       }
@@ -2113,7 +2114,11 @@
       apprStrip.classList.toggle('hidden', !appr);
       if (appr) {
         setT('conclave-approval-tool', appr.tool || 'tool');
-        setT('conclave-approval-reason', appr.target || appr.reason || 'Confirmation required');
+        const connection = appr.kind === 'project_connection';
+        const allow = apprStrip.querySelector('.conclave-approval-btns button:first-child');
+        allow.dataset.conclaveApprove = connection ? 'allow_connection' : 'once';
+        allow.textContent = connection ? 'Allow for this chat' : 'Allow once';
+        setT('conclave-approval-reason', connection ? appr.reason : appr.target || appr.reason || 'Confirmation required');
       }
     }
 

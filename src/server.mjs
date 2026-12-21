@@ -184,6 +184,7 @@ function displayMedia(items) {
 }
 function publicTask(task,runtime) {
   const {initialSnapshot,approvedOnceCall,recentToolCalls,...rest} = task;
+  rest.projectConnections = runtime?.broker?.projectConnections?.list(task, runtime.store.getLocalState('privacySettings', {}), { includeOffline: true }) || [];
   if (hasClips(rest.attachments)) rest.attachments = displayMedia(rest.attachments);
   for (const field of ['pendingMessages','deferredMessages']) {
     if (rest[field]?.length) rest[field] = rest[field].map(m => hasClips(m.attachments) ? {...m,attachments:displayMedia(m.attachments)} : m);
@@ -298,7 +299,10 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
   if (configuredProviders) await loadProviderReferences({dataDir,providers,secrets:referenceSecrets});
   const providerSettings = await createProviderSettings(providers, keychain, { dataDir, ...(fetchProviderCatalog ? { fetchImpl: fetchProviderCatalog } : {}) });
   const localProviders = await createLocalProviderManager({ dataDir, providers, keychain, ...(fetchLocal ? { fetchImpl: fetchLocal } : {}) });
-  const localWhisper = createLocalWhisperService();
+  const localWhisper = createLocalWhisperService({
+    dataDir,
+    getLocalOnly: () => Boolean(runtime.getPrivacy().settings?.localOnly),
+  });
   const mcpRegistry = createMcpRegistry(dataDir, keychain);
   await mcpRegistry.load();
   const allSecrets = () => [...environmentSecrets(), ...referenceSecrets, ...providerSettings.secrets, ...localProviders.secrets(), ...mcpRegistry.secrets()];
@@ -310,6 +314,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
   const runtime = new Runtime({dataDir,providers,evaluator,catalog,startScheduler,schedulerTickMs,overwatchHomeDir,
     autoTitle: Boolean(startScheduler && configuredProviders),
     outboundSecrets: allSecrets});
+  runtime.broker.projectConnections = providerSettings.projectConnections;
   const cliConnections = await createCliConnections({...(process.env.NODE_ENV === 'test' ? { environment: { PATH: '' } } : {}),...cliDiscovery,dataDir,providers, getPrivacy: () => runtime.getPrivacy().settings, policySignal: () => runtime._privacyController.signal });
   const serviceStatus = createServiceStatus({providers,cliConnections,getPrivacy:()=>runtime.getPrivacy().settings});
   const promptCommands = createPromptCommands(runtime.store);
@@ -1212,11 +1217,17 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res, 200, runtime.broker.browser.getStatus(taskId));
         }
       }
-      const match=url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|pause|resume|cancel|accept|run-checks|report-refusal|overseer-consult|save-skill|visualize|visualizer|visualizer-telemetry|policy|providers|answer-race|race-crown|message|export|patch|execution|checks|persona|effort|prompt|outbound-request|apply-preview|apply-source|inspect-apply|undo-apply|source-backup|hunk|generation|rewind|plan-mode|context-mode|compact|checkpoints|permissions|approval|question|timers|timers-cancel|reconcile|todos-clear|fork|transcript|commit|title|retitle|file|autopilot|boundary|workspace-grants))?$/);
+      const match=url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|pause|resume|cancel|accept|run-checks|report-refusal|overseer-consult|save-skill|visualize|visualizer|visualizer-telemetry|policy|providers|answer-race|race-crown|message|export|patch|execution|checks|persona|effort|prompt|outbound-request|apply-preview|apply-source|inspect-apply|undo-apply|source-backup|hunk|generation|rewind|plan-mode|context-mode|compact|checkpoints|permissions|approval|question|timers|timers-cancel|reconcile|todos-clear|fork|transcript|commit|title|retitle|file|autopilot|boundary|workspace-grants|project-access))?$/);
       if(match) {
         const id=decodeURIComponent(match[1]);
         const action=match[2];
         if(mutation&&runtime.getTask(id).crewMember)throw Object.assign(new Error('Control crew workers through their parent conversation.'),{code:'CREW_MEMBER'});
+        if(action==='project-access' && req.method==='DELETE') {
+          runtime.getTask(id);
+          runtime.broker.projectConnections.revoke(id);
+          runtime.store.appendEvent(id, 'project_access.revoked', {});
+          return send(res, 200, { task: publicTask(runtime.getTask(id), runtime) });
+        }
         if(action==='boundary' && req.method==='GET') {
           return send(res, 200, { boundary: runtime.getTaskBoundary(id) });
         }

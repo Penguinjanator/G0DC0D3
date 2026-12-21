@@ -626,6 +626,7 @@ export class Broker {
     this.mcpRegistry = mcpRegistry || createMcpRegistry(store?.dataDir);
   }
   async close() {
+    this.projectConnections?.revoke();
     this.readImageObs.clear();
     await this.mcpRegistry.clearTransient();
     await Promise.all([this.browser.closeAll(), this.daemons.closeAll()]);
@@ -1082,6 +1083,10 @@ export class Broker {
         : 'Tool is not permitted in the current task mode.');
     }
     validateTool(call.name, call.args);
+    if (call.name === 'process.run' && call.args.connection &&
+      !this.projectConnections?.list(task, outbound?.privacy).some(c => c.name === call.args.connection && c.granted)) {
+      throw error('PROJECT_ACCESS_REQUIRED', 'This command needs Shell network and an approved saved connection for this chat.');
+    }
     const argsHash = sha256(stableJson(call.args));
     const id = `${taskId}:${call.id}`;
     let operation = this.store.getOperation(id);
@@ -1226,7 +1231,9 @@ export class Broker {
         this.assertCurrent(taskId, epoch, signal);
         if (this.store.requireTask(taskId).verification) this.store.updateTask(taskId, current => { current.verification = null; return current; });
         operation.status = 'dispatching'; this.store.putOperation(operation);
-        result = await runCommand(task, call.args, { signal, onOutput, privacy: outbound?.privacy || null });
+        result = call.args.connection
+          ? await this.projectConnections.run(task, call.args, { signal, outbound })
+          : await runCommand(task, call.args, { signal, onOutput, privacy: outbound?.privacy || null });
         operation.executionResult = result;
         if (result.detachedObserved || result.drainUncertain) throw error('EXECUTION_OUTCOME_UNKNOWN', 'Detached activity or uncertain command drainage was observed. Cleanup was attempted; owner review is required before continuing.');
         operation.status = 'effect_recorded';

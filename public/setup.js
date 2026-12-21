@@ -38,7 +38,7 @@ window.SetupUI = (() => {
       </div>
       <div class="setup-choice">
         <label for="setup-shell">Shell in new chats</label>
-        <input id="setup-shell" type="checkbox" class="toggle" role="switch">
+        <input id="setup-shell" aria-describedby="setup-shell-note" type="checkbox" class="toggle" role="switch">
         <small id="setup-shell-note"></small>
       </div>
       <div class="setup-choice">
@@ -81,7 +81,7 @@ window.SetupUI = (() => {
           <small>Filter recognized secrets from model requests. Check sensitive files yourself. Detection can miss secrets.</small>
         </div>
         <p><strong>Files</strong> · A chat starts in its own workspace. You choose any extra folder or repository. An editable live folder changes directly. Review copies before applying them.</p>
-        <p><strong>Command network</strong> · Off in new chats. Use Shell options to grant it per chat. Web tools and provider traffic are separate.</p>
+        <p><strong>Command network</strong> · Off by default. To let commands download tools or reach local services, open Privacy and turn on Shell command network for that chat. Web search and AI connections have separate controls.</p>
         <p id="setup-integration-note"></p>
         <p><strong>Overseer</strong> · AI Screened can send your goal and proposed tool arguments to a reviewer model. It can approve or decline them and may use paid quota. Identical approvals can be reused for up to 10 minutes in this chat. Local preview interactions can run without a review. If the reviewer fails, a configured backup or another eligible recommended model may receive the request. If none is available, you will be asked. Choose the reviewer in Autonomy &amp; Tuning.</p>
         <p><strong>Delegation &amp; loops</strong> · Recovery can send context to fallback models. Conclave shares work with selected agents. Connected CLIs use their own accounts and run outside Godmode’s sandbox. Loops can continue unattended within your limits.</p>
@@ -155,7 +155,7 @@ window.SetupUI = (() => {
       (state.overseer?.ready ? supervisionLabel() : 'If no reviewer is available, you decide on screened actions.') : ''));
     setText('#setup-shell-note', !state.executionAvailable ? 'Sandbox unavailable on this device.' :
       mode === 'dontAsk' ? 'Headless CI blocks commands even when the shell switch is on.' :
-      'Run commands in a sandbox. Network starts off for commands. Change Shell per chat.');
+      'Let Godmode run commands in an isolated workspace to test code, build apps or change files. Commands start offline.');
     const local = field('local-only').checked;
     const web = field('web');
     web.disabled = submitting || mode === 'custom';
@@ -443,7 +443,7 @@ window.TourUI = (() => {
   const steps = [
     {
       label: 'Permissions', title: 'Know what can run.',
-      body: 'Shell controls sandboxed commands. Web controls external access. Command network is a separate grant for each chat. Review setup in Settings → General to change defaults.',
+      body: 'Shell lets Godmode run commands to build apps, test code or change files. Commands start offline, even when web search is on. You can allow network access for one chat in Privacy.',
       visual: '<div class="tour-controls"><span><strong>Shell</strong><small>Commands and servers</small></span><span><strong>Web</strong><small>Search and browser</small></span><span><strong>Memory</strong><small>Context across chats</small></span></div>',
       tip: 'Open Run details to see effective permissions, other-chat recall and the last review. AI Screened can approve actions using an Overseer model.'
     },

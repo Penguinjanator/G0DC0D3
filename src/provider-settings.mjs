@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
+import { createProjectConnections } from './project-connections.mjs';
 import { HttpProvider } from './providers.mjs';
 import { networkLocked, checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { windowsDpapiKeychain } from './win-native.mjs';
@@ -186,6 +187,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
   const savedModels = new Map();
   const savedKeys = new Map();
   const disabledProfiles = new Set();
+  const projectConnections = createProjectConnections({ profiles, savedKeys, disabledProfiles, fetchImpl });
   const catalogCache = new Map();
   const togglesFile = dataDir ? path.join(dataDir, 'provider-toggles.json') : null;
   let pending = Promise.resolve();
@@ -275,6 +277,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
     }
     if (record.key) {
       secrets.add(record.key);
+      if (savedKeys.get(provider) !== record.key) projectConnections.revoke(null, provider);
       savedKeys.set(provider, record.key);
     }
     savedModels.set(provider, record.models);
@@ -310,6 +313,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
   }
   return {
     secrets,
+    projectConnections,
     isProviderDisabled(provider) {
       return disabledProfiles.has(provider);
     },
@@ -348,7 +352,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
         const hasAny = savedKeys.has(provider) || profileModelsFromProviders(provider, { includeDisabled: true }).length > 0 || Boolean(profiles[provider].apiKeyEnv && process.env[profiles[provider].apiKeyEnv]);
         if (!hasAny) throw Object.assign(new Error(`${profiles[provider].label} is not connected yet.`), { status: 400 });
         if (body.enabled) disabledProfiles.delete(provider);
-        else disabledProfiles.add(provider);
+        else { disabledProfiles.add(provider); projectConnections.revoke(null, provider); }
         applyProfileEnabledState(provider);
         await saveToggles();
         return {
@@ -405,6 +409,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
           ), { status: 400 });
         }
         if (keychain) await keychain.delete(provider);
+        projectConnections.revoke(null, provider);
         savedKeys.delete(provider);
         savedModels.delete(provider);
         if (disabledProfiles.delete(provider)) await saveToggles();
