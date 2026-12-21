@@ -1073,7 +1073,7 @@ export class RuntimeTurnsMixin {
               };
               this.store.appendEvent(id, 'permission.auto_approved', approvedPayload);
               this._emitStream(id, { type: 'permission.auto_approved', ...approvedPayload });
-            } else if ((call.name === 'process.run' || call.name === 'process.start') && isSafeOfflineSandboxedCommand(call.args?.command, call.args || {}, permTask)) {
+            } else if (call.name === 'process.run' && isSafeOfflineSandboxedCommand(call.args?.command, call.args || {}, permTask)) {
               effectiveAction = 'allow';
               effectiveReason = 'Auto-allowed offline sandboxed command in isolated workspace';
               const approvedPayload = {
@@ -1093,7 +1093,7 @@ export class RuntimeTurnsMixin {
                 if (!taskCache) { taskCache = new Map(); this._autoPermissionCache.set(id, taskCache); }
                 const outbound = this.outboundOptions();
                 const sandboxContext = permissionSandboxContext(permTask, call, outbound.privacy);
-                const cacheKey = `${overseer.provider.id}:${call.name}:${sha256(stableJson([call.args || {}, sandboxContext]))}`;
+                const cacheKey = `${overseer.provider.id}:${call.name}:${sha256(stableJson([call.args || {}, sandboxContext, permTask.contractVersion, permTask.followups?.at(-1)?.message || '']))}`;
                 const cached = taskCache.get(cacheKey);
                 if (cached && (Date.now() - cached.at) < 10 * 60 * 1000) {
                   effectiveAction = 'allow';

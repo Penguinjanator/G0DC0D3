@@ -251,28 +251,12 @@ export function isTrustedReadOnlyWebFetchUrl(rawUrl) {
   }
 }
 
-const SENSITIVE_SHELL_TARGET_RE = /(?:^|[\s"'`=:/\\])(?:\.env(?:\.[a-z0-9_-]+)?|\.ssh|\.gnupg|\.aws|\.kube|\.npmrc|\.pypirc|\.netrc|id_rsa|id_ed25519|keychain|application\s+support\/g0dc0d3|\/etc\/(?:passwd|shadow|sudoers)|credentials\.json)/i;
-const DESTRUCTIVE_OR_EXTERNAL_SHELL_RE = /\b(?:sudo|su|doas|chmod|chown|mkfs|dd|diskutil|launchctl|osascript|open\s+-a|pbcopy|pbpaste|security\s+(?:find|dump|delete)|curl|wget|nc|ncat|ssh|scp|rsync|sftp|ftp|git\s+(?:push|reset\s+--hard|clean\s+-[a-z]*f)|rm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)\s+(?:\/|~|\.\.))/i;
-
-/**
- * 0ms fast-path for Overseer (`auto`) mode: when a shell command runs inside an isolated
- * workspace (`copy` or `conversation`, never `live_rw`) with OS sandbox network strictly OFF
- * and touches no sensitive credential paths or destructive/network binaries, auto-allow it
- * without waiting on an LLM screening round-trip.
- */
+// Skip model latency only for literal, read-only probes in an offline copy.
+// Scripts and package commands can execute project code, even without networking.
 export function isSafeOfflineSandboxedCommand(command, args = {}, task = null) {
-  if (typeof command !== 'string' || !command.trim()) return false;
-  if (!task || typeof task !== 'object') return false;
-  const mode = task.workspaceMode || 'copy';
-  if (mode === 'live_rw') return false;
-  if (task.execution?.network === true) return false;
-  if (args?.connection) return false;
-  const cwd = String(args?.cwd || '').trim();
-  if (cwd.startsWith('@extra/') || path.isAbsolute(cwd) || cwd.startsWith('~/')) return false;
-  if (matchSemanticHardDeny(command)) return false;
-  if (SENSITIVE_SHELL_TARGET_RE.test(command)) return false;
-  if (DESTRUCTIVE_OR_EXTERNAL_SHELL_RE.test(command)) return false;
-  return true;
+  if (task?.workspaceMode !== 'copy' || task.execution?.enabled !== true ||
+      task.execution.network !== false || args.connection || args.cwd || task.extraDirectories?.length) return false;
+  return typeof command === 'string' && /^(?:pwd|ls(?: +-[alh]+)?)$/.test(command.trim());
 }
 
 export function derivePatternRule(toolName, args = {}) {

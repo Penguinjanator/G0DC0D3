@@ -213,9 +213,16 @@ test('runtime: reconcileOperationWithOverseer resolves OUTCOME_UNKNOWN operation
 
 test('permissions: isSafeOfflineSandboxedCommand fast-paths isolated offline workspace commands and rejects all risky cases', () => {
   const safeTask = { workspaceMode: 'copy', execution: { enabled: true, network: false } };
-  assert.equal(isSafeOfflineSandboxedCommand("python3 -c 'import json; print(123)'", {}, safeTask), true);
-  assert.equal(isSafeOfflineSandboxedCommand('python3 -m http.server 8765', {}, safeTask), true);
-  assert.equal(isSafeOfflineSandboxedCommand('npm test', { cwd: 'packages/app' }, safeTask), true);
+  for (const command of ['pwd', 'ls', 'ls -la']) {
+    assert.equal(isSafeOfflineSandboxedCommand(command, {}, safeTask), true);
+  }
+  for (const command of ['npm test', 'python3 run.py', 'node build.js', 'ls && pwd', 'ls > files.txt']) {
+    assert.equal(isSafeOfflineSandboxedCommand(command, {}, safeTask), false);
+  }
+  assert.equal(isSafeOfflineSandboxedCommand('ls', {}, { ...safeTask, workspaceMode: 'live_ro' }), false);
+  assert.equal(isSafeOfflineSandboxedCommand('pwd', {}, { ...safeTask, execution: { enabled: false } }), false);
+  assert.equal(isSafeOfflineSandboxedCommand('pwd', { connection: 'venice' }, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('ls', {}, { ...safeTask, extraDirectories: [{ alias: 'docs' }] }), false);
 
   // Must NOT fast-path live_rw, networked shell, project API connection, or @extra/ cwd.
   assert.equal(isSafeOfflineSandboxedCommand('npm test', {}, { workspaceMode: 'live_rw', execution: { enabled: true, network: false } }), false);
@@ -279,4 +286,13 @@ test('overseer: judgePermissionRisk includes latestRequest and priorOwnerApprova
   const parsed = JSON.parse(seenUser);
   assert.equal(parsed.latestRequest, 'SSH into launchpad.example and check GPU status');
   assert.deepEqual(parsed.priorOwnerApprovals, [{ tool: 'process.run', target: 'ssh nvidia@launchpad.example "hostname"' }]);
+});
+
+test('Overseer requires owner confirmation for disabled SSH host verification', async () => {
+  const result = await judgePermissionRisk({
+    toolName: 'process.run', args: { command: 'ssh -o StrictHostKeyChecking=no example.test hostname' },
+    provider: { draft: () => assert.fail('must require manual review') },
+  });
+  assert.equal(result.decision, 'ask');
+  assert.match(result.reason, /host verification/);
 });
