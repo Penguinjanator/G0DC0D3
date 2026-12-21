@@ -563,6 +563,8 @@ function taskStatusLabel(task) {
   if (task.pendingApproval) return 'Approval needed';
   if (task.pendingQuestion) return 'Answer needed';
   if (needsOwnerReview(task)) return 'Ready for review';
+  if (task.completionKind === 'verified' && checksCurrent(task)) return 'Verified';
+  if (task.status === 'waiting_input' && !task.outcome?.label) return 'Needs input';
   return task.outcome?.label || (task.completionKind === 'imported' ? 'Imported' : task.completionKind === 'answered' ? 'Replied' : task.status === 'recovering' ? 'Recovering' : humanize(task.status));
 }
 function statusBadge(status) { return `<span class="status-badge ${escapeHTML(status)}"><span class="status-dot ${escapeHTML(status)}"></span>${escapeHTML(status === 'recovering' ? 'Recovering' : humanize(status))}</span>`; }

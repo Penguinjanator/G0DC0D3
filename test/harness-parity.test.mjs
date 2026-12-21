@@ -202,7 +202,6 @@ test('Permission rules (allow/ask/deny), interactive approval gate (once/always/
   await fs.writeFile(path.join(workDir, 'note.txt'), 'hello\n');
   const stub = makeStubProvider('stub-live', [
     () => ({ type: 'tool', calls: [{ id: 'c1', name: 'repo.write', args: { path: 'created.txt', content: 'ok\n', expectedHash: null } }] }),
-    () => ({ type: 'tool', calls: [{ id: 'c2', name: 'repo.write', args: { path: 'created.txt', content: 'ok\n', expectedHash: null } }] }),
     () => ({ type: 'message', text: 'Wrote created.txt after approval.', finish: 'done' })
   ]);
   const runtime = new Runtime({ dataDir: dir, providers: new Map([['stub-live', stub]]) });
@@ -233,6 +232,8 @@ test('Permission rules (allow/ask/deny), interactive approval gate (once/always/
     const finished = await runtime.run(task.id);
     assert.equal(finished.status, 'waiting_input');
     assert.equal(finished.pendingApproval, null);
+    assert.equal(finished.calls, 2);
+    assert.deepEqual(runtime.getOperations(task.id).map(op => op.callId), ['c1']);
     assert.equal(await fs.readFile(path.join(workDir, 'created.txt'), 'utf8'), 'ok\n');
 
     // Doom-loop guard: 5 consecutive identical calls return DOOM_LOOP_DETECTED

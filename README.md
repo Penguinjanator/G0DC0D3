@@ -107,12 +107,16 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 
 | Control | Fresh setup | What you are allowing |
 | --- | --- | --- |
-| Approvals | Ask for risky actions | Agents can read and edit the workspace. Most commands, deletes, commits, MCP calls and agent-started Autopilot require confirmation. Expand **Exact tool approval rules** for exceptions. |
+| Approvals | Balanced | Agents can edit the workspace. With Shell enabled, standard tests and builds can run project code automatically in an offline copy. Deletes, commits, MCP calls and agent-started Autopilot require confirmation. Expand **Exact tool approval rules** for exceptions. |
 | Shell | Preselected where sandboxing is available | Save to enable commands for new chats. The Shell button inside a chat affects that chat only. Command network starts off and requires a separate grant. |
-| Web and browser | Follow approvals | The starting policy allows searches, visits, form interactions and scripts in the agent browser. Choose **Ask first** or **Block** to restrict these independently of provider requests. |
+| Web and browser | Follow approvals | Balanced allows searches, visits and local preview interactions. Other browser interactions and scripts ask first. Choose **Ask first** or **Block** to restrict these independently of provider requests. |
 | Memory and recall | Both on | Relevant saved context and excerpts from other chats may reach the chosen model. Pause memory or turn off cross-chat recall. Pausing keeps existing data. |
 | Provider privacy | Cloud allowed, secret redaction and zero-retention requests on | Requests depend on provider support. Require eligible routes or choose Local Only. A local endpoint may forward requests. |
 | AI Screened | Optional | A reviewer can receive the goal and proposed tool arguments and approve or decline a call. Automatic approval requires a single, explicit low-risk verdict. Ambiguous approvals and unavailable reviewers fall back to you. A matching approval can be reused in that chat for up to ten minutes. |
+
+Use **Shift+Tab** to switch between **Review** (ask before edits and commands), **Balanced**, and **Autonomous** (Overseer screens external browser actions and integrations). If no reviewer is available, you decide. Balanced and Autonomous can screen `npm ci --ignore-scripts` and `npm install --ignore-scripts`. Other installs ask first. The offline shortcut excludes live folders, extra directory grants and provider connections. Only use it with projects you trust.
+
+After edits, Godmode can run a check from an unchanged project manifest with the workspace mounted read-only. **Ready for review** means you can keep chatting or review the result. **Verified** requires passing registered checks for the current snapshot. Applying a copy to the original project is a separate decision.
 
 Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Privacy & access** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
 

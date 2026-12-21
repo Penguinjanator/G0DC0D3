@@ -635,6 +635,12 @@ await scenario('9 · Per-Conversation @artifacts/ (even in live_ro), Preview, In
     const done = srv.runtime.getTask(cmdTask.id);
     assert.ok(['completed', 'waiting_input'].includes(done.status), `Expected completed/waiting_input after command_grant, got ${done.status}`);
 
+    const commands = srv.runtime.getOperations(cmdTask.id).filter(op => op.name === 'process.run');
+    assert.equal(commands.length, 2);
+    assert.equal(commands[0].callId, 'cmd-1');
+    assert.equal(commands[0].result.exitCode, 0);
+    assert.equal(commands[1].result.code, 'REPEAT_DETECTED');
+    assert.equal(commands[1].result.priorOutput, undefined, 'an unapproved retry cannot retrieve command output');
     return '@artifacts/ in live_ro + preview + purge + inline command_grant (network:false) all green';
   } finally {
     await srv.close();

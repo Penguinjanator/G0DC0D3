@@ -1181,7 +1181,7 @@ function renderCommands() {
     { kind: 'action', title: 'Open Privacy & ZDR Shield', aliases: ['airgap', 'local only', 'local-only', 'air gap'], detail: 'Zero telemetry, Hardened/Lockdown, Target Scope, Clear Session & Shred All Data (/privacy)', keywords: 'privacy zdr zero telemetry airgap lockdown local only audit clear shred wipe burn scope /privacy /zdr', run: () => openSettings('privacy') },
     { kind: 'action', title: 'Open Memory & Skills', detail: 'Cross-session memory and reusable /skills', keywords: 'remember memory skills slash commands /memory /skill', run: () => openSettings('memory') },
     { kind: 'action', title: 'Import workspace', detail: 'Bring over chats and skills from another app (/migrate)', keywords: 'import migrate chat history claude codex antigravity gemini pi chatgpt jsonl export /import /migrate', run: () => openSettings('import') },
-    { kind: 'action', title: 'Open Permission Gate', detail: 'Ask Shell, Auto-Edit, Autonomous, shell commands, and checks', keywords: 'permissions approval ask shell auto-edit autonomous guardrails tools', run: () => openSettings('tools') },
+    { kind: 'action', title: 'Open Permission Gate', detail: 'Review, Balanced, Autonomous, shell commands, and checks', keywords: 'permissions approval ask shell auto-edit autonomous guardrails tools', run: () => openSettings('tools') },
     { kind: 'action', title: 'Keyboard Shortcuts', detail: 'View all keyboard hotkeys and slash commands (?)', keywords: 'shortcuts hotkeys keys help ?', run: () => { dismissDrawers(); if (!$('#shortcuts-dialog')?.open) $('#shortcuts-dialog')?.showModal(); } },
     { kind: 'action', title: 'Replay Quick Tour', detail: 'Walk through GODMODƎ highlights', keywords: 'tour onboarding walkthrough guide', run: () => { window.SetupUI?.openTour?.(); } },
     { kind: 'action', title: 'Check for Updates', detail: 'Check GitHub Releases for a newer G0DM0D3 version (zero telemetry)', keywords: 'update upgrade version release latest check', run: () => { window.checkForUpdates?.({ openSettings: false, announce: true, openOnUpdate: true }); } },
@@ -1338,9 +1338,9 @@ function renderSelected(data, force = false, opts = {}) {
         taskId: task.id,
         dedupeKey: `approval:${task.id}:${task.pendingApproval?.id || task.eventSeq || ''}`,
       });
-    } else if (ACTIVE.has(previous.status) && task.status === 'completed') {
+    } else if (ACTIVE.has(previous.status) && (task.status === 'completed' || needsOwnerReview(task))) {
       window.G0DAlerts?.notifyEvent('completed', {
-        title: 'Task finished',
+        title: needsOwnerReview(task) ? 'Ready for review' : 'Task finished',
         body: task.title || 'Conversation',
         taskId: task.id,
         dedupeKey: `completed:${task.id}:${task.version ?? ''}`,

@@ -21,7 +21,10 @@ test('first-run local setup, separate recall control and storage disclosure work
   // CLI discovery changes the dialog height independently of /api/state.
   // Aim the physical click after that layout and the opening animation settle.
   await waitFor(() => evaluate(`!document.querySelector('#setup-refresh').disabled && document.querySelector('#setup-dialog').getAnimations().every(a => a.playState === 'finished')`), 'setup discovery and opening animation settled');
-  assert.equal(await evaluate("document.querySelector('#setup-approval').value"), 'safe');
+  assert.equal(await evaluate("document.querySelector('#setup-approval').value"), 'balanced');
+  assert.deepEqual(app.runtime.getGlobalPermissions(), permissions, 'suggestion alone grants nothing');
+  assert.match(await evaluate("$('#setup-approval-note').textContent"), /offline copies/);
+  await evaluate("($('#setup-approval').value='safe',true)");
   assert.equal(await evaluate("document.querySelector('#setup-shell').checked === state.executionAvailable"), true);
   await evaluate("(() => { document.querySelector('#setup-web').value='deny'; document.querySelector('#setup-shell').checked=false; return true; })()");
   await pool.act(id, { action: 'click', selector: '#setup-continue' });

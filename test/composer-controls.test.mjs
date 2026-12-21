@@ -72,9 +72,10 @@ test('composer uses actual routing, effort and permission state and only approve
     providers: [provider.id], acceptance: {mode: 'owner'}, execution: {enabled: false} });
   await run(`selectTask(${JSON.stringify(task.id)}).then(() => true)`);
   await click('#composer-permissions');
-  assert.match(await read("$('[data-perm-choice=safe]').textContent"), /Allow edits/);
-  await click('[data-perm-choice=acceptEdits]');
-  await waitFor(() => read("$('#composer-permissions-label').textContent === 'Auto-Edit · Web blocked'"), 'per-chat preset');
+  assert.deepEqual(await read("Array.from(document.querySelectorAll('[data-perm-choice]'), b => b.dataset.permChoice)"), ['review', 'balanced', 'autonomous']);
+  assert.match(await read("$('[data-perm-choice=balanced]').textContent"), /Allow edits/);
+  await click('[data-perm-choice=balanced]');
+  await waitFor(() => read("$('#composer-permissions-label').textContent === 'Balanced · Web blocked'"), 'per-chat preset');
   for (const tool of ['web.search', 'browser.open'])
     assert.equal(evaluatePermission(runtime.getTask(task.id).permissionRules, tool, {}).action, 'deny');
   assert.deepEqual(runtime.getGlobalPermissions().rules, rules);

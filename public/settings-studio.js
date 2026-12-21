@@ -21,7 +21,7 @@ function updateSettingsNavBadges() {
     : ps?.securityProfile === 'lockdown' ? 'Local only'
     : ps?.securityProfile === 'hardened' ? 'Hardened'
     : ps?.localOnly ? 'Local only' : '';
-  const permTag = preset === 'permissive' ? 'Auto' : preset === 'auto' ? 'AI' : preset === 'safe' ? 'Ask Shell' : preset === 'acceptEdits' ? 'Edit' : preset === 'dontAsk' ? 'CI' : preset === 'custom' ? 'Custom' : 'Ask All';
+  const permTag = workspacePermissionChoices().find(c => c.id === preset)?.label || (preset === 'permissive' ? 'YOLO' : preset === 'auto' ? 'AI' : preset === 'safe' ? 'Ask Shell' : preset === 'acceptEdits' ? 'Edit' : preset === 'dontAsk' ? 'CI' : preset === 'custom' ? 'Custom' : 'Ask All');
   setBadge('settings-badge-tools', privTag || permTag, privTag ? 'is-ok' : '');
   const ov = transparencyState?.overrideCount;
   const ovTotal = (ov?.prompts || 0) + (ov?.tools || 0) + (ov?.disabledTools || 0) + (ov?.injectionsActive ? 1 : 0);

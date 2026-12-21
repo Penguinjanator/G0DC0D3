@@ -1537,6 +1537,30 @@ export class RuntimeOverseerOpsMixin {
       return current;
     }, 'permissions.updated', { permissionRules: validated, source: 'owner' });
   }
+  _approvalScope(task, tool) {
+    const browser = tool === 'browser.act' || tool === 'browser.eval'
+      ? this.broker.browser?.sessions?.get(task.id) : null;
+    return sha256(stableJson([task.id, task.contractVersion, task.providerId, task.workspace,
+      task.workspaceMode, task.extraDirectories, task.planMode, task.execution, task.checks,
+      this._effectivePermissionRules(task), this.getPrivacy().settings, this.getTransparencyConfig().tools,
+      browser?.refNamespace, browser?.mainTargetId, browser?.lastUrl, browser?.snapshotSequence]));
+  }
+  _takeApprovedCall(task, snapshot) {
+    const pending = task.approvedOnceCall;
+    if (!pending) return null;
+    // Consume before dispatch. The broker journals the original ID and owns
+    // recovery after dispatch. Never transfer a grant to a new model request.
+    this.store.updateTask(task.id, current => { current.approvedOnceCall = null; return current; });
+    if (!pending.call) return null;
+    if (pending.scope !== this._approvalScope(task, pending.call.name) || pending.snapshotHash !== snapshot.snapshotHash ||
+        pending.epoch + 1 !== task.epoch || pending.argsHash !== sha256(stableJson(pending.call.args)) ||
+        this.store.getOperation(task.id + ':' + pending.call.id)) {
+      this._recordInterceptedToolError(task.id, pending.call, task.epoch, 'APPROVAL_STALE',
+        'Workspace or permissions changed. Inspect the current state before trying again.');
+      return null;
+    }
+    return pending;
+  }
   resolveApproval(id, { decision, approvalId, argsHash, resume = true } = {}) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     this.crew.assertIdle(id);
@@ -1568,6 +1592,10 @@ export class RuntimeOverseerOpsMixin {
       throw Object.assign(fault('APPROVAL_STALE', 'This approval request was already resolved with a different decision.'), { status: 409 });
     } else {
       throw fault('NO_PENDING_APPROVAL', 'This task has no pending tool approval.');
+    }
+    if (decision !== 'deny' && approval.scope && (approval.scope !== this._approvalScope(existing, approval.tool)
+        || argsHash !== sha256(stableJson(approval.args || {})))) {
+      throw Object.assign(fault('APPROVAL_STALE', 'Access changed. Dismiss this request and try again.'), { status: 409 });
     }
     const connection = approval.kind === 'project_connection';
     if (decision !== 'deny' && connection !== (decision === 'allow_connection')) {
@@ -1601,11 +1629,8 @@ export class RuntimeOverseerOpsMixin {
         current.extraDirectories = list;
         current.epoch += 1;
       } else if (approval.kind === 'command_grant' && decision !== 'deny') {
-        current.execution = { ...(current.execution || { network: false, timeoutMs: 30000 }), enabled: true };
-        current.approvedOnceCall = { tool: approval.tool, argsHash: sha256(stableJson(approval.args || {})), approvedAt: now };
+        current.execution = { ...current.execution, enabled: true, network: false };
         current.epoch += 1;
-      } else if (decision === 'once') {
-        current.approvedOnceCall = { tool: approval.tool, argsHash: sha256(stableJson(approval.args || {})), approvedAt: now };
       } else if (decision === 'always') {
         const nextRules = Array.isArray(current.permissionRules) ? [...current.permissionRules] : [...effectiveBefore];
         const allowRule = {
@@ -1623,6 +1648,13 @@ export class RuntimeOverseerOpsMixin {
           : { tool: approval.tool, argsHash: sha256(stableJson(approval.args || {})), action: 'allow', reason: 'Approved exact arguments for this task' };
         current.permissionRules = insertTaskAllowRule(nextRules, allowRule);
       }
+      current.approvedOnceCall = decision !== 'deny' && approval.callId && approval.snapshotHash ? {
+        call: { id: approval.callId, name: approval.tool, args: approval.args || {} },
+        argsHash: curHash, snapshotHash: approval.snapshotHash, epoch: current.epoch,
+        scope: this._approvalScope(current, approval.tool),
+        // Folder and provider access never imply consent to the operation.
+        once: approval.kind === 'command_grant' || (!approval.kind && decision === 'once'),
+      } : null;
       return current;
     }, 'permission.resolved', {
       approvalId: approval.id,
@@ -1642,15 +1674,10 @@ export class RuntimeOverseerOpsMixin {
         'PERMISSION_DENIED',
         'The owner denied this tool call. Choose a different approach or explain what is blocked.'
       );
-      for (const trailing of Array.isArray(approval.trailingCalls) ? approval.trailingCalls : []) {
-        this._recordInterceptedToolError(
-          id,
-          { id: trailing.id, name: trailing.name, args: {} },
-          updated.epoch,
-          'SKIPPED_AFTER_ABORT',
-          'Skipped trailing call in the batch because the owner denied an earlier approval request.'
-        );
-      }
+    }
+    for (const trailing of Array.isArray(approval.trailingCalls) ? approval.trailingCalls : []) {
+      this._recordInterceptedToolError(id, { id: trailing.id, name: trailing.name, args: {} },
+        updated.epoch, 'SKIPPED_AFTER_ABORT', 'Batch paused for approval. Reassess this remaining step.');
     }
     this._emitStream(id, { type: 'permission.resolved', approvalId: approval.id, tool: approval.tool, decision });
     let resumed = false;

@@ -631,6 +631,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
       if(req.method==='GET' && url.pathname==='/api/state') {
         const sortBy = url.searchParams.get('sort') || null;
         const setupState = setup.state();
+        const suggestBalanced = setupState.status === 'pending' && runtime.store.getLocalState('permissionRules') === undefined;
         const connectedApiProviders = providerSettings.connectedProfiles();
         const localProviderList = localProviders.list();
         const dreamsSummary = dreams.summary();
@@ -670,7 +671,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if (!cached || cached.fingerprint !== cacheFingerprint) {
           const learning = runtime.getLearning();
           const statePayload = {
-            setup:setupState, harnessActivity,
+            setup:{...setupState,suggestBalanced}, harnessActivity,
             promptCommandRevision:promptCommands.revision,
             veniceConnectionId:[...providers.values()].find(provider=>provider.baseUrl===veniceEndpoint && provider.available && !provider.closed)?.id || null,
             openrouterConnectionId:[...providers.values()].find(provider=>provider.baseUrl==='https://openrouter.ai/api/v1' && provider.available && !provider.closed)?.id || null,

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { sha256, stableJson } from './stable-json.mjs';
 const VALID_ACTIONS = new Set(['allow', 'ask', 'deny', 'auto']);
-const ALLOWED_KEYS = new Set(['tool', 'pattern', 'action', 'reason', 'argsHash']);
+const ALLOWED_KEYS = new Set(['tool', 'pattern', 'action', 'reason', 'argsHash', 'routine']);
 const MAX_RULES = 120;
 const error = (code, message) => Object.assign(new Error(message), { code });
 
@@ -212,7 +212,44 @@ export const AUTO_JUDGE_PRESET = Object.freeze([
   ...HARD_DENY_SHELL_RULES,
 ]);
 
+// A routine exception belongs to the winning rule, never to a preset name or
+// human-readable reason. A later Ask or Deny therefore cancels the exception.
+function workspacePreset(mode) {
+  const review = mode === 'review';
+  const external = mode === 'autonomous' ? 'auto' : 'ask';
+  return Object.freeze([
+    ...(review ? STRICT_DEFAULT_PRESET : DEFAULT_SAFE_PRESET),
+    ...(!review ? [Object.freeze({ tool: 'process.run', action: 'ask', routine: true,
+      reason: 'Run standard offline checks in a copy. Screen dependency installs. Ask for other commands.' })] : []),
+    ...['browser.act', 'browser.eval'].map(tool => Object.freeze({ tool, action: external, routine: true,
+      reason: 'Allow local preview interactions. Review other sites.' })),
+    ...['mcp.call', 'task.schedule', 'workflow.run'].map(tool => Object.freeze({ tool, action: external,
+      reason: external === 'auto' ? 'Screen with Overseer' : 'Confirm before running' })),
+  ]);
+}
+
+export function routineAction(task, call, permission, localPreview = false) {
+  const { name, args } = call;
+  if (!permission.rule?.routine || !['ask', 'auto'].includes(permission.action)) return permission.action;
+  if (name === 'browser.act' || name === 'browser.eval') return localPreview ? 'allow' : permission.action;
+  if (name !== 'process.run' || task.workspaceMode !== 'copy' || task.planMode || task.crewMember ||
+      task.fixtureId || task.extraDirectories?.length || task.execution?.enabled !== true ||
+      args.connection !== undefined || (args.cwd !== undefined && args.cwd !== '.') ||
+      typeof args.command !== 'string' || /[\r\n]/.test(args.command)) return permission.action;
+  // These run arbitrary project code, including package hooks. Only in an
+  // offline, disposable copy, never in a live folder or with credentials.
+  if (/^npm (?:ci|install) --ignore-scripts$/.test(args.command)) return 'auto';
+  if (task.execution.network !== false) return permission.action;
+  const standard = /^(?:npm (?:test|run (?:test|build|lint|typecheck|check))|(?:yarn|pnpm) (?:run )?(?:test|build|lint|typecheck|check)|node (?:--test|(?:test|build)\.[cm]?js)|(?:python3? -m )?pytest|cargo test|go test \.\/\.\.\.|make test)$/;
+  const syntax = /^node --check (?:\.\/)?(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.[cm]?js$/;
+  return standard.test(args.command) || syntax.test(args.command) ||
+    isSafeOfflineSandboxedCommand(args.command, args, task) ? 'allow' : permission.action;
+}
+
 export const PERMISSION_PRESETS = Object.freeze({
+  review: workspacePreset('review'),
+  balanced: workspacePreset('balanced'),
+  autonomous: workspacePreset('autonomous'),
   permissive: Object.freeze([]),
   auto: AUTO_JUDGE_PRESET,
   acceptEdits: ACCEPT_EDITS_PRESET,
@@ -359,11 +396,17 @@ export function validatePermissionRules(rules) {
       }
       reason = rule.reason.trim();
     }
+    if (rule.routine !== undefined && (rule.routine !== true ||
+        !['process.run', 'browser.act', 'browser.eval'].includes(rule.tool) ||
+        !['ask', 'auto'].includes(rule.action) || rule.pattern || rule.argsHash)) {
+      throw error('INVALID_PERMISSION_RULE', 'Invalid routine exception.');
+    }
     normalized.push({
       tool: rule.tool.trim(),
       ...(pattern !== undefined ? { pattern } : {}),
       ...(rule.argsHash !== undefined ? { argsHash: rule.argsHash } : {}),
       action: rule.action,
+      ...(rule.routine ? { routine: true } : {}),
       ...(reason !== undefined ? { reason } : {})
     });
   }

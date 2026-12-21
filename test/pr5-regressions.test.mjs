@@ -134,7 +134,7 @@ test('once and always approvals bind every argument; wildcard rules stay bounded
   content = 'changed'; runtime.resume(task.id); await runtime.run(task.id);
   const secondPending = runtime.getTask(task.id).pendingApproval;
   assert.equal(secondPending.args.content, 'changed');
-  await assert.rejects(readFile(path.join(ws, 'note.txt')));
+  assert.equal(await readFile(path.join(ws, 'note.txt'), 'utf8'), 'original', 'only the exact approved write ran');
   const approved = runtime.resolveApproval(task.id, { decision: 'always', approvalId: secondPending.id, argsHash: secondPending.argsHash, resume: false });
   const rules = approved.task.permissionRules;
   assert.equal(evaluatePermission(rules, 'repo.write', { expectedHash: null, content: 'changed', path: 'note.txt' }).action, 'allow');
