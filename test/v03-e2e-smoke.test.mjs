@@ -461,6 +461,12 @@ test('Desktop UI E2E in real headless Chromium: live token/cost meter, Live Prev
   if (!diag.btnRect || diag.btnRect.w < 2) {
     await pool.act('ui-smoke', { action: 'click', selector: '#sidebar-toggle', waitMs: 300 }, { privacy: { localOnly: true } });
   }
+  // Exercise the served script after setup releases the sidebar.
+  for (const expanded of [true, false]) {
+    await pool.act('ui-smoke', { action: 'click', selector: '#notifications-toggle', waitMs: 0 }, { privacy: { localOnly: true } });
+    await waitFor(() => uiReady(`document.querySelector('#notifications-toggle').getAttribute('aria-expanded') === '${expanded}' &&
+      document.querySelector('#notifications-popover').classList.contains('hidden') === ${!expanded}`), `notifications expanded=${expanded}`);
+  }
   await pool.act('ui-smoke', { action: 'wait', selector: `[data-select-task="${task.id}"]`, waitMs: 3000 }, { privacy: { localOnly: true } });
   await pool.act('ui-smoke', { action: 'click', selector: `[data-select-task="${task.id}"]`, waitMs: 600 }, { privacy: { localOnly: true } });
 
