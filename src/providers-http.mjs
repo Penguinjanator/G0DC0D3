@@ -758,7 +758,10 @@ export function catalogMessages(context, { enableTools = false, aliases = null }
           tool_call_id: c.id,
           content: JSON.stringify(toolResultsByCallId.get(c.id) ?? { ok: false, skipped: true })
         }));
-        turns.push({ role: 'assistant', content: data.response.text || null, tool_calls: toolCalls, _toolResponses: toolResponses, time, seq });
+        const reasoningContent = context.sameProviderToolReasoning instanceof Map
+          ? context.sameProviderToolReasoning.get(seq) || null
+          : null;
+        turns.push({ role: 'assistant', content: data.response.text || null, ...(reasoningContent ? { reasoning_content: reasoningContent } : {}), tool_calls: toolCalls, _toolResponses: toolResponses, time, seq });
       }
     }
     if (type === 'code.intent') turns.push({ role: 'user', content: data.message, time, seq });
@@ -770,7 +773,7 @@ export function catalogMessages(context, { enableTools = false, aliases = null }
     : String(a.time || '').localeCompare(String(b.time || '')) || (a.seq ?? Infinity) - (b.seq ?? Infinity));
   for (const turn of turns) {
     if (turn.tool_calls) {
-      messages.push({ role: 'assistant', content: turn.content, tool_calls: turn.tool_calls });
+      messages.push({ role: 'assistant', content: turn.content, ...(turn.reasoning_content ? { reasoning_content: turn.reasoning_content } : {}), tool_calls: turn.tool_calls });
       for (const tr of turn._toolResponses || []) {
         messages.push(tr);
       }
@@ -1197,6 +1200,11 @@ export class HttpProvider {
         next = { ...next, tool_calls: mappedCalls };
       }
       if (!shouldRedact) return next;
+      if (typeof next?.reasoning_content === 'string') {
+        const cleanedRc = redactOutboundText(next.reasoning_content, secretList);
+        secretsRedacted += cleanedRc.count;
+        if (cleanedRc.count) next = { ...next, reasoning_content: cleanedRc.text };
+      }
       if (typeof next?.content === 'string') {
         const cleaned = redactOutboundText(next.content, secretList);
         secretsRedacted += cleaned.count;
@@ -1672,6 +1680,7 @@ export class HttpProvider {
       protocol: this.protocol,
       providerId: this.id,
       context: { ...context, tools },
+      sameProviderToolReasoning: context.sameProviderToolReasoning || null,
       aliases: context.toolChoice === 'none' ? toolAliases() : aliases,
       formatUserContent,
       userAttachments,
