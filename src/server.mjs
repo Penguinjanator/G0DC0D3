@@ -298,7 +298,10 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
   if (configuredProviders) await loadProviderReferences({dataDir,providers,secrets:referenceSecrets});
   const providerSettings = await createProviderSettings(providers, keychain, { dataDir, ...(fetchProviderCatalog ? { fetchImpl: fetchProviderCatalog } : {}) });
   const localProviders = await createLocalProviderManager({ dataDir, providers, keychain, ...(fetchLocal ? { fetchImpl: fetchLocal } : {}) });
-  const localWhisper = createLocalWhisperService();
+  const localWhisper = createLocalWhisperService({
+    dataDir,
+    getLocalOnly: () => Boolean(runtime.getPrivacy().settings?.localOnly),
+  });
   const mcpRegistry = createMcpRegistry(dataDir, keychain);
   await mcpRegistry.load();
   const allSecrets = () => [...environmentSecrets(), ...referenceSecrets, ...providerSettings.secrets, ...localProviders.secrets(), ...mcpRegistry.secrets()];
