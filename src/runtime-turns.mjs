@@ -12,7 +12,7 @@ import { extractDeclineSignature } from './learning.mjs';
 import { selectHyperTunerParams } from './hypertuner.mjs';
 import { hasEnabledMcpServersSync } from './mcp-registry.mjs';
 import { evaluateOverseerConsensus } from './overseer-consensus.mjs';
-import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permissionSandboxContext, auditCompletion, coachTrajectory } from './overseer.mjs';
+import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, auditCompletion, coachTrajectory } from './overseer.mjs';
 import { replyOutcome } from './outcomes.mjs';
 import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
 import { evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
@@ -1112,6 +1112,8 @@ export class RuntimeTurnsMixin {
                     target: perm.target,
                     overseerProviderId: overseer.provider.id,
                   });
+                  const priorOwnerApprovals = collectRecentOwnerApprovals(this.store.getRecentEvents(id, 200));
+                  const latestRequest = permTask.followups?.at(-1)?.message || '';
                   const verdict = await judgePermissionRisk({
                     provider: overseer.provider,
                     backupProviders: overseer.backupProviders,
@@ -1119,6 +1121,8 @@ export class RuntimeTurnsMixin {
                     args: call.args || {},
                     target: perm.target,
                     objective: permTask.objective,
+                    latestRequest,
+                    priorOwnerApprovals,
                     customInstructions: overseer.settings.customInstructions,
                     sandboxContext,
                     ...outbound,

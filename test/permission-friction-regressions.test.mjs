@@ -15,7 +15,7 @@ import {
   isSafeOfflineSandboxedCommand,
   isTrustedReadOnlyWebFetchUrl,
 } from '../src/permissions.mjs';
-import { judgeInterruptedOperation } from '../src/overseer.mjs';
+import { collectRecentOwnerApprovals, judgeInterruptedOperation, judgePermissionRisk } from '../src/overseer.mjs';
 import { Runtime } from '../src/runtime.mjs';
 
 test('workspace-grants: tolerates pure case differences on macOS APFS while still rejecting real symlinks', async (t) => {
@@ -233,4 +233,50 @@ test('permissions: isSafeOfflineSandboxedCommand fast-paths isolated offline wor
   assert.equal(isSafeOfflineSandboxedCommand('rm -rf /tmp/foo', {}, safeTask), false);
   assert.equal(isSafeOfflineSandboxedCommand('sudo ls', {}, safeTask), false);
   assert.equal(isSafeOfflineSandboxedCommand('osascript -e "beep"', {}, safeTask), false);
+});
+
+test('overseer: collectRecentOwnerApprovals filters owner-only approvals, ignores denials, and deduplicates', () => {
+  const events = [
+    { type: 'permission.resolved', data: { source: 'owner', decision: 'once', tool: 'process.run', target: 'cat ~/.ssh/config' } },
+    { type: 'permission.resolved', data: { source: 'owner', decision: 'deny', tool: 'process.run', target: 'rm -rf /tmp/foo' } },
+    { type: 'permission.resolved', data: { source: 'overseer', decision: 'allow', tool: 'process.run', target: 'ls -la' } },
+    { type: 'permission.resolved', data: { source: 'owner', decision: 'allow', tool: 'process.run', target: 'ssh nvidia@host nvidia-smi' } },
+    { type: 'permission.resolved', data: { source: 'owner', decision: 'once', tool: 'process.run', target: 'cat ~/.ssh/config' } },
+  ];
+  const recent = collectRecentOwnerApprovals(events, 8);
+  assert.deepEqual(recent, [
+    { tool: 'process.run', target: 'ssh nvidia@host nvidia-smi' },
+    { tool: 'process.run', target: 'cat ~/.ssh/config' },
+  ]);
+});
+
+test('overseer: judgePermissionRisk includes latestRequest and priorOwnerApprovals in review context', async () => {
+  let seenSystem = '';
+  let seenUser = '';
+  const mockProvider = {
+    id: 'mock-overseer',
+    label: 'Mock Overseer',
+    kind: 'local',
+    available: true,
+    async draft(messages) {
+      seenSystem = messages.find((m) => m.role === 'system')?.content || '';
+      seenUser = messages.find((m) => m.role === 'user')?.content || '';
+      return { text: JSON.stringify({ decision: 'allow', riskLevel: 'low', reason: 'Read-only continuation on owner-approved SSH host.' }) };
+    },
+  };
+  const verdict = await judgePermissionRisk({
+    provider: mockProvider,
+    toolName: 'process.run',
+    args: { command: 'ssh nvidia@launchpad.example "nvidia-smi"' },
+    target: 'ssh nvidia@launchpad.example "nvidia-smi"',
+    objective: 'Build the initial radio app',
+    latestRequest: 'SSH into launchpad.example and check GPU status',
+    priorOwnerApprovals: [{ tool: 'process.run', target: 'ssh nvidia@launchpad.example "hostname"' }],
+  });
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.decision, 'allow');
+  assert.match(seenSystem, /OWNER PRECEDENT/);
+  const parsed = JSON.parse(seenUser);
+  assert.equal(parsed.latestRequest, 'SSH into launchpad.example and check GPU status');
+  assert.deepEqual(parsed.priorOwnerApprovals, [{ tool: 'process.run', target: 'ssh nvidia@launchpad.example "hostname"' }]);
 });
