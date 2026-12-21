@@ -37,7 +37,9 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   const htmlRes = await fetch(root + sess.url);
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers.get('content-security-policy'), buildPreviewCsp(sess.token, new URL(root).host));
-  assert.match(htmlRes.headers.get('content-security-policy'), /connect-src 'none'/);
+  assert.match(htmlRes.headers.get('content-security-policy'), new RegExp(`connect-src http://127\\.0\\.0\\.1:\\d+/preview/${sess.token}/ data: blob:;`));
+  assert.match(htmlRes.headers.get('content-security-policy'), /allow-forms allow-downloads allow-modals/);
+  assert.doesNotMatch(htmlRes.headers.get('content-security-policy'), /allow-same-origin/);
   const htmlText = await htmlRes.text();
   assert.match(htmlText, /g0d-preview-console/);
   assert.match(htmlText, /localStorage/);
@@ -93,7 +95,7 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   const bundleCsp = bundleHtmlRes.headers.get('content-security-policy') || '';
   assert.match(bundleCsp, new RegExp(`script-src http://127\\.0\\.0\\.1:\\d+/preview/${bundleSess.token}/`));
   assert.match(bundleCsp, new RegExp(`style-src http://127\\.0\\.0\\.1:\\d+/preview/${bundleSess.token}/`));
-  assert.match(bundleCsp, /connect-src 'none'/);
+  assert.match(bundleCsp, new RegExp(`connect-src http://127\\.0\\.0\\.1:\\d+/preview/${bundleSess.token}/ data: blob:;`));
   const bundleHtml = await bundleHtmlRes.text();
   assert.match(bundleHtml, /<canvas id="g">/);
   assert.match(bundleHtml, /g0d-preview-console/);
@@ -103,6 +105,15 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   const bundleJs = await fetch(root + `/preview/${bundleSess.token}/app.js`, { headers: { origin: 'null' } });
   assert.equal(bundleJs.status, 200);
   assert.equal(bundleJs.headers.get('access-control-allow-origin'), '*');
+
+  // 7. Large inline HTML monolith (> 512 KiB, <= 2 MiB) previews cleanly without hitting 413
+  const largeHtml = `<!doctype html><html><body><canvas width="640" height="480"></canvas><!-- ${'x'.repeat(650 * 1024)} --></body></html>`;
+  const largeRes = await fetch(root + '/api/preview/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+    body: JSON.stringify({ html: largeHtml, name: 'monolith.html' }),
+  });
+  assert.equal(largeRes.status, 201);
   assert.match(await bundleJs.text(), /__GAME_READY = true/);
 
   // 7. Completed conversation task allows toggling Plan/Build mode for follow-up turns

@@ -369,7 +369,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     for(let i=0;i<100 && await ev('artifactDockState.key') !== 'first';i++) await new Promise(r=>setTimeout(r,25));
     assert.equal(await ev('artifactDockState.key'), 'first');
     assert.equal(await ev('document.querySelectorAll("#artifact-dock iframe").length'), 1);
-    assert.equal(await ev('document.querySelector(".artifact-iframe").getAttribute("sandbox")'), 'allow-scripts allow-pointer-lock');
+    assert.equal(await ev('document.querySelector(".artifact-iframe").getAttribute("sandbox")'), 'allow-scripts allow-pointer-lock allow-forms allow-downloads allow-modals');
     await pool.act(sid, { action: 'click', selector: '[data-preview-tab-close="first"]' }, { privacy: { localOnly: false } });
     for(let i=0;i<100 && await ev('artifactDockState.key') !== 'second';i++) await new Promise(r=>setTimeout(r,25));
     assert.equal(await ev('artifactDockState.key'), 'second');
