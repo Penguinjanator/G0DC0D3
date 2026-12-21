@@ -1552,6 +1552,18 @@ $('#net-pop-shell')?.addEventListener('change', async (event) => {
     syncSecurityPostureChrome();
   }
 });
+$('#net-pop-revoke')?.addEventListener('click', async event => {
+  const id = selectedId;
+  if (!id || selectedData?.task?.id !== id) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const { task } = await api(`/api/tasks/${encodeURIComponent(id)}/project-access`, { method: 'DELETE' });
+    if (selectedData?.task?.id === id) renderSelected({ ...selectedData, task }, true);
+    toast('Project API access revoked for this chat.');
+  } catch (err) { toast(err.message || 'Could not revoke project access.'); }
+  finally { button.disabled = false; }
+});
 $('#net-pop-settings')?.addEventListener('click', () => {
   $('#network-popover')?.classList.add('hidden');
   $('#header-airgap-pill')?.setAttribute('aria-expanded', 'false');

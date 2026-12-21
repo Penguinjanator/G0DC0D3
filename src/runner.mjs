@@ -174,6 +174,7 @@ export function bwrapCommandArgs({
   maskedFiles = [],
   readOnlyPaths = [],
   env = {},
+  useSanitizedSpawnEnv = false,
   network = false,
   command,
 }) {
@@ -263,9 +264,11 @@ export function bwrapCommandArgs({
   // Remount the root tmpfs read-only so auto-created ancestor dirs (e.g. /tmp/...) outside workspace/homeDir/tmpDir return EROFS.
   args.push('--remount-ro', '/');
   args.push('--chdir', cwd || workspace);
-  args.push('--clearenv');
-  for (const [k, v] of Object.entries(env)) {
-    args.push('--setenv', k, String(v));
+  // For project tokens the caller passes this same allowlisted env directly to
+  // spawn. Repeating it in --setenv would expose the temporary bearer in argv.
+  if (!useSanitizedSpawnEnv) {
+    args.push('--clearenv');
+    for (const [k, v] of Object.entries(env)) args.push('--setenv', k, String(v));
   }
   args.push('--');
   if (Array.isArray(command)) args.push(...command);
@@ -1360,6 +1363,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
         workspace: root, workspaceReadOnly, cwd: directory, scratch, homeDir: home, tmpDir: temporary, deniedDir, deniedFile,
         ...runtime, runtimeFileEntries, toolchainRoots, extraReadOnlyRoots, extraReadWriteRoots, systemEntries, resolvConfRealPath, maskedDirs, maskedFiles, readOnlyPaths,
         env, network: directNetwork,
+        useSanitizedSpawnEnv: Boolean(processEnv?.VENICE_API_KEY || processEnv?.OPENROUTER_API_KEY),
       };
       // Real launch probe (cached per platform+network+bwrap+workspace+grants, bounded): fails closed if user namespaces / AppArmor deny bwrap entry.
       const linuxProbeKey = `linux:${effectiveNetwork ? 1 : 0}:${bwrap}:${root}:${sourceDeps?.dir || ''}:${extraRootsSig}`;

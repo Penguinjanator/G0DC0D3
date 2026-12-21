@@ -1133,6 +1133,15 @@ function syncSecurityPostureChrome(privacyData = null) {
   setText('#net-pop-shell-note', blocked || (!shellEnabled
     ? 'Shell is off. Enable both to let commands go online in this chat only.'
     : 'Let commands connect to the internet or local services in this chat. For example, they can download tools your project needs.'));
+  const connections = activeTask?.projectConnections || [];
+  const granted = connections.filter(c => c.granted).map(c => c.label);
+  setVisible('#net-pop-project', !restricted && !s.strictZdr && !activeTask?.planMode && connections.length > 0);
+  setVisible('#net-pop-revoke', granted.length > 0);
+  setText('#net-pop-project-note', !shellNetOn
+    ? `Turn on Shell command network to let commands request ${connections.map(c => c.label).join(' or ')} access.`
+    : granted.length
+    ? `${granted.join(', ')} enabled for this chat until you revoke access or quit. Requests can cost credits.`
+    : `Commands can ask to use ${connections.map(c => c.label).join(' or ')}. Saved keys stay in Godmode.`);
   if (!pill) return;
   const show = prof !== 'standard' || hasScope || Boolean(s.strictZdr);
   pill.classList.toggle('hidden', !show);
