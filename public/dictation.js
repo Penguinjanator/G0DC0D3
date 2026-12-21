@@ -683,6 +683,9 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok) {
+        if (res.status === 503 || data?.code === 'WHISPER_START_FAILED' || data?.code === 'WHISPER_UNAVAILABLE') {
+          whisperInfo = { ...(whisperInfo || {}), available: false };
+        }
         throw new Error(data?.error || `Whisper HTTP ${res.status}`);
       }
       if (active?.id === session.id) {
@@ -693,7 +696,8 @@
       }
     } catch (err) {
       if (active?.id === session.id) {
-        handleNativeUpdate(session, '', true, err?.message || 'Local Whisper transcription failed.');
+        const fallbackNote = whisperInfo?.available === false ? ' Switched to system speech for next dictation.' : '';
+        handleNativeUpdate(session, '', true, (err?.message || 'Local Whisper transcription failed.') + fallbackNote);
       }
     }
   }
