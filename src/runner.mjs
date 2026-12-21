@@ -992,7 +992,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
           const sockStat = await fs.lstat(realSock);
           if (sockStat.isSocket()) {
             sshAuthSock = realSock;
-            env.SSH_AUTH_SOCK = realSock;
+            Object.assign(env, { SSH_AUTH_SOCK: realSock });
           }
         } catch {}
       }
