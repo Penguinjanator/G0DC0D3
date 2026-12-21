@@ -166,8 +166,25 @@ test('top bar switches the whole app, filters the picker and restores other pref
   assert.equal(await evaluate("document.getElementById('header-network-label').textContent"), 'Private');
   assert.equal(await evaluate("document.getElementById('header-airgap-pill').dataset.hint"), 'Privacy · Private mode on');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.private-check')).display !== 'none'"), true);
+  // Hold a real filtered response until the newer, unrestricted catalog has loaded.
+  await evaluate(`(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      if (args[0] !== '/api/providers/venice-models') return originalFetch(...args);
+      window.fetch = originalFetch;
+      const response = await originalFetch(...args);
+      return new Promise(resolve => { window.releaseCatalog = () => resolve(response); });
+    };
+    void loadVeniceCatalog().then(() => { window.catalogSettled = true; });
+    return true;
+  })()`);
+  await waitFor(() => evaluate("!!window.releaseCatalog && $('#net-pop-private').checked && !$('#net-pop-private').disabled && !refreshing"), 'filtered response held and switch ready');
   await click('#net-pop-private');
+  await waitFor(() => !app.runtime.getPrivacy().settings.privateOnly, 'Private mode disabled on server');
   await waitFor(() => evaluate("!state.privacy.settings.privateOnly && !refreshing && veniceCatalog.models.length === 3"), 'restored other models');
+  await evaluate('(window.releaseCatalog(), true)');
+  await waitFor(() => evaluate('!!window.catalogSettled'), 'older filtered response delivered');
+  assert.equal(await evaluate('veniceCatalog.models.length'), 3, 'late filtered response must not replace the restored catalog');
   assert.deepEqual(app.runtime.getPrivacy().settings, before);
 });
 

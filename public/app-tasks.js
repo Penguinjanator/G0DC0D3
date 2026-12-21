@@ -1862,6 +1862,7 @@ function openModels() {
   return openModelPicker(selectedId, $('#composer-model'));
 }
 let veniceRefreshing = false;
+let veniceCatalogRequest = 0;
 async function loadVeniceCatalog(force = false) {
   if (force) {
     if (veniceRefreshing) return;
@@ -1869,10 +1870,16 @@ async function loadVeniceCatalog(force = false) {
     renderVeniceCatalog();
     if ($('#model-picker')?.open) renderModelPicker();
   }
+  // A privacy change can start a new catalog load before the old response arrives.
+  const request = ++veniceCatalogRequest;
+  const connection = veniceCatalogConnection;
+  const current = () => request === veniceCatalogRequest && connection === veniceCatalogConnection;
   try {
-    veniceCatalog = await api('/api/providers/venice-models' + (force ? '?refresh=1' : ''));
-  } catch (error) { veniceCatalog = {...veniceCatalog, connected:Boolean(state.veniceConnectionId), stale:true, warning:error.message}; }
-  finally { if (force) veniceRefreshing = false; }
+    const catalog = await api('/api/providers/venice-models' + (force ? '?refresh=1' : ''));
+    if (current()) veniceCatalog = catalog;
+  } catch (error) {
+    if (current()) veniceCatalog = { ...veniceCatalog, connected: Boolean(state.veniceConnectionId), stale: true, warning: error.message };
+  } finally { if (force) veniceRefreshing = false; }
   renderVeniceCatalog();
   if ($('#model-picker')?.open) renderModelPicker();
   if ($('#settings-dialog')?.open) renderModelSettings();
