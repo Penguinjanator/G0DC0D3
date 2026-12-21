@@ -1090,5 +1090,31 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   if (manifest.bytes > byteLimit) throw fault('CONTEXT_LIMIT', `Mandatory task context and file manifest exceed the ${Math.round(byteLimit / 1024)} KiB context budget; narrow the task.`);
   if (taskAttachments) context.task.attachments = taskAttachments;
   if (effectiveTransparency) context.transparency = effectiveTransparency;
+  // Preserve same-provider interleaved thinking (reasoning_content) ONLY for tool-calling turns
+  // within the active user turn. Stored as a non-enumerable Map so portable JSON serialization,
+  // inspectPrompt, task.history, and cross-provider handoffs never see or leak it.
+  if (provider?.id && Array.isArray(history) && history.length) {
+    let lastUserSeq = 0;
+    for (const ev of history) {
+      if (ev && (ev.type === 'user.message' || ev.type === 'user.messages.applied' || ev.type === 'code.intent')) {
+        if (Number.isInteger(ev.seq) && ev.seq > lastUserSeq) lastUserSeq = ev.seq;
+      }
+    }
+    const toolReasoning = new Map();
+    for (const ev of history) {
+      if (!ev || ev.type !== 'model.response' || ev.data?.superseded) continue;
+      if (!Number.isInteger(ev.seq) || ev.seq <= lastUserSeq) continue;
+      if (ev.data?.providerId !== provider.id) continue;
+      const resp = ev.data?.response;
+      if (!resp || resp.type !== 'tool') continue;
+      const raw = typeof resp.thinking === 'string' && resp.thinking.trim()
+        ? resp.thinking.trim()
+        : (typeof resp.reasoning_content === 'string' && resp.reasoning_content.trim() ? resp.reasoning_content.trim() : '');
+      if (raw) toolReasoning.set(ev.seq, raw.slice(0, 12000));
+    }
+    if (toolReasoning.size) {
+      Object.defineProperty(context, 'sameProviderToolReasoning', { value: toolReasoning, enumerable: false, configurable: true });
+    }
+  }
   return context;
 }
