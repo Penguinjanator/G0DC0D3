@@ -84,6 +84,27 @@ export const DEEP_QUERY_HELPERS = `
   }
 `;
 
+// A permission probe must not take a new snapshot, focus a field, scroll,
+// create references or include form values. The raw result stays in the host.
+export const REVIEW_TARGET_SCRIPT = `(({ ref, selector, action, x, y }) => {
+  ${DEEP_QUERY_HELPERS}
+  const doc = { url: location.href, document: performance.timeOrigin };
+  if (!['click','double_click','type','press','select','hover'].includes(action)) return doc;
+  const coordinate = Number.isFinite(x) && Number.isFinite(y);
+  const el = coordinate ? document.elementFromPoint(x, y) :
+    ref || selector ? getTarget(ref, selector).el : ['press','type'].includes(action) ? deepActiveElement() : null;
+  if (!el || el === document.body) return null;
+  const control = el.closest('a,button,input,select,textarea,[role]') || el;
+  const sensitive = control.type === 'password' || control.type === 'file' ||
+    /(?:cc-|one-time-code|password|webauthn)/i.test(control.autocomplete || '');
+  const label = sensitive ? '' : control.getAttribute('aria-label') || control.getAttribute('title') ||
+    (control.matches('button,a,summary') && !control.isContentEditable ? control.textContent : '');
+  const submit = Boolean(control.form && ['submit','image'].includes(control.type));
+  return { ...doc, coordinate, sensitive, submit, tag: control.localName,
+    label: String(label || '').trim().slice(0, 240),
+    destination: control.href || (control.form && (control.formAction || control.form.action)) || '' };
+})`;
+
 export const SNAPSHOT_SCRIPT = `(({ maxChars, namespace, sequence, ref, selector }) => {
   ${DEEP_QUERY_HELPERS}
   const target = ref || selector ? getTarget(ref, selector) : null;

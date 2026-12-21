@@ -1071,7 +1071,7 @@ export class Broker {
     }
     return entries.map(entry => entry.aliasOf ? entry.aliasOf.entry.result : entry.result);
   }
-  async _execute(taskId, call, { epoch, signal, expectedHash, onOutput, outbound, authorize, readOnly = false } = {}) {
+  async _execute(taskId, call, { epoch, signal, expectedHash, onOutput, outbound, authorize, reviewedTarget, readOnly = false } = {}) {
     const task = this.assertCurrent(taskId, epoch, signal);
     if (!call || typeof call.id !== 'string' || !call.id || call.id.length > 240 || !TOOLS.some(tool => tool.name === call.name) || !call.args || typeof call.args !== 'object' || Array.isArray(call.args)) throw error('INVALID_TOOL', 'Invalid tool call identity, name, or arguments.');
     if (authorize && !authorize(task)) throw error('PERMISSION_DENIED', 'Access changed before dispatch.');
@@ -1516,11 +1516,11 @@ export class Broker {
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;
       } else if (call.name === 'browser.act') {
         this.assertCurrent(taskId, epoch, signal);
-        const res = await this.browser.act(taskId, call.args, outbound || {}, { signal });
+        const res = await this.browser.act(taskId, call.args, outbound || {}, { signal, reviewedTarget });
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;
       } else if (call.name === 'browser.eval') {
         this.assertCurrent(taskId, epoch, signal);
-        const res = await this.browser.evaluate(taskId, call.args, outbound || {}, { signal });
+        const res = await this.browser.evaluate(taskId, call.args, outbound || {}, { signal, reviewedTarget });
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;
       } else if (call.name === 'browser.close') {
         result = await this.browser.closeSession(taskId);

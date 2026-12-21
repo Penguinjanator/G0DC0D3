@@ -1658,6 +1658,7 @@ export class RuntimeOverseerOpsMixin {
         call: { id: approval.callId, name: approval.tool, args: approval.args || {} },
         argsHash: curHash, snapshotHash: approval.snapshotHash, epoch: current.epoch,
         scope: this._approvalScope(current, approval.tool),
+        ...(approval.reviewedTarget ? { reviewedTarget: approval.reviewedTarget } : {}),
         // Folder and provider access never imply consent to the operation.
         once: approval.kind === 'command_grant' || (!approval.kind && decision === 'once'),
       } : null;

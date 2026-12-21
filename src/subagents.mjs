@@ -1,3 +1,4 @@
+import { projectEvidence } from './permission-review.mjs';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -1278,7 +1279,12 @@ export async function driveSubagentSession(session, {
               const priorOwnerApprovals = parentTask?.id && typeof runtime?.store?.getRecentEvents === 'function'
                 ? collectRecentOwnerApprovals(runtime.store.getRecentEvents(parentTask.id, 200))
                 : [];
+              // Worktree evidence must describe the worker's copy, never the lead’s files.
+              const worktree = session.mode === 'worktree' && tc.name === 'process.run' &&
+                !session.toolsUsed.some(tool => SUBAGENT_WORKTREE_WRITE_TOOLS.has(tool) || tool === 'process.run')
+                ? session.baselineSnapshot : null;
               const verdict = await judgePermissionRisk({
+                evidence: projectEvidence(tc, worktree, freshParent.initialSnapshot),
                 provider: overseer.provider,
                 backupProviders: overseer.backupProviders,
                 toolName: tc.name,

@@ -6,6 +6,12 @@ const MIN_INTERVAL_SEC = 5;
 const MAX_ITERATIONS = 200;
 const VALID_WAKE_ON = new Set(['never', 'any', 'subagent', 'process']);
 
+// Keep the reviewer's description and the actual timer limit identical.
+export function timerIterations(args) {
+  if (args.durationSeconds != null) return 1;
+  return Math.max(1, Math.min(MAX_ITERATIONS, Number.isInteger(args.maxIterations) ? args.maxIterations : 20));
+}
+
 /**
  * Manages per-task one-shot wait timers, recurring interval schedules,
  * and reactive early wakeups (e.g., when a background subagent or daemon settles).
@@ -73,9 +79,7 @@ export class TaskTimerManager {
     }
     const seconds = Math.round(rawSec);
     const wakeOn = VALID_WAKE_ON.has(args.wakeOn) ? args.wakeOn : 'never';
-    const maxIterations = mode === 'once'
-      ? 1
-      : Math.max(1, Math.min(MAX_ITERATIONS, Number.isInteger(args.maxIterations) ? args.maxIterations : 20));
+    const maxIterations = timerIterations(args);
     const label = typeof args.label === 'string' && args.label.trim() ? args.label.trim().slice(0, 80) : null;
 
     const map = this._taskMap(taskId);

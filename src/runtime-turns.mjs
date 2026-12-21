@@ -1,4 +1,5 @@
 /* Extracted Runtime turn-execution loop: RuntimeTurnsMixin */
+import { projectEvidence } from './permission-review.mjs';
 import { suggestedProjectCheck } from './project-check.mjs';
 import { runAnswerRace } from './answer-race.mjs';
 import { stitchContinuation } from './providers.mjs';
@@ -1058,6 +1059,8 @@ export class RuntimeTurnsMixin {
           }
           const approvedOnce = replay?.once && replay.call === call;
           const localPreview = this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback === true;
+          let reviewedTarget = replay?.call === call ? replay.reviewedTarget : undefined;
+          let screenedCache;
           let effectiveAction = routineAction(permTask, call, perm, localPreview);
           let effectiveReason = perm.reason || perm.rule?.reason || null;
           if (finalAnswer && (effectiveAction !== 'allow' || !perm.rule?.routine ||
@@ -1114,8 +1117,12 @@ export class RuntimeTurnsMixin {
                 if (!taskCache) { taskCache = new Map(); this._autoPermissionCache.set(id, taskCache); }
                 const outbound = this.outboundOptions();
                 const sandboxContext = permissionSandboxContext(permTask, call, outbound.privacy);
-                const cacheKey = `${overseer.provider.id}:${call.name}:${sha256(stableJson([call.args || {}, sandboxContext, permTask.contractVersion, permTask.followups?.at(-1)?.message || '']))}`;
-                const cached = taskCache.get(cacheKey);
+                const pageAction = call.name === 'browser.act' || call.name === 'browser.eval';
+                const cacheable = !writes && !pageAction && !['mcp.call', 'workflow.run', 'task.schedule'].includes(call.name);
+                const cacheKey = cacheable && sha256(stableJson([overseer.provider.id, call.name, call.args || {},
+                  sandboxContext, snapshot.snapshotHash, permTask.contractVersion, permTask.followups?.at(-1)?.message || '']));
+                const cached = cacheKey && taskCache.get(cacheKey);
+                screenedCache = taskCache;
                 if (cached && (Date.now() - cached.at) < 10 * 60 * 1000) {
                   effectiveAction = 'allow';
                   effectiveReason = `${cached.reason} (cached)`;
@@ -1135,28 +1142,36 @@ export class RuntimeTurnsMixin {
                   });
                   const priorOwnerApprovals = collectRecentOwnerApprovals(this.store.getRecentEvents(id, 200));
                   const latestRequest = permTask.followups?.at(-1)?.message || '';
-                  const verdict = await judgePermissionRisk({
-                    provider: overseer.provider,
-                    backupProviders: overseer.backupProviders,
-                    toolName: call.name,
-                    args: call.args || {},
-                    target: perm.target,
-                    objective: permTask.objective,
-                    latestRequest,
-                    priorOwnerApprovals,
-                    customInstructions: overseer.settings.customInstructions,
-                    sandboxContext,
-                    ...outbound,
-                    signal: controller.signal
-                  });
+                  const page = pageAction && this.broker.browser?.reviewTarget
+                    ? await this.broker.browser.reviewTarget(id, call.args, controller.signal).catch(() => null)
+                    : null;
+                  if (!this._current(id, epoch, controller.signal)) break;
+                  reviewedTarget = page?.fingerprint;
+                  const verdict = pageAction && (!reviewedTarget || page.needsOwner)
+                    ? { decision: 'ask', reason: 'Review this sensitive or unresolved browser target before continuing.' }
+                    : await judgePermissionRisk({
+                      evidence: page ? { browser: page.browser } : projectEvidence(call, writes ? null : snapshot, permTask.initialSnapshot),
+                      provider: overseer.provider,
+                      backupProviders: overseer.backupProviders,
+                      toolName: call.name,
+                      args: call.args || {},
+                      target: perm.target,
+                      objective: permTask.objective,
+                      latestRequest,
+                      priorOwnerApprovals,
+                      customInstructions: overseer.settings.customInstructions,
+                      sandboxContext,
+                      ...outbound,
+                      signal: controller.signal
+                    });
                   if (!this._current(id, epoch, controller.signal)) break;
                   // A permission or reviewer change invalidates even a verdict still in flight.
                   const valid = this._autoPermissionCache.get(id) === taskCache;
                   effectiveAction = valid ? verdict.decision : 'deny';
                   effectiveReason = valid ? verdict.reason || effectiveReason : 'Permissions changed during review. Request the action again.';
                   if (effectiveAction === 'allow') {
-                    if (taskCache.size >= 64) taskCache.delete(taskCache.keys().next().value);
-                    taskCache.set(cacheKey, { decision: 'allow', reason: effectiveReason, providerId: verdict.providerId, at: Date.now() });
+                    if (cacheKey && taskCache.size >= 64) taskCache.delete(taskCache.keys().next().value);
+                    if (cacheKey) taskCache.set(cacheKey, { decision: 'allow', reason: effectiveReason, providerId: verdict.providerId, at: Date.now() });
                     const approvedPayload = {
                       callId: call.id, tool: call.name, target: perm.target,
                       overseerProviderId: verdict.providerId, reason: effectiveReason
@@ -1233,6 +1248,7 @@ export class RuntimeTurnsMixin {
               target: perm.target,
               rule: perm.rule,
               reason: effectiveReason,
+              ...(reviewedTarget ? { reviewedTarget } : {}),
               suggestedPattern: connectionRequest ? null : derivePatternRule(call.name, call.args || {}),
               ...connectionRequest,
               risk: assessToolRisk(call.name, call.args || {}),
@@ -1334,7 +1350,9 @@ export class RuntimeTurnsMixin {
                 ? (observedHashes.has(normWritePath) ? observedHashes.get(normWritePath) : (isExternalOrArtifactWrite ? undefined : null))
                 : undefined;
               result = await this.broker.execute(id, call, { epoch, signal: controller.signal, expectedHash: writeExpectedHash, onOutput, readOnly: Boolean(finalAnswer), outbound: this.outboundOptions(),
-                authorize: routine || replay ? current => {
+                reviewedTarget,
+                authorize: routine || replay || screenedCache ? current => {
+                  if (screenedCache && this._autoPermissionCache?.get(id) !== screenedCache) return false;
                   if (this.getTransparencyConfig().tools?.[call.name]?.enabled === false) return false;
                   if (finalAnswer && evaluatePermission(this._dispatchPermissionRules(current), 'check.run', {}).action !== 'allow') return false;
                   if (replay && replay.scope !== this._approvalScope(current, call.name)) return false;

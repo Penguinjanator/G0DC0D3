@@ -210,3 +210,53 @@ test('unavailable actions never request grants', async t => {
     assert.equal(rt.getOperations(id)[0].result.error.code,'PERMISSION_DENIED');
   }
 });
+
+test('a screened command can inspect package metadata once before it asks, with no command executed', async t => {
+  const call = {id:'inspect',name:'process.run',args:{command:'npm test'}};
+  const files = {'package.json': JSON.stringify({scripts:{test:'node --test',posttest:'private-code'}})};
+  const {rt,id} = await fixture(t,[{type:'tool',calls:[call]}],PERMISSION_PRESETS.auto,files);
+  const reviews = [];
+  rt.providers.get('synthetic').draft = async messages => {
+    const request = JSON.parse(messages[1].content);
+    reviews.push(request);
+    const decision = request.inspection ? 'ask' : 'inspect';
+    return {text:JSON.stringify({decision,riskLevel:'medium',reason:'Review the hook.'})};
+  };
+  rt.updateOverseer({enabled:true,providerId:'synthetic',autoJudgeAmbiguous:false,autoUnblockStuck:false});
+  const end = await rt.run(id);
+  assert.equal(reviews.length,2);
+  assert.equal(reviews[1].inspection.hasPostHook,true);
+  assert.doesNotMatch(JSON.stringify(reviews),/private-code/);
+  assert.equal(end.pendingApproval?.tool,'process.run');
+  assert.equal(rt.getOperations(id).length,0);
+});
+
+test('screened browser calls bind the reviewed control and keep sensitive input away from the judge', async t => {
+  const click = {id:'preview',name:'browser.act',args:{action:'click',ref:'e17'}};
+  const type = {id:'secret',name:'browser.act',args:{action:'type',ref:'e18',text:'fixture-password'}};
+  const {rt,id} = await fixture(t,[{type:'tool',calls:[click]},{type:'tool',calls:[type]}],PERMISSION_PRESETS.autonomous);
+  const reviews = [], dispatched = [];
+  rt.providers.get('synthetic').draft = async messages => {
+    reviews.push(JSON.parse(messages[1].content));
+    return {text:JSON.stringify({decision:'allow',riskLevel:'low',reason:'Open preview.'})};
+  };
+  rt.updateOverseer({enabled:true,providerId:'synthetic',autoJudgeAmbiguous:false,autoUnblockStuck:false});
+  const browser = {origin:'https://example.test',control:'button',hints:['preview']};
+  rt.broker.browser.reviewTarget = async (_, args) => ({browser,fingerprint:args.ref,needsOwner:args.ref==='e18'});
+  rt.broker.browser.act = async (_id,_args,_opts,options) => {
+    dispatched.push(options.reviewedTarget);
+    return {ok:true};
+  };
+  const end = await rt.run(id);
+  assert.deepEqual(dispatched,['e17']);
+  assert.equal(reviews.length,1);
+  assert.deepEqual(reviews[0].browser,browser);
+  assert.equal(end.pendingApproval?.args.ref,'e18');
+  const explanation = await rt.explainPendingApproval(id,{approvalId:end.pendingApproval.id});
+  assert.equal(explanation.recommendation,'caution');
+  assert.doesNotMatch(JSON.stringify(reviews),/fixture-password/);
+  rt.resolveApproval(id,approve(end.pendingApproval));
+  rt.resume(id);
+  await rt.run(id);
+  assert.deepEqual(dispatched,['e17','e18']);
+});
