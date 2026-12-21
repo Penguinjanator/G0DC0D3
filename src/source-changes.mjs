@@ -104,7 +104,7 @@ export class SourceChanges {
     return { content, hash: sha256(bytes), mode: stat.mode & 0o777, identity: identity(stat), parents };
   }
   base(task) {
-    const files = new Map(task.initialSnapshot.files.map(file => [file.path, file.content]));
+    const files = new Map((task.initialSnapshot?.files || []).map(file => [file.path, file.content]));
     for (const application of this.store.getSourceApplications(task.id)) for (const file of application.files) {
       if (file.state === 'applied') { if (file.after === null) files.delete(file.path); else files.set(file.path, file.after); }
       if (file.state === 'undone') { if (file.before === null) files.delete(file.path); else files.set(file.path, file.before); }
