@@ -1,6 +1,7 @@
 'use strict';
 
-let promptLibrary = [], promptRevision = '', commandBeingEdited = null;
+let promptLibrary = [], promptCatalog = [], promptCatalogCategories = [], promptRevision = '', commandBeingEdited = null;
+let promptActiveTab = 'mine', promptCatalogCategory = 'all';
 let libraryRequest = 0, writingCommand = false, revisionRequest = 0, proposing = false;
 const commandTagPattern = /^(![A-Z][A-Z0-9_-]{0,30}\+?)(?:\s+([\s\S]*))?$/i;
 function expandPromptCommand(message, limit) {
@@ -15,9 +16,100 @@ function expandPromptCommand(message, limit) {
 }
 
 function showPromptLibrary(data) {
-  promptLibrary = data.commands;
+  promptLibrary = Array.isArray(data?.commands) ? data.commands : [];
+  if (Array.isArray(data?.catalog)) promptCatalog = data.catalog;
+  if (Array.isArray(data?.categories)) promptCatalogCategories = data.categories;
   promptRevision = data.revision;
+  const mineCount = $('#prompt-mine-count');
+  if (mineCount) mineCount.textContent = String(promptLibrary.length);
+  const catCount = $('#prompt-catalog-count');
+  if (catCount) catCount.textContent = String(promptCatalog.length);
   renderPromptList();
+  renderPromptCatalog();
+}
+function setPromptLibraryTab(tab) {
+  promptActiveTab = tab === 'catalog' ? 'catalog' : 'mine';
+  const isCatalog = promptActiveTab === 'catalog';
+  $('#prompt-tab-mine')?.classList.toggle('is-active', !isCatalog);
+  $('#prompt-tab-mine')?.setAttribute('aria-selected', String(!isCatalog));
+  $('#prompt-tab-catalog')?.classList.toggle('is-active', isCatalog);
+  $('#prompt-tab-catalog')?.setAttribute('aria-selected', String(isCatalog));
+  if ($('#prompt-pane-mine')) $('#prompt-pane-mine').hidden = isCatalog;
+  if ($('#prompt-pane-catalog')) $('#prompt-pane-catalog').hidden = !isCatalog;
+  if (isCatalog) renderPromptCatalog();
+}
+function categoryLabelFor(id) {
+  return promptCatalogCategories.find(c => c.id === id)?.label || id;
+}
+function renderPromptCatalog() {
+  const catsEl = $('#prompt-catalog-cats');
+  const gridEl = $('#prompt-catalog-grid');
+  const addCatBtn = $('#prompt-catalog-add-cat');
+  if (!catsEl || !gridEl) return;
+  const installed = new Set(promptLibrary.map(c => c.tag));
+  const cats = [{ id: 'all', label: 'All' }, ...promptCatalogCategories];
+  catsEl.innerHTML = cats.map(c => {
+    const active = c.id === promptCatalogCategory;
+    const count = c.id === 'all' ? promptCatalog.length : promptCatalog.filter(i => i.category === c.id).length;
+    return '<button type="button" class="prompt-cat-pill' + (active ? ' is-active' : '') + '" role="tab" aria-selected="' + active + '" data-prompt-cat="' + escapeHTML(c.id) + '">' + escapeHTML(c.label) + ' <small>' + count + '</small></button>';
+  }).join('');
+  const query = ($('#prompt-catalog-search')?.value || '').trim().toLowerCase();
+  const visible = promptCatalog.filter(item => {
+    if (promptCatalogCategory !== 'all' && item.category !== promptCatalogCategory) return false;
+    if (!query) return true;
+    return (item.tag + ' ' + item.summary + ' ' + item.prompt + ' ' + categoryLabelFor(item.category)).toLowerCase().includes(query);
+  });
+  const missingInView = visible.filter(item => !installed.has(item.tag));
+  if (addCatBtn) {
+    addCatBtn.hidden = missingInView.length === 0;
+    addCatBtn.disabled = writingCommand;
+    addCatBtn.textContent = promptCatalogCategory === 'all'
+      ? '+ Add all (' + missingInView.length + ')'
+      : '+ Add ' + categoryLabelFor(promptCatalogCategory) + ' (' + missingInView.length + ')';
+  }
+  if (!visible.length) {
+    gridEl.innerHTML = '<p class="field-help">No matching meta-prompts in this category.</p>';
+    return;
+  }
+  gridEl.innerHTML = visible.map(item => {
+    const isAdded = installed.has(item.tag);
+    return '<article class="prompt-booklet-card' + (isAdded ? ' is-added' : '') + '">'
+      + '<div class="prompt-booklet-head"><strong class="prompt-booklet-tag">' + escapeHTML(item.tag) + '</strong><span class="prompt-booklet-cat">' + escapeHTML(categoryLabelFor(item.category)) + '</span></div>'
+      + '<p class="prompt-booklet-summary">' + escapeHTML(item.summary) + '</p>'
+      + '<details class="prompt-booklet-preview"><summary>Preview prompt</summary><p>' + escapeHTML(item.prompt) + '</p></details>'
+      + '<div class="prompt-booklet-actions">'
+      + (isAdded
+        ? '<span class="prompt-added-pill">Added</span><button type="button" class="button button-quiet" data-prompt-catalog-use="' + escapeHTML(item.tag) + '">Use</button>'
+        : '<button type="button" class="button button-secondary" data-prompt-catalog-add="' + escapeHTML(item.tag) + '"' + (writingCommand ? ' disabled' : '') + '>+ Add</button>')
+      + '</div></article>';
+  }).join('');
+}
+async function addCatalogCommands(items) {
+  if (writingCommand || !Array.isArray(items) || !items.length) return;
+  writingCommand = true;
+  renderPromptCatalog();
+  let added = 0;
+  try {
+    for (const item of items) {
+      if (promptLibrary.some(c => c.tag === item.tag)) continue;
+      const saved = await api('/api/prompt-commands', {
+        method: 'PUT',
+        body: JSON.stringify({ tag: item.tag, originalTag: item.tag, version: null, prompt: item.prompt })
+      });
+      libraryRequest++;
+      promptLibrary = saved.commands;
+      promptRevision = saved.revision;
+      added += 1;
+    }
+    showPromptLibrary({ commands: promptLibrary, revision: promptRevision, catalog: promptCatalog, categories: promptCatalogCategories });
+    if (added === 1) settingsFeedback(items[0].tag + ' added to your commands. Type ' + items[0].tag + ' in chat to use.');
+    else if (added > 1) settingsFeedback(added + ' meta-prompts added to your commands.');
+  } catch (error) {
+    settingsFeedback(error.message, true);
+  } finally {
+    writingCommand = false;
+    renderPromptCatalog();
+  }
 }
 async function loadPromptLibrary(revision) {
   if (revision && revision === promptRevision) return;
@@ -85,7 +177,41 @@ async function savePrompt(remove) {
   } catch (error) { settingsFeedback(error.message,true); }
   finally { writingCommand=false; controls.forEach(el=>{ el.disabled = el.id === 'prompt-propose' ? proposing : false; }); }
 }
-$('#prompt-search').addEventListener('input',renderPromptList);
+$('#prompt-search')?.addEventListener('input',renderPromptList);
+$('#prompt-tab-mine')?.addEventListener('click',()=>setPromptLibraryTab('mine'));
+$('#prompt-tab-catalog')?.addEventListener('click',()=>setPromptLibraryTab('catalog'));
+$('#prompt-catalog-search')?.addEventListener('input',renderPromptCatalog);
+$('#prompt-catalog-cats')?.addEventListener('click',event=>{
+  const btn = event.target.closest('[data-prompt-cat]');
+  if (!btn) return;
+  promptCatalogCategory = btn.dataset.promptCat || 'all';
+  renderPromptCatalog();
+});
+$('#prompt-catalog-add-cat')?.addEventListener('click',()=>{
+  const installed = new Set(promptLibrary.map(c => c.tag));
+  const query = ($('#prompt-catalog-search')?.value || '').trim().toLowerCase();
+  const toAdd = promptCatalog.filter(item => {
+    if (installed.has(item.tag)) return false;
+    if (promptCatalogCategory !== 'all' && item.category !== promptCatalogCategory) return false;
+    if (!query) return true;
+    return (item.tag + ' ' + item.summary + ' ' + item.prompt + ' ' + categoryLabelFor(item.category)).toLowerCase().includes(query);
+  });
+  void addCatalogCommands(toAdd);
+});
+$('#prompt-catalog-grid')?.addEventListener('click',event=>{
+  const addBtn = event.target.closest('[data-prompt-catalog-add]');
+  if (addBtn) {
+    const item = promptCatalog.find(c => c.tag === addBtn.dataset.promptCatalogAdd);
+    if (item) void addCatalogCommands([item]);
+    return;
+  }
+  const useBtn = event.target.closest('[data-prompt-catalog-use]');
+  if (useBtn) {
+    settingsReturnFocus = $('#composer-input');
+    $('#settings-dialog').close();
+    insertPromptTag(useBtn.dataset.promptCatalogUse);
+  }
+});
 $('#prompt-new').addEventListener('click',()=>editPrompt(null));
 $('#prompt-back').addEventListener('click',closePromptEditor);
 $('#prompt-list').addEventListener('click',event=>{
