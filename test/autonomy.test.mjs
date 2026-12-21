@@ -103,7 +103,19 @@ test('automatic check requires an unchanged manifest, current edits and both too
   const task={...offline,initialSnapshot:snapshot,acceptance:{mode:'owner'}};
   const edit={epoch:1,name:'repo.write',status:'succeeded'};
   const select=(patch={},rules=balanced,ops=[edit])=>suggestedProjectCheck({...task,...patch},snapshot,rules,ops,1);
-  assert.equal(select().args.command,'npm test');
+  const expected = process.platform === 'win32' ? 'node test.js' : 'npm test';
+  assert.equal(select().args.command,expected);
+  const windows = (rules = balanced) => suggestedProjectCheck(task,snapshot,rules,[edit],1,'win32');
+  assert.equal(windows().args.command,'node test.js');
+  for (const pattern of ['npm test','node test.js']) {
+    for (const action of ['deny','ask'])
+      assert.equal(windows([...balanced,{tool:'process.run',pattern,action}]),null);
+  }
+  for (const scripts of [{pretest:'node prepare.js'}, {posttest:'node clean.js'}, {test:'node test.js && node extra.js'}]) {
+    snapshot.files[0].content = JSON.stringify({scripts:{test:'node test.js',...scripts}});
+    assert.equal(windows().args.command,'npm test');
+  }
+  snapshot.files[0].content = '{"scripts":{"test":"node test.js"}}';
   for (const patch of [{initialSnapshot:{}},{checks:[{}]},{objective:"Don't run tests"},{workspaceMode:'live_rw'}])
     assert.equal(select(patch),null);
   for (const tool of ['process.run','check.run'])
@@ -120,7 +132,7 @@ test('a real sandbox check runs once without granting acceptance or changing the
   const end = await rt.run(id);
   const ops = rt.getOperations(id);
   assert.deepEqual(ops.map(o=>o.name), ['repo.write','process.run']);
-  assert.equal(ops[1].args.command,'npm test');
+  assert.equal(ops[1].args.command,process.platform === 'win32' ? 'node test.js' : 'npm test');
   assert.equal(ops[1].result.exitCode,0, JSON.stringify(ops[1].result).slice(0,500));
   assert.equal(end.calls,2);
   assert.equal(end.verification.status,'unknown');
