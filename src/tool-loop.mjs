@@ -3,8 +3,9 @@ import { sha256, stableJson } from './stable-json.mjs';
 const WINDOW = 8;
 // These observations can change without a workspace edit or an agent action.
 // Deduplicate them within a batch, then let the progress tracker compare actual results.
-const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'browser.screenshot']);
+const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'browser.screenshot', 'browser.eval']);
 const FILE_EDITS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
+const EXTERNAL_STATE_TOOLS = new Set(['browser.open', 'browser.act', 'browser.eval', 'process.start', 'process.stop', 'agent.wait']);
 const SYNTHESIZE = 'Synthesize your answer now from prior results. Reply in text without tools. State any remaining uncertainty.';
 export const toolSignature = call => sha256(stableJson([call.name, call.args ?? {}]));
 
@@ -102,11 +103,12 @@ export class ToolLoop {
       }
     }
     const edited = FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash);
-    if (!edited && call.name !== 'process.run') return;
+    const externalChanged = EXTERNAL_STATE_TOOLS.has(call.name);
+    if (!edited && !externalChanged && call.name !== 'process.run') return;
     for (const [key, row] of this.recent) {
       // A shell command must never invalidate itself. A later, separately
-      // requested command after an edit still goes through normal permissions.
-      if (row.tool === 'check.run' || (edited && row.tool === 'process.run')) {
+      // requested command after an edit or browser/server step still goes through normal permissions.
+      if (row.tool === 'check.run' || ((edited || externalChanged) && row.tool === 'process.run')) {
         this.recent.delete(key);
         if (row.tool === 'check.run') this.batch.delete(key);
       }
