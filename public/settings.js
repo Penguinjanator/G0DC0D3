@@ -319,32 +319,12 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         </div>
         <div class="permission-presets" role="group" aria-label="Permission presets">
           ${workspacePermissionChoices().map(c => `<button type="button" class="permission-preset-card" data-permission-preset="${c.id}" aria-pressed="false">
-            <div class="perm-preset-head"><strong>${c.label}</strong></div><span>${c.desc}</span>
+            <div class="perm-preset-head"><strong>${c.label}</strong>${c.badge ? `<span class="perm-risk-badge ${c.badgeClass || ''}">${c.badge}</span>` : ''}</div><span>${c.desc}</span>
           </button>`).join('')}
         </div>
-        <p class="field-help">With Shell on, Balanced and Autonomous can run project code and check edits automatically in offline copies. Live folders, extra folders and network access require command review. Overseer can screen dependency installs with scripts disabled.</p>
-        <details><summary>More modes</summary>
-        <div class="permission-presets" role="group" aria-label="Additional presets">
-          <button type="button" class="permission-preset-card" data-permission-preset="permissive" aria-pressed="false">
-            <div class="perm-preset-head"><strong>YOLO (Auto-Run All)</strong><span class="perm-risk-badge risk-high">High risk</span></div>
-            <span>Runs edits and workspace commands automatically without confirmation prompts (hard blocks still apply).</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="auto" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Overseer (AI Screened)</strong><span class="perm-risk-badge risk-elevated">Elevated</span></div>
-            <span>Overseer screens shell commands, deletes &amp; fetches; pauses only when an action looks high-impact.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="acceptEdits" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Auto-Edit · Ask Commands</strong><span class="perm-risk-badge risk-moderate">Moderate</span></div>
-            <span>Auto-approves file edits; pauses to ask before shell commands, deletes &amp; commits.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="safe" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Ask Shell &amp; Deletes</strong><span class="perm-risk-badge risk-balanced">Balanced</span></div>
-            <span>Allows reads and edits. Asks for most commands, deletes, commits and MCP calls.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="default" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Ask Every Action</strong><span class="perm-risk-badge risk-strict">Strict</span></div>
-            <span>Pauses to confirm every file edit, delete, shell command, browser action, memory write, and git commit.</span>
-          </button>
+        <p class="field-help">With Shell on, Balanced and Overseer can run project code and check edits automatically in offline copies. Live folders, extra folders and network access require command review. Overseer can screen dependency installs with scripts disabled.</p>
+        <details><summary>Advanced modes</summary>
+        <div class="permission-presets" role="group" aria-label="Advanced presets">
           <button type="button" class="permission-preset-card" data-permission-preset="dontAsk" aria-pressed="false">
             <div class="perm-preset-head"><strong>Headless CI (No Prompts)</strong><span class="perm-risk-badge risk-strict">Locked</span></div>
             <span>Never prompts; silently denies shell commands, deletes, browser actions &amp; commits for unattended runs.</span>
@@ -1464,9 +1444,10 @@ function rulesSignature(rules) {
 
 function workspacePermissionChoices() {
   return [
-    { id: 'review', icon: '◎', label: 'Review', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
-    { id: 'balanced', icon: '⛨', label: 'Balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
-    { id: 'autonomous', icon: '✦', label: 'Autonomous', desc: 'Same local access as Balanced. Overseer screens browser actions and integrations. You decide if unavailable.' },
+    { id: 'review', icon: '◎', label: 'Review', badge: 'Strict', badgeClass: 'risk-strict', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
+    { id: 'balanced', icon: '⛨', label: 'Balanced', badge: 'Default', badgeClass: 'risk-balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
+    { id: 'autonomous', icon: '✦', label: 'Overseer', badge: 'AI Screened', badgeClass: 'risk-elevated', desc: 'Same local access as Balanced. Overseer AI screens commands, browser actions and integrations; you decide if unavailable.' },
+    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', badgeClass: 'risk-high', desc: 'Runs edits and workspace commands automatically without confirmation prompts (hard safety blocks still apply).' },
   ];
 }
 
@@ -1561,8 +1542,9 @@ function renderPermissionsSection() {
   setText('#permission-gate-scope-note', `${baseScopeNote}${autoOverseerHint}`);
   setText('#permission-gate-badge', permissionSummary(activeRules));
 
+  const visualPreset = preset === 'auto' ? 'autonomous' : preset === 'default' ? 'review' : (preset === 'safe' || preset === 'acceptEdits') ? 'balanced' : preset;
   $$('[data-permission-preset]').forEach(btn => {
-    const active = btn.dataset.permissionPreset === preset;
+    const active = btn.dataset.permissionPreset === visualPreset;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
