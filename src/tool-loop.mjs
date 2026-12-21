@@ -3,9 +3,14 @@ import { sha256, stableJson } from './stable-json.mjs';
 const WINDOW = 8;
 // These observations can change without a workspace edit or an agent action.
 // Deduplicate them within a batch, then let the progress tracker compare actual results.
-const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'browser.screenshot', 'browser.eval']);
+const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'browser.screenshot']);
+// A status lookup may change between turns. General JS can click or submit,
+// so keep the normal repeat guard for calls, assignments and other expressions.
+const isLivePoll = call => LIVE_POLLS.has(call.name) || (call.name === 'browser.eval' &&
+  typeof call.args?.expression === 'string' &&
+  /^(?:window|document|globalThis)(?:\??\.[$\w]+)+;?$/.test(call.args.expression.trim()));
 const FILE_EDITS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
-const EXTERNAL_STATE_TOOLS = new Set(['browser.open', 'browser.act', 'browser.eval', 'process.start', 'process.stop', 'agent.wait']);
+const EXTERNAL_STATE_TOOLS = new Set(['browser.open', 'browser.act', 'browser.eval', 'process.start', 'process.stop']);
 const SYNTHESIZE = 'Synthesize your answer now from prior results. Reply in text without tools. State any remaining uncertainty.';
 export const toolSignature = call => sha256(stableJson([call.name, call.args ?? {}]));
 
@@ -45,7 +50,7 @@ export class ToolLoop {
     const sig = this.signature(call);
     if (this.batch.has(sig)) return deduped(this.batch.get(sig).id);
     this.batch.set(sig, call);
-    if (LIVE_POLLS.has(call.name)) return null;
+    if (isLivePoll(call)) return null;
     const prior = this.recent.get(sig);
     // A reused operation ID can return an old batch skip after an edit.
     // Only a different ID may request the command that never ran.
@@ -54,7 +59,7 @@ export class ToolLoop {
         // Live polls are only tracked in the batch. A click, process stop or
         // worker message makes the previous observation stale immediately.
         for (const [key, priorCall] of this.batch) {
-          if (LIVE_POLLS.has(priorCall.name)) this.batch.delete(key);
+          if (isLivePoll(priorCall)) this.batch.delete(key);
         }
         // Unknown tools, shell commands and even failed edits can change state.
         for (const [key, row] of this.recent) {
@@ -103,7 +108,7 @@ export class ToolLoop {
       }
     }
     const edited = FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash);
-    const externalChanged = EXTERNAL_STATE_TOOLS.has(call.name);
+    const externalChanged = EXTERNAL_STATE_TOOLS.has(call.name) && !isLivePoll(call);
     if (!edited && !externalChanged && call.name !== 'process.run') return;
     for (const [key, row] of this.recent) {
       // A shell command must never invalidate itself. A later, separately

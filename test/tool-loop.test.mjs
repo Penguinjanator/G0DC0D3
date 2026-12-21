@@ -702,3 +702,25 @@ test('browser.eval polls across turns without tripping circuit breaker, and brow
   const loop2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...loop1.recent.values()]);
   assert.equal(loop2.take(checkCmd('p2')), null);
 });
+
+test('status polls do not reset command protection, and browser actions invalidate earlier observations', () => {
+  const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+  const cmd = { id: 'c', name: 'process.run', args: {command:'npm test'} };
+  first.take(cmd);
+  for (const call of [
+    {id:'poll', name:'browser.eval', args:{expression:'window.status'}},
+    {id:'wait', name:'agent.wait', args:{}},
+  ]) {
+    first.take(call);
+    first.afterEffect(call, {ok:true});
+  }
+  const next = new ToolLoop(READ_ONLY_TOOLS, 2, [...first.recent.values()]);
+  assert.equal(next.take({...cmd,id:'again'}).code, 'REPEAT_DETECTED');
+  const snap = { id:'s', name:'browser.snapshot', args:{} };
+  const action = { id:'a', name:'browser.eval', args:{expression:'button.click()'} };
+  next.take(snap);
+  assert.equal(next.take(action), null);
+  assert.equal(next.take({...snap,id:'s2'}), null);
+  const final = new ToolLoop(READ_ONLY_TOOLS, 3, [...next.recent.values()]);
+  assert.equal(final.take({...action,id:'a2'}).code, 'REPEAT_DETECTED');
+});
