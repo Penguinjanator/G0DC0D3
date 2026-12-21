@@ -1997,7 +1997,7 @@ function renderEffortPopover() {
     </div>
     ${hints ? `<small>${escapeHTML(local.stack)} · Context limits, retries and server settings can change these requests.</small>` : ''}
     <div class="ultra-popover-foot">
-      <button type="button" class="button button-quiet effort-open-params" data-effort-open-params>Sampling &amp; Model controls…</button>
+      <button type="button" class="button button-quiet effort-open-params" data-effort-open-params>Params…</button>
       <button type="button" class="button button-quiet" data-effort-open-hypertuner>HyperTuner</button>
     </div>`;
   positionEffortPopover();

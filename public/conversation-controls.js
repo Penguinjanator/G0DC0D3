@@ -109,7 +109,7 @@ document.body.insertAdjacentHTML('beforeend', `
     <p id="chat-edit-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="button" class="button button-secondary" id="chat-rewind">Rewind here</button><button type="submit" class="button button-primary" id="chat-edit-save">Save & regenerate</button></div>
   </form></dialog>
   <dialog id="generation-dialog" class="modal generation-modal" aria-labelledby="generation-title"><form id="generation-form">
-    <div class="modal-header"><h2 id="generation-title">Model controls</h2><button type="button" class="icon-button" data-close="generation-dialog" aria-label="Close model controls">×</button></div>
+    <div class="modal-header"><h2 id="generation-title">Params</h2><button type="button" class="icon-button" data-close="generation-dialog" aria-label="Close params">×</button></div>
     <details class="run-disclosure"><summary>Run details</summary><div id="generation-run"></div></details>
     <p class="field-help" id="generation-help"></p><div class="generation-fields">${generationFields.map(([key,label,min,max,step]) => `<label class="field-label" for="generation-${key}">${label}<input id="generation-${key}" name="${key}" type="number" min="${min}" max="${max}" step="${step}" placeholder="Model default"></label>`).join('')}</div>
     <p class="field-help">Drag a slider or type an exact value. Reset leaves the parameter at its default. Model limits are refreshed automatically. Seed is a repeatability hint; results may still vary.</p>
@@ -147,7 +147,7 @@ function renderConversationControls(task) {
   }
   $('#composer-parameters').disabled = isCancelled;
   const count = Object.keys(task?.generation || (!task ? generationDefaults() : {})).length;
-  $('#composer-parameters').textContent = count ? `Model controls · ${count}` : 'Model controls';
+  $('#composer-parameters').textContent = count ? `Params · ${count}` : 'Params';
   const controlsBar = document.querySelector('.conversation-controls');
   if (controlsBar) controlsBar.classList.toggle('is-idle', !queued && count === 0);
 }
@@ -307,7 +307,7 @@ $('#generation-form').addEventListener('submit', async event => {
     if (generationContext.taskId) await api(`/api/tasks/${encodeURIComponent(generationContext.taskId)}/generation`, { method:'PATCH', body:JSON.stringify(parameters) });
     else localStorage.setItem('g0dc0d3.generation.v1', JSON.stringify(parameters));
     $('#generation-dialog').close(); await refresh(); renderComposer();
-    if (generationContext.taskId) toast(runningNow ? 'Model controls saved — applies to next turn.' : 'Model controls saved.');
+    if (generationContext.taskId) toast(runningNow ? 'Params saved — applies to next turn.' : 'Params saved.');
   } catch (error) { $('#generation-error').textContent = error.message; }
   finally { submit.disabled = false; }
 });

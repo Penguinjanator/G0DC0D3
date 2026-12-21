@@ -99,7 +99,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <p>Quickly revisit first-run connections or take the interactive walkthrough.</p>
         </div>
         <div class="setting-row"><div><h3>Inference connections &amp; permissions</h3><p>Change approvals, Shell, web tools, memory and provider access. Review connections.</p></div><button type="button" class="button button-secondary" data-open-setup>Review setup</button></div>
-        <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Smart Router, and model controls.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
+        <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Smart Router, and params.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
       </div>
 
       <div class="settings-card" id="settings-updates-card">
@@ -986,7 +986,7 @@ $('#model-controls').hidden = false;
   atCard.innerHTML = `<div class="settings-card-head hypertuner-card-head">
     <div>
       <h4>HyperTuner <span class="acp-proto-badge">Empirical Bayes</span></h4>
-      <p>Passively learns optimal sampling archetypes (temperature, top_p, min_p, penalties) per model × task domain × reasoning effort from real verification, Conclave, Overseer, and user outcomes. Never overrides manual Model Controls sliders.</p>
+      <p>Passively learns optimal sampling archetypes (temperature, top_p, min_p, penalties) per model × task domain × reasoning effort from real verification, Conclave, Overseer, and user outcomes. Never overrides manual Params sliders.</p>
     </div>
     <button type="button" class="button button-secondary" id="hypertuner-reset-btn">Reset learned</button>
   </div>

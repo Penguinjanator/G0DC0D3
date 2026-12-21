@@ -473,8 +473,8 @@ window.TourUI = (() => {
     },
     {
       label: 'Your controls', title: 'Make the workspace yours.',
-      body: 'Click the model name to switch models. Open Model controls for sliders and exact values; supported ranges follow the selected model. Plan explores before Build makes changes.',
-      visual: '<div class="tour-controls"><span><strong>Model controls</strong><small>Temperature · top-p · more</small></span><span><strong>Plan / Build</strong><small>Explore, then make changes</small></span><span><strong>!Commands</strong><small>Your reusable prompt flows</small></span></div>',
+      body: 'Click the model name to switch models. Open Params for sliders and exact values; supported ranges follow the selected model. Plan explores before Build makes changes.',
+      visual: '<div class="tour-controls"><span><strong>Params</strong><small>Temperature · top-p · more</small></span><span><strong>Plan / Build</strong><small>Explore, then make changes</small></span><span><strong>!Commands</strong><small>Your reusable prompt flows</small></span></div>',
       tip: 'Manage prompt commands in Settings → Memory & instructions. Command and network permissions stay separate in Settings → Privacy & access. Revisit this tour any time in Settings → General.'
     }
   ];
