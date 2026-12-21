@@ -5,7 +5,7 @@ import path from 'node:path';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { evaluatePermission, isToolUnconditionallyDenied, HARD_DENY_SHELL_RULES } from './permissions.mjs';
 import { runLifecycleHooks } from './hooks.mjs';
-import { judgePermissionRisk, scoreOverseerSuitability } from './overseer.mjs';
+import { judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, scoreOverseerSuitability } from './overseer.mjs';
 import { buildStarterRoster, runExternalHarnessSubagent } from './conclave-roster.mjs';
 import { TOOLS, validateTool } from './tool-schema.mjs';
 import { MAX_TEXT_FILE_BYTES, scopedPath, snapshotWorkspace, sha256, readBoundedFile, applyPatchText } from './broker.mjs';
@@ -1272,6 +1272,10 @@ export async function driveSubagentSession(session, {
               subEffectiveAction = 'ask';
               subEffectiveReason = 'AI Screened mode requires Overseer to be enabled in Settings → Agent behavior';
             } else {
+              const review = runtime.outboundOptions?.() || {};
+              const priorOwnerApprovals = parentTask?.id && typeof runtime?.store?.getRecentEvents === 'function'
+                ? collectRecentOwnerApprovals(runtime.store.getRecentEvents(parentTask.id, 200))
+                : [];
               const verdict = await judgePermissionRisk({
                 provider: overseer.provider,
                 backupProviders: overseer.backupProviders,
@@ -1279,8 +1283,11 @@ export async function driveSubagentSession(session, {
                 args: tc.args || {},
                 target: perm.target,
                 objective: freshParent?.objective || session.prompt || '',
+                latestRequest: freshParent?.followups?.at(-1)?.message || '',
+                priorOwnerApprovals,
                 customInstructions: overseer.settings.customInstructions,
-                ...(typeof runtime?.outboundOptions === 'function' ? runtime.outboundOptions() : {}),
+                sandboxContext: permissionSandboxContext(freshParent, tc, review.privacy, session.mode),
+                ...review,
                 signal: activeSignal
               });
               subEffectiveAction = verdict.decision;

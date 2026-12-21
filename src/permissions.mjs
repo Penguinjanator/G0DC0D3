@@ -251,6 +251,14 @@ export function isTrustedReadOnlyWebFetchUrl(rawUrl) {
   }
 }
 
+// Skip model latency only for literal, read-only probes in an offline copy.
+// Scripts and package commands can execute project code, even without networking.
+export function isSafeOfflineSandboxedCommand(command, args = {}, task = null) {
+  if (task?.workspaceMode !== 'copy' || task.execution?.enabled !== true ||
+      task.execution.network !== false || args.connection || args.cwd || task.extraDirectories?.length) return false;
+  return typeof command === 'string' && /^(?:pwd|ls(?: +-[alh]+)?)$/.test(command.trim());
+}
+
 export function derivePatternRule(toolName, args = {}) {
   if (toolName === 'process.run' || toolName === 'process.start') {
     const cmd = String(args?.command || '').trim();

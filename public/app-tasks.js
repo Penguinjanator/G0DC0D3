@@ -239,6 +239,7 @@ async function purgeTaskAction(task) {
   if (!ok) return false;
   try {
     const result = await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: 'DELETE', body: '{}' });
+    codingPane.forget(task.id);
     state.tasks = state.tasks.filter(t => t.id !== task.id);
     if (selectedId === task.id) {
       selectedId = null;
@@ -504,6 +505,7 @@ async function loadCheckpoints(task, force = false) {
     const res = await api(`/api/tasks/${encodeURIComponent(targetId)}/checkpoints`);
     if (selectedId !== targetId || reqSeq !== checkpointsRequestSeq) return;
     checkpointsData = Array.isArray(res.checkpoints) ? res.checkpoints : [];
+    codingPane.history();
     const currentTask = selectedData?.task || task;
     renderCheckpoints(currentTask);
     if (currentTask) renderTaskMetaStrip(currentTask);
@@ -1471,7 +1473,7 @@ function flushDirtyTab(name) {
 function rememberTaskScroll() {
   const scroller = $('#task-content');
   if (!scroller || !selectedId || selectedData?.task?.id !== selectedId) return;
-  tabScrollPositions.set(`${selectedId}:${currentTab}`, scroller.scrollTop);
+  tabScrollPositions.set(`${selectedId}:${currentTab}`, (currentTab === 'timeline' ? scroller : $('#panel-' + currentTab)).scrollTop);
   if (currentTab === 'timeline') {
     tabScrollPositions.set(`${selectedId}:follow-latest`, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 95);
   }
@@ -1485,37 +1487,37 @@ function restoreTaskScroll(taskId, scroller) {
 }
 
 function chooseTab(name, { rememberScroll = true } = {}) {
-  if (!['timeline', 'changes', 'files', 'commands', 'activity'].includes(name)) return;
+  if (!['timeline', 'changes', 'files', 'checks', 'commands', 'activity'].includes(name)) return;
   const scroller = $('#task-content');
   const scopeKey = selectedId || 'welcome';
   const changed = currentTab !== name;
   if (changed && rememberScroll) rememberTaskScroll();
   currentTab = name;
   document.body.dataset.workspaceTab = name;
-  if (changed && artifactDockState.open && artifactDockState.session) setReviewPreviewHidden(name === 'changes');
+  if (changed && artifactDockState.open && artifactDockState.session) setReviewPreviewHidden(name !== 'timeline');
   $$('.workspace-tab').forEach((element) => { const active = element.dataset.tab === name; element.classList.toggle('active', active); element.setAttribute('aria-selected', String(active)); element.tabIndex = active ? 0 : -1; });
   const viewsMenu = $('#task-views-menu');
   const viewsLabel = $('#task-views-label');
-  if (viewsLabel) viewsLabel.textContent = name === 'timeline' ? 'Views' : humanize(name);
+  if (viewsLabel) viewsLabel.textContent = name === 'timeline' ? 'Views' : name === 'commands' ? 'Terminal' : humanize(name);
   if (viewsMenu) {
     viewsMenu.classList.toggle('is-alt-view', name !== 'timeline');
     viewsMenu.open = false;
   }
-  ['timeline', 'changes', 'files', 'commands', 'activity'].forEach((tab) => setVisible(`#panel-${tab}`, tab === name));
+  ['timeline', 'changes', 'files', 'checks', 'commands', 'activity'].forEach((tab) => setVisible(`#panel-${tab}`, tab === 'timeline' || tab === name));
+  codingPane.sync();
   flushDirtyTab(name);
-  scroller?.setAttribute('aria-label', `${name === 'timeline' ? 'Conversation' : humanize(name)} content`);
+  scroller?.setAttribute('aria-label', 'Conversation content');
   if (changed && scroller && rememberScroll) {
-    if (name === 'timeline' && selectedId && typeof restoreTaskScroll === 'function') {
-      restoreTaskScroll(selectedId, scroller);
-    } else {
+    if (name !== 'timeline') {
       const saved = tabScrollPositions.get(`${scopeKey}:${name}`);
-      scroller.scrollTop = typeof saved === 'number' ? saved : 0;
+      $('#panel-' + name).scrollTop = typeof saved === 'number' ? saved : 0;
     }
   }
   updateLatestButton();
 }
 
 function newConversation({ keepPendingProject = false } = {}) {
+  codingPane.reset();
   if (typeof closeAllPopovers === 'function') closeAllPopovers();
   rememberTaskScroll();
   window.G0DLoops?.close?.({ silent: true });
@@ -1609,6 +1611,11 @@ async function submitMessage(event) {
   if (messageBusyTasks.has(key)) return;
   let message = raw.trim();
   if ($('#composer-send').disabled) return;
+  const notes = codingPane.pending().slice();
+  if (notes.length && !message.startsWith('/')) {
+    if (notes.some(item => item.hash !== selectedData?.snapshotHash)) return toast('The files changed. Review or remove outdated comments before sending.');
+    message = [message, ...notes.map(item => item.ref + ' ' + item.note)].filter(Boolean).join('\n');
+  }
   // Keep local slash commands available. Ordinary drafts stay intact until an explicit send after setup.
   if (!selectedId && !message.startsWith('/') && !newConversationProviders().length) return window.SetupUI.connect();
   if (!message && !composerFileAttachments.length && !composerAttachments.length) return;
@@ -1670,11 +1677,12 @@ async function submitMessage(event) {
     const buildIntent = task.workspaceKind === 'conversation' && /^(?:\/build(?:\s|$)|let[’']?s build this\b(?:[.!?…\s]*$|[:,—]\s*))/i.test(message);
     const destination = buildIntent ? `/api/conversations/${encodeURIComponent(taskId)}/build-intent` : `/api/tasks/${encodeURIComponent(taskId)}/message`;
     const response = await api(destination, { method: 'POST', body: JSON.stringify(submission) });
+    if (!raw.trim().startsWith('/')) codingPane.sent(notes);
     messageSubmissions.delete(key);
     if (response?.parallel) toast('Parallel sidecar started — running alongside main agent.');
     if (composerScope === key) clearComposerAttachments();
     if (selectedId === taskId && version === selectionVersion && response.task && selectedData) {
-      chooseTab('timeline');
+      if (currentTab === 'activity') chooseTab('timeline');
       renderSelected({ ...selectedData, task: response.task }, true, { scrollToBottom: true });
       if (buildIntent) window.openChatCode(response.task, true);
     }
@@ -1867,23 +1875,36 @@ function openModels() {
 }
 let veniceRefreshing = false;
 let veniceCatalogRequest = 0;
+let manualCatalogLoad = null;
 async function loadVeniceCatalog(force = false) {
+  // A cached request from the picker must not supersede an explicit refresh.
+  // A new account or privacy setting still starts an independent request.
+  const connection = veniceCatalogConnection;
+  if (manualCatalogLoad && manualCatalogLoad.connection === connection) return manualCatalogLoad.promise;
+  const request = ++veniceCatalogRequest;
+  veniceRefreshing = force;
+  manualCatalogLoad = null;
   if (force) {
-    if (veniceRefreshing) return;
-    veniceRefreshing = true;
     renderVeniceCatalog();
     if ($('#model-picker')?.open) renderModelPicker();
   }
-  // A privacy change can start a new catalog load before the old response arrives.
-  const request = ++veniceCatalogRequest;
-  const connection = veniceCatalogConnection;
+  const promise = fetchVeniceCatalog(force, request, connection);
+  if (force) manualCatalogLoad = { connection, promise };
+  return promise;
+}
+async function fetchVeniceCatalog(force, request, connection) {
   const current = () => request === veniceCatalogRequest && connection === veniceCatalogConnection;
   try {
     const catalog = await api('/api/providers/venice-models' + (force ? '?refresh=1' : ''));
     if (current()) veniceCatalog = catalog;
   } catch (error) {
     if (current()) veniceCatalog = { ...veniceCatalog, connected: Boolean(state.veniceConnectionId), stale: true, warning: error.message };
-  } finally { if (force) veniceRefreshing = false; }
+  } finally {
+    if (force && request === veniceCatalogRequest) {
+      veniceRefreshing = false;
+      manualCatalogLoad = null;
+    }
+  }
   renderVeniceCatalog();
   if ($('#model-picker')?.open) renderModelPicker();
   if ($('#settings-dialog')?.open) renderModelSettings();

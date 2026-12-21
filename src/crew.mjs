@@ -52,7 +52,7 @@ export class CrewController {
     if (!this.workerCurrent(task)) throw fault('STALE_RUN', 'Review no longer belongs to an active crew.');
     const review = parseReview(response);
     return this.store.updateTask(id, current => {
-      current.crewReview = { ...review, snapshotHash: current.initialSnapshot.snapshotHash, authority: 'model-authored advisory evidence' };
+      current.crewReview = { ...review, snapshotHash: current.initialSnapshot?.snapshotHash || current.lastSnapshotHash || '', authority: 'model-authored advisory evidence' };
       current.status = 'completed'; current.completionKind = 'reviewed'; current.completedAt = new Date().toISOString(); current.blocker = null;
       return current;
     }, 'crew.reviewed', { verdict: review.verdict, findings: review.findings });

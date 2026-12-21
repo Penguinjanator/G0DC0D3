@@ -201,7 +201,9 @@ window.WorkspaceImport = (() => {
   }
 
   $('#show-chat-import').addEventListener('click', () => selectSettingsPane('import', { migrate: false }));
-  $('#settings-dialog').addEventListener('close', () => {
+  $('#settings-dialog').addEventListener('close', event => {
+    // The native close event is queued. Do not clear a newly reopened review.
+    if (event.currentTarget.open) return;
     historyRequest++;
     if (!busy || plan) reset();
     transcript.replaceChildren();

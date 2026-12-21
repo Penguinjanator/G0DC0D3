@@ -84,6 +84,14 @@ test('composer uses actual routing, effort and permission state and only approve
     resolveApprovalAction = (task, decision) => window.approvalRequests.push(decision);
     selectedData.task.pendingApproval = {id:'grant', kind:'command_grant', tool:'process.run'};
     renderApprovalBanner(selectedData.task); $('#composer-input').focus();`);
+  assert.equal(await read(`(() => {
+    const note = $('#approval-overseer-note');
+    renderApprovalOverseerNote(note, { recommendation: 'caution', summary: 'a'.repeat(230),
+      risks: 'b'.repeat(190), recommendationReason: 'c'.repeat(175) });
+    const fits = note.clientWidth > 0 && note.scrollWidth <= note.clientWidth + 1;
+    renderApprovalOverseerNote(note, null);
+    return fits;
+  })()`), true, 'Long paths in approval explanations must wrap within the banner');
   await pool.act(id, { action: 'press', key: 'Enter' });
   assert.deepEqual(await read('window.approvalRequests'), []);
   await run(`selectedData.task.pendingApproval = {id:'write', tool:'repo.write'};

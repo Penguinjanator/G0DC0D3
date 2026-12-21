@@ -37,7 +37,11 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   const htmlRes = await fetch(root + sess.url);
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers.get('content-security-policy'), buildPreviewCsp(sess.token, new URL(root).host));
-  assert.match(htmlRes.headers.get('content-security-policy'), /connect-src 'none'/);
+  assert.match(htmlRes.headers.get('content-security-policy'), new RegExp(`connect-src http://127\\.0\\.0\\.1:\\d+/preview/${sess.token}/ data: blob:;`));
+  for (const csp of [htmlRes.headers.get('content-security-policy'), buildPreviewCsp(null)]) {
+    assert.match(csp, /sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none';/);
+    assert.doesNotMatch(csp, /allow-same-origin|allow-downloads|allow-modals|allow-top-navigation/);
+  }
   const htmlText = await htmlRes.text();
   assert.match(htmlText, /g0d-preview-console/);
   assert.match(htmlText, /localStorage/);
@@ -93,7 +97,7 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   const bundleCsp = bundleHtmlRes.headers.get('content-security-policy') || '';
   assert.match(bundleCsp, new RegExp(`script-src http://127\\.0\\.0\\.1:\\d+/preview/${bundleSess.token}/`));
   assert.match(bundleCsp, new RegExp(`style-src http://127\\.0\\.0\\.1:\\d+/preview/${bundleSess.token}/`));
-  assert.match(bundleCsp, /connect-src 'none'/);
+  assert.match(bundleCsp, new RegExp(`connect-src http://127\\.0\\.0\\.1:\\d+/preview/${bundleSess.token}/ data: blob:;`));
   const bundleHtml = await bundleHtmlRes.text();
   assert.match(bundleHtml, /<canvas id="g">/);
   assert.match(bundleHtml, /g0d-preview-console/);
@@ -103,7 +107,35 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   const bundleJs = await fetch(root + `/preview/${bundleSess.token}/app.js`, { headers: { origin: 'null' } });
   assert.equal(bundleJs.status, 200);
   assert.equal(bundleJs.headers.get('access-control-allow-origin'), '*');
+
   assert.match(await bundleJs.text(), /__GAME_READY = true/);
+
+  // Exercise both decoded limits through the HTTP route, including JSON escape overhead.
+  const postPreview = payload => fetch(root + '/api/preview/session', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+    body: JSON.stringify(payload),
+  });
+  const bundle = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`file${i}.js`, '']));
+  const extended = await postPreview({ files: { ...bundle(24), 'index.html': '<h1>Last file</h1>' } });
+  assert.equal(extended.status, 201);
+  const meta = await extended.json();
+  assert.equal(meta.entry, 'index.html');
+  assert.equal(meta.files.length, 25);
+  assert.match(await (await fetch(root + meta.url)).text(), /Last file/);
+  assert.equal((await postPreview({ files: bundle(257) })).status, 413);
+  const mib = 1024 * 1024;
+  const html = '<html>'.padEnd(2 * mib, '"');
+  const files = { 'index.html': html, 'data.json': ' '.repeat(2 * mib) };
+  for (const payload of [{ html }, { files }]) {
+    const response = await postPreview(payload);
+    assert.equal(response.status, 201);
+    assert.equal((await fetch(root + (await response.json()).url)).status, 200);
+  }
+  for (const payload of [{ html: html + 'x' }, { files: { ...files, 'more.txt': 'x' } }]) {
+    const response = await postPreview(payload);
+    assert.equal(response.status, 413);
+    assert.equal((await response.json()).code, 'PREVIEW_TOO_LARGE');
+  }
 
   // 7. Completed conversation task allows toggling Plan/Build mode for follow-up turns
   app.runtime.store.updateTask(task.id, current => { current.status = 'completed'; current.completionKind = 'answered'; });

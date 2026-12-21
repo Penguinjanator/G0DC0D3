@@ -28,6 +28,7 @@ async function git(cwd, args, input, sourceRoots = [], scratch = false) {
         '-c', `core.hooksPath=${NULL_DEV}`,
         '-c', 'core.fsmonitor=false',
         '-c', 'core.pager=cat',
+        '-c', 'commit.gpgsign=false',
         '-c', 'diff.external=',
         '-c', `core.attributesfile=${NULL_DEV}`,
         '-c', `core.sshCommand=${FALSE_CMD}`,
@@ -448,6 +449,45 @@ export class WorktreeProjects {
       delete project.lastCheck;
       this.save(project, 'code.applied', { provider: candidate.provider, files: paths });
       return project;
+    });
+  }
+  // Index controls are restricted to an owned worktree. Never stage the source checkout.
+  gitStatus(id, request = {}) {
+    return this.exclusive(id, async project => {
+      const top = (await gitProject(project, ['rev-parse', '--show-toplevel'])).trimEnd();
+      const common = root => git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'], undefined, [project.repository]);
+      if (!pathsEqual(top, project.root) || !pathsEqual((await common(project.root)).trimEnd(), (await common(project.repository)).trimEnd()))
+        throw conflict('Worktree no longer belongs to this repository.');
+      const state = async () => {
+        const head = (await gitProject(project, ['rev-parse', 'HEAD'])).trim();
+        const rows = (await gitProject(project, ['status', '--porcelain=v1', '-z', '--no-renames', '-uall']))
+          .split('\0').filter(Boolean).map(line => ({ path: line.slice(3), index: line[0], work: line[1] }));
+        const staged = await gitProject(project, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--raw', '--no-abbrev', '-z']);
+        return { branch: project.branch, rows, version: sha256(JSON.stringify([project.branch, head, rows, staged])) };
+      };
+      const before = await state();
+      const { action, path: file, version, message } = request;
+      if (!action) return before;
+      if (before.version !== version) throw conflict('Git state changed. Refresh and review the index again.');
+      const row = before.rows.find(r => r.path === file);
+      if (before.rows.some(r => /U/.test(r.index + r.work) || ['AA','DD'].includes(r.index + r.work)))
+        throw conflict('Resolve conflicts in your editor first.');
+      if (action === 'commit') {
+        if (typeof message !== 'string' || !message.trim() || message.length > 500 || message.includes('\0'))
+          throw new Error('Enter a commit message of up to 500 characters.');
+        const staged = before.rows.filter(r => ![' ', '?'].includes(r.index));
+        if (!staged.length) throw conflict('Stage a file first.');
+        if (!Array.isArray(request.files) || JSON.stringify(staged.map(r => r.path)) !== JSON.stringify(request.files))
+          throw conflict('Review every staged file before committing.');
+        await gitProject(project, ['-c','user.name=Godmode','-c','user.email=g0dc0d3@local','commit','-m',message.trim()]);
+      } else {
+        if (!row || !file || file.includes('\uFFFD') || file.split('/').some(part => !part || ['..','.','.git'].includes(part.toLowerCase())))
+          throw conflict('Choose a changed file.');
+        if (action === 'unstage' && ![' ', '?'].includes(row.index)) await gitProject(project, ['restore','--staged','--',file]);
+        else if (action === 'stage' && row.work !== ' ') await gitProject(project, ['add','--',file]);
+        else throw conflict('Choose a valid index action.');
+      }
+      return state();
     });
   }
   check(id, { command, network = false }) {

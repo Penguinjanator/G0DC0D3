@@ -197,6 +197,7 @@ export function buildNativeReplay({
   protocol,
   providerId,
   context,
+  sameProviderToolReasoning = null,
   aliases,
   formatUserContent,
   userAttachments = [],
@@ -266,9 +267,13 @@ export function buildNativeReplay({
           });
         }
         toolTurnCount += 1;
+        const reasoningContent = sameProviderToolReasoning instanceof Map
+          ? (sameProviderToolReasoning.get(event.seq) || '')
+          : '';
         turns.push({
           kind: 'tool',
           text: typeof resp.text === 'string' && resp.text.trim() ? resp.text : '',
+          reasoningContent,
           thinkingBlocks: Array.isArray(resp.thinkingBlocks) ? resp.thinkingBlocks : [],
           calls: pairedCalls
         });
@@ -425,6 +430,7 @@ export function buildNativeReplay({
       messages.push({
         role: 'assistant',
         content: turn.text || null,
+        ...(turn.reasoningContent ? { reasoning_content: turn.reasoningContent } : {}),
         tool_calls: turn.calls.map(c => ({
           id: c.wireId,
           type: 'function',

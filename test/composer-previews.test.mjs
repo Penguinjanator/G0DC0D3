@@ -146,8 +146,22 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
 
   await t.test('Venice catalog errors offer an immediate retry in the picker', async () => {
     offline = true;
-    await ev('loadVeniceCatalog(true)');
-    await ev('openModels()');
+    // Opening the picker during a manual refresh must not replace its result
+    // with an older cached success or hide the retry button.
+    await ev(`(async () => {
+      const original = window.fetch;
+      const gate = Promise.withResolvers();
+      window.fetch = async (url, opts) => {
+        if (String(url).includes('/venice-models?refresh=1')) await gate.promise;
+        return original(url, opts);
+      };
+      try {
+        const manual = loadVeniceCatalog(true);
+        const opened = openModels();
+        gate.resolve();
+        await Promise.all([manual, opened]);
+      } finally { window.fetch = original; }
+    })()`);
     assert.match(await ev('$("#model-picker-results").innerText'), /last catalog/);
     offline = false;
     await ev("$('[data-venice-retry]').click()");
@@ -369,7 +383,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     for(let i=0;i<100 && await ev('artifactDockState.key') !== 'first';i++) await new Promise(r=>setTimeout(r,25));
     assert.equal(await ev('artifactDockState.key'), 'first');
     assert.equal(await ev('document.querySelectorAll("#artifact-dock iframe").length'), 1);
-    assert.equal(await ev('document.querySelector(".artifact-iframe").getAttribute("sandbox")'), 'allow-scripts allow-pointer-lock');
+    assert.equal(await ev('document.querySelector(".artifact-iframe").getAttribute("sandbox")'), 'allow-scripts allow-pointer-lock allow-forms');
     await pool.act(sid, { action: 'click', selector: '[data-preview-tab-close="first"]' }, { privacy: { localOnly: false } });
     for(let i=0;i<100 && await ev('artifactDockState.key') !== 'second';i++) await new Promise(r=>setTimeout(r,25));
     assert.equal(await ev('artifactDockState.key'), 'second');
@@ -382,5 +396,23 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.equal(await ev('document.querySelectorAll(".preview-tab").length'), 1);
     await ev('closeArtifactDock()');
     assert.deepEqual(await ev('__uiErrors'), []);
+  });
+
+  await t.test('preview permits local form handlers and inline data, but blocks native submission', async () => {
+    // BrowserPool separately denies opaque-origin requests to loopback. Use inline data here.
+    const html = `<!doctype html><form action="./data.json"></form><script>
+        document.addEventListener('securitypolicyviolation', e => console.warn('blocked-' + e.effectiveDirective));
+        const form = document.querySelector('form');
+        form.addEventListener('submit', e => {
+          e.preventDefault();
+          fetch('data:text/plain,local-data').then(r => r.text()).then(text => { console.warn(text); form.submit(); });
+        });
+        form.requestSubmit();
+      </script>`;
+    await ev(`openLivePreview({html:${JSON.stringify(html)},title:'forms.html'})`);
+    for (const message of ['local-data', 'blocked-form-action']) {
+      await waitFor(() => ev(`artifactDockState.logs.some(l => l.message === '${message}')`), message);
+    }
+    await ev('closeArtifactDock()');
   });
 });

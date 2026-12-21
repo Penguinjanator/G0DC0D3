@@ -483,3 +483,40 @@ test('review a finished candidate while another runs, then create and check two 
     assert.equal(git(source, 'status', '--porcelain'), '');
   } finally { release(); await client.close(); }
 });
+
+test('worktree index stages literal paths, protects unrelated changes and rejects stale commits', async t => {
+  const dir = await temporaryDirectory(t), repo = path.join(dir,'repo');
+  await mkdir(repo);
+  git(repo, 'init', '-b','main');
+  for (const name of ['a.txt','b.txt']) await writeFile(path.join(repo,name),'original\n');
+  git(repo,'add','.');
+  git(repo,'commit','-m','initial');
+  await writeFile(path.join(repo,'b.txt'),'owner\n');
+  git(repo,'add','b.txt');
+  const client = await startApp(path.join(dir,'state'));
+  try {
+    await client.signIn();
+    const tree = await client.json('/api/worktrees',{repository:repo});
+    const request = body => client.json('/api/worktrees/' + tree.id + '/git', body);
+    await writeFile(path.join(tree.root,'a.txt'),'first\n');
+    await writeFile(path.join(tree.root,'b.txt'),'unrelated\n');
+    await writeFile(path.join(tree.root,'new file.txt'),'untracked\n');
+    const initial = await request({});
+    const stage = await request({action:'stage',path:'a.txt',version:initial.version});
+    assert.equal(git(tree.root,'diff','--cached','--name-only'),'a.txt');
+    await assert.rejects(request({action:'stage',path:'.',version:stage.version}));
+    const cleared = await request({action:'unstage',path:'a.txt',version:stage.version});
+    assert.equal(git(tree.root,'diff','--cached','--name-only'),'');
+    const staged = await request({action:'stage',path:'a.txt',version:cleared.version});
+    const commit = {action:'commit',message:'only a',version:staged.version,files:['a.txt']};
+    await assert.rejects(request({...commit,files:['b.txt']}));
+    await writeFile(path.join(tree.root,'a.txt'),'other\n');
+    git(tree.root,'add','a.txt');
+    await assert.rejects(request(commit));
+    await request({...commit,version:(await request({})).version});
+    assert.equal(git(tree.root,'show','HEAD:a.txt'),'other');
+    assert.equal(git(tree.root,'show','HEAD:b.txt'),'original');
+    assert.equal(git(repo,'diff','--cached','--name-only'),'b.txt');
+    assert.equal(await readFile(path.join(tree.root,'new file.txt'),'utf8'),'untracked\n');
+  } finally { await client.close(); }
+});

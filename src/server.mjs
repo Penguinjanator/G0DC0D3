@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { requireInitialFiles } from './source-changes.mjs';
 import { Runtime } from './runtime.mjs';
 import { NorthStarManager } from './northstar.mjs';
 import { evaluateTask } from './evaluator.mjs';
@@ -40,11 +41,12 @@ import { deriveTaskStatusView } from './completion-ledger.mjs';
 import { rankInitialProviders, isLiberatedModel } from './routing.mjs';
 import { createScriptedProviders, scriptedScenarios } from '../bench/scripted.mjs';
 import { fixtures } from '../fixtures/index.mjs';
+import { gitTurnDiff } from './git.mjs';
 import { createConversationTask, createFixtureTask, createImportedTask, previewWorkspace, detectProjectChecks, fileDiff } from './workspaces.mjs';
 import { classifyBoundaryError, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { resolveWorkflow, listWorkflows, WORKFLOW_NAMES } from './workflows.mjs';
 import { PERMISSION_PRESETS } from './permissions.mjs';
-import { createPreviewRegistry } from './preview.mjs';
+import { createPreviewRegistry, MAX_PREVIEW_REQUEST_BYTES } from './preview.mjs';
 import { Worker } from 'node:worker_threads';
 import { prepareVideo } from './video-attachments.mjs';
 import { attachmentLimits, hasClips, messageBytes } from './attachment-limits.mjs';
@@ -81,6 +83,8 @@ const STATIC_FILES = Object.freeze({
   '/workspace-actions.js': ['workspace-actions.js', 'text/javascript'],
   '/model-picker.js': ['model-picker.js', 'text/javascript'],
   '/visualizer.js': ['visualizer.js', 'text/javascript'],
+  '/coding.js': ['coding.js', 'text/javascript'],
+  '/coding.css': ['coding.css', 'text/css'],
   '/verification.js': ['verification.js', 'text/javascript'],
   '/settings.js': ['settings.js', 'text/javascript'],
   '/workspace-import.js': ['workspace-import.js', 'text/javascript'],
@@ -450,7 +454,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST') return send(res,201,await worktrees.create((await readBody(req)).repository));
       }
-      const treeRoute=url.pathname.match(/^\/api\/worktrees\/([a-f0-9-]+)(?:\/(file|build-preview|build|progress|stop-waiting|apply|check|remove))?$/);
+      const treeRoute=url.pathname.match(/^\/api\/worktrees\/([a-f0-9-]+)(?:\/(file|build-preview|build|progress|stop-waiting|apply|git|check|remove))?$/);
       if(treeRoute) {
         const [,id,action]=treeRoute;
         if(req.method==='GET' && !action) return send(res,200,await worktrees.inspect(id));
@@ -467,6 +471,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           const body = await readOptionalBody(req);
           return send(res,200,await worktrees.remove(id, { force: Boolean(body?.force) }));
         }
+        if(req.method==='POST' && action==='git') return send(res,200,await worktrees.gitStatus(id,await readBody(req)));
         if(req.method==='POST' && action==='check') return send(res,200,await worktrees.check(id,await readBody(req)));
       }
       if (url.pathname === '/api/prompt-commands') {
@@ -702,7 +707,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
       if (await handleProviderRoutes(routeCtx)) return;
       if (await handleImportRoutes(routeCtx)) return;
       if(req.method==='POST' && url.pathname==='/api/preview/session') {
-        const body=await readBody(req, 1200 * 1024);
+        const body=await readBody(req, MAX_PREVIEW_REQUEST_BYTES);
         return send(res,201,await previews.createSession(body));
       }
       if(req.method==='POST' && url.pathname==='/api/preview/export') {
@@ -1218,7 +1223,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res, 200, runtime.broker.browser.getStatus(taskId));
         }
       }
-      const match=url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|pause|resume|cancel|accept|run-checks|report-refusal|overseer-consult|save-skill|visualize|visualizer|visualizer-telemetry|policy|providers|answer-race|race-crown|message|export|patch|execution|checks|persona|effort|prompt|outbound-request|apply-preview|apply-source|inspect-apply|undo-apply|source-backup|hunk|generation|rewind|plan-mode|context-mode|compact|checkpoints|permissions|approval|question|timers|timers-cancel|reconcile|todos-clear|fork|transcript|commit|title|retitle|file|autopilot|boundary|workspace-grants|project-access))?$/);
+      const match=url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|pause|resume|cancel|accept|terminal|run-checks|report-refusal|overseer-consult|save-skill|visualize|visualizer|visualizer-telemetry|policy|providers|answer-race|race-crown|message|export|patch|execution|checks|persona|effort|prompt|outbound-request|apply-preview|apply-source|inspect-apply|undo-apply|source-backup|hunk|generation|rewind|plan-mode|context-mode|compact|checkpoints|permissions|approval|question|timers|timers-cancel|reconcile|todos-clear|fork|transcript|commit|title|retitle|file|autopilot|boundary|workspace-grants|project-access))?$/);
       if(match) {
         const id=decodeURIComponent(match[1]);
         const action=match[2];
@@ -1271,7 +1276,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           const snapshot=await runtime.snapshotTask(id);
           const current=runtime.getTask(id);
           if(current.epoch!==task.epoch||unsettled())return send(res,409,{error:'Task changed during export. Try again after it settles.'});
-          const patch=createGitPatch(fileDiff(task.initialSnapshot.files,snapshot.files));
+          const patch=createGitPatch(fileDiff(requireInitialFiles(task),snapshot.files));
           if(!patch)return send(res,409,{error:'There are no changes to export.'});
           res.writeHead(200,{'content-type':'text/x-diff; charset=utf-8','cache-control':'no-store',
             'content-disposition':`attachment; filename="g0dc0d3-${task.id}.patch"`,'x-g0d-snapshot':snapshot.snapshotHash});
@@ -1311,6 +1316,11 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res,200,{task:publicTask(task,runtime),workingSummary:task.workingSummary});
         }
         if(req.method==='GET'&&action==='checkpoints'){
+          if (url.searchParams.has('turn')) {
+            const task = runtime.getTask(id);
+            if (task.workspaceMode !== 'copy') return send(res,403,{error:'History is only available for isolated copies.'});
+            return send(res,200,await gitTurnDiff(task.workspace,url.searchParams.get('turn')));
+          }
           const rawLimit=url.searchParams.get('limit');
           const parsed=rawLimit!==null?Number(rawLimit):25;
           const limit=Number.isInteger(parsed)&&parsed>=1&&parsed<=100?parsed:25;
@@ -1327,6 +1337,17 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST'&&action==='approval'){
           const body=await readBody(req);
+          if(body.action==='explain'){
+            const reqAbort = new AbortController();
+            const onClose = () => { if (!res.writableEnded) reqAbort.abort(); };
+            res.on('close', onClose);
+            try {
+              const explained=await runtime.explainPendingApproval(id,{approvalId:body.approvalId,signal:reqAbort.signal});
+              return send(res,200,explained);
+            } finally {
+              res.off('close', onClose);
+            }
+          }
           const result=runtime.resolveApproval(id,{decision:body.decision,approvalId:body.approvalId,argsHash:body.argsHash,resume:body.resume!==false});
           return send(res,200,{task:publicTask(result.task,runtime),resumed:result.resumed,duplicate:Boolean(result.duplicate)});
         }
@@ -1396,6 +1417,12 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           res.writeHead(200,{'content-type':'text/markdown; charset=utf-8','cache-control':'no-store','content-disposition':`inline; filename="g0dc0d3-${id}.md"`});
           res.end(transcript);return;
         }
+        if(req.method==='POST' && action==='terminal'){
+          const body = await readBody(req);
+          const client = new AbortController();
+          res.once('close', () => client.abort());
+          return send(res,200,await runtime.runOwnerCommand(id,body,client.signal));
+        }
         if(req.method==='POST'&&action==='commit'){
           const body=await readBody(req);
           const result=await runtime.commitWorkspace(id,{message:body.message});
@@ -1420,7 +1447,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             const liveTask=runtime.getTask(id);
             if(liveTask.epoch!==task.epoch||['running','recovering','verifying','cancelled'].includes(liveTask.status)||runtime.runs.has(id))
               throw Object.assign(new Error('Task changed while preparing hunk edit.'),{status:409});
-            const diff=fileDiff(liveTask.initialSnapshot.files,snapshot.files);
+            const diff=fileDiff(requireInitialFiles(liveTask),snapshot.files);
             if(!diff.find(d=>d.path===filePath))throw Object.assign(new Error('File not in diff.'),{status:404});
             await resolveTaskTargetRoot(liveTask, filePath, { writing: true });
             const wsFile=await scopedPath(liveTask.workspace,filePath,{writing:true});
@@ -1448,7 +1475,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             }
             runtime.store.updateTask(id,current=>{current.epoch+=1;current.verification=null;if(current.status==='completed'){current.status='paused';current.completionKind=null;delete current.completedAt;delete current.acceptedSnapshotHash;}return current;},'workspace.hunk_edited',{path:filePath,source:'owner'});
             const newSnapshot=await runtime.snapshotTask(id);
-            return fileDiff(liveTask.initialSnapshot.files,newSnapshot.files);
+            return fileDiff(requireInitialFiles(liveTask),newSnapshot.files);
           });
           return send(res,200,{diff:newDiff});
         }
@@ -1502,7 +1529,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             else if (e.code === 'SNAPSHOT_LIMIT' || e.code === 'SNAPSHOT_UNSUPPORTED') { snapshot = { files: [], snapshotHash: '' }; snapshotWarning = e.message; snapshotFailed = true; }
             else throw e;
           }
-          const diffList = (workspaceExpired||snapshotFailed)?[]:fileDiff(task.initialSnapshot.files,snapshot.files);
+          // A missing baseline is different from a genuinely empty starting folder.
+          const missingBaseline = !Array.isArray(task.initialSnapshot?.files);
+          const diffList = (workspaceExpired || snapshotFailed || missingBaseline) ? [] : fileDiff(task.initialSnapshot.files, snapshot.files);
           const changedPaths = new Set(diffList.map(entry => entry.path));
           let inlineFileBytes = 0;
           const MAX_INLINE_TASK_FILE_BYTES = 4 * 1024 * 1024;
@@ -1515,7 +1544,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             }
             return { path: file.path, sha256: file.sha256, bytes: file.bytes ?? fileBytes, content: null, omitted: true };
           });
-          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getRecentEvents(id,200)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:runtime.getOperations(id).slice(-100).map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(snapshotWarning?{snapshotWarning}:{})});
+          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getRecentEvents(id,200)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:runtime.getOperations(id).slice(-100).map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(missingBaseline?{missingBaseline:true}:{}),...(snapshotWarning?{snapshotWarning}:{})});
         }
         if(req.method==='DELETE'&&!action) {
           await readBody(req);

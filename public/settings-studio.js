@@ -707,6 +707,7 @@ $('#privacy-burn-btn')?.addEventListener('click', async () => {
   settingsFeedback('Clearing session telemetry, learning, and ephemeral browser profiles…');
   try {
     const res = await api('/api/privacy/burn', { method: 'POST', body: JSON.stringify({ includeTasks: false }) });
+    codingPane.forget();
     closeArtifactDock({ recordDismiss: false });
     window.G0DConclaveWorkflows?.reset();
     window.G0DNativeApps?.reset();
@@ -745,6 +746,7 @@ $('#privacy-shred-all-btn')?.addEventListener('click', async () => {
   settingsFeedback('Deleting saved chats, memories, caches, and logs…');
   try {
     const res = await api('/api/privacy/burn', { method: 'POST', body: JSON.stringify({ includeTasks: true }) });
+    codingPane.forget();
     closeArtifactDock({ recordDismiss: false });
     window.G0DConclaveWorkflows?.reset();
     window.G0DNativeApps?.reset();

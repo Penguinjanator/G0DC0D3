@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/workspace-import.css">
   <link rel="stylesheet" href="/themes.css">
   <link rel="stylesheet" href="/desktop.css">
+  <link rel="stylesheet" href="/coding.css">
   <link rel="stylesheet" href="/vendor/hljs-theme.css">
   <script src="/vendor/highlight.min.js" defer></script>
   <script src="/vendor/hljs-javascript.min.js" defer></script>
@@ -49,6 +50,7 @@
   <script src="/timeline.js" defer></script>
   <script src="/preview-tabs.js" defer></script>
   <script src="/workspace-docks.js" defer></script>
+  <script src="/coding.js" defer></script>
   <script src="/workspace-events.js" defer></script>
   <script src="/workspace-actions.js" defer></script>
   <script src="/model-picker.js" defer></script>
@@ -182,7 +184,8 @@
             <button class="workspace-tab active" type="button" role="tab" data-tab="timeline" aria-controls="panel-timeline" aria-selected="true">Conversation</button>
             <button class="workspace-tab" type="button" role="tab" data-tab="changes" aria-controls="panel-changes" aria-selected="false" tabindex="-1">Changes <span id="diff-count">0</span></button>
             <button class="workspace-tab" type="button" role="tab" data-tab="files" aria-controls="panel-files" aria-selected="false" tabindex="-1">Files <span id="file-count">0</span></button>
-            <button class="workspace-tab" type="button" role="tab" data-tab="commands" aria-controls="panel-commands" aria-selected="false" tabindex="-1">Commands <span id="command-count">0</span></button>
+            <button class="workspace-tab" type="button" role="tab" data-tab="checks" aria-controls="panel-checks" aria-selected="false" tabindex="-1">Checks</button>
+            <button class="workspace-tab" type="button" role="tab" data-tab="commands" aria-controls="panel-commands" aria-selected="false" tabindex="-1">Terminal <span id="command-count">0</span></button>
             <button class="workspace-tab" type="button" role="tab" data-tab="activity" aria-controls="panel-activity" aria-selected="false" tabindex="-1">Activity <span id="event-count">0</span></button><span class="feed-label" id="feed-label"></span>
           </nav>
         </details>
@@ -250,12 +253,51 @@
       <section class="task-workspace hidden" id="task-workspace" aria-label="Selected task">
         <section class="crew-panel hidden" id="crew-panel" aria-label="Coding crew"></section>
         <div class="task-progress hidden" id="task-progress" role="progressbar" aria-label="Task progress"><div class="task-progress-bar"></div></div>
+        <div class="coding-layout">
         <div class="task-content" id="task-content" tabindex="0" role="region" aria-label="Conversation content">
           <div class="tab-panel conversation-panel" role="tabpanel" aria-label="Conversation" id="panel-timeline"></div>
+        </div>
+        <aside id="coding-pane" class="hidden" aria-label="Project work">
+          <nav class="coding-bar" aria-label="Project views">
+            <button type="button" data-pane="changes">Changes</button>
+            <button type="button" data-pane="files">Files</button>
+            <button type="button" data-pane="checks">Checks</button>
+            <button type="button" data-pane="commands">Terminal</button>
+            <button type="button" data-pane="preview">Preview</button>
+            <button type="button" data-pane="close" aria-label="Return to conversation" title="Return to conversation">×</button>
+          </nav>
+          <div id="turn-history" class="hidden"><label class="turn-filter" hidden>Compare <select id="turn-scope"></select></label></div>
+          <pre id="turn-diff" class="tab-panel hidden" tabindex="0" aria-label="Historical changes, read only"></pre>
+          <div id="panel-checks" class="tab-panel hidden">
+            <form id="inline-verification">
+              <input id="inline-execution" type="checkbox" disabled hidden>
+              <textarea id="inline-checks" rows="4" hidden aria-label="Verification checks, one per line"></textarea>
+              <p id="inline-boundary"></p>
+              <div class="coding-actions">
+                <button type="submit" class="button button-secondary">Save checks</button>
+                <button type="button" id="inline-run" class="button button-primary">Run saved checks</button>
+                <button type="button" id="inline-access" class="button button-quiet">Shell settings</button>
+              </div>
+              <p id="inline-status" role="status"></p>
+            </form>
+          </div>
           <div class="tab-panel hidden" role="tabpanel" aria-label="Changes" id="panel-changes"></div>
           <div class="tab-panel hidden" role="tabpanel" aria-label="Files" id="panel-files"></div>
-          <div class="tab-panel hidden" role="tabpanel" aria-label="Commands" id="panel-commands"></div>
+          <div class="tab-panel hidden" role="tabpanel" aria-label="Terminal" id="panel-commands">
+            <nav id="console-tabs" aria-label="Terminal tabs"></nav>
+            <div id="agent-output"></div>
+            <form id="owner-command" hidden>
+              <small id="terminal-boundary"></small>
+              <pre id="terminal-output" role="log"></pre>
+              <div class="coding-actions">
+                <input id="terminal-command" placeholder="Run in workspace…" aria-label="Shell command" maxlength="16000" autocomplete="off" required>
+                <button class="button button-secondary">Run</button>
+                <button type="button" class="button button-quiet" id="stop-command" hidden>Stop</button>
+              </div>
+            </form>
+          </div>
           <div class="tab-panel hidden" role="tabpanel" aria-label="Activity" id="panel-activity"></div>
+        </aside>
         </div>
         <button type="button" class="jump-latest hidden" id="jump-latest" aria-controls="task-content">↓ Jump to latest</button>
       </section>
@@ -280,6 +322,7 @@
             </div>
             <code class="approval-target hidden" id="approval-target"></code>
             <p class="approval-reason" id="approval-reason"></p>
+            <div class="approval-overseer-note hidden" id="approval-overseer-note" role="status" aria-live="polite"></div>
           </div>
           <div class="approval-banner-actions">
             <div class="approval-split-allow" id="approval-split-allow">
@@ -290,6 +333,7 @@
                 <button type="button" class="approval-menu-item" id="approval-always" role="menuitem" data-approval-decision="always" title="Allow this exact tool call in this conversation">Allow for this conversation</button>
               </div>
             </div>
+            <button type="button" class="button button-secondary approval-explain-btn hidden" id="approval-explain-btn" title="Ask Overseer to explain this request in plain English and give a recommendation">✦ Ask Overseer</button>
             <button type="button" class="button button-danger" id="approval-deny" data-approval-decision="deny">Deny</button>
           </div>
         </div>
@@ -321,6 +365,7 @@
           <div id="composer-splitter" class="panel-splitter-h composer-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize message input" aria-controls="composer-shell" aria-valuemin="44" aria-valuemax="420" aria-valuenow="96" title="Drag to resize input · Arrow keys to resize · Enter to auto-size · Double-click to auto-size" tabindex="0"></div>
           <button type="button" id="ultra-mode-strip" class="ultra-mode-strip hidden" aria-controls="ultra-popover" aria-expanded="false" aria-haspopup="dialog" aria-label="Configure Smart Router"></button>
           <div class="conversation-controls"><label id="composer-delivery-label" hidden>While working <select id="composer-delivery" aria-label="Delivery of follow-up messages"><option value="steer">Send now</option><option value="queue">Add to queue</option><option value="parallel">Ask alongside</option></select></label><button type="button" class="button button-quiet" id="composer-parameters" aria-haspopup="dialog" aria-expanded="false">Model controls</button><span id="composer-delivery-help"></span></div>
+          <div id="review-notes" aria-label="Attached review notes"></div>
           <div class="composer-mentions hidden" id="composer-mentions" role="list" aria-label="Referenced files"></div>
           <div class="hidden" id="composer-attachment-notice" role="status"></div>
           <div class="composer-attachments hidden" id="composer-attachments" role="list" aria-label="Attached files and images"></div>
@@ -389,7 +434,8 @@
     <form id="tree-open-form"><label for="tree-folder">Repository folder</label><div class="tree-row"><input id="tree-folder" required placeholder="/path/to/project"><button type="button" id="tree-browse" class="button button-secondary" hidden>Browse…</button><button id="tree-attach" class="button button-primary">Create worktree</button></div><p class="field-help">Start a branch from the current commit. Uncommitted edits stay in the original checkout.</p></form>
     <div id="tree-workspace" hidden>
       <aside class="tree-rail"><label for="tree-filter">Project files</label><input type="search" id="tree-filter" placeholder="Find a file…"><details id="tree-new-paths"><summary>New file paths</summary><label for="tree-new-names">One path per line</label><textarea id="tree-new-names" rows="2" placeholder="src/label.js&#10;test/label.test.js" spellcheck="false"></textarea></details><small id="tree-selection"></small><div id="tree-files"></div></aside>
-      <section class="tree-main"><div class="tree-row tree-location"><code id="tree-root"></code><button type="button" class="button button-quiet" id="tree-copy">Copy path</button></div>
+      <section class="tree-main"><div class="tree-row tree-location"><code id="tree-root"></code><button type="button" id="tree-git" class="button button-secondary">Git changes</button><button type="button" class="button button-quiet" id="tree-copy">Copy path</button></div>
+        <section id="branch-index" hidden aria-label="Git index"></section>
         <div class="tree-tabs"><button type="button" id="tree-file-tab" aria-pressed="true">File</button><button type="button" id="tree-review-tab" aria-pressed="false" disabled>Changes</button><strong id="tree-file-title">File preview</strong><button type="button" id="tree-quicklook" hidden>Quick Look</button></div><div id="tree-preview" tabindex="0"></div>
         <section id="tree-review" hidden><label for="tree-candidates">Compare model patches</label><select id="tree-candidates" aria-describedby="tree-evidence"></select><small id="tree-evidence" role="status" hidden></small><pre id="tree-patch" tabindex="0"></pre><div class="tree-review-actions"><button type="button" class="button button-quiet" id="tree-stop-waiting" title="Keep ready patches and stop waiting for unfinished model requests" hidden>Stop waiting</button><button type="button" class="button button-secondary" id="tree-apply">Apply to branch</button></div></section>
         <form id="tree-check-form" class="tree-row"><input id="tree-check" aria-label="Branch check command" placeholder="Branch command, e.g. node --check src/server.mjs" required><label title="Allow this check to reach local services and the internet"><input id="tree-net" type="checkbox">Network</label><button class="button button-secondary">Check branch</button></form><pre id="tree-output" hidden></pre>

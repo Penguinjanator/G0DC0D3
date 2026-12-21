@@ -190,6 +190,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(self, name: "dictation")
         configuration.userContentController.add(self, name: "chooseRepository")
+        configuration.userContentController.add(self, name: "openCode")
         configuration.userContentController.add(self, name: "quickLook")
         configuration.userContentController.add(self, name: "setAppearance")
         configuration.userContentController.add(self, name: "alerts")
@@ -303,14 +304,39 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             panel.beginSheetModal(for: window) { result in
                 if result == .OK, let folder = panel.url?.path { self.emit("godcode-repository", folder) }
             }
-        } else if message.name == "quickLook", let item = message.body as? [String:String], let root = item["root"], let name = item["file"] {
+        } else if ["quickLook", "openCode"].contains(message.name), let item = message.body as? [String:String], let root = item["root"], let name = item["file"] {
             let data = environment["G0D_DATA_DIR"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.urls(for:.applicationSupportDirectory, in:.userDomainMask)[0].appendingPathComponent("G0DC0D3")
-            let parent = data.appendingPathComponent("git-worktrees").resolvingSymlinksInPath().standardizedFileURL
+            let parent = data.appendingPathComponent(message.name == "openCode" ? "workspaces" : "git-worktrees").resolvingSymlinksInPath().standardizedFileURL
             let folder = URL(fileURLWithPath: root).resolvingSymlinksInPath().standardizedFileURL
             guard UUID(uuidString:folder.lastPathComponent) != nil, folder.deletingLastPathComponent().path == parent.path else { return }
             let file = folder.appendingPathComponent(name).resolvingSymlinksInPath().standardizedFileURL
             guard file.path.hasPrefix(folder.path + "/"), file.path == folder.path + "/" + name,
                   (try? file.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile) == true else { return }
+            if message.name == "openCode" {
+                guard let line = Int(item["line"] ?? ""), line > 0 else { return }
+                // Only approved editor bundles. Never ask Launch Services to execute a workspace file.
+                let editors = ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "com.apple.dt.Xcode", "com.apple.TextEdit"]
+                guard let editor = editors.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first else {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                    return
+                }
+                let ask = NSAlert()
+                ask.messageText = "Open copy in " + editor.deletingPathExtension().lastPathComponent + "?"
+                ask.informativeText = file.path + "\nThe editor runs outside the Godmode sandbox."
+                ask.addButton(withTitle: "Open")
+                ask.addButton(withTitle: "Cancel")
+                ask.beginSheetModal(for: window) { response in
+                    guard response == .alertFirstButtonReturn else { return }
+                    let config = NSWorkspace.OpenConfiguration()
+                    if let id = Bundle(url: editor)?.bundleIdentifier, editors.prefix(2).contains(id) {
+                        config.arguments = ["--goto", file.path + ":" + String(line)]
+                    }
+                    NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: config) { _, error in
+                        if error != nil { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    }
+                }
+                return
+            }
             let panel = previewWindow ?? NSPanel(contentRect:NSRect(x:0,y:0,width:760,height:560), styleMask:[.titled,.closable,.resizable], backing:.buffered, defer:false)
             panel.title = file.lastPathComponent
             panel.isReleasedWhenClosed = false

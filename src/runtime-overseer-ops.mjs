@@ -9,7 +9,7 @@ import { DEFAULT_BROWSER_SETTINGS, normalizeBrowserSettings, findChromiumBinary 
 import { providerIdentity } from './routing.mjs';
 import { extractDeclineSignature, buildConclaveLeaderboard, eloRankTier, providerDomainStats } from './learning.mjs';
 import { deleteTaskVisualizer } from './visualizer.mjs';
-import { DEFAULT_OVERSEER_SETTINGS, OVERSEER_POSTURES, normalizeOverseerSettings, scoreOverseerSuitability, coachTrajectory, judgeInterruptedOperation } from './overseer.mjs';
+import { DEFAULT_OVERSEER_SETTINGS, OVERSEER_POSTURES, normalizeOverseerSettings, scoreOverseerSuitability, coachTrajectory, judgeInterruptedOperation, explainPendingApproval } from './overseer.mjs';
 import { DEFAULT_OVERWATCH_SETTINGS, OVERWATCH_MODES, OVERWATCH_SCHEDULE_PRESETS, MAX_HISTORY_REPORTS, MAX_ACTIVE_ALERTS, normalizeOverwatchSettings, recommendOverwatchSweepModel, inspectLiveToolEvent, runOverwatchSweep, runTaskOverwatchScan, computeNextOverwatchRun, describeOverwatchSchedule } from './overwatch.mjs';
 import { DEFAULT_ADVISOR_SETTINGS, ADVISOR_MODES, MAX_PROPOSALS, MAX_DISMISSED, normalizeAdvisorSettings, runAdvisorAnalysis, applyAdvisorProposal } from './overseer-advisor.mjs';
 import { DEFAULT_TRANSPARENCY_CONFIG, normalizeTransparencyConfig, buildTransparencySnapshot } from './prompt-transparency.mjs';
@@ -1677,6 +1677,32 @@ export class RuntimeOverseerOpsMixin {
       }
     }
     return { task: finalTask, resumed };
+  }
+  async explainPendingApproval(id, { approvalId, signal } = {}) {
+    if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
+    const task = this.getTask(id);
+    const approval = task.pendingApproval;
+    if (!approvalId || approval?.id !== approvalId) {
+      throw Object.assign(fault('APPROVAL_STALE', 'This approval request is no longer pending.'), { status: 409 });
+    }
+    const overseer = this._resolveOverseer();
+    if (!overseer) {
+      throw fault('OVERSEER_UNAVAILABLE', 'Enable an Overseer model in Settings → Agent behavior to explain approvals.');
+    }
+    const { policySignal, ...outbound } = this.outboundOptions();
+    const result = await explainPendingApproval({
+      provider: overseer.provider,
+      backupProviders: overseer.backupProviders || [],
+      approval,
+      objective: task.objective || '',
+      customInstructions: overseer.settings?.customInstructions || '',
+      ...outbound,
+      signal: signal ? AbortSignal.any([policySignal, signal]) : policySignal,
+    });
+    if (policySignal.aborted || this.getTask(id).pendingApproval?.id !== approvalId) {
+      throw Object.assign(fault('APPROVAL_STALE', 'Privacy or approval changed. Review the current request.'), { status: 409 });
+    }
+    return { ...result, approvalId };
   }
   resolveUnknownOperations(id, { operationId, resolution = 'failed', note = 'Resolved by owner after interruption.', resume = false, source = 'owner', overseerProviderId = null } = {}) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');

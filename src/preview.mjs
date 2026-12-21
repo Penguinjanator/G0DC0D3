@@ -7,9 +7,12 @@ import { injectIntoHtmlHead } from './html-utils.mjs';
 import { renderMarkdownToHtml, wrapSvgAsHtml, wrapImageAsHtml } from './artifact-render.mjs';
 
 const MAX_SESSIONS = 32;
+const MAX_BUNDLE_FILES = 256;
 const SESSION_TTL_MS = 60 * 60 * 1000;
 const MAX_PREVIEW_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_SNIPPET_BYTES = 512 * 1024;
+const MAX_SNIPPET_BYTES = 2 * 1024 * 1024;
+// JSON escaping can take six bytes per input byte. Enforce decoded sizes below.
+export const MAX_PREVIEW_REQUEST_BYTES = MAX_PREVIEW_FILE_BYTES * 6 + 64 * 1024;
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -52,7 +55,8 @@ export function classifyPreviewMediaKind(entryName = '') {
   return 'html';
 }
 
-export const PREVIEW_CSP = "sandbox allow-scripts allow-pointer-lock allow-modals; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'";
+// Let local JS handle form events, but forbid native submissions, downloads and dialogs.
+export const PREVIEW_CSP = "sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'";
 
 export function buildPreviewCsp(token, host = null) {
   const cleanHost = typeof host === 'string' && /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/i.test(host.trim()) ? host.trim() : '';
@@ -60,9 +64,9 @@ export function buildPreviewCsp(token, host = null) {
   if (!cleanHost || !cleanToken) return PREVIEW_CSP;
   // Sandboxed preview iframes intentionally omit allow-same-origin, giving an opaque (null) origin where
   // CSP 'self' never matches sibling assets. Scoping explicitly to this preview session path lets
-  // multi-file HTML/CSS/JS/image bundles load while keeping APIs, other tokens, and external hosts blocked.
+  // multi-file HTML/CSS/JS/JSON/image bundles load while keeping APIs, other tokens, and external hosts blocked.
   const scope = `http://${cleanHost}/preview/${cleanToken}/`;
-  return `sandbox allow-scripts allow-pointer-lock allow-modals; default-src 'none'; script-src ${scope} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src ${scope} 'unsafe-inline' data:; img-src ${scope} data: blob:; font-src ${scope} data:; media-src ${scope} data: blob:; connect-src 'none'; frame-ancestors 'self'`;
+  return `sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src ${scope} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src ${scope} 'unsafe-inline' data:; img-src ${scope} data: blob:; font-src ${scope} data:; media-src ${scope} data: blob:; connect-src ${scope} data: blob:; frame-ancestors 'self'`;
 }
 
 function buildConsoleBridge(token) {
@@ -84,7 +88,7 @@ function buildConsoleBridge(token) {
     + `document.addEventListener('click',function(e){if(!inspOn)return;e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();var t=curEl||e.target;setInspect(false);if(!t||isOv(t))return;var r=t.getBoundingClientRect();var cs=window.getComputedStyle(t);var openTag=(t.outerHTML||'').replace(/\\s+/g,' ').slice(0,180);var gt=openTag.indexOf('>');if(gt>0&&gt<160)openTag=openTag.slice(0,gt+1);try{window.parent.postMessage({type:'g0d-preview-picked',token:T,element:{selector:selFor(t),tag:t.tagName.toLowerCase(),id:t.id||'',classes:(typeof t.className==='string'?t.className.trim():'').slice(0,120),text:(t.innerText||t.getAttribute('aria-label')||t.getAttribute('placeholder')||'').replace(/\\s+/g,' ').trim().slice(0,100),rect:{x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height)},styles:{color:cs.color,background:cs.backgroundColor,fontSize:cs.fontSize,display:cs.display,padding:cs.padding},openTag:openTag}},'*');}catch(_){}},true);`
     + `document.addEventListener('keydown',function(e){if(inspOn&&e.key==='Escape'){e.preventDefault();setInspect(false);try{window.parent.postMessage({type:'g0d-preview-inspect-cancel',token:T},'*');}catch(_){}}},true);`
     + `window.addEventListener('message',function(e){var d=e&&e.data;if(!d||d.token!==T)return;if(d.type==='g0d-preview-inspect-mode')setInspect(d.enabled);});`
-    + `var fitT=0;function autoFit(){try{var de=document.documentElement,b=document.body;if(!de||!b)return;de.style.zoom='';var vw=window.innerWidth||de.clientWidth;if(!vw||vw<120)return;var sw=Math.max(de.scrollWidth,b.scrollWidth||0);var nodes=b.querySelectorAll('main,section,article,div,table,svg,pre');for(var i=0;i<nodes.length&&i<60;i++){var c=nodes[i];if(c&&c.id!=='__g0d_inspect_box'&&c.id!=='__g0d_inspect_lbl'){var cs=window.getComputedStyle(c);if(cs.display==='none'||cs.visibility==='hidden')continue;var r=c.getBoundingClientRect();var cw=Math.max(c.scrollWidth||0,Math.ceil(r.width||0),Math.ceil(r.right||0));if(cw>sw)sw=cw;}}if(sw>vw+8){de.style.zoom=String(Math.max(0.4,Math.min(1,(vw-2)/sw)));}}catch(_){}}function schedFit(){clearTimeout(fitT);fitT=setTimeout(autoFit,60);}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',schedFit);}else{schedFit();}window.addEventListener('load',schedFit);window.addEventListener('resize',schedFit);`
+    + `var fitT=0;function autoFit(){try{var de=document.documentElement,b=document.body;if(!de||!b)return;de.style.zoom='';var canvases=b.querySelectorAll('canvas');for(var ci=0;ci<canvases.length;ci++){var cr=canvases[ci].getBoundingClientRect();if(cr.width>=200&&cr.height>=150)return;}var vw=window.innerWidth||de.clientWidth;if(!vw||vw<120)return;var sw=Math.max(de.scrollWidth,b.scrollWidth||0);var nodes=b.querySelectorAll('main,section,article,div,table,svg,pre');for(var i=0;i<nodes.length&&i<60;i++){var c=nodes[i];if(c&&c.id!=='__g0d_inspect_box'&&c.id!=='__g0d_inspect_lbl'){var cs=window.getComputedStyle(c);if(cs.display==='none'||cs.visibility==='hidden')continue;var r=c.getBoundingClientRect();var cw=Math.max(c.scrollWidth||0,Math.ceil(r.width||0),Math.ceil(r.right||0));if(cw>sw)sw=cw;}}if(sw>vw+8){de.style.zoom=String(Math.max(0.4,Math.min(1,(vw-2)/sw)));}}catch(_){}}function schedFit(){clearTimeout(fitT);fitT=setTimeout(autoFit,60);}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',schedFit);}else{schedFit();}window.addEventListener('load',schedFit);window.addEventListener('resize',schedFit);`
     + `})();</script>`;
 }
 
@@ -168,14 +172,21 @@ export function createPreviewRegistry(runtime) {
     if (files && typeof files === 'object' && !Array.isArray(files)) {
       const map = new Map();
       let totalBytes = 0;
-      for (const [rawKey, rawVal] of Object.entries(files).slice(0, 24)) {
+      // Never return a successful preview with silently missing dependencies.
+      if (Object.keys(files).length > MAX_BUNDLE_FILES) {
+        throw Object.assign(new Error(`Preview bundles support up to ${MAX_BUNDLE_FILES} files.`), { status: 413, code: 'PREVIEW_TOO_LARGE' });
+      }
+      for (const [rawKey, rawVal] of Object.entries(files)) {
         if (typeof rawVal !== 'string') continue;
         const cleanKey = String(rawKey || '').replace(/\\/g, '/').replace(/^(?:\.\/|\/)+/, '');
         if (!cleanKey || cleanKey.includes('..') || cleanKey.startsWith('.git') || cleanKey.startsWith('.g0dc0d3') || /[\x00-\x1f\x7f]/.test(cleanKey)) continue;
+        if (Buffer.byteLength(cleanKey) > 4096) {
+          throw Object.assign(new Error('Preview filename is too long.'), { status: 413, code: 'PREVIEW_TOO_LARGE' });
+        }
         const size = Buffer.byteLength(rawVal);
         totalBytes += size;
-        if (totalBytes > MAX_SNIPPET_BYTES * 2) {
-          throw Object.assign(new Error('Preview bundle exceeds 1 MiB limit.'), { status: 413, code: 'PREVIEW_TOO_LARGE' });
+        if (totalBytes > MAX_PREVIEW_FILE_BYTES) {
+          throw Object.assign(new Error('Preview bundle exceeds 4 MiB limit.'), { status: 413, code: 'PREVIEW_TOO_LARGE' });
         }
         map.set(cleanKey, rawVal);
       }
@@ -196,7 +207,7 @@ export function createPreviewRegistry(runtime) {
       throw Object.assign(new Error('Provide html content, files bundle, or a taskId to preview.'), { status: 400, code: 'INVALID_PREVIEW' });
     }
     if (Buffer.byteLength(html) > MAX_SNIPPET_BYTES) {
-      throw Object.assign(new Error('Preview HTML exceeds 512 KiB limit.'), { status: 413, code: 'PREVIEW_TOO_LARGE' });
+      throw Object.assign(new Error('Preview HTML exceeds 2 MiB limit.'), { status: 413, code: 'PREVIEW_TOO_LARGE' });
     }
     const cleanName = typeof name === 'string' && name.trim() ? name.trim().replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) : 'preview.html';
     const isSvg = /\.svg$/i.test(cleanName) || /^\s*(?:<\?xml[^>]*>\s*)?<svg[\s>]/i.test(html);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parseMacCodesignDetails, verifyMacAppSignature } from '../src/updates.mjs';
@@ -55,4 +56,35 @@ test('release workflow and package-macos.sh enforce fail-closed Developer ID sig
   assert.match(pkgSh, /TeamIdentifier=\[A-Z0-9\]\{10\}/);
   assert.match(pkgSh, /spctl --assess --type execute/);
   assert.match(pkgSh, /xcrun stapler validate/);
+});
+
+test('macOS installer retries transient image locks only and never skips verification', { skip: process.platform === 'win32' }, () => {
+  const pkg = readFileSync(new URL('../scripts/package-macos.sh', import.meta.url), 'utf8');
+  const block = pkg.match(/^retry_hdiutil\(\) \{[\s\S]*?^retry_hdiutil verify "\$dmg"$/m)[0];
+  const simulate = (operation, error, failures) => spawnSync('/bin/sh', ['-c', `
+    set -eu
+    volume_mib=128 dmg_root="test root" dmg="test image.dmg"
+    sleep() { :; }
+    hdiutil() {
+      echo "$1"
+      if [ "$1" = "$operation" ] && [ "$attempt" -le "$failures" ]; then
+        echo "$error" >&2
+        return 17
+      fi
+    }
+    ${block}
+    echo verified
+  `], { encoding: 'utf8', env: { operation, error, failures: String(failures) } });
+  for (const [op, error] of [['create', 'Resource busy'], ['verify', 'Resource temporarily unavailable']]) {
+    const retry = simulate(op, error, 1);
+    assert.equal(retry.status, 0);
+    assert.equal(retry.stdout, 'create\nverify\nverified\n');
+    assert.equal(retry.stderr, op + '\n' + error + '\n');
+    for (const [message, count] of [[error, 3], ['Permission denied', 1]]) {
+      const failed = simulate(op, message, 10);
+      assert.equal(failed.status, 17);
+      assert.equal(failed.stderr, (op + '\n' + message + '\n').repeat(count));
+      assert.equal(failed.stdout, op === 'create' ? '' : 'create\n');
+    }
+  }
 });

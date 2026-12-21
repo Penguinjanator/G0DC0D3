@@ -12,9 +12,10 @@ import {
 import {
   derivePatternRule,
   evaluatePermission,
+  isSafeOfflineSandboxedCommand,
   isTrustedReadOnlyWebFetchUrl,
 } from '../src/permissions.mjs';
-import { judgeInterruptedOperation } from '../src/overseer.mjs';
+import { collectRecentOwnerApprovals, judgeInterruptedOperation, judgePermissionRisk } from '../src/overseer.mjs';
 import { Runtime } from '../src/runtime.mjs';
 
 test('workspace-grants: tolerates pure case differences on macOS APFS while still rejecting real symlinks', async (t) => {
@@ -208,4 +209,90 @@ test('runtime: reconcileOperationWithOverseer resolves OUTCOME_UNKNOWN operation
   assert.equal(runtime.getTask(task.id).status, 'paused');
   assert.equal(runtime.getTask(task.id).blocker, null);
   assert.equal(runtime.getOperations(task.id)[0].status, 'failed');
+});
+
+test('permissions: isSafeOfflineSandboxedCommand fast-paths isolated offline workspace commands and rejects all risky cases', () => {
+  const safeTask = { workspaceMode: 'copy', execution: { enabled: true, network: false } };
+  for (const command of ['pwd', 'ls', 'ls -la']) {
+    assert.equal(isSafeOfflineSandboxedCommand(command, {}, safeTask), true);
+  }
+  for (const command of ['npm test', 'python3 run.py', 'node build.js', 'ls && pwd', 'ls > files.txt']) {
+    assert.equal(isSafeOfflineSandboxedCommand(command, {}, safeTask), false);
+  }
+  assert.equal(isSafeOfflineSandboxedCommand('ls', {}, { ...safeTask, workspaceMode: 'live_ro' }), false);
+  assert.equal(isSafeOfflineSandboxedCommand('pwd', {}, { ...safeTask, execution: { enabled: false } }), false);
+  assert.equal(isSafeOfflineSandboxedCommand('pwd', { connection: 'venice' }, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('ls', {}, { ...safeTask, extraDirectories: [{ alias: 'docs' }] }), false);
+
+  // Must NOT fast-path live_rw, networked shell, project API connection, or @extra/ cwd.
+  assert.equal(isSafeOfflineSandboxedCommand('npm test', {}, { workspaceMode: 'live_rw', execution: { enabled: true, network: false } }), false);
+  assert.equal(isSafeOfflineSandboxedCommand('npm test', {}, { workspaceMode: 'copy', execution: { enabled: true, network: true } }), false);
+  assert.equal(isSafeOfflineSandboxedCommand('python3 run.py', { connection: 'venice' }, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('python3 scripts/verify.py', { cwd: '@extra/L1B3RT4R1VM' }, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('ls', { cwd: '/Users/test/Desktop' }, safeTask), false);
+
+  // Must NOT fast-path sensitive paths or network/destructive/host-control binaries.
+  assert.equal(isSafeOfflineSandboxedCommand('cat .env', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('cat ~/.ssh/id_rsa', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('ls "/Users/faber/Library/Application Support/G0DC0D3"', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('curl -L https://evermeet.cx/ffmpeg.zip -o /tmp/f.zip', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('git push origin main', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('rm -rf /tmp/foo', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('sudo ls', {}, safeTask), false);
+  assert.equal(isSafeOfflineSandboxedCommand('osascript -e "beep"', {}, safeTask), false);
+});
+
+test('overseer: collectRecentOwnerApprovals filters owner-only approvals, ignores denials, and deduplicates', () => {
+  const events = [
+    { type: 'permission.resolved', data: { source: 'owner', decision: 'once', tool: 'process.run', target: 'cat ~/.ssh/config' } },
+    { type: 'permission.resolved', data: { source: 'owner', decision: 'deny', tool: 'process.run', target: 'rm -rf /tmp/foo' } },
+    { type: 'permission.resolved', data: { source: 'overseer', decision: 'allow', tool: 'process.run', target: 'ls -la' } },
+    { type: 'permission.resolved', data: { source: 'owner', decision: 'allow', tool: 'process.run', target: 'ssh nvidia@host nvidia-smi' } },
+    { type: 'permission.resolved', data: { source: 'owner', decision: 'once', tool: 'process.run', target: 'cat ~/.ssh/config' } },
+  ];
+  const recent = collectRecentOwnerApprovals(events, 8);
+  assert.deepEqual(recent, [
+    { tool: 'process.run', target: 'ssh nvidia@host nvidia-smi' },
+    { tool: 'process.run', target: 'cat ~/.ssh/config' },
+  ]);
+});
+
+test('overseer: judgePermissionRisk includes latestRequest and priorOwnerApprovals in review context', async () => {
+  let seenSystem = '';
+  let seenUser = '';
+  const mockProvider = {
+    id: 'mock-overseer',
+    label: 'Mock Overseer',
+    kind: 'local',
+    available: true,
+    async draft(messages) {
+      seenSystem = messages.find((m) => m.role === 'system')?.content || '';
+      seenUser = messages.find((m) => m.role === 'user')?.content || '';
+      return { text: JSON.stringify({ decision: 'allow', riskLevel: 'low', reason: 'Read-only continuation on owner-approved SSH host.' }) };
+    },
+  };
+  const verdict = await judgePermissionRisk({
+    provider: mockProvider,
+    toolName: 'process.run',
+    args: { command: 'ssh nvidia@launchpad.example "nvidia-smi"' },
+    target: 'ssh nvidia@launchpad.example "nvidia-smi"',
+    objective: 'Build the initial radio app',
+    latestRequest: 'SSH into launchpad.example and check GPU status',
+    priorOwnerApprovals: [{ tool: 'process.run', target: 'ssh nvidia@launchpad.example "hostname"' }],
+  });
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.decision, 'allow');
+  assert.match(seenSystem, /OWNER PRECEDENT/);
+  const parsed = JSON.parse(seenUser);
+  assert.equal(parsed.latestRequest, 'SSH into launchpad.example and check GPU status');
+  assert.deepEqual(parsed.priorOwnerApprovals, [{ tool: 'process.run', target: 'ssh nvidia@launchpad.example "hostname"' }]);
+});
+
+test('Overseer requires owner confirmation for disabled SSH host verification', async () => {
+  const result = await judgePermissionRisk({
+    toolName: 'process.run', args: { command: 'ssh -o StrictHostKeyChecking=no example.test hostname' },
+    provider: { draft: () => assert.fail('must require manual review') },
+  });
+  assert.equal(result.decision, 'ask');
+  assert.match(result.reason, /host verification/);
 });

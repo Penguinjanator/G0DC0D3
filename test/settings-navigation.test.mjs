@@ -95,6 +95,9 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     ['codex', 'claude', 'antigravity', 'gemini', 'pi']);
   await evaluate("document.querySelector('#workspace-scan').click()");
   await waitFor(() => evaluate("!!document.querySelector('#workspace-apply')"), 'workspace preview');
+  // A queued close from the previous Settings visit can arrive after a quick reopen.
+  await evaluate("document.querySelector('#settings-dialog').dispatchEvent(new Event('close'))");
+  assert.equal(await evaluate("!!document.querySelector('#workspace-apply')"), true, 'prior close must not discard a new preview');
   for (const value of ['claude','antigravity','gemini','pi','codex']) {
     await evaluate("(() => { const app = document.querySelector('#workspace-source'); app.value = '" + value + "'; app.dispatchEvent(new Event('change')); })()");
     assert.equal(await evaluate("!!document.querySelector('#workspace-apply')"), false, 'switching apps clears the review');
