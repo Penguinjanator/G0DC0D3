@@ -262,6 +262,7 @@
             </div>
             <code class="approval-target hidden" id="approval-target"></code>
             <p class="approval-reason" id="approval-reason"></p>
+            <div class="approval-overseer-note hidden" id="approval-overseer-note" role="status" aria-live="polite"></div>
           </div>
           <div class="approval-banner-actions">
             <div class="approval-split-allow" id="approval-split-allow">
@@ -272,6 +273,7 @@
                 <button type="button" class="approval-menu-item" id="approval-always" role="menuitem" data-approval-decision="always" title="Allow this exact tool call in this conversation">Allow for this conversation</button>
               </div>
             </div>
+            <button type="button" class="button button-secondary approval-explain-btn hidden" id="approval-explain-btn" title="Ask Overseer to explain this request in plain English and give a recommendation">✦ Ask Overseer</button>
             <button type="button" class="button button-danger" id="approval-deny" data-approval-decision="deny">Deny</button>
           </div>
         </div>
