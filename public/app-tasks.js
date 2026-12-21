@@ -1871,23 +1871,36 @@ function openModels() {
 }
 let veniceRefreshing = false;
 let veniceCatalogRequest = 0;
+let manualCatalogLoad = null;
 async function loadVeniceCatalog(force = false) {
+  // A cached request from the picker must not supersede an explicit refresh.
+  // A new account or privacy setting still starts an independent request.
+  const connection = veniceCatalogConnection;
+  if (manualCatalogLoad && manualCatalogLoad.connection === connection) return manualCatalogLoad.promise;
+  const request = ++veniceCatalogRequest;
+  veniceRefreshing = force;
+  manualCatalogLoad = null;
   if (force) {
-    if (veniceRefreshing) return;
-    veniceRefreshing = true;
     renderVeniceCatalog();
     if ($('#model-picker')?.open) renderModelPicker();
   }
-  // A privacy change can start a new catalog load before the old response arrives.
-  const request = ++veniceCatalogRequest;
-  const connection = veniceCatalogConnection;
+  const promise = fetchVeniceCatalog(force, request, connection);
+  if (force) manualCatalogLoad = { connection, promise };
+  return promise;
+}
+async function fetchVeniceCatalog(force, request, connection) {
   const current = () => request === veniceCatalogRequest && connection === veniceCatalogConnection;
   try {
     const catalog = await api('/api/providers/venice-models' + (force ? '?refresh=1' : ''));
     if (current()) veniceCatalog = catalog;
   } catch (error) {
     if (current()) veniceCatalog = { ...veniceCatalog, connected: Boolean(state.veniceConnectionId), stale: true, warning: error.message };
-  } finally { if (force) veniceRefreshing = false; }
+  } finally {
+    if (force && request === veniceCatalogRequest) {
+      veniceRefreshing = false;
+      manualCatalogLoad = null;
+    }
+  }
   renderVeniceCatalog();
   if ($('#model-picker')?.open) renderModelPicker();
   if ($('#settings-dialog')?.open) renderModelSettings();

@@ -12,10 +12,10 @@ import { extractDeclineSignature } from './learning.mjs';
 import { selectHyperTunerParams } from './hypertuner.mjs';
 import { hasEnabledMcpServersSync } from './mcp-registry.mjs';
 import { evaluateOverseerConsensus } from './overseer-consensus.mjs';
-import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, auditCompletion, coachTrajectory } from './overseer.mjs';
+import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, auditCompletion, coachTrajectory } from './overseer.mjs';
 import { replyOutcome } from './outcomes.mjs';
 import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
-import { evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl } from './permissions.mjs';
+import { evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
 import { probeExternalFolderGrant, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { discoverHooks, runLifecycleHooks } from './hooks.mjs';
 import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPACT_UTILIZATION_THRESHOLD, COMPACTION_KEEP_TAIL_EVENTS, COMPACTION_SUBSTANTIVE_EVENTS } from './compaction.mjs';
@@ -1073,6 +1073,15 @@ export class RuntimeTurnsMixin {
               };
               this.store.appendEvent(id, 'permission.auto_approved', approvedPayload);
               this._emitStream(id, { type: 'permission.auto_approved', ...approvedPayload });
+            } else if (call.name === 'process.run' && isSafeOfflineSandboxedCommand(call.args?.command, call.args || {}, permTask)) {
+              effectiveAction = 'allow';
+              effectiveReason = 'Auto-allowed offline sandboxed command in isolated workspace';
+              const approvedPayload = {
+                callId: call.id, tool: call.name, target: perm.target,
+                overseerProviderId: 'sandbox-fast-path', reason: effectiveReason
+              };
+              this.store.appendEvent(id, 'permission.auto_approved', approvedPayload);
+              this._emitStream(id, { type: 'permission.auto_approved', ...approvedPayload });
             } else {
               const overseer = this._resolveOverseer();
               if (!overseer) {
@@ -1082,7 +1091,9 @@ export class RuntimeTurnsMixin {
                 if (!this._autoPermissionCache) this._autoPermissionCache = new Map();
                 let taskCache = this._autoPermissionCache.get(id);
                 if (!taskCache) { taskCache = new Map(); this._autoPermissionCache.set(id, taskCache); }
-                const cacheKey = `${overseer.provider.id}:${call.name}:${sha256(stableJson(call.args || {}))}`;
+                const outbound = this.outboundOptions();
+                const sandboxContext = permissionSandboxContext(permTask, call, outbound.privacy);
+                const cacheKey = `${overseer.provider.id}:${call.name}:${sha256(stableJson([call.args || {}, sandboxContext, permTask.contractVersion, permTask.followups?.at(-1)?.message || '']))}`;
                 const cached = taskCache.get(cacheKey);
                 if (cached && (Date.now() - cached.at) < 10 * 60 * 1000) {
                   effectiveAction = 'allow';
@@ -1101,6 +1112,8 @@ export class RuntimeTurnsMixin {
                     target: perm.target,
                     overseerProviderId: overseer.provider.id,
                   });
+                  const priorOwnerApprovals = collectRecentOwnerApprovals(this.store.getRecentEvents(id, 200));
+                  const latestRequest = permTask.followups?.at(-1)?.message || '';
                   const verdict = await judgePermissionRisk({
                     provider: overseer.provider,
                     backupProviders: overseer.backupProviders,
@@ -1108,8 +1121,11 @@ export class RuntimeTurnsMixin {
                     args: call.args || {},
                     target: perm.target,
                     objective: permTask.objective,
+                    latestRequest,
+                    priorOwnerApprovals,
                     customInstructions: overseer.settings.customInstructions,
-                    ...this.outboundOptions(),
+                    sandboxContext,
+                    ...outbound,
                     signal: controller.signal
                   });
                   if (!this._current(id, epoch, controller.signal)) break;

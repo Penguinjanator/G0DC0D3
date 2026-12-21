@@ -180,9 +180,8 @@ try {
     })()`);
 
     await runCheck('Layer 2 · Exhaustive Settings Controls & Full Tab Walk (Conclave + Overwatch + All Tabs)', async () => {
-      await ev(`(() => { window.openSettings?.('autonomy'); return true; })()`);
-      await new Promise((r) => setTimeout(r, 450));
-      const before = await ev(`(() => {
+      await ev(`window.openSettings('autonomy')`);
+      const readControls = () => ev(`(() => {
         const sels = ['#race-first', '#race-second', '#race-third', '#race-fourth', '#race-judge'].map(s => {
           const el = document.querySelector(s);
           return { id: s, ok: Boolean(el && !el.disabled && el.options.length >= 3) };
@@ -196,6 +195,12 @@ try {
           owNetChecked: Boolean(owNet?.checked),
         };
       })()`);
+      const deadline = Date.now() + 10000;
+      let before = await readControls();
+      while ((!before.sels.every(s => s.ok) || !before.owExists) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        before = await readControls();
+      }
       assert.ok(before.sels.every((s) => s.ok), `All 5 Custom Conclave dropdowns must be clickable: ${JSON.stringify(before.sels)}`);
       assert.equal(before.owExists, true, 'Overwatch sweep model dropdown must be enabled');
       assert.match(before.owDefault, /GPT-6\.2 Astra Pro/i, `Expected GPT-6.2 Astra Pro default, got ${before.owDefault}`);
