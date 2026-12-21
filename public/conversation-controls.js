@@ -133,12 +133,30 @@ function renderConversationControls(task) {
   if (parallelOpt) parallelOpt.disabled = !isLiveRunning;
   if (deliveryEl && deliveryEl.value === 'parallel' && !isLiveRunning) deliveryEl.value = 'steer';
   const deliveryVal = deliveryEl?.value || 'steer';
-  if (deliveryEl) {
-    deliveryEl.title = deliveryVal === 'steer'
-      ? 'Send now: redirect the current reply at the next safe step'
-      : deliveryVal === 'parallel'
-        ? 'Ask alongside: get a separate answer without interrupting'
-        : 'Add to queue: send after the current reply finishes';
+  const deliveryWrap = $('#composer-delivery-label');
+  if (deliveryWrap) {
+    deliveryWrap.querySelectorAll('.delivery-pill').forEach((btn) => {
+      const mode = btn.getAttribute('data-delivery');
+      const active = mode === deliveryVal;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      if (mode === 'parallel') btn.disabled = !isLiveRunning;
+    });
+  }
+  const composerInput = $('#composer-input');
+  if (composerInput) {
+    if (!composerInput.dataset.defaultPlaceholder) {
+      composerInput.dataset.defaultPlaceholder = composerInput.getAttribute('placeholder') || '';
+    }
+    if (queued) {
+      composerInput.placeholder = deliveryVal === 'steer'
+        ? 'Steer this run at the next step…'
+        : deliveryVal === 'parallel'
+          ? 'Ask a side question without interrupting…'
+          : 'Queue a follow-up for after this turn…';
+    } else if (composerInput.dataset.defaultPlaceholder) {
+      composerInput.placeholder = composerInput.dataset.defaultPlaceholder;
+    }
   }
   const deliveryHelp = $('#composer-delivery-help');
   if (deliveryHelp) {
@@ -153,6 +171,16 @@ function renderConversationControls(task) {
 }
 generationControls=window.ModelParameterControls($('#generation-dialog .generation-fields'));
 $('#composer-delivery').addEventListener('change', renderComposer);
+$('#composer-delivery-label')?.addEventListener('click', (event) => {
+  const btn = event.target instanceof Element ? event.target.closest('.delivery-pill') : null;
+  if (!btn || btn.disabled) return;
+  const mode = btn.getAttribute('data-delivery');
+  const deliveryEl = $('#composer-delivery');
+  if (!mode || !deliveryEl || deliveryEl.value === mode) return;
+  deliveryEl.value = mode;
+  renderComposer();
+  if (typeof updateComposerState === 'function') updateComposerState();
+});
 function refreshGenerationLimits(task, force=false) {
   const race=task?.answerRace || (!task ? RecoveryUI.preferences().answerRace : null);
   const ids=[...new Set([...(task?.providers || newConversationProviders()),...(race?.models || [])])];
