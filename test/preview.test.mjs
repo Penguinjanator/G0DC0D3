@@ -38,8 +38,10 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers.get('content-security-policy'), buildPreviewCsp(sess.token, new URL(root).host));
   assert.match(htmlRes.headers.get('content-security-policy'), new RegExp(`connect-src http://127\\.0\\.0\\.1:\\d+/preview/${sess.token}/ data: blob:;`));
-  assert.match(htmlRes.headers.get('content-security-policy'), /allow-forms allow-downloads allow-modals/);
-  assert.doesNotMatch(htmlRes.headers.get('content-security-policy'), /allow-same-origin/);
+  for (const csp of [htmlRes.headers.get('content-security-policy'), buildPreviewCsp(null)]) {
+    assert.match(csp, /sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none';/);
+    assert.doesNotMatch(csp, /allow-same-origin|allow-downloads|allow-modals|allow-top-navigation/);
+  }
   const htmlText = await htmlRes.text();
   assert.match(htmlText, /g0d-preview-console/);
   assert.match(htmlText, /localStorage/);
@@ -106,15 +108,26 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   assert.equal(bundleJs.status, 200);
   assert.equal(bundleJs.headers.get('access-control-allow-origin'), '*');
 
-  // 7. Large inline HTML monolith (> 512 KiB, <= 2 MiB) previews cleanly without hitting 413
-  const largeHtml = `<!doctype html><html><body><canvas width="640" height="480"></canvas><!-- ${'x'.repeat(650 * 1024)} --></body></html>`;
-  const largeRes = await fetch(root + '/api/preview/session', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
-    body: JSON.stringify({ html: largeHtml, name: 'monolith.html' }),
-  });
-  assert.equal(largeRes.status, 201);
   assert.match(await bundleJs.text(), /__GAME_READY = true/);
+
+  // Exercise both decoded limits through the HTTP route, including JSON escape overhead.
+  const postPreview = payload => fetch(root + '/api/preview/session', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+    body: JSON.stringify(payload),
+  });
+  const mib = 1024 * 1024;
+  const html = '<html>'.padEnd(2 * mib, '"');
+  const files = { 'index.html': html, 'data.json': ' '.repeat(2 * mib) };
+  for (const payload of [{ html }, { files }]) {
+    const response = await postPreview(payload);
+    assert.equal(response.status, 201);
+    assert.equal((await fetch(root + (await response.json()).url)).status, 200);
+  }
+  for (const payload of [{ html: html + 'x' }, { files: { ...files, 'more.txt': 'x' } }]) {
+    const response = await postPreview(payload);
+    assert.equal(response.status, 413);
+    assert.equal((await response.json()).code, 'PREVIEW_TOO_LARGE');
+  }
 
   // 7. Completed conversation task allows toggling Plan/Build mode for follow-up turns
   app.runtime.store.updateTask(task.id, current => { current.status = 'completed'; current.completionKind = 'answered'; });

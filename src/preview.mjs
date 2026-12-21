@@ -10,6 +10,8 @@ const MAX_SESSIONS = 32;
 const SESSION_TTL_MS = 60 * 60 * 1000;
 const MAX_PREVIEW_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_SNIPPET_BYTES = 2 * 1024 * 1024;
+// JSON escaping can take six bytes per input byte. Enforce decoded sizes below.
+export const MAX_PREVIEW_REQUEST_BYTES = MAX_PREVIEW_FILE_BYTES * 6 + 64 * 1024;
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -52,7 +54,8 @@ export function classifyPreviewMediaKind(entryName = '') {
   return 'html';
 }
 
-export const PREVIEW_CSP = "sandbox allow-scripts allow-pointer-lock allow-forms allow-downloads allow-modals; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'";
+// Let local JS handle form events, but forbid native submissions, downloads and dialogs.
+export const PREVIEW_CSP = "sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'";
 
 export function buildPreviewCsp(token, host = null) {
   const cleanHost = typeof host === 'string' && /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/i.test(host.trim()) ? host.trim() : '';
@@ -62,7 +65,7 @@ export function buildPreviewCsp(token, host = null) {
   // CSP 'self' never matches sibling assets. Scoping explicitly to this preview session path lets
   // multi-file HTML/CSS/JS/JSON/image bundles load while keeping APIs, other tokens, and external hosts blocked.
   const scope = `http://${cleanHost}/preview/${cleanToken}/`;
-  return `sandbox allow-scripts allow-pointer-lock allow-forms allow-downloads allow-modals; default-src 'none'; script-src ${scope} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src ${scope} 'unsafe-inline' data:; img-src ${scope} data: blob:; font-src ${scope} data:; media-src ${scope} data: blob:; connect-src ${scope} data: blob:; frame-ancestors 'self'`;
+  return `sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src ${scope} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src ${scope} 'unsafe-inline' data:; img-src ${scope} data: blob:; font-src ${scope} data:; media-src ${scope} data: blob:; connect-src ${scope} data: blob:; frame-ancestors 'self'`;
 }
 
 function buildConsoleBridge(token) {
@@ -174,7 +177,7 @@ export function createPreviewRegistry(runtime) {
         if (!cleanKey || cleanKey.includes('..') || cleanKey.startsWith('.git') || cleanKey.startsWith('.g0dc0d3') || /[\x00-\x1f\x7f]/.test(cleanKey)) continue;
         const size = Buffer.byteLength(rawVal);
         totalBytes += size;
-        if (totalBytes > MAX_SNIPPET_BYTES * 2) {
+        if (totalBytes > MAX_PREVIEW_FILE_BYTES) {
           throw Object.assign(new Error('Preview bundle exceeds 4 MiB limit.'), { status: 413, code: 'PREVIEW_TOO_LARGE' });
         }
         map.set(cleanKey, rawVal);
