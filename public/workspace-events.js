@@ -466,6 +466,22 @@ document.addEventListener('click', (event) => {
     openLivePreview({ taskId: selectedId, entry: wsPreviewBtn.dataset.workspacePreview });
     return;
   }
+  const toggleRawBtn = event.target.closest('[data-toggle-raw]');
+  if (toggleRawBtn) {
+    const key = toggleRawBtn.dataset.toggleRaw;
+    const panel = toggleRawBtn.closest('.message-main')?.querySelector(`[data-raw-panel="${CSS.escape(key)}"]`);
+    const nextOpen = !openDetails.has(key);
+    if (nextOpen) openDetails.add(key);
+    else openDetails.delete(key);
+    toggleRawBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    panel?.classList.toggle('hidden', !nextOpen);
+    return;
+  }
+  const reconcileOverseerBtn = event.target.closest('[data-reconcile-overseer]');
+  if (reconcileOverseerBtn && selectedData?.task) {
+    void reviewInterruptedStepWithOverseer(reconcileOverseerBtn);
+    return;
+  }
   const reconcileBtn = event.target.closest('[data-reconcile-unknown]');
   if (reconcileBtn && selectedData?.task) {
     void reviewInterruptedStep(reconcileBtn);
@@ -800,8 +816,8 @@ async function reviewInterruptedStep(button) {
   const setBusy = busy => {
     if (busy) pendingStepReviews.add(id);
     else pendingStepReviews.delete(id);
-    for (const choice of document.querySelectorAll('[data-reconcile-unknown]')) {
-      if (choice.dataset.reconcileUnknown === id) choice.disabled = busy;
+    for (const choice of document.querySelectorAll('[data-reconcile-unknown], [data-reconcile-overseer]')) {
+      if ((choice.dataset.reconcileUnknown || choice.dataset.reconcileOverseer) === id) choice.disabled = busy;
     }
   };
   setBusy(true);
@@ -809,9 +825,41 @@ async function reviewInterruptedStep(button) {
     await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
       method: 'POST', body: JSON.stringify({ operationId, resolution, resume: false }),
     });
+    toast(`Step marked ${resolution} — click Resume to continue.`);
     if (selectedId === id) await selectTask(id);
   } catch (error) { toast(error.message); }
   finally { setBusy(false); }
+}
+
+async function reviewInterruptedStepWithOverseer(button) {
+  const { reconcileOverseer: id, operation: operationId } = button.dataset;
+  if (!id || !operationId || id !== selectedId || pendingStepReviews.has(id)) return;
+  const originalLabel = button.textContent;
+  const setBusy = busy => {
+    if (busy) pendingStepReviews.add(id);
+    else pendingStepReviews.delete(id);
+    for (const choice of document.querySelectorAll('[data-reconcile-unknown], [data-reconcile-overseer]')) {
+      if ((choice.dataset.reconcileUnknown || choice.dataset.reconcileOverseer) === id) choice.disabled = busy;
+    }
+    button.textContent = busy ? '✦ Overseer reviewing…' : originalLabel;
+  };
+  setBusy(true);
+  try {
+    const res = await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
+      method: 'POST',
+      body: JSON.stringify({ operationId, overseer: true, resume: true }),
+    });
+    if (res?.ok) {
+      toast(`Overseer marked ${res.resolution}${res.reason ? ` (${res.reason})` : ''}${res.resumed ? ' — resuming.' : '.'}`);
+    } else {
+      toast(res?.reason || 'Overseer could not confirm this step; please choose manually.');
+    }
+    if (selectedId === id) await selectTask(id);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    setBusy(false);
+  }
 }
 
 async function runSavedChecks(task) {

@@ -46,6 +46,47 @@ export function isProtectedDirectoryPath(canonicalPath) {
 }
 
 /**
+ * Walk every path segment from the filesystem root to `resolvedPath` and return true
+ * if any existing segment is a symbolic link. Used on case-insensitive macOS APFS to
+ * distinguish pure case differences (`~/desktop/...` vs `/Users/.../Desktop/...`) from
+ * actual symlink traversal without loosening symlink rejection.
+ */
+async function hasSymlinkSegment(resolvedPath) {
+  const normalized = stripTrailingSep(resolvedPath);
+  const { root } = path.parse(normalized);
+  const rel = normalized.slice(root.length);
+  if (!rel) return false;
+  const parts = rel.split(path.sep).filter(Boolean);
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    try {
+      const st = await fs.lstat(current);
+      if (st.isSymbolicLink()) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether `target` equals or lies underneath `grantRoot`, tolerating pure letter-case
+ * differences on macOS APFS (the broker still validates every relative segment with lstat).
+ */
+function isPathWithinGrant(target, grantRoot) {
+  if (isPathWithin(target, grantRoot)) return true;
+  if (process.platform === 'darwin') {
+    const normTarget = stripTrailingSep(target).toLowerCase();
+    const normRoot = stripTrailingSep(grantRoot).toLowerCase();
+    if (normTarget === normRoot) return true;
+    const prefix = normRoot.endsWith('/') ? normRoot : normRoot + '/';
+    return normTarget.startsWith(prefix);
+  }
+  return false;
+}
+
+/**
  * Validate a host directory for live workspace or extra-directory grant use.
  * Rejects relative paths, symlinks, filesystem roots, system directories, and protected dot-directories.
  */
@@ -71,7 +112,11 @@ export async function validateCandidateDirectory(rawPath) {
     throw boundaryError('INVALID_DIRECTORY', 'Selected path must be a directory.');
   }
   const real = await fs.realpath(trimmed);
-  if (!pathsEqual(real, path.resolve(trimmed))) {
+  const resolved = path.resolve(trimmed);
+  const caseOnlyDarwin = process.platform === 'darwin'
+    && stripTrailingSep(real).toLowerCase() === stripTrailingSep(resolved).toLowerCase()
+    && !(await hasSymlinkSegment(resolved));
+  if (!pathsEqual(real, resolved) && !caseOnlyDarwin) {
     throw boundaryError('SYMLINK_DENIED', 'Selected directory traverses a symbolic link; choose its canonical path.');
   }
   if (pathsEqual(real, path.parse(real).root)) {
@@ -356,7 +401,7 @@ export async function probeExternalFolderGrant(task, rawPath, { writing = false 
   const grants = Array.isArray(task?.extraDirectories) ? task.extraDirectories : [];
   for (const grant of grants) {
     if (!grant?.path) continue;
-    if (isPathWithin(expanded, grant.path)) {
+    if (isPathWithinGrant(expanded, grant.path)) {
       if (!writing || grant.access === 'rw') return { needsApproval: false };
       // Already granted read-only, now requesting write access -> ask owner to upgrade to rw
       return {
@@ -470,7 +515,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
     const grants = Array.isArray(task?.extraDirectories) ? task.extraDirectories : [];
     for (const grant of grants) {
       if (!grant?.path) continue;
-      if (isPathWithin(expanded, grant.path)) {
+      if (isPathWithinGrant(expanded, grant.path)) {
         await verifyDirectoryIdentity(grant.path, grant.identity, {
           code: 'EXTRA_DIR_UNAVAILABLE',
           label: `Extra directory "${grant.alias}"`,
@@ -481,7 +526,9 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
             `Extra directory "${grant.alias}" (${grant.path}) is granted read-only. Re-grant with read/write access to modify files there.`
           );
         }
-        const relPath = path.relative(grant.path, expanded).split(path.sep).join('/');
+        const relPath = isPathWithin(expanded, grant.path)
+          ? path.relative(grant.path, expanded).split(path.sep).join('/')
+          : stripTrailingSep(expanded).slice(stripTrailingSep(grant.path).length).replace(/^\/+/, '');
         return {
           root: grant.path,
           relPath,

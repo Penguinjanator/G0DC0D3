@@ -172,10 +172,15 @@ function conversationMessage({ role, text, time, provider, providerObj, key, raw
   const editChatBtn = role === 'user' && selectedData?.task?.workspaceKind === 'conversation' && /^(objective|followup)-/.test(key)
     ? `<button type="button" class="button button-quiet edit-chat" data-edit-chat="${escapeHTML(key)}" aria-label="Edit or rewind this message">Edit / rewind</button>`
     : '';
-  const actionsHtml = (regenBtn || forkHereBtn || saveSkillBtn || copyBtn || editChatBtn)
-    ? `<span class="message-actions">${regenBtn}${forkHereBtn}${saveSkillBtn}${copyBtn}${editChatBtn}</span>`
+  const rawKey = `raw-${key}`;
+  const isRawOpen = Boolean(raw && openDetails.has(rawKey));
+  const rawDetailsBtn = raw
+    ? `<button type="button" class="copy-response raw-details-btn" data-toggle-raw="${escapeHTML(rawKey)}" aria-expanded="${isRawOpen ? 'true' : 'false'}" title="Response details" aria-label="Toggle response details"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4.5C5.5 4.5 5 5.3 5 6.5v2c0 .9-.5 1.5-1.3 1.5.8 0 1.3.6 1.3 1.5v2c0 1.2.5 2 2 2M13 4.5c1.5 0 2 .8 2 2v2c0 .9.5 1.5 1.3 1.5-.8 0-1.3.6-1.3 1.5v2c0 1.2-.5 2-2 2"/></svg></button>`
     : '';
-  return `<article class="message message-${role}${isConclave ? ' is-conclave-message' : ''}" data-message="${escapeHTML(key)}">${avatarHtml}<div class="message-main"><header class="message-header">${authorHtml}${providerHtml}<time class="message-time" title="${escapeHTML(time)}">${escapeHTML(shortDate(time))}</time>${actionsHtml}</header>${['declined','partial'].includes(outcome?.kind) ? `<p class="reply-outcome" title="${outcome.source === 'text_heuristic' ? 'Detected from reply wording; no retry decision is made by this label.' : 'Reported by provider'}">${escapeHTML(outcome.label)}</p>` : ''}${thinkingHtml}${attachmentsHtml}${clipsHtml}${attachedFilesHtml}${body ? `<div class="message-body">${body}</div>` : ''}${scorecard}${raw ? `<details class="message-raw" data-disclosure="raw-${escapeHTML(key)}" ${openDetails.has(`raw-${key}`) ? 'open' : ''}><summary>Response details</summary><pre tabindex="0" role="region" aria-label="Model response details">${escapeHTML(pretty(raw))}</pre></details>` : ''}</div></article>`;
+  const actionsHtml = (regenBtn || forkHereBtn || saveSkillBtn || copyBtn || rawDetailsBtn || editChatBtn)
+    ? `<span class="message-actions">${regenBtn}${forkHereBtn}${saveSkillBtn}${copyBtn}${rawDetailsBtn}${editChatBtn}</span>`
+    : '';
+  return `<article class="message message-${role}${isConclave ? ' is-conclave-message' : ''}" data-message="${escapeHTML(key)}">${avatarHtml}<div class="message-main"><header class="message-header">${authorHtml}${providerHtml}<time class="message-time" title="${escapeHTML(time)}">${escapeHTML(shortDate(time))}</time>${actionsHtml}</header>${['declined','partial'].includes(outcome?.kind) ? `<p class="reply-outcome" title="${outcome.source === 'text_heuristic' ? 'Detected from reply wording; no retry decision is made by this label.' : 'Reported by provider'}">${escapeHTML(outcome.label)}</p>` : ''}${thinkingHtml}${attachmentsHtml}${clipsHtml}${attachedFilesHtml}${body ? `<div class="message-body">${body}</div>` : ''}${scorecard}${raw ? `<div class="message-raw${isRawOpen ? '' : ' hidden'}" data-raw-panel="${escapeHTML(rawKey)}"><pre tabindex="0" role="region" aria-label="Model response details">${escapeHTML(pretty(raw))}</pre></div>` : ''}</div></article>`;
 }
 
 function shortUrlLabel(rawUrl) {
@@ -1010,11 +1015,27 @@ function renderTimeline(events, total, task) {
       && !ACTIVE.has(task.status) && !task.draining && !task.pendingApproval && !task.pendingQuestion) {
     const step = selectedData?.operations?.find(op => !['succeeded', 'failed'].includes(op.status));
     const last = events.findLast(e => e.type === 'tool.completed' && e.data?.result?.ok && !e.data.result.skipped);
-    const label = step ? `Interrupted · ${step.name}` : last ? `Paused after restart · Last step: ${last.data.name}` : 'Paused after restart';
-    const choices = step ? ['succeeded', 'failed'].map(result =>
-      `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="${result}"${pendingStepReviews.has(task.id) ? ' disabled' : ''}>Mark ${result}</button>`).join('')
+    const title = step
+      ? (task.blocker?.code === 'RESTART_RECONCILIATION' ? 'Interrupted step needs review' : 'Command outcome uncertain')
+      : (last ? `Paused after restart · Last step: ${last.data.name}` : 'Paused after restart');
+    const stepTarget = step ? [step.args?.command || step.args?.path || '', step.args?.cwd ? `in ${step.args.cwd}` : ''].filter(Boolean).join(' ') : '';
+    const explanation = step
+      ? (task.blocker?.code === 'RESTART_RECONCILIATION'
+        ? 'The app restarted while this step was running. Confirm whether it finished before resuming.'
+        : 'This command timed out or spawned a background process and was stopped. Mark whether it succeeded or failed so you can resume.')
+      : 'Confirm the last completed step, then resume when ready.';
+    const overseerReady = Boolean(state?.overseer?.enabled || state?.overseer?.ready);
+    const busyAttr = pendingStepReviews.has(task.id) ? ' disabled' : '';
+    const choices = step
+      ? [
+          overseerReady
+            ? `<button type="button" class="button button-primary" data-reconcile-overseer="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}"${busyAttr}>✦ Let Overseer decide</button>`
+            : '',
+          `<button type="button" class="button ${overseerReady ? 'button-secondary' : 'button-primary'}" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="failed"${busyAttr}>Mark failed</button>`,
+          `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="succeeded"${busyAttr}>Mark succeeded</button>`,
+        ].filter(Boolean).join('')
       : '<button type="button" class="button button-primary" data-action="resume">Resume</button>';
-    messages.__liveRailHtml = `<div class="report-refusal-bar restart-review"><span>${escapeHTML(label)}</span><button type="button" class="button button-quiet" data-tab="activity">Review activity</button>${choices}</div>`;
+    messages.__liveRailHtml = `<section class="restart-review-card" role="region" aria-label="Interrupted step review"><div class="restart-review-head"><strong>${escapeHTML(title)}</strong><span class="restart-review-badge">${escapeHTML(step ? step.name : 'Paused')}</span></div>${stepTarget ? `<code class="restart-review-target">${escapeHTML(stepTarget)}</code>` : ''}<p class="restart-review-note">${escapeHTML(explanation)}</p><div class="restart-review-actions">${choices}<button type="button" class="button button-quiet" data-tab="activity">Review activity</button></div></section>`;
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {
