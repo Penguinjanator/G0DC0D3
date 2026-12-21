@@ -40,6 +40,7 @@ import { deriveTaskStatusView } from './completion-ledger.mjs';
 import { rankInitialProviders, isLiberatedModel } from './routing.mjs';
 import { createScriptedProviders, scriptedScenarios } from '../bench/scripted.mjs';
 import { fixtures } from '../fixtures/index.mjs';
+import { gitTurnDiff } from './git.mjs';
 import { createConversationTask, createFixtureTask, createImportedTask, previewWorkspace, detectProjectChecks, fileDiff } from './workspaces.mjs';
 import { classifyBoundaryError, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { resolveWorkflow, listWorkflows, WORKFLOW_NAMES } from './workflows.mjs';
@@ -80,6 +81,8 @@ const STATIC_FILES = Object.freeze({
   '/workspace-actions.js': ['workspace-actions.js', 'text/javascript'],
   '/model-picker.js': ['model-picker.js', 'text/javascript'],
   '/visualizer.js': ['visualizer.js', 'text/javascript'],
+  '/coding.js': ['coding.js', 'text/javascript'],
+  '/coding.css': ['coding.css', 'text/css'],
   '/verification.js': ['verification.js', 'text/javascript'],
   '/settings.js': ['settings.js', 'text/javascript'],
   '/workspace-import.js': ['workspace-import.js', 'text/javascript'],
@@ -449,7 +452,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST') return send(res,201,await worktrees.create((await readBody(req)).repository));
       }
-      const treeRoute=url.pathname.match(/^\/api\/worktrees\/([a-f0-9-]+)(?:\/(file|build-preview|build|progress|stop-waiting|apply|check|remove))?$/);
+      const treeRoute=url.pathname.match(/^\/api\/worktrees\/([a-f0-9-]+)(?:\/(file|build-preview|build|progress|stop-waiting|apply|git|check|remove))?$/);
       if(treeRoute) {
         const [,id,action]=treeRoute;
         if(req.method==='GET' && !action) return send(res,200,await worktrees.inspect(id));
@@ -466,6 +469,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           const body = await readOptionalBody(req);
           return send(res,200,await worktrees.remove(id, { force: Boolean(body?.force) }));
         }
+        if(req.method==='POST' && action==='git') return send(res,200,await worktrees.gitStatus(id,await readBody(req)));
         if(req.method==='POST' && action==='check') return send(res,200,await worktrees.check(id,await readBody(req)));
       }
       if (url.pathname === '/api/prompt-commands') {
@@ -1217,7 +1221,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res, 200, runtime.broker.browser.getStatus(taskId));
         }
       }
-      const match=url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|pause|resume|cancel|accept|run-checks|report-refusal|overseer-consult|save-skill|visualize|visualizer|visualizer-telemetry|policy|providers|answer-race|race-crown|message|export|patch|execution|checks|persona|effort|prompt|outbound-request|apply-preview|apply-source|inspect-apply|undo-apply|source-backup|hunk|generation|rewind|plan-mode|context-mode|compact|checkpoints|permissions|approval|question|timers|timers-cancel|reconcile|todos-clear|fork|transcript|commit|title|retitle|file|autopilot|boundary|workspace-grants|project-access))?$/);
+      const match=url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|pause|resume|cancel|accept|terminal|run-checks|report-refusal|overseer-consult|save-skill|visualize|visualizer|visualizer-telemetry|policy|providers|answer-race|race-crown|message|export|patch|execution|checks|persona|effort|prompt|outbound-request|apply-preview|apply-source|inspect-apply|undo-apply|source-backup|hunk|generation|rewind|plan-mode|context-mode|compact|checkpoints|permissions|approval|question|timers|timers-cancel|reconcile|todos-clear|fork|transcript|commit|title|retitle|file|autopilot|boundary|workspace-grants|project-access))?$/);
       if(match) {
         const id=decodeURIComponent(match[1]);
         const action=match[2];
@@ -1310,6 +1314,11 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res,200,{task:publicTask(task,runtime),workingSummary:task.workingSummary});
         }
         if(req.method==='GET'&&action==='checkpoints'){
+          if (url.searchParams.has('turn')) {
+            const task = runtime.getTask(id);
+            if (task.workspaceMode !== 'copy') return send(res,403,{error:'History is only available for isolated copies.'});
+            return send(res,200,await gitTurnDiff(task.workspace,url.searchParams.get('turn')));
+          }
           const rawLimit=url.searchParams.get('limit');
           const parsed=rawLimit!==null?Number(rawLimit):25;
           const limit=Number.isInteger(parsed)&&parsed>=1&&parsed<=100?parsed:25;
@@ -1394,6 +1403,12 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           if(url.searchParams.get('format')==='json')return send(res,200,{ok:true,taskId:id,format:'markdown',transcript});
           res.writeHead(200,{'content-type':'text/markdown; charset=utf-8','cache-control':'no-store','content-disposition':`inline; filename="g0dc0d3-${id}.md"`});
           res.end(transcript);return;
+        }
+        if(req.method==='POST' && action==='terminal'){
+          const body = await readBody(req);
+          const client = new AbortController();
+          res.once('close', () => client.abort());
+          return send(res,200,await runtime.runOwnerCommand(id,body,client.signal));
         }
         if(req.method==='POST'&&action==='commit'){
           const body=await readBody(req);

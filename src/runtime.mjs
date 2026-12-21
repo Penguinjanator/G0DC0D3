@@ -30,7 +30,7 @@ import { MemoryStore } from './memory.mjs';
 import { distillTaskToSkill, extractEpisodicMemories } from './brain.mjs';
 import { saveUserSkill } from './skills.mjs';
 import { HARD_DENY_SHELL_RULES, validatePermissionRules, evaluatePermission, derivePatternRule, assessToolRisk, DEFAULT_SAFE_PRESET } from './permissions.mjs';
-import { isSandboxSupportedPlatform } from './runner.mjs';
+import { isSandboxSupportedPlatform, runCommand } from './runner.mjs';
 import {
   WORKSPACE_MODES,
   DIR_ACCESS_LEVELS,
@@ -1089,23 +1089,53 @@ export class Runtime {
       parentSignal.removeEventListener('abort', abort);
     }
   }
+  // An explicit owner action. The runner enforces the same filesystem and
+  // network grants as agent commands. Never feed shell output into chat.
+  async runOwnerCommand(id, { command, expectedEpoch, expectedSnapshotHash }, disconnected) {
+    const task = this._assertOwnerSettingsIdle(id);
+    if (typeof command !== 'string' || !command.trim() || task.pendingApproval || task.pendingQuestion ||
+        task.autopilot?.active || task.crewMember || task.pendingMessages?.length || task.deferredMessages?.length ||
+        task.epoch !== expectedEpoch || !expectedSnapshotHash ||
+        task.workspaceKind === 'conversation') throw fault('TASK_ACTIVE', 'Open an idle project and review its current state.');
+    this._assertOwnerShell(task, command);
+    const { privacy, policySignal } = this.outboundOptions();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, policySignal, disconnected].filter(Boolean));
+    const entry = { controller, promise: null };
+    this.runs.set(id, entry);
+    entry.promise = this.snapshotTask(id).then(async before => {
+      if (signal.aborted || this.closed || task.version !== this.getTask(id).version || before.snapshotHash !== expectedSnapshotHash)
+        throw fault('CHECKS_STALE', 'Workspace changed. Refresh before running this command.');
+      this._assertOwnerShell(task, command);
+      this.store.updateTask(id, current => { current.verification = null; return current; }, 'owner.command.started', {});
+      try {
+        const {stdout, stderr, exitCode, timedOut, cancelled, truncated} = await runCommand(task, {command}, {
+          privacy, signal, authenticateGh:false,
+        });
+        return {stdout, stderr, exitCode, timedOut, cancelled, truncated};
+      } finally {
+        if (!this.closed) this.store.appendEvent(id, 'owner.command.finished', {});
+      }
+    }).finally(() => { if (this.runs.get(id) === entry) this.runs.delete(id); });
+    return entry.promise;
+  }
+  _assertOwnerShell(task, command) {
+    if (!task.execution?.enabled || task.planMode || task.workspaceMode === 'live_ro')
+      throw fault('CHECKS_DENIED', 'Shell unavailable. Review shell access and workspace permissions.');
+    const args = { command };
+    const rules = [...this._effectivePermissionRules(task), ...HARD_DENY_SHELL_RULES];
+    // The owner confirmed this exact command once. Never override a deny or persist a grant.
+    if (['ask','auto'].includes(evaluatePermission(rules, 'process.run', args).action))
+      rules.push({ tool: 'process.run', action:'allow', argsHash:sha256(stableJson(args)) });
+    if (evaluatePermission(rules, 'process.run', args).action !== 'allow')
+      throw fault('CHECKS_DENIED', 'A saved command is blocked by your permissions.');
+  }
   _assertSavedCheckPermissions(task) {
     const rules = this._effectivePermissionRules(task);
     if (evaluatePermission(rules, 'check.run', {}).action !== 'allow') throw fault('CHECKS_DENIED', 'Check access is disabled.');
     for (const check of task.checks) {
       if (isArtifactCheck(check)) continue;
-      if (!task.execution?.enabled || task.planMode || task.workspaceMode === 'live_ro') {
-        throw fault('CHECKS_DENIED', 'Shell checks are unavailable here. Review shell access or use a file check.');
-      }
-      // The owner confirmed these exact commands once. Never override a deny
-      // or persist a grant for the agent.
-      const args = { command: check.command };
-      const shellRules = [...rules, ...HARD_DENY_SHELL_RULES];
-      const { action } = evaluatePermission(shellRules, 'process.run', args);
-      if (action === 'ask' || action === 'auto') {
-        shellRules.push({ tool: 'process.run', action: 'allow', argsHash: sha256(stableJson(args)) });
-      }
-      if (evaluatePermission(shellRules, 'process.run', args).action !== 'allow') throw fault('CHECKS_DENIED', 'A saved command is blocked by your permissions.');
+      this._assertOwnerShell(task, check.command);
     }
   }
   async runSavedChecks(id, { expectedEpoch, expectedSnapshotHash, commands } = {}) {

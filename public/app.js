@@ -916,7 +916,7 @@ function renderComposer() {
     : queueing ? 'Add instructions…'
     : task?.codeWorkspace ? 'Follow up, or type /build to propose an edit…' : 'Follow up…';
   const dictating = Boolean(window.G0DDictation?.isActive?.());
-  const hasPayload = Boolean(input.value.trim() || composerAttachments.length || composerFileAttachments.length || dictating);
+  const hasPayload = Boolean(window.codingPane?.pending().length || input.value.trim() || composerAttachments.length || composerFileAttachments.length || dictating);
   const needs = clipRequirements();
   const mediaIssue = clipIssue(task, needs);
   if (needs.length) updateAttachmentNotice(mediaIssue);
