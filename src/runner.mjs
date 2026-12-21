@@ -383,10 +383,11 @@ export async function resolveAuthenticatedGh(command, { trustedBinDirs = TRUSTED
 }
 
 /** A deny-by-default Seatbelt profile. Grants contain only canonical task/runtime paths. */
-export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, homeDir = null, tmpDir = null, nodeFile, npmRoot = null, runtimeFiles = [], toolchainRoots = [], extraReadOnlyRoots = [], extraReadWriteRoots = [], protectedRootDirs = null, network = false, allowLoopback = false, proxyPort = null, allowKeychain = false }) {
+export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, homeDir = null, tmpDir = null, nodeFile, npmRoot = null, runtimeFiles = [], toolchainRoots = [], extraReadOnlyRoots = [], extraReadWriteRoots = [], protectedRootDirs = null, network = false, allowLoopback = false, proxyPort = null, allowKeychain = false, sshAuthSock = null }) {
   const readRoots = ['/System/Library', '/System/Cryptexes', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/share', '/bin', '/sbin', '/Library/Apple', ...(npmRoot ? [npmRoot] : []), ...toolchainRoots, ...extraReadOnlyRoots, ...extraReadWriteRoots, workspace, scratch];
   if (typeof nodeFile !== 'string' || !path.isAbsolute(nodeFile)) throw fault('ISOLATION_UNAVAILABLE', 'A canonical Node executable is required.');
-  const ancestors = new Set(); for (const root of [...readRoots, nodeFile, ...runtimeFiles]) { let part = path.dirname(root); while (part !== path.dirname(part)) { ancestors.add(part); part = path.dirname(part); } }
+  const validSshSock = typeof sshAuthSock === 'string' && path.isAbsolute(sshAuthSock) && !sshAuthSock.includes('\0') ? sshAuthSock : null;
+  const ancestors = new Set(); for (const root of [...readRoots, nodeFile, ...runtimeFiles, ...(validSshSock ? [validSshSock] : [])]) { let part = path.dirname(root); while (part !== path.dirname(part)) { ancestors.add(part); part = path.dirname(part); } }
   const baseWriteRoots = workspaceReadOnly ? [] : [workspace];
   const writeRoots = homeDir && tmpDir ? [...baseWriteRoots, ...extraReadWriteRoots, homeDir, tmpDir] : [...baseWriteRoots, ...extraReadWriteRoots, scratch];
   const rootsToProtect = [...new Set([workspace, ...(Array.isArray(protectedRootDirs) ? protectedRootDirs : []), ...extraReadWriteRoots].filter(Boolean))];
@@ -413,7 +414,10 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
     : allowLoopback
       ? '(deny network*)\n(allow network-bind (local ip "localhost:*"))\n(allow network-inbound (local ip "localhost:*"))\n(allow network-outbound (remote ip "localhost:*"))'
       : '(deny network*)';
-  return `(version 1)\n(deny default)\n(allow process-exec process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n${machServices}\n(allow file-read-metadata ${[...ancestors].map(root => `(literal ${sbQuote(root)})`).join(' ')})\n(allow file-read* file-map-executable ${[nodeFile, ...runtimeFiles].map(file => `(literal ${sbQuote(file)})`).join(' ')} ${readRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')})\n(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/var/select/sh") (literal "/private/etc/localtime") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf")${extraNetworkRead})\n(allow file-write* ${writeRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')} (literal "/dev/null"))\n(deny file-read* file-write* ${denyReadWriteClauses.join(' ')})\n(deny file-write* ${denyWriteClauses.join(' ')})\n${networkRules}\n`;
+  const sshAgentRules = validSshSock
+    ? `\n(allow file-read* file-write* (literal ${sbQuote(validSshSock)}))\n(allow network-outbound (remote unix-socket (path-literal ${sbQuote(validSshSock)})))`
+    : '';
+  return `(version 1)\n(deny default)\n(allow process-exec process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n${machServices}\n(allow file-read-metadata ${[...ancestors].map(root => `(literal ${sbQuote(root)})`).join(' ')})\n(allow file-read* file-map-executable ${[nodeFile, ...runtimeFiles].map(file => `(literal ${sbQuote(file)})`).join(' ')} ${readRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')})\n(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/var/select/sh") (literal "/private/etc/localtime") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf")${extraNetworkRead})\n(allow file-write* ${writeRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')} (literal "/dev/null"))\n(deny file-read* file-write* ${denyReadWriteClauses.join(' ')})\n(deny file-write* ${denyWriteClauses.join(' ')})\n${networkRules}${sshAgentRules}\n`;
 }
 
 /** Grant the exact executable and the verified npm package, never its install
@@ -457,16 +461,18 @@ export async function nodeRuntimePaths(executable = process.execPath) {
   return { nodeFile, npmRoot, runtimeFiles };
 }
 
-/** @param {{enabled?: boolean, network?: boolean, timeoutMs?: number}} [value] @param {{maxTimeoutMs?: number}} [options] */
+/** @param {{enabled?: boolean, network?: boolean, sshAgent?: boolean, timeoutMs?: number}} [value] @param {{maxTimeoutMs?: number}} [options] */
 export function validateExecution(value = {}, { maxTimeoutMs = RUNNER_LIMITS.maxTimeoutMs } = {}) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['enabled', 'network', 'timeoutMs'].includes(key))) throw fault('INVALID_EXECUTION', 'Execution settings contain unsupported fields.');
-  if (value.enabled !== undefined && typeof value.enabled !== 'boolean' || value.network !== undefined && typeof value.network !== 'boolean') throw fault('INVALID_EXECUTION', 'Execution grants must be booleans.');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['enabled', 'network', 'sshAgent', 'timeoutMs'].includes(key))) throw fault('INVALID_EXECUTION', 'Execution settings contain unsupported fields.');
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean' || value.network !== undefined && typeof value.network !== 'boolean' || value.sshAgent !== undefined && typeof value.sshAgent !== 'boolean') throw fault('INVALID_EXECUTION', 'Execution grants must be booleans.');
   const limit = Number.isInteger(maxTimeoutMs) && maxTimeoutMs >= RUNNER_LIMITS.maxTimeoutMs && maxTimeoutMs <= 3_600_000
     ? maxTimeoutMs
     : RUNNER_LIMITS.maxTimeoutMs;
   const timeoutMs = value.timeoutMs ?? RUNNER_LIMITS.defaultTimeoutMs;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > limit) throw fault('INVALID_EXECUTION', `Execution timeout must be 100–${limit} ms.`);
-  return { enabled: value.enabled === true, network: value.network === true, timeoutMs };
+  const enabled = value.enabled === true;
+  const network = value.network === true;
+  return { enabled, network, ...(enabled && network && value.sshAgent === true ? { sshAgent: true } : {}), timeoutMs };
 }
 export function validateChecks(checks = []) {
   if (!Array.isArray(checks) || checks.length > 8) throw fault('INVALID_CHECKS', 'Configure at most eight checks.');
@@ -977,6 +983,20 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
     const extraBins = binCandidates.filter(b => toolchainRoots.some(r => b === r || b.startsWith(r + '/')));
     const pathEntries = [path.dirname(node), ...(!allowGhAuth && sourceDeps?.binDir ? [sourceDeps.binDir] : []), ...extraBins, '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
     const env = { PATH: pathEntries.join(':'), ...(!allowGhAuth && sourceDeps ? { NODE_PATH: sourceDeps.dir } : {}), ...devNetworkEnv, HOME: home, TMPDIR: temporary, TMP: temporary, TEMP: temporary, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', NO_COLOR: '1', TERM: 'dumb', CI: '1', npm_config_cache: path.join(home, 'npm-cache'), npm_config_userconfig: path.join(home, 'npmrc'), npm_config_globalconfig: path.join(home, 'global-npmrc'), npm_config_prefix: path.join(home, 'npm-prefix'), npm_config_update_notifier: 'false', DO_NOT_TRACK: '1', G0DC0D3_EXECUTION: 'sandboxed' };
+    let sshAuthSock = null;
+    if (grant.sshAgent === true && effectiveNetwork && process.platform === 'darwin') {
+      const rawSock = process.env.SSH_AUTH_SOCK;
+      if (typeof rawSock === 'string' && path.isAbsolute(rawSock) && !rawSock.includes('\0')) {
+        try {
+          const realSock = await fs.realpath(rawSock);
+          const sockStat = await fs.lstat(realSock);
+          if (sockStat.isSocket()) {
+            sshAuthSock = realSock;
+            env.SSH_AUTH_SOCK = realSock;
+          }
+        } catch {}
+      }
+    }
     // Only explicitly configured integration variables. Never inherit the host
     // environment or allow an adapter to replace private HOME/PATH/proxy settings.
     for (const [key, value] of Object.entries(processEnv || {})) {
@@ -1407,10 +1427,11 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
       proxyPort: proxy?.port,
       allowLoopback,
       allowKeychain: allowGhAuth,
+      sshAuthSock,
     });
     const profileFile = path.join(scratch, 'runner.sb'); await fs.writeFile(profileFile, profile, { mode: 0o600 });
     // Real launch probe (cached per platform+network+workspace+grants, bounded): fails closed when Seatbelt cannot be entered.
-    const macProbeKey = `darwin:${effectiveNetwork ? 1 : 0}:${root}:${sourceDeps?.dir || ''}:${extraRootsSig}`;
+    const macProbeKey = `darwin:${effectiveNetwork ? 1 : 0}:${sshAuthSock ? 1 : 0}:${root}:${sourceDeps?.dir || ''}:${extraRootsSig}`;
     if (!verifiedSandboxProbes.has(macProbeKey)) {
       const probe = await spawnBounded('/usr/bin/sandbox-exec', ['-f', profileFile, node, '-e', 'process.exit(0)'], { cwd: directory, env, timeoutMs: 2000, signal });
       if (probe.exitCode !== 0 || probe.timedOut || probe.cancelled) throw fault(probe.cancelled ? 'EXECUTION_CANCELLED' : 'ISOLATION_UNAVAILABLE', `Could not enter the required OS sandbox (exit ${probe.exitCode}, signal ${probe.signal}, timeout ${probe.timedOut}): ${probe.stderr.slice(0, 300)}`);

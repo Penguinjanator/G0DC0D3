@@ -1133,6 +1133,17 @@ function syncSecurityPostureChrome(privacyData = null) {
   setText('#net-pop-shell-note', blocked || (!shellEnabled
     ? 'Shell is off. Enable both to let commands go online in this chat only.'
     : 'Let commands connect to the internet or local services in this chat. For example, they can download tools your project needs.'));
+  const sshRow = $('#net-pop-ssh-row');
+  const sshToggle = $('#net-pop-ssh-agent');
+  const showSshRow = Boolean(activeTask && state.hostPlatform === 'darwin' && !blocked && !activeTask?.planMode);
+  if (sshRow) sshRow.classList.toggle('hidden', !showSshRow);
+  if (sshToggle) {
+    sshToggle.checked = Boolean(shellNetOn && activeTask?.execution?.sshAgent);
+    sshToggle.disabled = Boolean(!shellNetOn || shellPermissionBusy || !showSshRow);
+  }
+  setText('#net-pop-ssh-note', !shellNetOn
+    ? 'Turn on Shell command network first to allow ssh-agent signing in this chat.'
+    : 'Let sandboxed ssh sign logins via your host ssh-agent without exposing ~/.ssh private keys.');
   const connections = activeTask?.projectConnections || [];
   const granted = connections.filter(c => c.granted).map(c => c.label);
   setVisible('#net-pop-project', !restricted && !s.strictZdr && !activeTask?.planMode && connections.length > 0);

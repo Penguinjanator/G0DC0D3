@@ -391,7 +391,7 @@ export function buildCompactFastPlaybook(tools = []) {
   return `\n${lines.join('\n')}`;
 }
 
-export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnabled = false, readOnly = false, transparency = null } = {}) {
+export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnabled = false, sshAgentEnabled = false, readOnly = false, transparency = null } = {}) {
   const custom = transparency?.prompts;
   if (custom && typeof custom === 'object' && Object.hasOwn(custom, 'toolPlaybook') && typeof custom.toolPlaybook === 'string') {
     return (custom.toolPlaybook.trim() ? `\n\n${custom.toolPlaybook.trim()}` : '') + (tools.length ? `\n${TOOL_BATCH_INSTRUCTIONS}` : '');
@@ -422,7 +422,7 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   if (set.has('browser.open')) {
     const canAct = set.has('browser.act');
     lines.push(
-      `- Browser (${[...set].filter(n => n.startsWith('browser.')).join(', ')}): ephemeral isolated Chromium; destination policy still applies (never use file://). Start with browser.open({ url }) and inspect the returned refs and consoleErrors.${canAct ? ' Use browser.act using ref first (an observed ref or unique selector); verify the resulting page state.' : ''}${set.has('browser.snapshot') ? ' Refresh stale refs with browser.snapshot; scope it with ref/selector when text or controls are truncated.' : ''}${set.has('browser.close') ? ' Call browser.close({}) when done.' : ''} observationWarning means the page was read but the screenshot failed; actionDispatched means input was issued, not that the intended outcome is verified. Inspect before retrying.`
+      `- Browser (${[...set].filter(n => n.startsWith('browser.')).join(', ')}): ephemeral isolated Chromium; destination policy still applies (never use file://). Start with browser.open({ url }) and inspect the returned refs and consoleErrors.${canAct ? ' Use browser.act using ref first (an observed ref or unique selector); verify the resulting page state.' : ''}${set.has('browser.snapshot') ? ' Refresh stale refs with browser.snapshot; scope it with ref/selector when text or controls are truncated.' : ''}${set.has('browser.eval') ? ' Use browser.eval to inspect live DOM/JS state directly.' : ''}${set.has('browser.screenshot') ? ' Use browser.screenshot to capture visual state.' : ''}${set.has('browser.close') ? ' Call browser.close({}) when done.' : ''} observationWarning means the page was read but the screenshot failed; actionDispatched means input was issued, not that the intended outcome is verified. Inspect before retrying.`
     );
   }
   if (set.has('web.search') || set.has('web.fetch')) {
@@ -461,8 +461,16 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   }
   if (execEnabled && set.has('process.run')) {
     const netNote = networkEnabled ? 'shell network is enabled subject to destination rules' : 'shell network is off; other advertised tools have their own destination rules';
+    const sshNote = sshAgentEnabled
+      ? 'SSH agent is enabled for this chat (ssh can authenticate via SSH_AUTH_SOCK without reading ~/.ssh keys).'
+      : 'SSH agent is off; for remote SSH tasks, use an existing local tunnel/API or ask the owner to enable SSH agent in Privacy or run SSH in their terminal.';
     const names = ['process.run', 'process.start', 'process.logs', 'process.stop'].filter(n => set.has(n));
-    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} For runnable work, share the verified file path and restart command. Local servers stop when the task ends.`);
+    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Protected credential directories (~/.ssh, ~/.aws, ~/.gnupg, Keychain) are hard-blocked by the OS sandbox and cannot be granted via folder access—never loop calling repo.read on them. ${sshNote} Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} For runnable work, share the verified file path and restart command. Local servers stop when the task ends.`);
+  }
+  if (set.has('tools.discover')) {
+    lines.push(
+      '- Tool Discovery (tools.discover): call tools.discover({ group }) to unlock hidden tool groups on demand ("browser", "server", "agents", "memory", "workspace") when you need capabilities not yet advertised.'
+    );
   }
   if (set.has('mcp.list') && set.has('mcp.call')) {
     lines.push(
@@ -515,7 +523,7 @@ function buildRealWorldInstructions(context = {}) {
   const hasCustomPlaybook = Boolean(transparency?.prompts && Object.hasOwn(transparency.prompts, 'toolPlaybook'));
   const toolPlaybook = isFastPlainChat && !hasCustomPlaybook
     ? (tools.length ? `\n\nTool Playbook:${buildCompactFastPlaybook(tools)}` : '')
-    : buildToolPlaybook(tools, { execEnabled, networkEnabled: Boolean(task.execution?.network), readOnly: task.planMode || task.workspaceMode === 'live_ro', transparency });
+    : buildToolPlaybook(tools, { execEnabled, networkEnabled: Boolean(task.execution?.network), sshAgentEnabled: Boolean(task.execution?.sshAgent && task.execution?.network), readOnly: task.planMode || task.workspaceMode === 'live_ro', transparency });
   const effortBlock = effortInstructions(task.effort, transparency);
   const defaultContract = isPlainConversation
     ? `${DEFAULT_CONVERSATION_CONTRACT}${tools.includes('browser.open') ? '\n- Live browsing: when asked to browse a webpage or test a localhost app, proactively call your advertised browser.* tools instead of guessing.' : ''}`

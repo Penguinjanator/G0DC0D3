@@ -7,7 +7,7 @@ const LOCAL_PLAIN_CHAT_CORE_TOOLS = new Set([
   'process.run',
 ]);
 const LOCAL_PLAIN_CHAT_BROWSER_TOOLS = new Set([
-  'browser.open', 'browser.act', 'browser.snapshot', 'browser.screenshot', 'browser.close',
+  'browser.open', 'browser.act', 'browser.snapshot', 'browser.screenshot', 'browser.eval', 'browser.close',
 ]);
 const CORE_PROJECT_TOOLS = new Set([
   'repo.list', 'repo.glob', 'repo.search', 'repo.symbols', 'repo.read', 'repo.patch', 'repo.write', 'repo.delete', 'repo.move',
