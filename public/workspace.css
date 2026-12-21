@@ -1495,10 +1495,71 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   overflow-y: auto;
 }
 .approval-reason {
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--muted);
   font-size: .78rem;
   line-height: 1.45;
+}
+.approval-overseer-note {
+  min-width: 0;
+  max-height: min(14rem, 26vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: .78rem;
+  line-height: 1.42;
+}
+.approval-overseer-note.hidden { display: none; }
+.approval-overseer-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.approval-rec-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 600;
+  border: 1px solid var(--line);
+}
+.approval-rec-allow {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 42%, var(--line));
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.approval-rec-caution {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 42%, var(--line));
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+.approval-rec-deny {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 42%, var(--line));
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.approval-overseer-why {
+  color: var(--text);
+  font-weight: 500;
+}
+.approval-overseer-summary,
+.approval-overseer-risks {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.approval-overseer-risks strong {
+  color: var(--text);
+  font-weight: 600;
 }
 .approval-banner-actions {
   display: flex;

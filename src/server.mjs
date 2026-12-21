@@ -1336,6 +1336,17 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST'&&action==='approval'){
           const body=await readBody(req);
+          if(body.action==='explain'){
+            const reqAbort = new AbortController();
+            const onClose = () => { if (!res.writableEnded) reqAbort.abort(); };
+            res.on('close', onClose);
+            try {
+              const explained=await runtime.explainPendingApproval(id,{approvalId:body.approvalId,signal:reqAbort.signal});
+              return send(res,200,explained);
+            } finally {
+              res.off('close', onClose);
+            }
+          }
           const result=runtime.resolveApproval(id,{decision:body.decision,approvalId:body.approvalId,argsHash:body.argsHash,resume:body.resume!==false});
           return send(res,200,{task:publicTask(result.task,runtime),resumed:result.resumed,duplicate:Boolean(result.duplicate)});
         }

@@ -1453,6 +1453,47 @@ $('#global-approval-bar')?.addEventListener('click', event => {
   if (tid && typeof selectTask === 'function') selectTask(tid);
 });
 
+let approvalExplanation = null;
+let approvalExplainBusyKey = '';
+
+function renderApprovalOverseerNote(noteEl, entry) {
+  if (!noteEl) return;
+  noteEl.textContent = '';
+  if (!entry) {
+    noteEl.classList.add('hidden');
+    return;
+  }
+  noteEl.classList.remove('hidden');
+  const head = document.createElement('div');
+  head.className = 'approval-overseer-head';
+  const rec = ['allow', 'caution', 'deny'].includes(entry.recommendation) ? entry.recommendation : 'caution';
+  const badge = document.createElement('span');
+  badge.className = `approval-rec-pill approval-rec-${rec}`;
+  badge.textContent = rec === 'allow' ? '✦ Recommend Allow' : rec === 'deny' ? '✦ Recommend Deny' : '✦ Proceed with caution';
+  head.append(badge);
+  if (entry.recommendationReason) {
+    const why = document.createElement('span');
+    why.className = 'approval-overseer-why';
+    why.textContent = entry.recommendationReason;
+    head.append(why);
+  }
+  noteEl.append(head);
+  if (entry.summary) {
+    const sum = document.createElement('p');
+    sum.className = 'approval-overseer-summary';
+    sum.textContent = entry.summary;
+    noteEl.append(sum);
+  }
+  if (entry.risks) {
+    const risk = document.createElement('p');
+    risk.className = 'approval-overseer-risks';
+    const label = document.createElement('strong');
+    label.textContent = 'Risk: ';
+    risk.append(label, document.createTextNode(entry.risks));
+    noteEl.append(risk);
+  }
+}
+
 function renderApprovalBanner(task, loading = false) {
   renderGlobalApprovalBar();
   const banner = $('#approval-banner');
@@ -1467,6 +1508,10 @@ function renderApprovalBanner(task, loading = false) {
     moreMenu?.classList.add('hidden');
     moreBtn?.setAttribute('aria-expanded', 'false');
     if (banner.contains(document.activeElement)) document.activeElement.blur();
+  }
+  if (!show || banner.dataset.requestKey !== requestKey || !state.overseer?.ready) {
+    approvalExplanation = null;
+    renderApprovalOverseerNote($('#approval-overseer-note'), null);
   }
   banner.dataset.requestKey = requestKey;
   if (!show) return;
@@ -1512,7 +1557,50 @@ function renderApprovalBanner(task, loading = false) {
   setText('#approval-reason', approval.reason || approval.rule?.reason || 'Confirm this tool call before execution.');
   const disabled = loading || approvalBusy || actionBusy || isCrewBusy(task);
   $$('[data-approval-decision]', banner).forEach(btn => { btn.disabled = disabled; });
+  const explainBtn = $('#approval-explain-btn');
+  const noteEl = $('#approval-overseer-note');
+  const overseerReady = Boolean(state.overseer?.ready);
+  const cachedExplain = approvalExplanation;
+  const explainingThis = approvalExplainBusyKey === requestKey;
+  if (explainBtn) {
+    explainBtn.classList.toggle('hidden', !overseerReady);
+    explainBtn.disabled = disabled || explainingThis;
+    explainBtn.textContent = explainingThis ? '✦ Explaining…' : cachedExplain ? '✦ Re-explain' : '✦ Ask Overseer';
+  }
+  renderApprovalOverseerNote(noteEl, cachedExplain);
 }
+
+async function explainPendingApprovalAction() {
+  const task = selectedData?.task;
+  const approval = task?.pendingApproval;
+  if (!task || !approval || approvalBusy || actionBusy) return;
+  const requestKey = JSON.stringify([task.id, approval.id, approval.argsHash]);
+  if (approvalExplainBusyKey === requestKey) return;
+  approvalExplainBusyKey = requestKey;
+  approvalExplanation = null;
+  renderApprovalBanner(task, false);
+  try {
+    const res = await api(`/api/tasks/${encodeURIComponent(task.id)}/approval`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'explain', approvalId: approval.id }),
+    });
+    if ($('#approval-banner')?.dataset.requestKey !== requestKey || res?.approvalId !== approval.id) return;
+    if (res.ok) {
+      approvalExplanation = res;
+    } else {
+      toast(res?.recommendationReason || 'Overseer could not explain this approval right now.');
+    }
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    if (approvalExplainBusyKey === requestKey) approvalExplainBusyKey = '';
+    renderApprovalBanner(selectedData?.task || null, false);
+  }
+}
+
+$('#approval-explain-btn')?.addEventListener('click', () => {
+  void explainPendingApprovalAction();
+});
 
 async function resolveApprovalAction(task, decision) {
   if (!task || !task.pendingApproval || approvalBusy || actionBusy) return false;
