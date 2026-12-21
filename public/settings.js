@@ -1447,7 +1447,7 @@ function workspacePermissionChoices() {
     { id: 'review', icon: '◎', label: 'Review', badge: 'Strict', badgeClass: 'risk-strict', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
     { id: 'balanced', icon: '⛨', label: 'Balanced', badge: 'Default', badgeClass: 'risk-balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
     { id: 'autonomous', icon: '✦', label: 'Overseer', badge: 'AI Screened', badgeClass: 'risk-elevated', desc: 'Same local access as Balanced. Overseer AI screens commands, browser actions and integrations; you decide if unavailable.' },
-    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', badgeClass: 'risk-high', desc: 'Runs edits and workspace commands automatically without confirmation prompts (hard safety blocks still apply).' },
+    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', badgeClass: 'risk-high', desc: 'Runs edits and workspace commands automatically without confirmation prompts (hard security protections still apply).' },
   ];
 }
 
