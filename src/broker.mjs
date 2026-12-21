@@ -1105,9 +1105,10 @@ export class Broker {
     }
     return entries.map(entry => entry.aliasOf ? entry.aliasOf.entry.result : entry.result);
   }
-  async _execute(taskId, call, { epoch, signal, expectedHash, onOutput, outbound } = {}) {
+  async _execute(taskId, call, { epoch, signal, expectedHash, onOutput, outbound, authorize, reviewedTarget, readOnly = false } = {}) {
     const task = this.assertCurrent(taskId, epoch, signal);
     if (!call || typeof call.id !== 'string' || !call.id || call.id.length > 240 || !TOOLS.some(tool => tool.name === call.name) || !call.args || typeof call.args !== 'object' || Array.isArray(call.args)) throw error('INVALID_TOOL', 'Invalid tool call identity, name, or arguments.');
+    if (authorize && !authorize(task)) throw error('PERMISSION_DENIED', 'Access changed before dispatch.');
     // A stale check request can receive a no-effect explanation, but never
     // gains execution permission or bypasses the Challenger's read-only role.
     const unavailableCheck = call.name === 'check.run' && conversationWithoutChecks(task) && task.crewMember?.role !== 'challenger' && task.planMode !== true;
@@ -1267,7 +1268,7 @@ export class Broker {
         operation.status = 'dispatching'; this.store.putOperation(operation);
         result = call.args.connection
           ? await this.projectConnections.run(task, call.args, { signal, outbound })
-          : await runCommand(task, call.args, { signal, onOutput, privacy: outbound?.privacy || null });
+          : await runCommand(task, call.args, { signal, onOutput, readOnly, privacy: outbound?.privacy || null });
         operation.executionResult = result;
         if (result.detachedObserved || result.drainUncertain) throw error('EXECUTION_OUTCOME_UNKNOWN', 'Detached activity or uncertain command drainage was observed. Cleanup was attempted; owner review is required before continuing.');
         operation.status = 'effect_recorded';
@@ -1549,11 +1550,11 @@ export class Broker {
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;
       } else if (call.name === 'browser.act') {
         this.assertCurrent(taskId, epoch, signal);
-        const res = await this.browser.act(taskId, call.args, outbound || {}, { signal });
+        const res = await this.browser.act(taskId, call.args, outbound || {}, { signal, reviewedTarget });
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;
       } else if (call.name === 'browser.eval') {
         this.assertCurrent(taskId, epoch, signal);
-        const res = await this.browser.evaluate(taskId, call.args, outbound || {}, { signal });
+        const res = await this.browser.evaluate(taskId, call.args, outbound || {}, { signal, reviewedTarget });
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;
       } else if (call.name === 'browser.close') {
         result = await this.browser.closeSession(taskId);

@@ -588,7 +588,10 @@ function resultSummary(task, events, diff) {
   const needsShell = configured && !task.execution?.enabled && task.checks.some(c => !VerificationUI.isFile(c.command));
   const locked = task.sourceBusy || isCrewBusy(task) || task.pendingMessages?.length || task.draining;
   const disabled = locked ? 'disabled' : '';
+  const probe = events.findLast(e => e.type === 'project.check');
   let checks = count ? 'Checks from an earlier request · Review and save again' : 'No checks configured';
+  if (!count && probe?.data?.snapshotHash && probe.data.snapshotHash === selectedData?.snapshotHash)
+    checks = escapeHTML(probe.data.command) + (probe.data.passed ? ' passed' : ' did not pass') + ' · Automatic check';
   if (configured) {
     const result = task.verification;
     const status = needsShell ? 'commands off' : !result ? 'not run' : result.snapshotHash !== selectedData?.snapshotHash

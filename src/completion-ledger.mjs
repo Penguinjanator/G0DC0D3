@@ -170,6 +170,8 @@ export function computeCompletionLedger(task, events = [], operations = [], { sn
  */
 export function deriveTaskStatusView(task, { events = [], operations = [], liveRun = false, draining = false } = {}) {
   const status = String(task?.status || 'queued');
+  const review = status === 'waiting_input' && task.blocker?.code === 'UNREGISTERED_ACCEPTANCE' &&
+    !task.pendingApproval && !task.pendingQuestion && !task.pendingMessages?.length && !task.deferredMessages?.length;
   const unresolvedOps = (operations || []).filter(op => !['succeeded', 'failed'].includes(op.status));
   const recentEvents = Array.isArray(events) ? events : [];
 
@@ -237,7 +239,7 @@ export function deriveTaskStatusView(task, { events = [], operations = [], liveR
   } else if (status === 'blocked') {
     currentAction = task?.blocker?.message || 'Blocked';
   } else if (status === 'waiting_input') {
-    currentAction = task?.blocker?.message || 'Waiting for owner input';
+    currentAction = review ? 'Ready for review' : task?.blocker?.message || 'Needs input';
   } else if (status === 'paused') {
     currentAction = draining ? 'Pausing (settling active work)' : 'Paused';
   } else if (status === 'verifying') {
@@ -254,7 +256,7 @@ export function deriveTaskStatusView(task, { events = [], operations = [], liveR
     currentAction = 'Queued to run';
   }
 
-  const blocker = task?.blocker
+  const blocker = !review && task?.blocker
     ? { code: task.blocker.code || 'BLOCKED', message: String(task.blocker.message || 'Task blocked').slice(0, 400) }
     : (unresolvedOps.length > 0 && !['running', 'recovering', 'verifying'].includes(status)
         ? { code: 'OUTCOME_UNKNOWN', message: `${unresolvedOps.length} unresolved operation(s) require reconciliation.` }
@@ -263,7 +265,7 @@ export function deriveTaskStatusView(task, { events = [], operations = [], liveR
   const completionLedger = computeCompletionLedger(task, recentEvents, operations);
 
   return {
-    phase: status,
+    phase: review ? 'ready_for_review' : status,
     currentAction,
     lastMeaningfulProgress,
     recoveryReason,

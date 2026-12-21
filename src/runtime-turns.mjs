@@ -1,4 +1,6 @@
 /* Extracted Runtime turn-execution loop: RuntimeTurnsMixin */
+import { projectEvidence } from './permission-review.mjs';
+import { suggestedProjectCheck } from './project-check.mjs';
 import { runAnswerRace } from './answer-race.mjs';
 import { stitchContinuation } from './providers.mjs';
 import { isCatalogModel, veniceEndpoint } from './venice-catalog.mjs';
@@ -6,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { promises as fs } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { sha256, conversationWithoutChecks, bindVerification, stableJson, evaluateBounded, scopedPath, READ_ONLY_TOOLS } from './broker.mjs';
+import { sha256, conversationWithoutChecks, bindVerification, stableJson, evaluateBounded, scopedPath, PLAN_MODE_TOOLS, READ_ONLY_TOOLS } from './broker.mjs';
 import { diagnoseIncident, detectRefusal, rankCandidates, requestProfile } from './routing.mjs';
 import { extractDeclineSignature } from './learning.mjs';
 import { selectHyperTunerParams } from './hypertuner.mjs';
@@ -15,7 +17,7 @@ import { evaluateOverseerConsensus } from './overseer-consensus.mjs';
 import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, auditCompletion, coachTrajectory } from './overseer.mjs';
 import { replyOutcome } from './outcomes.mjs';
 import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
-import { evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
+import { routineAction, evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
 import { probeExternalFolderGrant, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { discoverHooks, runLifecycleHooks } from './hooks.mjs';
 import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPACT_UTILIZATION_THRESHOLD, COMPACTION_KEEP_TAIL_EVENTS, COMPACTION_SUBSTANTIVE_EVENTS } from './compaction.mjs';
@@ -161,12 +163,13 @@ export class RuntimeTurnsMixin {
     if (unknown.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
     let lastTurnProvider = null;
     let repeatedText = null;
+    let checkAttempts = 0;
     let deniedOnly = 0;
     let denialScope;
     let observedWorkspace = task.lastSnapshotHash;
     while (this._current(id, epoch, controller.signal)) {
       task = this.getTask(id);
-      if (task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: 'Paused at this turn’s call checkpoint so runaway loops cannot spin forever. Click Continue (+300 calls) to keep going.' });
+      if (!task.approvedOnceCall?.call && task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: 'Paused at this turn’s call checkpoint so runaway loops cannot spin forever. Click Continue (+300 calls) to keep going.' });
       let provider = this.selectedProvider(task.providerId, task.workspaceKind);
       if (!provider && !task.answerRace) {
         // Auto-heal stale/removed provider IDs on resumed long-form tasks by falling back to an available live provider.
@@ -240,485 +243,499 @@ export class RuntimeTurnsMixin {
           }
         }
       }
-      const profile = requestProfile(task, provider);
-      let context;
-      const buildTurnContext = currentTask => this._buildDispatchContext(id, {
-        task: currentTask,
-        snapshot,
-        provider,
-        trackMemoryAccess: currentTask.calls === 0,
-      });
-      try { context = buildTurnContext(task); }
-      catch (cause) {
-        if (cause.code === 'CONTEXT_LIMIT' && !task.fixtureId) {
-          // Emergency hybrid compaction before giving up on a huge long-horizon task
-          const emergencyTask = await this._compactHybrid(id, task, snapshot, 'context_limit_recovery', {
-            signal: controller.signal,
-            utilizationBeforePct: 100,
-            allowSemantic: false,
-            provider,
-          });
-          if (emergencyTask && this._current(id, epoch, controller.signal)) {
-            task = emergencyTask;
-            try {
-              context = buildTurnContext(task);
-              this.store.appendEvent(id, 'task.compacted', {
-                reason: 'context_limit_recovery',
-                calls: task.calls,
-                utilizationBeforePct: 100,
-                utilizationAfterPct: context.manifest.utilizationPct,
-                compactedBeforeSeq: task.workingSummary?.compactedBeforeSeq || 0,
-                foldedEvents: task.workingSummary?.foldedEventCount || 0,
-                semanticDistilled: false,
-                modifiedFiles: task.workingSummary?.modifiedFiles?.length || 0,
-                failingChecks: task.workingSummary?.latestFailingChecks?.length || 0,
-                source: 'controller',
-              });
-            } catch (retryCause) {
-              if (retryCause.code === 'CONTEXT_LIMIT') return this._status(id, epoch, 'blocked', { code: retryCause.code, message: retryCause.message });
-              throw retryCause;
-            }
-          } else {
-            return this._status(id, epoch, 'blocked', { code: cause.code, message: cause.message });
-          }
-        } else if (cause.code === 'CONTEXT_LIMIT') {
-          return this._status(id, epoch, 'blocked', { code: cause.code, message: cause.message });
-        } else {
-          throw cause;
-        }
-      }
-      // Dynamic threshold auto-compaction (~75% of the active model's budget) with hybrid semantic distillation + watermark folding.
-      if (!task.fixtureId && context.manifest.utilizationPct >= Math.round(AUTO_COMPACT_UTILIZATION_THRESHOLD * 100)) {
-        const recentAll = this.getRecentEvents(id, 160);
-        const prevWatermark = task.workingSummary?.compactedBeforeSeq || 0;
-        const prevCompactedCalls = Number.isInteger(task.workingSummary?.compactedAtCalls)
-          ? task.workingSummary.compactedAtCalls
-          : (Number.isInteger(task.workingSummary?.calls) ? task.workingSummary.calls : -99);
-        const callsSinceCompact = (task.calls || 0) - prevCompactedCalls;
-        const emergencyPressure = context.manifest.utilizationPct >= 92;
-        const freshSinceWatermark = recentAll.filter(e =>
-          Number.isInteger(e.seq) && e.seq > prevWatermark && COMPACTION_SUBSTANTIVE_EVENTS.has(e.type)
-        );
-        if (
-          freshSinceWatermark.length >= COMPACTION_KEEP_TAIL_EVENTS + AUTO_COMPACT_MIN_NEW_SUBSTANTIVE
-          && (emergencyPressure || callsSinceCompact >= AUTO_COMPACT_MIN_CALL_GAP)
-        ) {
-          const beforePct = context.manifest.utilizationPct;
-          const compactedTask = await this._compactHybrid(id, task, snapshot, 'context_pressure', {
-            signal: controller.signal,
-            utilizationBeforePct: beforePct,
-            allowSemantic: true,
-            provider,
-          });
-          if (compactedTask && this._current(id, epoch, controller.signal)) {
-            task = compactedTask;
-            try {
-              context = buildTurnContext(task);
-              this.store.appendEvent(id, 'task.compacted', {
-                reason: 'context_pressure',
-                calls: task.calls,
-                utilizationBeforePct: beforePct,
-                utilizationAfterPct: context.manifest.utilizationPct,
-                compactedBeforeSeq: task.workingSummary?.compactedBeforeSeq || 0,
-                foldedEvents: task.workingSummary?.foldedEventCount || 0,
-                semanticDistilled: Boolean(task.workingSummary?.semanticDistilled),
-                modifiedFiles: task.workingSummary?.modifiedFiles?.length || 0,
-                failingChecks: task.workingSummary?.latestFailingChecks?.length || 0,
-                source: 'controller',
-              });
-            } catch (cause) {
-              if (cause.code === 'CONTEXT_LIMIT') return this._status(id, epoch, 'blocked', { code: cause.code, message: cause.message });
-              throw cause;
-            }
-          }
-        }
-      }
-      // Reuse the existing snapshots to notice edits made outside the broker
-      // (including while paused). Keep the one-turn escape across a restart.
-      const changedBetweenTurns = observedWorkspace && observedWorkspace !== snapshot.snapshotHash;
-      observedWorkspace = snapshot.snapshotHash;
-      const requestEvent = { providerId: task.providerId, call: task.calls + 1, strategy: task.strategy, ...(profile ? { requestProfile: profile } : {}), epoch, snapshotHash: snapshot.snapshotHash, contextBytes: context.manifest.bytes, contextByteLimit: context.manifest.byteLimit, utilizationPct: context.manifest.utilizationPct, omittedEvents: context.manifest.omittedEventCount, omittedFiles: context.manifest.omittedFiles.map(file => file.path) };
-      try { task = this.crew.reserveCall(id, epoch, requestEvent) || this.store.updateTask(id, current => {
-        if (current.epoch !== epoch || !active.has(current.status)) throw fault('STALE_RUN', 'Run lost ownership before request reservation.');
-        if (current.calls >= current.policy.maxCalls) throw fault('CALL_BUDGET', 'No call allocation available.');
-        const isRetryAttempt = current.status === 'recovering';
-        current.calls += 1;
-        current.physicalAttempts = (current.physicalAttempts || 0) + 1;
-        if (!isRetryAttempt || !current.logicalTurns) current.logicalTurns = (current.logicalTurns || 0) + 1;
-        current.status = 'running'; current.lastSnapshotHash = snapshot.snapshotHash;
-        if (current.routing) delete current.routing.pendingRetry;
-        return current;
-      }, 'model.request', current => ({ ...requestEvent, providerId: current.providerId, call: current.calls, logicalTurn: current.logicalTurns, physicalAttempt: current.physicalAttempts, strategy: current.strategy })); }
-      catch (cause) {
-        if (cause.code === 'CREW_BUDGET' || cause.code === 'CALL_BUDGET') return this._status(id, epoch, 'paused_budget', { code: cause.code, message: cause.message });
-        throw cause;
-      }
-      // Closed-loop visual observation: when the previous turn captured a browser.screenshot,
-      // attach the live PNG in memory (never bloated into SQLite) so vision-capable models like Gemini 4 Neon see it directly.
-      const lastReqIdx = (context.history || []).findLastIndex(e => e.type === 'model.request');
-      const sinceLastReq = lastReqIdx >= 0 ? context.history.slice(lastReqIdx + 1) : (context.history || []);
-      const tookBrowserShot = sinceLastReq.some(e => e.type === 'tool.completed' && e.data?.name === 'browser.screenshot' && e.data?.status !== 'failed');
-      const obsImages = [];
-      if (tookBrowserShot && typeof this.broker?.browser?.getLatestScreenshot === 'function') {
-        const shot = this.broker.browser.getLatestScreenshot(id);
-        if (shot?.buffer && shot.buffer.byteLength > 0 && shot.buffer.byteLength <= 2 * 1024 * 1024) {
-          const mediaType = shot.mimeType || 'image/png';
-          obsImages.push({ dataUrl: `data:${mediaType};base64,${shot.buffer.toString('base64')}`, mediaType });
-        }
-      }
-      if (typeof this.broker?.peekReadImages === 'function') {
-        for (const img of this.broker.peekReadImages(id)) obsImages.push(img);
-      }
-      if (obsImages.length) context.visualObservations = obsImages;
-      // Apply HyperTuner passive Bayesian sampling layer when enabled (never overrides manual sliders)
-      const prevAt = this._lastHyperTuner.get(id);
-      const isFreshRecovery = Boolean(prevAt && Number(task.recoveries || 0) > Number(prevAt.recoveries || 0));
-      const hyperTunerPick = this._allowsTaskLearning(task) ? selectHyperTunerParams(this._getHyperTunerRaw(), {
-        provider,
-        objective: task.followups?.at(-1)?.message || task.routing?.originalObjective || task.objective || '',
-        effort: task.effort || 'medium',
-        manualGeneration: task.generation || {},
-        contextKind: isFreshRecovery ? 'retry' : 'normal',
-        previousProfileId: prevAt?.profileId || null,
-      }) : { active: false, generation: task.generation || {} };
-      if (hyperTunerPick.active) {
-        context = { ...context, task: { ...context.task, generation: hyperTunerPick.generation } };
-        const receiptWithRec = { ...hyperTunerPick.receipt, recoveries: Number(task.recoveries || 0) };
-        this._lastHyperTuner.set(id, receiptWithRec);
-        if (!prevAt || prevAt.profileId !== hyperTunerPick.receipt.profileId || prevAt.modelKey !== hyperTunerPick.receipt.modelKey) {
-          this.store.appendEvent(id, 'hypertuner.selected', hyperTunerPick.receipt);
-        }
-      } else if (hyperTunerPick.observing && hyperTunerPick.receipt) {
-        this._lastHyperTuner.set(id, { ...hyperTunerPick.receipt, recoveries: Number(task.recoveries || 0) });
-      } else {
-        this._lastHyperTuner.delete(id);
-      }
-      // Denied calls never reach ToolLoop. Count only consecutive fully
-      // blocked turns, even when the model varies the command each time.
       const scope = JSON.stringify([task.providerId, task.contractVersion, snapshot.snapshotHash]);
       if (scope !== denialScope) deniedOnly = 0;
       const synthesize = task.recentToolCalls?.some(entry => entry.escape) || deniedOnly >= task.policy.maxNoProgressTurns;
-      if (context.tools?.length) {
-        context.task.generation = agentSampling(provider, context.task.generation, task.generation, task.recentToolCalls?.length);
-      }
-      if (synthesize) context = synthesisTurn(context);
-      // Live Visualizer guidance is already injected by _buildDispatchContext so dispatch and inspector match identically.
-
-      // Runtime-level Airgap / Strict-ZDR enforcement gate before dispatching ANY non-scripted provider turn
-      if (!task.fixtureId && provider && provider.kind !== 'scripted') {
-        const privacyGate = checkProviderPrivacyAllowed(provider, this.getPrivacy().settings);
-        if (!privacyGate.allowed) {
-          this.outboundAudit?.record?.({
-            taskId: id, providerId: provider.id,
-            host: provider.baseUrl ? (() => { try { return new URL(provider.baseUrl).hostname; } catch { return 'external'; } })() : 'external',
-            protocol: provider.protocol || provider.kind || 'unknown',
-            zdrClass: privacyGate.posture?.zdrClass || 'unknown',
-            zdrFlags: [],
-            secretsRedacted: 0,
-            blocked: true,
-            reason: privacyGate.message,
-          });
-          return this._status(id, epoch, 'blocked', {
-            code: privacyGate.code || 'PRIVACY_LOCAL_ONLY',
-            message: privacyGate.message,
-          });
-        }
-      }
-
-      let response;
-      this._emitStream(id, { type: 'turn_start', providerId: task.providerId, call: task.calls });
-      if (!this._current(id, epoch, controller.signal)) return this.store.getTask(id);
-      const onDelta = delta => {
-        if (!delta || typeof delta !== 'object') return;
-        if ((delta.type === 'thinking' || delta.type === 'reasoning') && typeof delta.text === 'string' && delta.text) {
-          this._emitStream(id, { type: 'thinking', text: delta.text, providerId: task.providerId, call: task.calls });
-        } else if (delta.type === 'text' && typeof delta.text === 'string' && delta.text) {
-          this._emitStream(id, { type: 'text', text: delta.text, providerId: task.providerId, call: task.calls });
-        } else if (delta.type === 'tool.drafting' && typeof delta.name === 'string') {
-          this._emitStream(id, { type: 'tool.drafting', name: delta.name, chars: Number(delta.chars || 0), target: String(delta.target || '').slice(0, 140), preview: typeof delta.preview === 'string' ? delta.preview.slice(-24000) : '', providerId: task.providerId, call: task.calls });
-        } else {
-          this._emitStream(id, { ...delta, providerId: task.providerId, call: task.calls });
-        }
-      };
-      const turnTimeoutMs = effectiveTurnTimeoutMs(task, provider);
-      const turnDeadline = Date.now() + turnTimeoutMs;
-      const turnStartedAt = performance.now();
-      let turnError;
-      let turnPreemptedBySteer = false;
-      const started = performance.now();
-      for (let attempt = 0; attempt < 3; attempt++) {
-        turnError = null;
-        if (attempt > 0) {
-          task = this.store.updateTask(id, current => {
-            current.physicalAttempts = (current.physicalAttempts || 0) + 1;
-            return current;
-          });
-          this._emitStream(id, { type: 'turn_start', providerId: task.providerId, call: task.calls, retryAttempt: attempt, physicalAttempt: task.physicalAttempts });
-        }
-        const remainingMs = Math.max(1, turnDeadline - Date.now());
-        try {
-          response = await this._turn(provider, context, controller.signal, remainingMs, profile, onDelta, id);
-          this._turnPreempted.delete(id);
-          break;
-        } catch (cause) {
-          const wasPreempted = this._turnPreempted.delete(id);
-          if ((cause?.code === 'STEER_PREEMPTED' || wasPreempted) && this._current(id, epoch, controller.signal)) {
-            turnPreemptedBySteer = true;
-            turnError = null;
-            break;
-          }
-          turnError = cause;
-          if (!this._current(id, epoch, controller.signal)) break;
-          if (cause.code === 'PROVIDER_TIMEOUT') break;
-          const errCode = cause.code || cause.cause?.code || '';
-          const errMsg = String(cause.message || cause.cause?.message || '');
-          const isTimeout = cause.name === 'TimeoutError' || /TIMEOUT|ETIMEDOUT|STREAM_IDLE_TIMEOUT|UND_ERR_BODY_TIMEOUT/i.test(errCode);
-          const isTransient = isTimeout
-            || /ECONN|ENET|EAI_|FETCH|EPIPE|UND_ERR_|PREMATURE_CLOSE/i.test(errCode)
-            || (cause.name === 'TypeError' && /fetch failed|terminated/i.test(errMsg));
-          const leftMs = turnDeadline - Date.now();
-          // Do not burn the rest of the turn budget retrying a timeout under an identical or nearly exhausted cutoff.
-          if (provider.directChat || !isTransient || attempt >= 2 || leftMs <= 15 || (isTimeout && leftMs < Math.min(30000, Math.round(turnTimeoutMs * 0.25)))) break;
-          const backoffMs = Math.min(1000 * (attempt + 1), Math.max(1, leftMs - 10));
-          this.store.appendEvent(id, 'provider.retry', { attempt: attempt + 1, code: cause.code || cause.name, providerId: task.providerId });
-          await delay(backoffMs, undefined, { signal: controller.signal }).catch(() => {});
-          if (!this._current(id, epoch, controller.signal)) break;
-        }
-      }
-      if (turnPreemptedBySteer) {
-        if (typeof provider?.dropTaskSession === 'function') {
-          await provider.dropTaskSession(id).catch(() => {});
-        }
-        const liveSnap = this._liveTurn.get(id);
-        const partialText = typeof liveSnap?.text === 'string' && liveSnap.text.trim() ? liveSnap.text.slice(0, 65536) : '';
-        const partialThinking = typeof liveSnap?.thinking === 'string' && liveSnap.thinking.trim() ? liveSnap.thinking.slice(0, 32768) : '';
-        this.store.appendEvent(id, 'model.interrupted', {
-          providerId: task.providerId,
-          reason: 'steer_preempted',
-          durationMs: Math.max(0, Math.round(performance.now() - turnStartedAt)),
-          ...(partialText ? { partialText } : {}),
-          ...(partialThinking ? { partialThinking } : {}),
+      const replay = this._takeApprovedCall(task, snapshot);
+      let context = {}, response;
+      if (replay) {
+        response = { type: 'tool', calls: [replay.call] };
+      } else {
+        const profile = requestProfile(task, provider);
+        const buildTurnContext = currentTask => this._buildDispatchContext(id, {
+          task: currentTask,
+          snapshot,
+          provider,
+          trackMemoryAccess: currentTask.calls === 0,
         });
-        continue;
-      }
-      const turnDurationMs = Math.max(0, Math.round(performance.now() - turnStartedAt));
-      const receipt = provider.directChat ? { call: task.calls, epoch, durationMs: Math.round(performance.now() - started) } : {};
-      if (!this._current(id, epoch, controller.signal)) {
-        const liveSnap = this._liveTurn.get(id);
-        const partialText = typeof liveSnap?.text === 'string' && liveSnap.text.trim() ? liveSnap.text.slice(0, 65536) : '';
-        const partialThinking = typeof liveSnap?.thinking === 'string' && liveSnap.thinking.trim() ? liveSnap.thinking.slice(0, 32768) : '';
-        this.store.appendEvent(id, 'model.interrupted', {
-          ...receipt,
-          durationMs: turnDurationMs,
-          providerId: task.providerId,
-          reason: this.getTask(id).status,
-          ...(partialText ? { partialText } : {}),
-          ...(partialThinking ? { partialThinking } : {}),
-        });
-        break;
-      }
-      if (turnError && provider.directChat) {
-        const normalized = normalizeProviderErrorIncident(turnError, { durationMs: turnDurationMs });
-        const timeout = normalized.code === 'PROVIDER_TIMEOUT' || turnError.code === 'STREAM_IDLE_TIMEOUT';
-        response = {
-          type: 'error',
-          ...normalized,
-          code: timeout ? 'PROVIDER_TIMEOUT' : normalized.code,
-          message: timeout ? 'The Venice request timed out.' : (turnError.message || 'The Venice connection ended before a complete response arrived.'),
-        };
-      } else if (turnError) {
-        await this._recover(id, epoch, normalizeProviderErrorIncident(turnError, { kind: 'provider_error', durationMs: turnDurationMs }), controller.signal);
-        continue;
-      }
-      let superseded = Boolean(this.getTask(id).pendingMessages?.length);
-      // Auto-keep-it-rolling: seamlessly continue truncated replies across ALL providers (Venice catalog + OpenAI/Anthropic/OpenRouter/Gemini/Nous/Ollama) with live streaming!
-      const baseContHops = Number.isInteger(task.policy.maxContinuations) ? task.policy.maxContinuations : 6;
-      const taskEffortNow = normalizeEffort(task.effort);
-      const maxContHops = baseContHops > 0
-        ? Math.min(12, Math.max(baseContHops, taskEffortNow === 'max' ? 12 : taskEffortNow === 'high' ? 8 : baseContHops))
-        : 0;
-      const continuationFn = typeof provider.continueChat === 'function'
-        ? provider.continueChat.bind(provider)
-        : typeof provider.continueTurn === 'function'
-          ? provider.continueTurn.bind(provider)
-          : null;
-      if (!superseded && response?.type === 'message' && response.finish === 'length'
-        && typeof response.text === 'string' && response.text.trim()
-        && task.policy.autoContinue !== false && maxContHops > 0 && continuationFn) {
-        let stitched = response.text;
-        let contFinish = 'length';
-        let mergedUsage = response.usage ? { ...response.usage } : undefined;
-        let hops = 0;
-        while (contFinish === 'length' && hops < maxContHops && this._current(id, epoch, controller.signal) && !this.getTask(id).pendingMessages?.length) {
-          if (mergedUsage) {
-            this._emitStream(id, { type: 'usage_checkpoint', providerId: task.providerId, usage: mergedUsage, hop: hops });
-            if (!this._current(id, epoch, controller.signal)) break;
-          }
-          const cur = this.getTask(id);
-          if (cur.calls >= cur.policy.maxCalls) break;
-          const nextHop = hops + 1;
-          const contEvent = {
-            providerId: task.providerId, hop: nextHop, maxContinuations: maxContHops, totalChars: stitched.length,
-            snapshotHash: snapshot.snapshotHash,
-            reason: `Reached output limit; auto-continuing seamlessly (part ${nextHop + 1}/${maxContHops + 1}).`
-          };
-          if (cur.crewMember) {
-            try {
-              this.crew.reserveCall(id, epoch, { ...contEvent, type: 'routing.auto_continued' });
-            } catch (err) {
-              if (['CREW_BUDGET', 'CREW_DEADLINE', 'STALE_RUN', 'CALL_BUDGET'].includes(err?.code)) break;
-              throw err;
+        try { context = buildTurnContext(task); }
+        catch (cause) {
+          if (cause.code === 'CONTEXT_LIMIT' && !task.fixtureId) {
+            // Emergency hybrid compaction before giving up on a huge long-horizon task
+            const emergencyTask = await this._compactHybrid(id, task, snapshot, 'context_limit_recovery', {
+              signal: controller.signal,
+              utilizationBeforePct: 100,
+              allowSemantic: false,
+              provider,
+            });
+            if (emergencyTask && this._current(id, epoch, controller.signal)) {
+              task = emergencyTask;
+              try {
+                context = buildTurnContext(task);
+                this.store.appendEvent(id, 'task.compacted', {
+                  reason: 'context_limit_recovery',
+                  calls: task.calls,
+                  utilizationBeforePct: 100,
+                  utilizationAfterPct: context.manifest.utilizationPct,
+                  compactedBeforeSeq: task.workingSummary?.compactedBeforeSeq || 0,
+                  foldedEvents: task.workingSummary?.foldedEventCount || 0,
+                  semanticDistilled: false,
+                  modifiedFiles: task.workingSummary?.modifiedFiles?.length || 0,
+                  failingChecks: task.workingSummary?.latestFailingChecks?.length || 0,
+                  source: 'controller',
+                });
+              } catch (retryCause) {
+                if (retryCause.code === 'CONTEXT_LIMIT') return this._status(id, epoch, 'blocked', { code: retryCause.code, message: retryCause.message });
+                throw retryCause;
+              }
+            } else {
+              return this._status(id, epoch, 'blocked', { code: cause.code, message: cause.message });
             }
+          } else if (cause.code === 'CONTEXT_LIMIT') {
+            return this._status(id, epoch, 'blocked', { code: cause.code, message: cause.message });
           } else {
-            this.store.updateTask(id, c => { c.calls += 1; return c; }, 'routing.auto_continued', contEvent);
+            throw cause;
           }
-          hops = nextHop;
-          let contRes;
-          const runContHop = () => continuationFn(context, stitched, AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeoutMs)]), { ...this.outboundOptions(), requestProfile: profile, turnTimeoutMs, onDelta });
-          try { contRes = await runContHop(); }
-          catch {
-            if (!this._current(id, epoch, controller.signal)) break;
-            await delay(1500, undefined, { signal: controller.signal }).catch(() => {});
-            if (!this._current(id, epoch, controller.signal)) break;
-            try { contRes = await runContHop(); } catch { break; }
+        }
+        // Dynamic threshold auto-compaction (~75% of the active model's budget) with hybrid semantic distillation + watermark folding.
+        if (!task.fixtureId && context.manifest.utilizationPct >= Math.round(AUTO_COMPACT_UTILIZATION_THRESHOLD * 100)) {
+          const recentAll = this.getRecentEvents(id, 160);
+          const prevWatermark = task.workingSummary?.compactedBeforeSeq || 0;
+          const prevCompactedCalls = Number.isInteger(task.workingSummary?.compactedAtCalls)
+            ? task.workingSummary.compactedAtCalls
+            : (Number.isInteger(task.workingSummary?.calls) ? task.workingSummary.calls : -99);
+          const callsSinceCompact = (task.calls || 0) - prevCompactedCalls;
+          const emergencyPressure = context.manifest.utilizationPct >= 92;
+          const freshSinceWatermark = recentAll.filter(e =>
+            Number.isInteger(e.seq) && e.seq > prevWatermark && COMPACTION_SUBSTANTIVE_EVENTS.has(e.type)
+          );
+          if (
+            freshSinceWatermark.length >= COMPACTION_KEEP_TAIL_EVENTS + AUTO_COMPACT_MIN_NEW_SUBSTANTIVE
+            && (emergencyPressure || callsSinceCompact >= AUTO_COMPACT_MIN_CALL_GAP)
+          ) {
+            const beforePct = context.manifest.utilizationPct;
+            const compactedTask = await this._compactHybrid(id, task, snapshot, 'context_pressure', {
+              signal: controller.signal,
+              utilizationBeforePct: beforePct,
+              allowSemantic: true,
+              provider,
+            });
+            if (compactedTask && this._current(id, epoch, controller.signal)) {
+              task = compactedTask;
+              try {
+                context = buildTurnContext(task);
+                this.store.appendEvent(id, 'task.compacted', {
+                  reason: 'context_pressure',
+                  calls: task.calls,
+                  utilizationBeforePct: beforePct,
+                  utilizationAfterPct: context.manifest.utilizationPct,
+                  compactedBeforeSeq: task.workingSummary?.compactedBeforeSeq || 0,
+                  foldedEvents: task.workingSummary?.foldedEventCount || 0,
+                  semanticDistilled: Boolean(task.workingSummary?.semanticDistilled),
+                  modifiedFiles: task.workingSummary?.modifiedFiles?.length || 0,
+                  failingChecks: task.workingSummary?.latestFailingChecks?.length || 0,
+                  source: 'controller',
+                });
+              } catch (cause) {
+                if (cause.code === 'CONTEXT_LIMIT') return this._status(id, epoch, 'blocked', { code: cause.code, message: cause.message });
+                throw cause;
+              }
+            }
           }
-          if (contRes?.type === 'error' && (contRes.code === 'VENICE_RATE_LIMIT' || contRes.code === 'rate_limit' || contRes.retryable)
-            && this._current(id, epoch, controller.signal)) {
-            const waitMs = Number.isFinite(contRes.retryAfterMs) && contRes.retryAfterMs > 0
-              ? Math.min(contRes.retryAfterMs, 15000)
-              : 2000;
-            if (!Number.isFinite(contRes.retryAfterMs) || contRes.retryAfterMs <= 15000) {
-              await delay(waitMs, undefined, { signal: controller.signal }).catch(() => {});
+        }
+        // Reuse the existing snapshots to notice edits made outside the broker
+        // (including while paused). Keep the one-turn escape across a restart.
+        const changedBetweenTurns = observedWorkspace && observedWorkspace !== snapshot.snapshotHash;
+        observedWorkspace = snapshot.snapshotHash;
+        const requestEvent = { providerId: task.providerId, call: task.calls + 1, strategy: task.strategy, ...(profile ? { requestProfile: profile } : {}), epoch, snapshotHash: snapshot.snapshotHash, contextBytes: context.manifest.bytes, contextByteLimit: context.manifest.byteLimit, utilizationPct: context.manifest.utilizationPct, omittedEvents: context.manifest.omittedEventCount, omittedFiles: context.manifest.omittedFiles.map(file => file.path) };
+        try { task = this.crew.reserveCall(id, epoch, requestEvent) || this.store.updateTask(id, current => {
+          if (current.epoch !== epoch || !active.has(current.status)) throw fault('STALE_RUN', 'Run lost ownership before request reservation.');
+          if (current.calls >= current.policy.maxCalls) throw fault('CALL_BUDGET', 'No call allocation available.');
+          const isRetryAttempt = current.status === 'recovering';
+          current.calls += 1;
+          current.physicalAttempts = (current.physicalAttempts || 0) + 1;
+          if (!isRetryAttempt || !current.logicalTurns) current.logicalTurns = (current.logicalTurns || 0) + 1;
+          current.status = 'running'; current.lastSnapshotHash = snapshot.snapshotHash;
+          if (current.routing) delete current.routing.pendingRetry;
+          return current;
+        }, 'model.request', current => ({ ...requestEvent, providerId: current.providerId, call: current.calls, logicalTurn: current.logicalTurns, physicalAttempt: current.physicalAttempts, strategy: current.strategy })); }
+        catch (cause) {
+          if (cause.code === 'CREW_BUDGET' || cause.code === 'CALL_BUDGET') return this._status(id, epoch, 'paused_budget', { code: cause.code, message: cause.message });
+          throw cause;
+        }
+        // Closed-loop visual observation: when the previous turn captured a browser.screenshot,
+        // attach the live PNG in memory (never bloated into SQLite) so vision-capable models like Gemini 4 Neon see it directly.
+        const lastReqIdx = (context.history || []).findLastIndex(e => e.type === 'model.request');
+        const sinceLastReq = lastReqIdx >= 0 ? context.history.slice(lastReqIdx + 1) : (context.history || []);
+        const tookBrowserShot = sinceLastReq.some(e => e.type === 'tool.completed' && e.data?.name === 'browser.screenshot' && e.data?.status !== 'failed');
+        const obsImages = [];
+        if (tookBrowserShot && typeof this.broker?.browser?.getLatestScreenshot === 'function') {
+          const shot = this.broker.browser.getLatestScreenshot(id);
+          if (shot?.buffer && shot.buffer.byteLength > 0 && shot.buffer.byteLength <= 2 * 1024 * 1024) {
+            const mediaType = shot.mimeType || 'image/png';
+            obsImages.push({ dataUrl: `data:${mediaType};base64,${shot.buffer.toString('base64')}`, mediaType });
+          }
+        }
+        if (typeof this.broker?.peekReadImages === 'function') {
+          for (const img of this.broker.peekReadImages(id)) obsImages.push(img);
+        }
+        if (obsImages.length) context.visualObservations = obsImages;
+        // Apply HyperTuner passive Bayesian sampling layer when enabled (never overrides manual sliders)
+        const prevAt = this._lastHyperTuner.get(id);
+        const isFreshRecovery = Boolean(prevAt && Number(task.recoveries || 0) > Number(prevAt.recoveries || 0));
+        const hyperTunerPick = this._allowsTaskLearning(task) ? selectHyperTunerParams(this._getHyperTunerRaw(), {
+          provider,
+          objective: task.followups?.at(-1)?.message || task.routing?.originalObjective || task.objective || '',
+          effort: task.effort || 'medium',
+          manualGeneration: task.generation || {},
+          contextKind: isFreshRecovery ? 'retry' : 'normal',
+          previousProfileId: prevAt?.profileId || null,
+        }) : { active: false, generation: task.generation || {} };
+        if (hyperTunerPick.active) {
+          context = { ...context, task: { ...context.task, generation: hyperTunerPick.generation } };
+          const receiptWithRec = { ...hyperTunerPick.receipt, recoveries: Number(task.recoveries || 0) };
+          this._lastHyperTuner.set(id, receiptWithRec);
+          if (!prevAt || prevAt.profileId !== hyperTunerPick.receipt.profileId || prevAt.modelKey !== hyperTunerPick.receipt.modelKey) {
+            this.store.appendEvent(id, 'hypertuner.selected', hyperTunerPick.receipt);
+          }
+        } else if (hyperTunerPick.observing && hyperTunerPick.receipt) {
+          this._lastHyperTuner.set(id, { ...hyperTunerPick.receipt, recoveries: Number(task.recoveries || 0) });
+        } else {
+          this._lastHyperTuner.delete(id);
+        }
+        // Denied calls never reach ToolLoop. Count only consecutive fully
+        // blocked turns, even when the model varies the command each time.
+        if (context.tools?.length) {
+          context.task.generation = agentSampling(provider, context.task.generation, task.generation, task.recentToolCalls?.length);
+        }
+        if (synthesize) context = synthesisTurn(context);
+        // Live Visualizer guidance is already injected by _buildDispatchContext so dispatch and inspector match identically.
+
+        // Runtime-level Airgap / Strict-ZDR enforcement gate before dispatching ANY non-scripted provider turn
+        if (!task.fixtureId && provider && provider.kind !== 'scripted') {
+          const privacyGate = checkProviderPrivacyAllowed(provider, this.getPrivacy().settings);
+          if (!privacyGate.allowed) {
+            this.outboundAudit?.record?.({
+              taskId: id, providerId: provider.id,
+              host: provider.baseUrl ? (() => { try { return new URL(provider.baseUrl).hostname; } catch { return 'external'; } })() : 'external',
+              protocol: provider.protocol || provider.kind || 'unknown',
+              zdrClass: privacyGate.posture?.zdrClass || 'unknown',
+              zdrFlags: [],
+              secretsRedacted: 0,
+              blocked: true,
+              reason: privacyGate.message,
+            });
+            return this._status(id, epoch, 'blocked', {
+              code: privacyGate.code || 'PRIVACY_LOCAL_ONLY',
+              message: privacyGate.message,
+            });
+          }
+        }
+
+        this._emitStream(id, { type: 'turn_start', providerId: task.providerId, call: task.calls });
+        if (!this._current(id, epoch, controller.signal)) return this.store.getTask(id);
+        const onDelta = delta => {
+          if (!delta || typeof delta !== 'object') return;
+          if ((delta.type === 'thinking' || delta.type === 'reasoning') && typeof delta.text === 'string' && delta.text) {
+            this._emitStream(id, { type: 'thinking', text: delta.text, providerId: task.providerId, call: task.calls });
+          } else if (delta.type === 'text' && typeof delta.text === 'string' && delta.text) {
+            this._emitStream(id, { type: 'text', text: delta.text, providerId: task.providerId, call: task.calls });
+          } else if (delta.type === 'tool.drafting' && typeof delta.name === 'string') {
+            this._emitStream(id, { type: 'tool.drafting', name: delta.name, chars: Number(delta.chars || 0), target: String(delta.target || '').slice(0, 140), preview: typeof delta.preview === 'string' ? delta.preview.slice(-24000) : '', providerId: task.providerId, call: task.calls });
+          } else {
+            this._emitStream(id, { ...delta, providerId: task.providerId, call: task.calls });
+          }
+        };
+        const turnTimeoutMs = effectiveTurnTimeoutMs(task, provider);
+        const turnDeadline = Date.now() + turnTimeoutMs;
+        const turnStartedAt = performance.now();
+        let turnError;
+        let turnPreemptedBySteer = false;
+        const started = performance.now();
+        for (let attempt = 0; attempt < 3; attempt++) {
+          turnError = null;
+          if (attempt > 0) {
+            task = this.store.updateTask(id, current => {
+              current.physicalAttempts = (current.physicalAttempts || 0) + 1;
+              return current;
+            });
+            this._emitStream(id, { type: 'turn_start', providerId: task.providerId, call: task.calls, retryAttempt: attempt, physicalAttempt: task.physicalAttempts });
+          }
+          const remainingMs = Math.max(1, turnDeadline - Date.now());
+          try {
+            response = await this._turn(provider, context, controller.signal, remainingMs, profile, onDelta, id);
+            this._turnPreempted.delete(id);
+            break;
+          } catch (cause) {
+            const wasPreempted = this._turnPreempted.delete(id);
+            if ((cause?.code === 'STEER_PREEMPTED' || wasPreempted) && this._current(id, epoch, controller.signal)) {
+              turnPreemptedBySteer = true;
+              turnError = null;
+              break;
+            }
+            turnError = cause;
+            if (!this._current(id, epoch, controller.signal)) break;
+            if (cause.code === 'PROVIDER_TIMEOUT') break;
+            const errCode = cause.code || cause.cause?.code || '';
+            const errMsg = String(cause.message || cause.cause?.message || '');
+            const isTimeout = cause.name === 'TimeoutError' || /TIMEOUT|ETIMEDOUT|STREAM_IDLE_TIMEOUT|UND_ERR_BODY_TIMEOUT/i.test(errCode);
+            const isTransient = isTimeout
+              || /ECONN|ENET|EAI_|FETCH|EPIPE|UND_ERR_|PREMATURE_CLOSE/i.test(errCode)
+              || (cause.name === 'TypeError' && /fetch failed|terminated/i.test(errMsg));
+            const leftMs = turnDeadline - Date.now();
+            // Do not burn the rest of the turn budget retrying a timeout under an identical or nearly exhausted cutoff.
+            if (provider.directChat || !isTransient || attempt >= 2 || leftMs <= 15 || (isTimeout && leftMs < Math.min(30000, Math.round(turnTimeoutMs * 0.25)))) break;
+            const backoffMs = Math.min(1000 * (attempt + 1), Math.max(1, leftMs - 10));
+            this.store.appendEvent(id, 'provider.retry', { attempt: attempt + 1, code: cause.code || cause.name, providerId: task.providerId });
+            await delay(backoffMs, undefined, { signal: controller.signal }).catch(() => {});
+            if (!this._current(id, epoch, controller.signal)) break;
+          }
+        }
+        if (turnPreemptedBySteer) {
+          if (typeof provider?.dropTaskSession === 'function') {
+            await provider.dropTaskSession(id).catch(() => {});
+          }
+          const liveSnap = this._liveTurn.get(id);
+          const partialText = typeof liveSnap?.text === 'string' && liveSnap.text.trim() ? liveSnap.text.slice(0, 65536) : '';
+          const partialThinking = typeof liveSnap?.thinking === 'string' && liveSnap.thinking.trim() ? liveSnap.thinking.slice(0, 32768) : '';
+          this.store.appendEvent(id, 'model.interrupted', {
+            providerId: task.providerId,
+            reason: 'steer_preempted',
+            durationMs: Math.max(0, Math.round(performance.now() - turnStartedAt)),
+            ...(partialText ? { partialText } : {}),
+            ...(partialThinking ? { partialThinking } : {}),
+          });
+          continue;
+        }
+        const turnDurationMs = Math.max(0, Math.round(performance.now() - turnStartedAt));
+        const receipt = provider.directChat ? { call: task.calls, epoch, durationMs: Math.round(performance.now() - started) } : {};
+        if (!this._current(id, epoch, controller.signal)) {
+          const liveSnap = this._liveTurn.get(id);
+          const partialText = typeof liveSnap?.text === 'string' && liveSnap.text.trim() ? liveSnap.text.slice(0, 65536) : '';
+          const partialThinking = typeof liveSnap?.thinking === 'string' && liveSnap.thinking.trim() ? liveSnap.thinking.slice(0, 32768) : '';
+          this.store.appendEvent(id, 'model.interrupted', {
+            ...receipt,
+            durationMs: turnDurationMs,
+            providerId: task.providerId,
+            reason: this.getTask(id).status,
+            ...(partialText ? { partialText } : {}),
+            ...(partialThinking ? { partialThinking } : {}),
+          });
+          break;
+        }
+        if (turnError && provider.directChat) {
+          const normalized = normalizeProviderErrorIncident(turnError, { durationMs: turnDurationMs });
+          const timeout = normalized.code === 'PROVIDER_TIMEOUT' || turnError.code === 'STREAM_IDLE_TIMEOUT';
+          response = {
+            type: 'error',
+            ...normalized,
+            code: timeout ? 'PROVIDER_TIMEOUT' : normalized.code,
+            message: timeout ? 'The Venice request timed out.' : (turnError.message || 'The Venice connection ended before a complete response arrived.'),
+          };
+        } else if (turnError) {
+          await this._recover(id, epoch, normalizeProviderErrorIncident(turnError, { kind: 'provider_error', durationMs: turnDurationMs }), controller.signal);
+          continue;
+        }
+        let superseded = Boolean(this.getTask(id).pendingMessages?.length);
+        // Auto-keep-it-rolling: seamlessly continue truncated replies across ALL providers (Venice catalog + OpenAI/Anthropic/OpenRouter/Gemini/Nous/Ollama) with live streaming!
+        const baseContHops = Number.isInteger(task.policy.maxContinuations) ? task.policy.maxContinuations : 6;
+        const taskEffortNow = normalizeEffort(task.effort);
+        const maxContHops = baseContHops > 0
+          ? Math.min(12, Math.max(baseContHops, taskEffortNow === 'max' ? 12 : taskEffortNow === 'high' ? 8 : baseContHops))
+          : 0;
+        const continuationFn = typeof provider.continueChat === 'function'
+          ? provider.continueChat.bind(provider)
+          : typeof provider.continueTurn === 'function'
+            ? provider.continueTurn.bind(provider)
+            : null;
+        if (!superseded && response?.type === 'message' && response.finish === 'length'
+          && typeof response.text === 'string' && response.text.trim()
+          && task.policy.autoContinue !== false && maxContHops > 0 && continuationFn) {
+          let stitched = response.text;
+          let contFinish = 'length';
+          let mergedUsage = response.usage ? { ...response.usage } : undefined;
+          let hops = 0;
+          while (contFinish === 'length' && hops < maxContHops && this._current(id, epoch, controller.signal) && !this.getTask(id).pendingMessages?.length) {
+            if (mergedUsage) {
+              this._emitStream(id, { type: 'usage_checkpoint', providerId: task.providerId, usage: mergedUsage, hop: hops });
+              if (!this._current(id, epoch, controller.signal)) break;
+            }
+            const cur = this.getTask(id);
+            if (cur.calls >= cur.policy.maxCalls) break;
+            const nextHop = hops + 1;
+            const contEvent = {
+              providerId: task.providerId, hop: nextHop, maxContinuations: maxContHops, totalChars: stitched.length,
+              snapshotHash: snapshot.snapshotHash,
+              reason: `Reached output limit; auto-continuing seamlessly (part ${nextHop + 1}/${maxContHops + 1}).`
+            };
+            if (cur.crewMember) {
+              try {
+                this.crew.reserveCall(id, epoch, { ...contEvent, type: 'routing.auto_continued' });
+              } catch (err) {
+                if (['CREW_BUDGET', 'CREW_DEADLINE', 'STALE_RUN', 'CALL_BUDGET'].includes(err?.code)) break;
+                throw err;
+              }
+            } else {
+              this.store.updateTask(id, c => { c.calls += 1; return c; }, 'routing.auto_continued', contEvent);
+            }
+            hops = nextHop;
+            let contRes;
+            const runContHop = () => continuationFn(context, stitched, AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeoutMs)]), { ...this.outboundOptions(), requestProfile: profile, turnTimeoutMs, onDelta });
+            try { contRes = await runContHop(); }
+            catch {
+              if (!this._current(id, epoch, controller.signal)) break;
+              await delay(1500, undefined, { signal: controller.signal }).catch(() => {});
               if (!this._current(id, epoch, controller.signal)) break;
               try { contRes = await runContHop(); } catch { break; }
             }
+            if (contRes?.type === 'error' && (contRes.code === 'VENICE_RATE_LIMIT' || contRes.code === 'rate_limit' || contRes.retryable)
+              && this._current(id, epoch, controller.signal)) {
+              const waitMs = Number.isFinite(contRes.retryAfterMs) && contRes.retryAfterMs > 0
+                ? Math.min(contRes.retryAfterMs, 15000)
+                : 2000;
+              if (!Number.isFinite(contRes.retryAfterMs) || contRes.retryAfterMs <= 15000) {
+                await delay(waitMs, undefined, { signal: controller.signal }).catch(() => {});
+                if (!this._current(id, epoch, controller.signal)) break;
+                try { contRes = await runContHop(); } catch { break; }
+              }
+            }
+            if (!this._current(id, epoch, controller.signal)) break;
+            if (contRes?.usage) mergedUsage = mergeTokenUsage(mergedUsage, contRes.usage);
+            if (!contRes || contRes.type !== 'message' || contRes.finish === 'refusal' || typeof contRes.text !== 'string' || !contRes.text.trim()) {
+              if (contRes?.finish === 'done') contFinish = 'done';
+              break;
+            }
+            stitched = stitchContinuation(stitched, contRes.text);
+            contFinish = contRes.finish || 'done';
+            if (contFinish !== 'length') break;
           }
-          if (!this._current(id, epoch, controller.signal)) break;
-          if (contRes?.usage) mergedUsage = mergeTokenUsage(mergedUsage, contRes.usage);
-          if (!contRes || contRes.type !== 'message' || contRes.finish === 'refusal' || typeof contRes.text !== 'string' || !contRes.text.trim()) {
-            if (contRes?.finish === 'done') contFinish = 'done';
+          if (!this._current(id, epoch, controller.signal)) {
+            this.store.appendEvent(id, 'model.interrupted', {
+              ...receipt,
+              providerId: task.providerId,
+              reason: this.getTask(id).status,
+              ...(stitched && stitched.trim() ? { partialText: stitched.slice(0, 65536) } : {}),
+              ...(hops > 0 ? { continuations: hops } : {}),
+              ...(mergedUsage ? { usage: mergedUsage } : {}),
+            });
             break;
           }
-          stitched = stitchContinuation(stitched, contRes.text);
-          contFinish = contRes.finish || 'done';
-          if (contFinish !== 'length') break;
-        }
-        if (!this._current(id, epoch, controller.signal)) {
-          this.store.appendEvent(id, 'model.interrupted', {
-            ...receipt,
-            providerId: task.providerId,
-            reason: this.getTask(id).status,
-            ...(stitched && stitched.trim() ? { partialText: stitched.slice(0, 65536) } : {}),
+          response = {
+            ...response,
+            text: stitched,
+            finish: contFinish,
             ...(hops > 0 ? { continuations: hops } : {}),
             ...(mergedUsage ? { usage: mergedUsage } : {}),
-          });
-          break;
-        }
-        response = {
-          ...response,
-          text: stitched,
-          finish: contFinish,
-          ...(hops > 0 ? { continuations: hops } : {}),
-          ...(mergedUsage ? { usage: mergedUsage } : {}),
-        };
-      }
-      superseded = superseded || Boolean(this.getTask(id).pendingMessages?.length);
-      // Some local providers restart read IDs at call_0 on every turn.
-      // Give repeated reads distinct journal IDs before recording the response
-      // so replay stays paired and the broker cannot reuse a pre-edit result.
-      if (!superseded && response?.type === 'tool' && Array.isArray(response.calls)
-          && response.calls.length <= MAX_TOOL_CALLS_PER_RESPONSE && task.calls > 1) {
-        response = { ...response, calls: response.calls.map(call => {
-          if (!READ_ONLY_TOOLS.has(call?.name) || typeof call.id !== 'string' || !call.id || call.id.length > 240) return call;
-          const old = this.store.getOperation(`${id}:${call.id}`);
-          return READ_ONLY_TOOLS.has(old?.name) && ['succeeded', 'failed'].includes(old.status)
-            ? { ...call, id: randomUUID() } : call;
-        }) };
-      }
-      // Save the deadline with the receipt, even if newer owner input supersedes this response.
-      const retryAt = provider.directChat && Number.isFinite(response?.retryAfterMs)
-        ? Math.max(task.providerNotBefore?.[catalogWaitKey] || 0, Math.min(Number.MAX_SAFE_INTEGER, Date.now() + response.retryAfterMs))
-        : undefined;
-      task = this.store.updateTask(id, current => {
-        current.step += 1;
-        if (changedBetweenTurns && current.recentToolCalls?.length) {
-          current.recentToolCalls = current.recentToolCalls.filter(row =>
-            (!READ_ONLY_TOOLS.has(row.tool) && row.tool !== 'check.run') || (row.escape && response?.type === 'error'));
-        }
-        if (synthesize && response?.type !== 'error') {
-          for (const row of current.recentToolCalls || []) delete row.escape;
-        }
-        current.routing ||= {}; current.routing.lastTurnDurationMs = turnDurationMs;
-        const kvCtx = Number(provider?.contextWindow || provider?.modelMetadata?.contextWindow || 0);
-        const u = response?.usage || null;
-        const pTok = Number(u?.prompt_tokens ?? u?.input_tokens ?? 0);
-        const cTok = Number(u?.completion_tokens ?? u?.output_tokens ?? 0);
-        const totTok = Number(u?.total_tokens ?? (pTok + cTok)) || 0;
-        if (totTok > 0 || (provider?.tier === 'local' && kvCtx > 0)) {
-          current.routing.lastKvTelemetry = {
-            usedTokens: totTok,
-            promptTokens: pTok,
-            completionTokens: cTok,
-            contextWindow: kvCtx,
-            utilizationPct: kvCtx > 0 && totTok > 0 ? Math.min(100, Math.round((totTok / kvCtx) * 100)) : Number(context?.manifest?.utilizationPct || 0),
-            isLocal: provider?.tier === 'local',
           };
         }
-        if (retryAt !== undefined) {
-          current.providerNotBefore ||= {};
-          current.providerNotBefore[catalogWaitKey] = retryAt;
+        superseded = superseded || Boolean(this.getTask(id).pendingMessages?.length);
+        // Some local providers restart read IDs at call_0 on every turn.
+        // Give repeated reads distinct journal IDs before recording the response
+        // so replay stays paired and the broker cannot reuse a pre-edit result.
+        if (!superseded && response?.type === 'tool' && Array.isArray(response.calls)
+            && response.calls.length <= MAX_TOOL_CALLS_PER_RESPONSE && task.calls > 1) {
+          response = { ...response, calls: response.calls.map(call => {
+            if (!READ_ONLY_TOOLS.has(call?.name) || typeof call.id !== 'string' || !call.id || call.id.length > 240) return call;
+            const old = this.store.getOperation(`${id}:${call.id}`);
+            return READ_ONLY_TOOLS.has(old?.name) && ['succeeded', 'failed'].includes(old.status)
+              ? { ...call, id: randomUUID() } : call;
+          }) };
         }
-        return current;
-      }, 'model.response', { durationMs: turnDurationMs, ...receipt, providerId: task.providerId, response, ...(retryAt !== undefined ? { retryAt } : {}),
-        ...(superseded ? { superseded: true, reason: 'New owner instructions arrived before this response was dispatched.' } : {}) });
-      if (superseded && (response?.type !== 'error' || provider.directChat)) continue;
-      if (!response || !['tool', 'message', 'error'].includes(response.type)) {
-        await this._recover(id, epoch, { code: 'INVALID_RESPONSE', message: 'Provider returned an unsupported response.' }); continue;
-      }
-      if (response.type === 'error') {
-        await this._recover(id, epoch, normalizeProviderErrorIncident(response, { durationMs: turnDurationMs, retryAt }));
-        continue;
-      }
-      // Clear pending visual observations only once a real tool/message response is accepted
-      // (preserves artifact.render / repo.read PNGs across retries, failovers, and steer supersessions).
-      this.broker?.clearReadImages?.(id);
-      if (response.type === 'message' && response.finish === 'length') return this._status(id, epoch, 'waiting_input', {
-        code: provider.directChat ? 'VENICE_OUTPUT_LIMIT' : 'OUTPUT_LIMIT',
-        message: provider.directChat
-          ? 'Venice reached its output limit. The partial reply is saved — send "continue" to keep generating.'
-          : 'Provider reached its output limit after auto-continuations. The partial reply is saved — send "continue" to keep generating.',
-      });
-      const needsTextFallbackCheck = !synthesize && response.type === 'message'
-        && (!provider.capabilities?.nativeTools || provider.tier === 'local')
-        && !provider.directChat
-        && response.finish !== 'refusal'
-        && task.crewMember?.role !== 'challenger'
-        && !task.planMode
-        && !conversationWithoutChecks(task);
-      const hasNativeFileEdits = needsTextFallbackCheck ? this.store.hasNativeFileEdits(id) : false;
-      const allowTextFallbackExtract = needsTextFallbackCheck && (!provider.capabilities?.nativeTools || (provider.tier === 'local' && !hasNativeFileEdits));
-      if (allowTextFallbackExtract && !hasNativeFileEdits) {
-        const extracted = extractFileWrites(response.text || '');
-        if (extracted.length > 0) {
-          response = { ...response, type: 'tool', calls: extracted.map((file, i) => ({
-            id: `synth_${task.calls}_${i}`, name: 'repo.write', args: { path: file.path, content: file.content }
-          })) };
-          this.store.appendEvent(id, 'text.extracted', { count: extracted.length, paths: extracted.map(f => f.path) });
+        // Save the deadline with the receipt, even if newer owner input supersedes this response.
+        const retryAt = provider.directChat && Number.isFinite(response?.retryAfterMs)
+          ? Math.max(task.providerNotBefore?.[catalogWaitKey] || 0, Math.min(Number.MAX_SAFE_INTEGER, Date.now() + response.retryAfterMs))
+          : undefined;
+        task = this.store.updateTask(id, current => {
+          current.step += 1;
+          if (changedBetweenTurns && current.recentToolCalls?.length) {
+            current.recentToolCalls = current.recentToolCalls.filter(row =>
+              (!READ_ONLY_TOOLS.has(row.tool) && row.tool !== 'check.run') || (row.escape && response?.type === 'error'));
+          }
+          if (synthesize && response?.type !== 'error') {
+            for (const row of current.recentToolCalls || []) delete row.escape;
+          }
+          current.routing ||= {}; current.routing.lastTurnDurationMs = turnDurationMs;
+          const kvCtx = Number(provider?.contextWindow || provider?.modelMetadata?.contextWindow || 0);
+          const u = response?.usage || null;
+          const pTok = Number(u?.prompt_tokens ?? u?.input_tokens ?? 0);
+          const cTok = Number(u?.completion_tokens ?? u?.output_tokens ?? 0);
+          const totTok = Number(u?.total_tokens ?? (pTok + cTok)) || 0;
+          if (totTok > 0 || (provider?.tier === 'local' && kvCtx > 0)) {
+            current.routing.lastKvTelemetry = {
+              usedTokens: totTok,
+              promptTokens: pTok,
+              completionTokens: cTok,
+              contextWindow: kvCtx,
+              utilizationPct: kvCtx > 0 && totTok > 0 ? Math.min(100, Math.round((totTok / kvCtx) * 100)) : Number(context?.manifest?.utilizationPct || 0),
+              isLocal: provider?.tier === 'local',
+            };
+          }
+          if (retryAt !== undefined) {
+            current.providerNotBefore ||= {};
+            current.providerNotBefore[catalogWaitKey] = retryAt;
+          }
+          return current;
+        }, 'model.response', { durationMs: turnDurationMs, ...receipt, providerId: task.providerId, response, ...(retryAt !== undefined ? { retryAt } : {}),
+          ...(superseded ? { superseded: true, reason: 'New owner instructions arrived before this response was dispatched.' } : {}) });
+        if (superseded && (response?.type !== 'error' || provider.directChat)) continue;
+        if (!response || !['tool', 'message', 'error'].includes(response.type)) {
+          await this._recover(id, epoch, { code: 'INVALID_RESPONSE', message: 'Provider returned an unsupported response.' }); continue;
         }
-      }
-      // A provider may ask for another turn with no tool calls. Apply the existing
-      // stall policy only to consecutive identical, unfinished text responses.
-      if (response.type === 'message' && response.finish === 'continue') {
-        const key = sha256(stableJson([task.providerId, task.contractVersion, snapshot.snapshotHash, response.text?.trim()]));
-        repeatedText = { key, count: repeatedText?.key === key ? repeatedText.count + 1 : 1 };
-        if (repeatedText.count >= task.policy.maxNoProgressTurns && task.calls < task.policy.maxCalls) {
-          repeatedText = null;
-          await this._recover(id, epoch, { code: 'NO_PROGRESS', message: 'The provider kept returning the same unfinished reply without taking action.' });
+        if (response.type === 'error') {
+          await this._recover(id, epoch, normalizeProviderErrorIncident(response, { durationMs: turnDurationMs, retryAt }));
           continue;
         }
-      } else repeatedText = null;
+        // Clear pending visual observations only once a real tool/message response is accepted
+        // (preserves artifact.render / repo.read PNGs across retries, failovers, and steer supersessions).
+        this.broker?.clearReadImages?.(id);
+        if (response.type === 'message' && response.finish === 'length') return this._status(id, epoch, 'waiting_input', {
+          code: provider.directChat ? 'VENICE_OUTPUT_LIMIT' : 'OUTPUT_LIMIT',
+          message: provider.directChat
+            ? 'Venice reached its output limit. The partial reply is saved — send "continue" to keep generating.'
+            : 'Provider reached its output limit after auto-continuations. The partial reply is saved — send "continue" to keep generating.',
+        });
+        const needsTextFallbackCheck = !synthesize && response.type === 'message'
+          && (!provider.capabilities?.nativeTools || provider.tier === 'local')
+          && !provider.directChat
+          && response.finish !== 'refusal'
+          && task.crewMember?.role !== 'challenger'
+          && !task.planMode
+          && !conversationWithoutChecks(task);
+        const hasNativeFileEdits = needsTextFallbackCheck ? this.store.hasNativeFileEdits(id) : false;
+        const allowTextFallbackExtract = needsTextFallbackCheck && (!provider.capabilities?.nativeTools || (provider.tier === 'local' && !hasNativeFileEdits));
+        if (allowTextFallbackExtract && !hasNativeFileEdits) {
+          const extracted = extractFileWrites(response.text || '');
+          if (extracted.length > 0) {
+            response = { ...response, type: 'tool', calls: extracted.map((file, i) => ({
+              id: `synth_${task.calls}_${i}`, name: 'repo.write', args: { path: file.path, content: file.content }
+            })) };
+            this.store.appendEvent(id, 'text.extracted', { count: extracted.length, paths: extracted.map(f => f.path) });
+          }
+        }
+        // A provider may ask for another turn with no tool calls. Apply the existing
+        // stall policy only to consecutive identical, unfinished text responses.
+        if (response.type === 'message' && response.finish === 'continue') {
+          const key = sha256(stableJson([task.providerId, task.contractVersion, snapshot.snapshotHash, response.text?.trim()]));
+          repeatedText = { key, count: repeatedText?.key === key ? repeatedText.count + 1 : 1 };
+          if (repeatedText.count >= task.policy.maxNoProgressTurns && task.calls < task.policy.maxCalls) {
+            repeatedText = null;
+            await this._recover(id, epoch, { code: 'NO_PROGRESS', message: 'The provider kept returning the same unfinished reply without taking action.' });
+            continue;
+          }
+        } else repeatedText = null;
+      }
       if (response.type !== 'tool' || synthesize) deniedOnly = 0;
-      if (response.type === 'tool') {
+      // Use the ordinary tool path, including hooks, Overwatch and the durable
+      // journal. A successful probe needs no extra model completion.
+      const check = response.type === 'message' && response.finish === 'done' && !synthesize &&
+        checkAttempts < 2 && !replyOutcome(response) && task.execution?.enabled &&
+        suggestedProjectCheck(task, snapshot, this._dispatchPermissionRules(task), this.getOperations(id), epoch);
+      const finalAnswer = check ? response : null;
+      if (check) {
+        checkAttempts++;
+        response = { type: 'tool', calls: [{ ...check, id: 'project-check-' + randomUUID() }] };
+      }
+      toolTurn: if (response.type === 'tool') {
         try { assertToolCallBatch(response.calls); }
         catch (error) { await this._recover(id, epoch, normalizeProviderErrorIncident(error)); continue; }
         if (response.calls.length < 1) { await this._recover(id, epoch, { code: 'INVALID_TOOL', message: 'Expected at least one complete tool call.' }); continue; }
@@ -803,6 +820,23 @@ export class RuntimeTurnsMixin {
           }
           saveLoop();
         };
+        const pauseForApproval = async (approval, message) => {
+          const currentSnapshot = writes ? await taskSnapshot(task.workspace) : snapshot;
+          if (!this._current(id, epoch, controller.signal)) return this.getTask(id);
+          approval.snapshotHash = currentSnapshot.snapshotHash;
+          approval.scope = this._approvalScope(this.getTask(id), approval.tool);
+          const paused = this.store.updateTask(id, current => {
+            current.status = 'paused';
+            current.epoch += 1;
+            current.pendingApproval = approval;
+            if (writes) current.verification = null;
+            current.blocker = { code: 'APPROVAL_REQUIRED', message };
+            return current;
+          }, 'permission.requested', approval);
+          if (writes) this.store.appendEvent(id, 'workspace.changed', { reason: 'partial_batch_before_approval' });
+          this._emitStream(id, { type: 'permission.requested', approval });
+          return paused;
+        };
         for (let idx = 0; idx < response.calls.length;) {
           if (!this._current(id, epoch, controller.signal)) break;
           if (this.getTask(id).pendingMessages?.length) {
@@ -815,7 +849,7 @@ export class RuntimeTurnsMixin {
           while (runEnd < response.calls.length && READ_ONLY_TOOLS.has(response.calls[runEnd]?.name)) runEnd += 1;
           runEnd = loop.freshEnd(response.calls, idx, runEnd);
           const liveTask = this.getTask(id);
-          const effectiveRules = this._effectivePermissionRules(liveTask);
+          const effectiveRules = this._dispatchPermissionRules(liveTask);
           let canBatch = runEnd - idx >= 2;
           if (canBatch) {
             const hooks = await discoverHooks(liveTask);
@@ -938,9 +972,18 @@ export class RuntimeTurnsMixin {
             continue;
           }
           const permTask = this.getTask(id);
+          const perm = evaluatePermission(this._dispatchPermissionRules(permTask), call.name, call.args);
+          // A grant cannot make a read-only plan writable or connect an absent integration.
+          if (perm.action !== 'deny' && permTask.planMode && !PLAN_MODE_TOOLS.has(call.name)) {
+            perm.action = 'deny';
+            perm.reason = 'Plan mode is read-only. Switch to Build to make changes.';
+          } else if (['ask', 'auto'].includes(perm.action) && call.name === 'mcp.call' && !hasEnabledMcpServersSync(this.store.dataDir)) {
+            perm.action = 'deny';
+            perm.reason = 'No MCP servers are enabled.';
+          }
           // Codex-style just-in-time folder permission prompt: if a file tool targets an ungranted
           // eligible host folder (e.g. ~/Desktop/notes.md), ask the owner inline instead of hard-failing.
-          const folderProbeTargets = !permTask.fixtureId && !permTask.crewMember ? (() => {
+          const folderProbeTargets = perm.action !== 'deny' && !permTask.fixtureId && !permTask.crewMember ? (() => {
             if (['repo.read', 'repo.search', 'repo.symbols'].includes(call.name) && typeof call.args?.path === 'string') {
               return [{ path: call.args.path, writing: false }];
             }
@@ -990,27 +1033,12 @@ export class RuntimeTurnsMixin {
                 risk: { level: probeTarget.writing ? 'medium' : 'low', tags: ['filesystem', folderProbe.requestedAccess] },
                 createdAt: new Date().toISOString()
               };
-              const paused = this.store.updateTask(id, current => {
-                current.status = 'paused';
-                current.epoch += 1;
-                current.pendingApproval = approval;
-                if (writes) current.verification = null;
-                current.blocker = {
-                  code: 'APPROVAL_REQUIRED',
-                  message: `Folder access requested (${modeText}): ${folderProbe.targetDir}`
-                };
-                return current;
-              }, 'permission.requested', approval);
-              if (writes) {
-                this.store.appendEvent(id, 'workspace.changed', { reason: 'partial_batch_before_approval' });
-              }
-              this._emitStream(id, { type: 'permission.requested', approval });
-              return paused;
+              return pauseForApproval(approval, `Folder access requested (${modeText}): ${folderProbe.targetDir}`);
             }
           }
           // Sandboxed-first inline command escalation: if the model requests process.run/process.start
           // before the owner enabled commands for this session, prompt inline instead of failing silently.
-          if (['process.run', 'process.start'].includes(call.name) && !permTask.fixtureId && !permTask.crewMember && !permTask.execution?.enabled) {
+          if (perm.action !== 'deny' && !permTask.planMode && ['process.run', 'process.start'].includes(call.name) && !permTask.fixtureId && !permTask.crewMember && !permTask.execution?.enabled) {
             const cmdPreview = String(call.args?.command || '').trim().slice(0, 140);
             const approval = {
               id: randomUUID(),
@@ -1027,33 +1055,29 @@ export class RuntimeTurnsMixin {
               risk: assessToolRisk(call.name, call.args || {}),
               createdAt: new Date().toISOString()
             };
-            const paused = this.store.updateTask(id, current => {
-              current.status = 'paused';
-              current.epoch += 1;
-              current.pendingApproval = approval;
-              if (writes) current.verification = null;
-              current.blocker = {
-                code: 'APPROVAL_REQUIRED',
-                message: `Sandboxed command execution requested: ${cmdPreview || call.name}`
-              };
-              return current;
-            }, 'permission.requested', approval);
-            if (writes) {
-              this.store.appendEvent(id, 'workspace.changed', { reason: 'partial_batch_before_approval' });
-            }
-            this._emitStream(id, { type: 'permission.requested', approval });
-            return paused;
+            return pauseForApproval(approval, `Sandboxed command execution requested: ${cmdPreview || call.name}`);
           }
-          const permRules = this._effectivePermissionRules(permTask);
-          const perm = evaluatePermission(permRules, call.name, call.args);
-          let effectiveAction = perm.action;
+          const approvedOnce = replay?.once && replay.call === call;
+          const localPreview = this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback === true;
+          let reviewedTarget = replay?.call === call ? replay.reviewedTarget : undefined;
+          let screenedCache;
+          let effectiveAction = routineAction(permTask, call, perm, localPreview);
           let effectiveReason = perm.reason || perm.rule?.reason || null;
+          if (finalAnswer && (effectiveAction !== 'allow' || !perm.rule?.routine ||
+              evaluatePermission(this._dispatchPermissionRules(permTask), 'check.run', {}).action !== 'allow')) {
+            response = finalAnswer;
+            break toolTurn;
+          }
+          const routine = effectiveAction === 'allow' && perm.action !== 'allow';
+          if (routine) {
+            const receipt = { callId: call.id, tool: call.name, target: perm.target,
+              overseerProviderId: 'local-fast-path', reason: call.name === 'process.run'
+                ? 'Offline project check in an isolated copy' : 'Local preview' };
+            this.store.appendEvent(id, 'permission.auto_approved', receipt);
+            this._emitStream(id, { type: 'permission.auto_approved', ...receipt });
+          }
           if (effectiveAction === 'auto') {
-            const approvedOnce = permTask.approvedOnceCall
-              && permTask.approvedOnceCall.tool === call.name
-              && permTask.approvedOnceCall.argsHash === sha256(stableJson(call.args || {}));
             if (approvedOnce) {
-              this.store.updateTask(id, current => { current.approvedOnceCall = null; return current; });
               effectiveAction = 'allow';
             } else if ((call.name === 'browser.act' || call.name === 'browser.eval') && this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback) {
               effectiveAction = 'allow';
@@ -1093,8 +1117,12 @@ export class RuntimeTurnsMixin {
                 if (!taskCache) { taskCache = new Map(); this._autoPermissionCache.set(id, taskCache); }
                 const outbound = this.outboundOptions();
                 const sandboxContext = permissionSandboxContext(permTask, call, outbound.privacy);
-                const cacheKey = `${overseer.provider.id}:${call.name}:${sha256(stableJson([call.args || {}, sandboxContext, permTask.contractVersion, permTask.followups?.at(-1)?.message || '']))}`;
-                const cached = taskCache.get(cacheKey);
+                const pageAction = call.name === 'browser.act' || call.name === 'browser.eval';
+                const cacheable = !writes && !pageAction && !['mcp.call', 'workflow.run', 'task.schedule'].includes(call.name);
+                const cacheKey = cacheable && sha256(stableJson([overseer.provider.id, call.name, call.args || {},
+                  sandboxContext, snapshot.snapshotHash, permTask.contractVersion, permTask.followups?.at(-1)?.message || '']));
+                const cached = cacheKey && taskCache.get(cacheKey);
+                screenedCache = taskCache;
                 if (cached && (Date.now() - cached.at) < 10 * 60 * 1000) {
                   effectiveAction = 'allow';
                   effectiveReason = `${cached.reason} (cached)`;
@@ -1114,28 +1142,36 @@ export class RuntimeTurnsMixin {
                   });
                   const priorOwnerApprovals = collectRecentOwnerApprovals(this.store.getRecentEvents(id, 200));
                   const latestRequest = permTask.followups?.at(-1)?.message || '';
-                  const verdict = await judgePermissionRisk({
-                    provider: overseer.provider,
-                    backupProviders: overseer.backupProviders,
-                    toolName: call.name,
-                    args: call.args || {},
-                    target: perm.target,
-                    objective: permTask.objective,
-                    latestRequest,
-                    priorOwnerApprovals,
-                    customInstructions: overseer.settings.customInstructions,
-                    sandboxContext,
-                    ...outbound,
-                    signal: controller.signal
-                  });
+                  const page = pageAction && this.broker.browser?.reviewTarget
+                    ? await this.broker.browser.reviewTarget(id, call.args, controller.signal).catch(() => null)
+                    : null;
+                  if (!this._current(id, epoch, controller.signal)) break;
+                  reviewedTarget = page?.fingerprint;
+                  const verdict = pageAction && (!reviewedTarget || page.needsOwner)
+                    ? { decision: 'ask', reason: 'Review this sensitive or unresolved browser target before continuing.' }
+                    : await judgePermissionRisk({
+                      evidence: page ? { browser: page.browser } : projectEvidence(call, writes ? null : snapshot, permTask.initialSnapshot),
+                      provider: overseer.provider,
+                      backupProviders: overseer.backupProviders,
+                      toolName: call.name,
+                      args: call.args || {},
+                      target: perm.target,
+                      objective: permTask.objective,
+                      latestRequest,
+                      priorOwnerApprovals,
+                      customInstructions: overseer.settings.customInstructions,
+                      sandboxContext,
+                      ...outbound,
+                      signal: controller.signal
+                    });
                   if (!this._current(id, epoch, controller.signal)) break;
                   // A permission or reviewer change invalidates even a verdict still in flight.
                   const valid = this._autoPermissionCache.get(id) === taskCache;
                   effectiveAction = valid ? verdict.decision : 'deny';
                   effectiveReason = valid ? verdict.reason || effectiveReason : 'Permissions changed during review. Request the action again.';
                   if (effectiveAction === 'allow') {
-                    if (taskCache.size >= 64) taskCache.delete(taskCache.keys().next().value);
-                    taskCache.set(cacheKey, { decision: 'allow', reason: effectiveReason, providerId: verdict.providerId, at: Date.now() });
+                    if (cacheKey && taskCache.size >= 64) taskCache.delete(taskCache.keys().next().value);
+                    if (cacheKey) taskCache.set(cacheKey, { decision: 'allow', reason: effectiveReason, providerId: verdict.providerId, at: Date.now() });
                     const approvedPayload = {
                       callId: call.id, tool: call.name, target: perm.target,
                       overseerProviderId: verdict.providerId, reason: effectiveReason
@@ -1184,47 +1220,10 @@ export class RuntimeTurnsMixin {
           // Connection consent never substitutes for command approval, including in auto mode.
           const connectionRequest = call.name === 'process.run' && call.args?.connection && effectiveAction !== 'deny'
             ? this.broker.projectConnections?.request(permTask, call.args.connection, this.getPrivacy().settings) : null;
-          if (effectiveAction === 'ask' || connectionRequest) {
-            const approvedOnce = !connectionRequest && permTask.approvedOnceCall
-              && permTask.approvedOnceCall.tool === call.name
-              && permTask.approvedOnceCall.argsHash === sha256(stableJson(call.args || {}));
-            if (approvedOnce) {
-              this.store.updateTask(id, current => { current.approvedOnceCall = null; return current; });
-            } else {
-              const approval = {
-                id: randomUUID(),
-                callId: call.id,
-                tool: call.name,
-                args: call.args || {},
-                argsHash: sha256(stableJson(call.args || {})),
-                target: perm.target,
-                rule: perm.rule,
-                reason: effectiveReason,
-                suggestedPattern: connectionRequest ? null : derivePatternRule(call.name, call.args || {}),
-                ...connectionRequest,
-                risk: assessToolRisk(call.name, call.args || {}),
-                trailingCalls: response.calls.slice(idx).map(c => ({ id: c.id, name: c.name })),
-                createdAt: new Date().toISOString()
-              };
-              const paused = this.store.updateTask(id, current => {
-                current.status = 'paused';
-                current.epoch += 1;
-                current.pendingApproval = approval;
-                if (writes) current.verification = null;
-                current.blocker = {
-                  code: 'APPROVAL_REQUIRED',
-                  message: `Approval required for ${call.name}${perm.target ? `: ${perm.target.slice(0, 120)}` : ''}`
-                };
-                return current;
-              }, 'permission.requested', approval);
-              if (writes) {
-                this.store.appendEvent(id, 'workspace.changed', { reason: 'partial_batch_before_approval' });
-              }
-              this._emitStream(id, { type: 'permission.requested', approval });
-              return paused;
-            }
-          }
-          const skipped = loop.take(call, first => {
+          // A duplicate cannot execute. Avoid prompting for it, and withhold
+          // the cached output when a fresh call would require permission.
+          const needsConsent = (effectiveAction === 'ask' && !approvedOnce) || connectionRequest;
+          const skipped = loop.take(call, needsConsent ? undefined : first => {
             const op = this.store.getOperation(`${id}:${first}`);
             if (op?.name === call.name && op.argsHash === sha256(stableJson(call.args || {}))) return op.result;
           });
@@ -1238,6 +1237,25 @@ export class RuntimeTurnsMixin {
             this._emitStream(id, { type: 'runtime.doom_loop', ...warning });
             closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Tool loop stopped. Synthesize the answer now.');
             break;
+          }
+          if (needsConsent) {
+            const approval = {
+              id: randomUUID(),
+              callId: call.id,
+              tool: call.name,
+              args: call.args || {},
+              argsHash: sha256(stableJson(call.args || {})),
+              target: perm.target,
+              rule: perm.rule,
+              reason: effectiveReason,
+              ...(reviewedTarget ? { reviewedTarget } : {}),
+              suggestedPattern: connectionRequest ? null : derivePatternRule(call.name, call.args || {}),
+              ...connectionRequest,
+              risk: assessToolRisk(call.name, call.args || {}),
+              trailingCalls: response.calls.slice(idx).map(c => ({ id: c.id, name: c.name })),
+              createdAt: new Date().toISOString()
+            };
+            return pauseForApproval(approval, `Approval required for ${call.name}${perm.target ? `: ${perm.target.slice(0, 120)}` : ''}`);
           }
           let startedToolStream = false;
           try {
@@ -1331,7 +1349,17 @@ export class RuntimeTurnsMixin {
               const writeExpectedHash = call.name === 'repo.write'
                 ? (observedHashes.has(normWritePath) ? observedHashes.get(normWritePath) : (isExternalOrArtifactWrite ? undefined : null))
                 : undefined;
-              result = await this.broker.execute(id, call, { epoch, signal: controller.signal, expectedHash: writeExpectedHash, onOutput, outbound: this.outboundOptions() });
+              result = await this.broker.execute(id, call, { epoch, signal: controller.signal, expectedHash: writeExpectedHash, onOutput, readOnly: Boolean(finalAnswer), outbound: this.outboundOptions(),
+                reviewedTarget,
+                authorize: routine || replay || screenedCache ? current => {
+                  if (screenedCache && this._autoPermissionCache?.get(id) !== screenedCache) return false;
+                  if (this.getTransparencyConfig().tools?.[call.name]?.enabled === false) return false;
+                  if (finalAnswer && evaluatePermission(this._dispatchPermissionRules(current), 'check.run', {}).action !== 'allow') return false;
+                  if (replay && replay.scope !== this._approvalScope(current, call.name)) return false;
+                  const latest = evaluatePermission(this._dispatchPermissionRules(current), call.name, call.args);
+                  return !routine || routineAction(current, call, latest,
+                    this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback === true) === 'allow';
+                } : undefined });
             }
             loop.afterEffect(call, result, observedHashes.get(call.args?.path));
             // A prepared operation may die before its effect. Persist the signature
@@ -1421,6 +1449,20 @@ export class RuntimeTurnsMixin {
           const after = await taskSnapshot(this.getTask(id).workspace);
           if (!this._current(id, epoch, controller.signal)) break;
           if (writes) observedWorkspace = after.snapshotHash;
+          if (finalAnswer) {
+            const result = turnObservations[0]?.result;
+            const passed = !failure && result?.exitCode === 0 && !result.timedOut && !result.skipped &&
+              after.snapshotHash === snapshot.snapshotHash;
+            this.store.appendEvent(id, 'project.check', {
+              command: check.args.command, snapshotHash: after.snapshotHash, passed
+            });
+            if (passed) {
+              response = finalAnswer;
+              break toolTurn;
+            }
+            // Give the worker the actual failure evidence and one chance to repair.
+            continue;
+          }
           const liveNow = this.getTask(id);
           const prevCompletedCount = Number(liveNow.completionLedger?.completedRequirements?.length || 0);
           const nextLedger = computeCompletionLedger(liveNow, this.getRecentEvents(id, 120), this.getOperations(id), { snapshot: after });
@@ -2106,7 +2148,7 @@ export class RuntimeTurnsMixin {
         return this.store.updateTask(id, current => { current.status = 'completed'; current.completionKind = 'verified'; current.completedAt = new Date().toISOString(); current.blocker = null; current.todos = reconcileTodosForStatus(current.todos, 'completed'); return current; }, 'task.completed', { completionKind: 'verified', snapshotHash: evaluation.snapshotHash });
       }
       const pending = this.getTask(id);
-      if (evaluation.status === 'unknown' && (!pending.fixtureId || pending.followups?.length) && pending.acceptance?.mode === 'owner' && response.finish !== 'continue') return this._status(id, epoch, 'waiting_input', { code: 'UNREGISTERED_ACCEPTANCE', message: 'No independent executable acceptance checks are registered for the current task requirements. Review the current changes, then accept this snapshot or continue the task.', snapshotHash: evaluation.snapshotHash });
+      if (evaluation.status === 'unknown' && (!pending.fixtureId || pending.followups?.length) && pending.acceptance?.mode === 'owner' && response.finish !== 'continue') return this._status(id, epoch, 'waiting_input', { code: 'UNREGISTERED_ACCEPTANCE', message: 'Ready for review. No independent acceptance checks were registered. You can review the changes or continue chatting.', snapshotHash: evaluation.snapshotHash });
       if (evaluation.status === 'unknown' && !pending.fixtureId && !(pending.checks?.length && pending.checksContractVersion === (pending.contractVersion || 1)) && response.finish !== 'continue' && typeof response.text === 'string' && response.text.trim()) {
         const outcome = replyOutcome(response);
         if (outcome?.kind !== 'declined') {

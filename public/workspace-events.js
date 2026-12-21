@@ -2109,14 +2109,6 @@ $('#context-popover')?.addEventListener('click', async event => {
   await setContextMode(selectedData?.task || null, mode);
 });
 
-const COMPOSER_PERM_CHOICES = [
-  { id: 'auto', icon: '✦', desc: 'Overseer auto-allows safe reads, edits, tests & dev downloads; pauses on risky actions.' },
-  { id: 'acceptEdits', icon: '✎', desc: 'Allow edits and memory changes. Ask for most commands, file deletes, commits and MCP calls.' },
-  { id: 'safe', icon: '⛨', desc: 'Allow edits. Ask for most commands, deletes, commits and MCP calls.' },
-  { id: 'default', icon: '◎', desc: 'Ask for workspace edits, commands, deletes and interactive browser actions.' },
-  { id: 'permissive', icon: '⚡', desc: 'Auto-allow enabled tools without routine prompts (highest risk; sandbox limits still apply).' },
-];
-
 function closePermissionsPopover() {
   const pop = $('#permissions-popover');
   if (!pop || pop.classList.contains('hidden')) return;
@@ -2154,10 +2146,10 @@ function renderPermissionsPopover() {
       <button type="button" class="icon-button" data-close-permissions-popover aria-label="Close permission gate menu">×</button>
     </div>
     <div class="effort-pop-list" role="radiogroup" aria-label="Permission gate preset">
-      ${COMPOSER_PERM_CHOICES.map(c => `<button type="button" class="ultra-pop-card effort-pop-card${current === c.id ? ' active' : ''}" role="radio" aria-checked="${current === c.id}" data-perm-choice="${c.id}"><strong><span aria-hidden="true">${c.icon}</span><span>${escapeHTML(PERMISSION_PRESET_LABELS[c.id])}</span></strong><span>${c.desc}</span></button>`).join('')}
+      ${workspacePermissionChoices().map(c => `<button type="button" class="ultra-pop-card effort-pop-card${current === c.id ? ' active' : ''}" role="radio" aria-checked="${current === c.id}" data-perm-choice="${c.id}"><strong><span aria-hidden="true">${c.icon}</span><span>${escapeHTML(c.label)}</span></strong><span>${c.desc}</span></button>`).join('')}
     </div>
     <div class="ultra-popover-foot">
-      <button type="button" class="button button-quiet" data-perm-open-settings>Full rules →</button>
+      <button type="button" class="button button-quiet" data-perm-open-settings>More modes and rules →</button>
     </div>`;
   positionPermissionsPopover();
 }

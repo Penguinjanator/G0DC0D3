@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { sha256, stableJson } from './stable-json.mjs';
 const VALID_ACTIONS = new Set(['allow', 'ask', 'deny', 'auto']);
-const ALLOWED_KEYS = new Set(['tool', 'pattern', 'action', 'reason', 'argsHash']);
+const ALLOWED_KEYS = new Set(['tool', 'pattern', 'action', 'reason', 'argsHash', 'routine']);
 const MAX_RULES = 120;
 const error = (code, message) => Object.assign(new Error(message), { code });
 
@@ -212,7 +212,57 @@ export const AUTO_JUDGE_PRESET = Object.freeze([
   ...HARD_DENY_SHELL_RULES,
 ]);
 
+// A routine exception belongs to the winning rule, never to a preset name or
+// human-readable reason. A later Ask or Deny therefore cancels the exception.
+function workspacePreset(mode) {
+  const review = mode === 'review';
+  const external = mode === 'autonomous' ? 'auto' : 'ask';
+  return Object.freeze([
+    ...(review ? STRICT_DEFAULT_PRESET : DEFAULT_SAFE_PRESET),
+    ...(!review ? [Object.freeze({ tool: 'process.run', action: 'ask', routine: true,
+      reason: 'Run standard offline checks in a copy. Screen dependency installs. Ask for other commands.' })] : []),
+    ...['browser.act', 'browser.eval'].map(tool => Object.freeze({ tool, action: external, routine: true,
+      reason: 'Allow local preview interactions. Review other sites.' })),
+    ...['mcp.call', 'task.schedule', 'workflow.run'].map(tool => Object.freeze({ tool, action: external,
+      reason: external === 'auto' ? 'Screen with Overseer' : 'Confirm before running' })),
+  ]);
+}
+
+// One literal test module or project-relative file. No option parsing,
+// multiple arguments, shell expansion, hidden paths or parent traversal.
+function targetedCheck(command) {
+  const match = /^(node --(?:check|test)|python3? -m (?:unittest|py_compile|pytest)|pytest) (.+)$/.exec(command);
+  if (!match) return false;
+  const [, tool, target] = match;
+  if (tool.endsWith(' unittest') && /^(?:discover|(?:[A-Za-z_]\w*\.)*test\w*(?:\.[A-Za-z_]\w*)*)$/.test(target)) return true;
+  if (!/^(?:\.\/)?(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:[cm]?js|py)$/.test(target)) return false;
+  const extension = tool.startsWith('node ') ? /\.[cm]?js$/ : /\.py$/;
+  if (!extension.test(target)) return false;
+  return tool === 'node --check' || tool.endsWith(' py_compile') ||
+    /(?:^|\/)(?:tests?|__tests__)\/|(?:^|[\/._-])(?:test|spec)[._-]/.test(target);
+}
+
+export function routineAction(task, call, permission, localPreview = false) {
+  const { name, args } = call;
+  if (!permission.rule?.routine || !['ask', 'auto'].includes(permission.action)) return permission.action;
+  if (name === 'browser.act' || name === 'browser.eval') return localPreview ? 'allow' : permission.action;
+  if (name !== 'process.run' || task.workspaceMode !== 'copy' || task.planMode || task.crewMember ||
+      task.fixtureId || task.extraDirectories?.length || task.execution?.enabled !== true ||
+      args.connection !== undefined || (args.cwd !== undefined && args.cwd !== '.') ||
+      typeof args.command !== 'string' || /[\r\n]/.test(args.command)) return permission.action;
+  // These run arbitrary project code, including package hooks. Only in an
+  // offline, disposable copy, never in a live folder or with credentials.
+  if (/^npm (?:ci|install) --ignore-scripts$/.test(args.command)) return 'auto';
+  if (task.execution.network !== false) return permission.action;
+  const standard = /^(?:npm (?:test|run (?:test|build|lint|typecheck|check))|(?:yarn|pnpm) (?:run )?(?:test|build|lint|typecheck|check)|node (?:--test|(?:test|build)\.[cm]?js)|(?:python3? -m )?pytest|python3? -m unittest|cargo test|go test \.\/\.\.\.|make test)$/;
+  return standard.test(args.command) || targetedCheck(args.command) ||
+    isSafeOfflineSandboxedCommand(args.command, args, task) ? 'allow' : permission.action;
+}
+
 export const PERMISSION_PRESETS = Object.freeze({
+  review: workspacePreset('review'),
+  balanced: workspacePreset('balanced'),
+  autonomous: workspacePreset('autonomous'),
   permissive: Object.freeze([]),
   auto: AUTO_JUDGE_PRESET,
   acceptEdits: ACCEPT_EDITS_PRESET,
@@ -359,11 +409,17 @@ export function validatePermissionRules(rules) {
       }
       reason = rule.reason.trim();
     }
+    if (rule.routine !== undefined && (rule.routine !== true ||
+        !['process.run', 'browser.act', 'browser.eval'].includes(rule.tool) ||
+        !['ask', 'auto'].includes(rule.action) || rule.pattern || rule.argsHash)) {
+      throw error('INVALID_PERMISSION_RULE', 'Invalid routine exception.');
+    }
     normalized.push({
       tool: rule.tool.trim(),
       ...(pattern !== undefined ? { pattern } : {}),
       ...(rule.argsHash !== undefined ? { argsHash: rule.argsHash } : {}),
       action: rule.action,
+      ...(rule.routine ? { routine: true } : {}),
       ...(reason !== undefined ? { reason } : {})
     });
   }
@@ -576,6 +632,19 @@ export function isToolUnconditionallyDenied(rules, toolName) {
 }
 
 export function evaluatePermission(rules, toolName, args = {}) {
+  const permission = matchPermission(rules, toolName, args);
+  // The offline shortcut must respect an owner override on either npm spelling.
+  if (toolName === 'process.run' && permission.rule?.routine) {
+    const command = args.command === 'npm test' ? 'npm run test' : args.command === 'npm run test' ? 'npm test' : null;
+    if (command) {
+      const other = matchPermission(rules, toolName, { ...args, command });
+      if (!other.rule?.routine && ['deny', 'ask'].includes(other.action)) return { ...other, target: permission.target };
+    }
+  }
+  return permission;
+}
+
+function matchPermission(rules, toolName, args) {
   const target = toolTarget(toolName, args);
   const riskClass = toolRiskClass(toolName);
   const hasHardShellDeny = toolName === 'process.run' || toolName === 'process.start';

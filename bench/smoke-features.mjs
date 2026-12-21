@@ -550,12 +550,14 @@ await scenario('9 · Per-Conversation @artifacts/ (even in live_ro), Preview, In
   const roDir = await makeTempDir('g0d-feat-s9-ro-');
   await fs.writeFile(path.join(roDir, 'src.js'), 'export const x = 1;\n');
   let step = 0;
+  // AppContainer can execute the staged Node binary, not a host tool-cache path.
+  const nodeCmd = process.platform === 'win32' ? 'node' : process.execPath;
   const provider = makeDummyProvider('fake:cmd-grant', async () => {
     step += 1;
     if (step <= 2) {
       return {
         type: 'tool',
-        calls: [{ id: `cmd-${step}`, name: 'process.run', args: { command: `${process.execPath} -e "console.log('CMD_GRANT_OK')"` } }],
+        calls: [{ id: `cmd-${step}`, name: 'process.run', args: { command: `${nodeCmd} -e "console.log('CMD_GRANT_OK')"` } }],
       };
     }
     return { type: 'message', text: 'Command executed cleanly.', finish: 'done' };
@@ -635,6 +637,13 @@ await scenario('9 · Per-Conversation @artifacts/ (even in live_ro), Preview, In
     const done = srv.runtime.getTask(cmdTask.id);
     assert.ok(['completed', 'waiting_input'].includes(done.status), `Expected completed/waiting_input after command_grant, got ${done.status}`);
 
+    const commands = srv.runtime.getOperations(cmdTask.id).filter(op => op.name === 'process.run');
+    assert.equal(commands.length, 2);
+    assert.equal(commands[0].callId, 'cmd-1');
+    assert.equal(commands[0].result.exitCode, 0, commands[0].result.stderr);
+    assert.equal(commands[0].result.stdout.trim(), 'CMD_GRANT_OK');
+    assert.equal(commands[1].result.code, 'REPEAT_DETECTED');
+    assert.equal(commands[1].result.priorOutput, undefined, 'an unapproved retry cannot retrieve command output');
     return '@artifacts/ in live_ro + preview + purge + inline command_grant (network:false) all green';
   } finally {
     await srv.close();

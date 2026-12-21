@@ -318,6 +318,13 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <span class="meta-chip" id="permission-gate-badge">Ask Shell &amp; Deletes</span>
         </div>
         <div class="permission-presets" role="group" aria-label="Permission presets">
+          ${workspacePermissionChoices().map(c => `<button type="button" class="permission-preset-card" data-permission-preset="${c.id}" aria-pressed="false">
+            <div class="perm-preset-head"><strong>${c.label}</strong></div><span>${c.desc}</span>
+          </button>`).join('')}
+        </div>
+        <p class="field-help">With Shell on, Balanced and Autonomous can run project code and check edits automatically in offline copies. Live folders, extra folders and network access require command review. Overseer can screen dependency installs with scripts disabled.</p>
+        <details><summary>More modes</summary>
+        <div class="permission-presets" role="group" aria-label="Additional presets">
           <button type="button" class="permission-preset-card" data-permission-preset="permissive" aria-pressed="false">
             <div class="perm-preset-head"><strong>YOLO (Auto-Run All)</strong><span class="perm-risk-badge risk-high">High risk</span></div>
             <span>Runs edits and workspace commands automatically without confirmation prompts (hard blocks still apply).</span>
@@ -343,7 +350,8 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
             <span>Never prompts; silently denies shell commands, deletes, browser actions &amp; commits for unattended runs.</span>
           </button>
         </div>
-        <p class="field-help settings-tip-bar">Shortcut: press <kbd>Shift+Tab</kbd> in the composer anytime to cycle permission modes. Custom rules below are evaluated top-to-bottom (last match wins).</p>
+        </details>
+        <p class="field-help settings-tip-bar">Press <kbd>Shift+Tab</kbd> in the composer anytime to cycle permission modes. Custom rules below are evaluated top-to-bottom (last match wins).</p>
         <div id="permission-rules-list" class="permission-rules-list"></div>
         <form id="permission-rule-add-form" class="permission-rule-add-form" autocomplete="off">
           <select id="perm-rule-action" aria-label="Rule action"><option value="allow">ALLOW</option><option value="auto">AUTO (AI)</option><option value="ask" selected>ASK</option><option value="deny">DENY</option></select>
@@ -1451,10 +1459,19 @@ function renderTaskSettings(task) {
 
 function rulesSignature(rules) {
   if (!Array.isArray(rules)) return '[]';
-  return JSON.stringify(rules.map(r => ({ tool: r.tool, pattern: r.pattern || '', action: r.action, argsHash: r.argsHash || '' })));
+  return JSON.stringify(rules.map(r => ({ tool: r.tool, pattern: r.pattern || '', action: r.action, argsHash: r.argsHash || '', routine: r.routine === true })));
+}
+
+function workspacePermissionChoices() {
+  return [
+    { id: 'review', icon: '◎', label: 'Review', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
+    { id: 'balanced', icon: '⛨', label: 'Balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
+    { id: 'autonomous', icon: '✦', label: 'Autonomous', desc: 'Same local access as Balanced. Overseer screens browser actions and integrations. You decide if unavailable.' },
+  ];
 }
 
 const PERMISSION_PRESET_LABELS = Object.freeze({
+  ...Object.fromEntries(workspacePermissionChoices().map(c => [c.id, c.label])),
   permissive: 'YOLO',
   auto: 'Overseer',
   acceptEdits: 'Auto-Edit',
@@ -1506,7 +1523,7 @@ function detectPermissionPreset(rules) {
     : (state.permissions?.presets || {});
   const defaultSafe = globalPermissionsState.defaultSafePreset || state.permissions?.defaultSafePreset || null;
   const sig = rulesSignature(rules);
-  for (const key of ['auto', 'acceptEdits', 'safe', 'default', 'dontAsk']) {
+  for (const key of Object.keys(PERMISSION_PRESET_LABELS)) {
     const candidate = presets[key] || (key === 'safe' ? defaultSafe : null);
     if (Array.isArray(candidate) && candidate.length && sig === rulesSignature(candidate)) return key;
   }
@@ -1534,7 +1551,7 @@ function renderPermissionsSection() {
   const baseScopeNote = task
     ? (hasTaskOverride ? 'Custom rules override global defaults for this chat.' : 'Inheriting global defaults. Select a preset or add a rule to override for this chat.')
     : 'Applies to new chats and existing chats that inherit defaults.';
-  const autoOverseerHint = preset === 'auto'
+  const autoOverseerHint = ['auto', 'autonomous'].includes(preset)
     ? (!ovReady
       ? ' Overseer mode requires an Overseer model to be enabled (Agent behavior or sidebar Overseer); otherwise screened actions pause for manual confirmation.'
       : ovIsCli
@@ -1647,7 +1664,10 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
     }
     const label = PERMISSION_PRESET_LABELS[preset] || preset;
     const ovState = overseerData || state.overseer || null;
-    if (preset === 'auto' && !ovState?.ready) {
+    if (preset === 'autonomous' && !ovState?.ready) {
+      settingsFeedback('Autonomous is on. You’ll review external actions until an Overseer is connected.');
+      toast('Autonomous · You review external actions');
+    } else if (preset === 'auto' && !ovState?.ready) {
       settingsFeedback('Permission gate set to Overseer — enable an Overseer model in Agent behavior for automatic risk judging.');
       toast('Overseer mode active (enable an Overseer model in Agent behavior to auto-approve)');
     } else {
@@ -1666,7 +1686,7 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
 }
 
 async function cyclePermissionMode() {
-  const order = ['safe', 'acceptEdits', 'default'];
+  const order = workspacePermissionChoices().map(c => c.id);
   const task = selectedData?.task || null;
   if (selectedId && task?.id !== selectedId) return;
   const baseGlobal = state.permissions || globalPermissionsState;

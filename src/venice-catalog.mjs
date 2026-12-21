@@ -78,6 +78,8 @@ export function createVeniceCatalog(providers, fetchCatalog = fetch, privacySett
           supportsVideoInput: spec.capabilities?.supportsVideoInput === true,
           supportsAudioInput: spec.capabilities?.supportsAudioInput === true,
           supportsReasoning: Boolean(supportsReasoning),
+          supportsLowReasoningEffort: supportsReasoning && spec.capabilities?.supportsReasoningEffort === true &&
+            Array.isArray(spec.capabilities.reasoningEffortOptions) && spec.capabilities.reasoningEffortOptions.includes('low'),
           supportsFunctionCalling: Boolean(supportsFunctionCalling),
           ...(Number.isInteger(spec.availableContextTokens) && spec.availableContextTokens > 0 ? { contextWindow: spec.availableContextTokens } : {}),
           ...(Number.isInteger(spec.maxCompletionTokens) && spec.maxCompletionTokens > 0 ? {maxCompletionTokens:spec.maxCompletionTokens} : {}) };

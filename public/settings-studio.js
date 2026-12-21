@@ -21,7 +21,7 @@ function updateSettingsNavBadges() {
     : ps?.securityProfile === 'lockdown' ? 'Local only'
     : ps?.securityProfile === 'hardened' ? 'Hardened'
     : ps?.localOnly ? 'Local only' : '';
-  const permTag = preset === 'permissive' ? 'Auto' : preset === 'auto' ? 'AI' : preset === 'safe' ? 'Ask Shell' : preset === 'acceptEdits' ? 'Edit' : preset === 'dontAsk' ? 'CI' : preset === 'custom' ? 'Custom' : 'Ask All';
+  const permTag = workspacePermissionChoices().find(c => c.id === preset)?.label || (preset === 'permissive' ? 'YOLO' : preset === 'auto' ? 'AI' : preset === 'safe' ? 'Ask Shell' : preset === 'acceptEdits' ? 'Edit' : preset === 'dontAsk' ? 'CI' : preset === 'custom' ? 'Custom' : 'Ask All');
   setBadge('settings-badge-tools', privTag || permTag, privTag ? 'is-ok' : '');
   const ov = transparencyState?.overrideCount;
   const ovTotal = (ov?.prompts || 0) + (ov?.tools || 0) + (ov?.disabledTools || 0) + (ov?.injectionsActive ? 1 : 0);
@@ -1231,7 +1231,7 @@ function renderTransparencyTools() {
       </summary>
       <div class="transparency-card-body">
         <div class="setting-row trans-tool-toggle-row">
-          <label for="trans-tool-en-${escapeHTML(t.name.replace(/\./g, '-'))}">Advertise tool to models<small>Disable to hide <code>${escapeHTML(t.name)}</code> from model tool lists.</small></label>
+          <label for="trans-tool-en-${escapeHTML(t.name.replace(/\./g, '-'))}">Allow agents to use this tool<small>Turn off to hide <code>${escapeHTML(t.name)}</code> and block agent calls.</small></label>
           <input type="checkbox" role="switch" class="toggle" id="trans-tool-en-${escapeHTML(t.name.replace(/\./g, '-'))}" data-tool-enabled="${escapeHTML(t.name)}" ${t.enabled ? 'checked' : ''}>
         </div>
         <label class="field-label">Description sent to model</label>

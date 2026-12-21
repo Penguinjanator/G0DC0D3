@@ -462,7 +462,7 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   if (execEnabled && set.has('process.run')) {
     const netNote = networkEnabled ? 'shell network is enabled subject to destination rules' : 'shell network is off; other advertised tools have their own destination rules';
     const names = ['process.run', 'process.start', 'process.logs', 'process.stop'].filter(n => set.has(n));
-    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} For runnable work, share the verified file path and restart command. Local servers stop when the task ends.`);
+    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). For routine checks, call the tool directly and let the harness request permission. After approval, use the recorded result. Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} For runnable work, share the verified file path and restart command. Local servers stop when the task ends.`);
   }
   if (set.has('mcp.list') && set.has('mcp.call')) {
     lines.push(

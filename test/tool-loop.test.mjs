@@ -724,3 +724,76 @@ test('status polls do not reset command protection, and browser actions invalida
   const final = new ToolLoop(READ_ONLY_TOOLS, 3, [...next.recent.values()]);
   assert.equal(final.take({...action,id:'a2'}).code, 'REPEAT_DETECTED');
 });
+
+test('confirmed close/reopen and local reload expire stale preview actions between batches', () => {
+  const url = 'http://127.0.0.1:5500/preview';
+  const open = { id: 'open', name: 'browser.open', args: { url } };
+  const close = { id: 'close', name: 'browser.close', args: {} };
+  const click = { id: 'click', name: 'browser.act', args: { action: 'click', selector: '#preview' } };
+  const reload = { id: 'reload', name: 'browser.act', args: { action: 'reload' } };
+  for (const [step, result, fresh] of [
+    [reload, { ok: true, url }, true],
+    [reload, { ok: false, url }, false],
+    [reload, { ok: true, url: 'http://127.0.0.1.example.org/preview' }, false],
+    [reload, { ok: true, url: url + '/another' }, false],
+    [close, { ok: true, closed: true }, true],
+    [close, { ok: true, closed: false }, false],
+  ]) {
+    const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+    for (const call of [open, click, step]) {
+      assert.equal(first.take(call), null);
+      first.afterEffect(call, call === step ? result : { ok: true, url });
+    }
+    assert.equal(first.take({ ...click, id: 'duplicate' }).code, 'DEDUPED_IN_BATCH');
+    const second = new ToolLoop(READ_ONLY_TOOLS, 2, [...first.recent.values()]);
+    if (step === close) {
+      const reopen = { ...open, id: 'reopen' };
+      assert.equal(second.take(reopen)?.code, fresh ? undefined : 'REPEAT_DETECTED');
+      if (fresh) second.afterEffect(reopen, { ok: true, url });
+    } else assert.equal(second.take({ ...reload, id: 'reload-again' }).code, 'REPEAT_DETECTED');
+    assert.equal(second.take({ ...click, id: 'again' })?.code, fresh ? undefined : 'REPEAT_DETECTED');
+    if (step === close && fresh) assert.equal(second.take({ ...close, id: 'close-again' }), null);
+  }
+});
+
+test('local preview refresh preserves remote clicks, uncertain effects, submissions and arbitrary eval', () => {
+  const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+  const url = 'http://localhost:3000/';
+  const guarded = [
+    { id: 'remote', name: 'browser.act', args: { action: 'click', selector: '#remote' } },
+    { id: 'failed', name: 'browser.act', args: { action: 'click', selector: '#failed' } },
+    { id: 'submit', name: 'browser.act', args: { action: 'type', text: 'Hello', submit: true } },
+    { id: 'js', name: 'browser.eval', args: { expression: 'document.querySelector("#send").click()' } },
+    { id: 'assign', name: 'browser.eval', args: { expression: 'document.querySelector("#out").textContent = "changed"' } },
+  ];
+  for (const call of guarded) {
+    first.take(call);
+    first.afterEffect(call, { ok: call.id !== 'failed', url: call.id === 'remote' ? 'https://example.org/' : url });
+  }
+  const refresh = { id: 'refresh', name: 'browser.act', args: { action: 'reload' } };
+  first.take(refresh);
+  first.afterEffect(refresh, { ok: true, url });
+  const second = new ToolLoop(READ_ONLY_TOOLS, 2, [...first.recent.values()]);
+  for (const call of guarded) assert.equal(second.take({ ...call, id: call.id + '-2' }).code, 'REPEAT_DETECTED');
+});
+
+test('literal DOM text can be read again after a click and unchanged polling still trips', () => {
+  const poll = { id: 'text', name: 'browser.eval', args: { expression: 'document.querySelector("#result").textContent' } };
+  const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+  first.take(poll);
+  first.afterEffect(poll, { ok: true });
+  const click = { id: 'show', name: 'browser.act', args: { action: 'click', selector: '#show' } };
+  first.take(click);
+  first.afterEffect(click, { ok: true });
+  const next = new ToolLoop(READ_ONLY_TOOLS, 2, [...first.recent.values()]);
+  const fresh = { ...poll, id: 'fresh' };
+  assert.equal(next.take(fresh), null);
+  next.afterEffect(fresh, { ok: true });
+  const wait = { id: 'wait', name: 'browser.act', args: { action: 'wait' } };
+  next.take(wait);
+  next.afterEffect(wait, { ok: true });
+  const again = new ToolLoop(READ_ONLY_TOOLS, 3, [...next.recent.values()]);
+  assert.equal(again.take({ ...poll, id: 'again' }).code, 'REPEAT_DETECTED');
+  const last = new ToolLoop(READ_ONLY_TOOLS, 4, [...again.recent.values()]);
+  assert.equal(last.take({ ...poll, id: 'last' }).error.code, 'CIRCUIT_BREAKER_TRIGGERED');
+});

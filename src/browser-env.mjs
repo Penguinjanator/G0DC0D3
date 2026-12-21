@@ -4,9 +4,9 @@ import { promises as fs, constants as fsConstants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
-  KEY_MAP, parseKeySpec, SNAPSHOT_SCRIPT, CONTAINMENT_INIT_SCRIPT, TARGET_POINT_SCRIPT,
+  KEY_MAP, parseKeySpec, REVIEW_TARGET_SCRIPT, SNAPSHOT_SCRIPT, CONTAINMENT_INIT_SCRIPT, TARGET_POINT_SCRIPT,
   FOCUSED_FIELD_SCRIPT, GROUNDING_SCRIPT, SELECT_SCRIPT, SCROLL_SCRIPT, FOCUS_TARGET_SCRIPT, WAIT_MATCH_SCRIPT,
 } from './browser-interaction.mjs';
 import { networkLocked, DEFAULT_PRIVACY_SETTINGS, checkTargetScope } from './privacy.mjs';
@@ -896,6 +896,30 @@ class CdpSession {
       ...val,
       consoleErrors: this.consoleLogs.slice(-15),
     };
+  }
+
+  async reviewTarget({ action, ref, selector, x, y }) {
+    const args = JSON.stringify({ action, ref, selector, x, y });
+    const response = await this.send('Runtime.evaluate', {
+      expression: `(${REVIEW_TARGET_SCRIPT})(${args})`, returnByValue: true,
+    }, 2500);
+    const data = response?.result?.value;
+    if (!data?.url || response.exceptionDetails) throw fault('BROWSER_ELEMENT_NOT_FOUND', 'Refresh the page snapshot before retrying.');
+    // Expose origins and a fixed vocabulary only. Never send arbitrary page
+    // labels, URL paths, queries, field contents or document IDs to a judge.
+    const origin = url => {
+      try { const u = new URL(url); if (/^https?:$/.test(u.protocol)) return u.origin; } catch {}
+      return 'unknown';
+    };
+    const hints = String(data.label || '').slice(0, 240).toLowerCase().match(/\b(?:next|previous|search|preview|open|view|read|refresh|cancel|close|delete|remove|save|publish|send|order|pay|buy|purchase|confirm|upload|download|share|submit|authorize|connect|subscribe|transfer|checkout)\b/g);
+    const browser = { origin: origin(data.url), ...(data.tag ? {
+      control: ['a','button','input','textarea','select','summary'].includes(data.tag) ? data.tag : 'other',
+      hints: [...new Set(hints || [])], submitsForm: Boolean(data.submit),
+      ...(data.destination ? { destinationOrigin: origin(data.destination) } : {}),
+    } : {}) };
+    const fingerprint = createHash('sha256').update(JSON.stringify([this.refNamespace, this.mainTargetId, data])).digest('hex');
+    return { browser, fingerprint, needsOwner: Boolean(data.sensitive || data.coordinate ||
+      (['click', 'double_click', 'press'].includes(action) && hints?.some(h => ['publish','pay','purchase','buy','transfer'].includes(h)))) };
   }
 
   async resolveTargetPoint({ ref, selector, x, y, focus = false, allowDisabled = false }) {
@@ -1931,12 +1955,26 @@ export class BrowserPool {
     });
   }
 
-  async act(taskId, args, outboundOpts, { signal = null } = {}) {
+  async reviewTarget(taskId, args, signal) {
+    return this._serialize(taskId, async () => {
+      this._assertAgentTurn(taskId, signal);
+      const session = this.sessions.get(taskId);
+      if (!this._isLive(session)) return null;
+      return session.reviewTarget(args);
+    });
+  }
+
+  async act(taskId, args, outboundOpts, { signal = null, reviewedTarget = null } = {}) {
     await this._waitIfTakeover(taskId, signal);
     return this._serialize(taskId, async () => {
       this._assertAgentTurn(taskId, signal);
       const session = this.sessions.get(taskId);
       if (!this._isLive(session)) throw fault('BROWSER_NOT_OPEN', 'No contained browser session is open for this task. Call browser.open first.');
+      if (reviewedTarget) {
+        const fresh = await session.reviewTarget(args);
+        this._assertAgentTurn(taskId, signal);
+        if (fresh.fingerprint !== reviewedTarget) throw fault('PERMISSION_DENIED', 'Page or control changed after review. Inspect it again.');
+      }
       return await session.act(args, outboundOpts, { assertActive: () => this._assertAgentTurn(taskId, signal) });
     });
   }
@@ -1996,12 +2034,17 @@ export class BrowserPool {
     });
   }
 
-  async evaluate(taskId, args, outboundOpts = {}, { signal = null } = {}) {
+  async evaluate(taskId, args, outboundOpts = {}, { signal = null, reviewedTarget = null } = {}) {
     await this._waitIfTakeover(taskId, signal);
     return this._serialize(taskId, async () => {
       this._assertAgentTurn(taskId, signal);
       const session = this.sessions.get(taskId);
       if (!this._isLive(session)) throw fault('BROWSER_NOT_OPEN', 'No contained browser session is open for this task. Call browser.open first.');
+      if (reviewedTarget) {
+        const fresh = await session.reviewTarget(args);
+        this._assertAgentTurn(taskId, signal);
+        if (fresh.fingerprint !== reviewedTarget) throw fault('PERMISSION_DENIED', 'Page or control changed after review. Inspect it again.');
+      }
       return await session.evaluate(args, outboundOpts);
     });
   }

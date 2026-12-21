@@ -9,6 +9,13 @@ const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'b
 const isLivePoll = call => LIVE_POLLS.has(call.name) || (call.name === 'browser.eval' &&
   typeof call.args?.expression === 'string' &&
   /^(?:window|document|globalThis)(?:\??\.[$\w]+)+;?$/.test(call.args.expression.trim()));
+// Literal text reads still trip the breaker on an unchanged page. Never infer
+// that a general eval (including click(), submit() or assignments) is a read.
+const isTextRead = call => call.name === 'browser.eval' && typeof call.args?.expression === 'string' &&
+  /^document\.querySelector\((['"])[#.\w-]+\1\)\??\.(?:textContent|innerText);?$/.test(call.args.expression.trim());
+const PREVIEW_ACTIONS = new Set(['click', 'type', 'select']);
+const previewPage = url => typeof url === 'string' && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//i.test(url)
+  ? sha256(url) : null;
 const FILE_EDITS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
 const EXTERNAL_STATE_TOOLS = new Set(['browser.open', 'browser.act', 'browser.eval', 'process.start', 'process.stop']);
 const SYNTHESIZE = 'Synthesize your answer now from prior results. Reply in text without tools. State any remaining uncertainty.';
@@ -97,6 +104,27 @@ export class ToolLoop {
       if (row?.callId === call.id) row.batchSkipped = true;
     }
     if (!result?.ok || result.skipped) return;
+    if (isTextRead(call)) {
+      const row = this.recent.get(this.signature(call));
+      if (row) row.textRead = true;
+      return;
+    }
+    const opened = call.name === 'browser.open' && result.url;
+    const closed = call.name === 'browser.close' && result.closed === true;
+    const action = call.name === 'browser.act' && call.args?.action;
+    if (action && PREVIEW_ACTIONS.has(action) && !call.args.submit) {
+      const row = this.recent.get(this.signature(call));
+      if (row) row.previewPage = previewPage(result.url);
+    }
+    if (opened || closed || (action && !['wait', 'hover', 'scroll'].includes(action))) {
+      // A new local document needs fresh input. Keep the batch guard, remote
+      // actions, failed dispatches and reload itself protected against repeats.
+      const page = (opened || action === 'reload') && previewPage(result.url);
+      for (const [key, row] of this.recent) {
+        if (row.textRead || (closed && row.tool === 'browser.open') || (opened && row.tool === 'browser.close')
+            || (row.previewPage && row.previewPage === page)) this.recent.delete(key);
+      }
+    }
     if ((call.name === 'browser.act' || call.name === 'browser.open' || call.name === 'browser.snapshot')
         && typeof result.dialogOpen === 'boolean') {
       // A shared control can keep its ref across openings. Expire a confirmed

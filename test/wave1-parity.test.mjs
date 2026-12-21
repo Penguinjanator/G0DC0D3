@@ -52,8 +52,8 @@ test('55+ languages highlight cleanly with line numbers, wrap/collapse controls,
   assert.match(richMd, /md-math-block.*mc<sup>2<\/sup>/);
 });
 
-test('Permission presets (5 modes), safe wildcard derivation, and risk assessment', () => {
-  assert.deepEqual(Object.keys(PERMISSION_PRESETS).sort(), ['acceptEdits', 'auto', 'default', 'dontAsk', 'permissive', 'safe']);
+test('Permission presets, safe wildcard derivation, and risk assessment', () => {
+  assert.deepEqual(Object.keys(PERMISSION_PRESETS).sort(), ['acceptEdits', 'auto', 'autonomous', 'balanced', 'default', 'dontAsk', 'permissive', 'review', 'safe']);
   assert.equal(evaluatePermission(PERMISSION_PRESETS.acceptEdits, 'repo.write', { path: 'src/a.js' }).action, 'allow');
   assert.equal(evaluatePermission(PERMISSION_PRESETS.acceptEdits, 'process.run', { command: 'npm test' }).action, 'ask');
   assert.equal(evaluatePermission(PERMISSION_PRESETS.default, 'repo.write', { path: 'src/a.js' }).action, 'ask');

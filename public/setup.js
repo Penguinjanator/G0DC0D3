@@ -26,12 +26,17 @@ window.SetupUI = (() => {
       <div class="setup-choice">
         <label for="setup-approval">Who approves actions?</label>
         <select id="setup-approval">
-          <option value="safe">Ask for risky actions</option>
+          <option value="review">Review</option>
+          <option value="balanced">Balanced · Recommended</option>
+          <option value="autonomous">Autonomous</option>
+          <optgroup label="More modes">
+          <option value="safe">Ask Shell &amp; Deletes</option>
           <option value="default">Ask before editing</option>
           <option value="auto">AI Screened</option>
           <option value="acceptEdits">Auto-Edit</option>
           <option value="dontAsk">Headless CI</option>
-          <option value="permissive">Autonomous</option>
+          <option value="permissive">YOLO · Auto-run all</option>
+          </optgroup>
           <option value="custom">Keep custom rules</option>
         </select>
         <small id="setup-approval-note"></small>
@@ -83,7 +88,7 @@ window.SetupUI = (() => {
         <p><strong>Files</strong> · A chat starts in its own workspace. You choose any extra folder or repository. An editable live folder changes directly. Review copies before applying them.</p>
         <p><strong>Command network</strong> · Off by default. To let commands download tools or reach local services, open Privacy and turn on Shell command network for that chat. Web search and AI connections have separate controls.</p>
         <p id="setup-integration-note"></p>
-        <p><strong>Overseer</strong> · AI Screened can send your goal and proposed tool arguments to a reviewer model. It can approve or decline them and may use paid quota. Identical approvals can be reused for up to 10 minutes in this chat. Local preview interactions can run without a review. If the reviewer fails, a configured backup or another eligible recommended model may receive the request. If none is available, you will be asked. Choose the reviewer in Autonomy &amp; Tuning.</p>
+        <p><strong>Overseer</strong> · Screened actions can send your goal and proposed tool arguments to a reviewer model. It can approve or decline them and may use paid quota. Identical approvals can be reused for up to 10 minutes in this chat. Local preview interactions can run without a review. If the reviewer fails, a configured backup or another eligible recommended model may receive the request. If none is available, you will be asked. Choose the reviewer in Autonomy &amp; Tuning.</p>
         <p><strong>Delegation &amp; loops</strong> · Recovery can send context to fallback models. Conclave shares work with selected agents. Connected CLIs use their own accounts and run outside Godmode’s sandbox. Loops can continue unattended within your limits.</p>
         <p><strong>Device &amp; storage</strong> · Microphone and folder access may also require OS permission. Local chats and memory are stored on disk. Manage, export or erase them in Settings. Keys use OS storage when available or last for the session.</p>
       </details>
@@ -143,15 +148,16 @@ window.SetupUI = (() => {
           .filter(Boolean).join(' · ')).join('\n') || 'No additional approval rules.');
     }
     const mode = field('approval').value;
-    const auto = mode === 'auto';
+    const auto = mode === 'auto' || mode === 'autonomous';
+    const routine = mode === 'balanced' || mode === 'autonomous';
     const custom = mode === 'custom';
     const approval = custom ? 'Review your exact rules in Privacy & access. Choosing a preset replaces custom rules.'
       : describeRules(rules, {
         'repo.write': 'edits', 'git.commit': 'local commits', 'repo.delete': 'file deletions',
-        'process.run': ['safe', 'auto', 'acceptEdits'].includes(mode) ? 'most commands' : 'shell commands',
+        'process.run': routine || ['safe', 'auto', 'acceptEdits'].includes(mode) ? 'most commands' : 'shell commands',
         'mcp.call': 'MCP calls', 'autopilot.configure': 'agent-started Autopilot',
       });
-    setText('#setup-approval-note', approval + (auto ? ' ' +
+    setText('#setup-approval-note', approval + (routine ? ' With Shell on, standard tests and builds can run project code automatically in offline copies. Overseer may screen installs with scripts disabled.' : '') + (auto || routine ? ' ' +
       (state.overseer?.ready ? supervisionLabel() : 'If no reviewer is available, you decide on screened actions.') : ''));
     setText('#setup-shell-note', !state.executionAvailable ? 'Sandbox unavailable on this device.' :
       mode === 'dontAsk' ? 'Headless CI blocks commands even when the shell switch is on.' :
@@ -162,7 +168,7 @@ window.SetupUI = (() => {
     const webNote = custom ? 'Controlled by your custom rules.' : describeRules(rules, {
       'web.search': 'searches', 'web.fetch': 'page fetches', 'browser.open': 'browser navigation',
       'browser.act': 'clicks and forms', 'browser.eval': 'browser scripts',
-    }) + (auto && web.value === 'preset' ? ' Local previews may open automatically.' : '');
+    }) + ((auto || routine || mode === 'review') && web.value === 'preset' ? ' Local preview interactions run automatically.' : '');
     const webScope = local ? 'Local Only blocks external web access. ' : web.value === 'deny' ? '' : 'Sites can receive data. ';
     setText('#setup-web-note', webScope + webNote);
     setText('#setup-data-summary', !field('memory').checked ? 'Memory and cross-chat recall off' :
@@ -185,7 +191,7 @@ window.SetupUI = (() => {
     const { preset, web } = setupPermissionSelection(rules);
     original = { preset, web, rules, privacy, shell: RecoveryUI.preferences().executionEnabled };
     field('approval').querySelector('[value=custom]').disabled = preset !== 'custom';
-    field('approval').value = preset;
+    field('approval').value = state.setup?.suggestBalanced && preset === 'safe' && web === 'preset' ? 'balanced' : preset;
     field('web').value = web;
     field('shell').checked = Boolean(state.executionAvailable && (original.shell ?? state.setup?.status === 'pending'));
     for (const [key, id] of Object.entries(fields))

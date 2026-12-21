@@ -113,7 +113,7 @@ test('agent discovers a saved connection, requests approval in the UI and loses 
   const stub = { id:'stub', label:'Test agent', kind:'live',available:true, async turn(ctx) {
     descriptions.push(ctx.tools?.find(tool=>tool.name==='process.run')?.description);
     assert.ok(!JSON.stringify(ctx).includes(key));
-    if(++turns<=3) return {type:'tool',calls:[{id:'cmd-'+turns,name:'process.run',args:{command:'node app.cjs '+turns,connection:'venice'}}]};
+    if(++turns<=2) return {type:'tool',calls:[{id:'cmd-'+turns,name:'process.run',args:{command:'node app.cjs '+turns,connection:'venice'}}]};
     return {type:'message',text:'Test complete.',finish:'done'};
   }};
   await writeFile(join(workspace,'app.cjs'),`fetch(process.env.VENICE_BASE_URL+'/chat/completions',{method:'POST',headers:{authorization:'Bearer '+process.env.VENICE_API_KEY},body:JSON.stringify({model:'fixture',messages:[{role:'user',content:'test'}]})}).then(r=>r.text()).then(console.log)`);
@@ -140,6 +140,7 @@ test('agent discovers a saved connection, requests approval in the UI and loses 
   assert.match(await read("$('#approval-reason').textContent"),/Venice.*credits/);
   await pool.act(sid,{action:'click',selector:'#approval-once'});
   await waitFor(()=>hits===2 && !rt.runs.has(id),'two project requests under one grant',35000);
+  assert.equal(rt.getOperations(id).filter(op=>op.name==='process.run')[0]?.callId, 'cmd-1');
   assert.match(descriptions[1],/venice \(approved\)/);
   assert.ok(!JSON.stringify([rt.getEvents(id),rt.getOperations(id),rt.getTask(id)]).includes(key));
   // The runner can finish while the browser still shows the busy task. Wait

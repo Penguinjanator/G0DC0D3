@@ -6,6 +6,7 @@ import os from 'node:os';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
 import { openConclaveFixture } from './helpers/conclave-browser.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
 import { waitForBrowserState } from './helpers/browser-state.mjs';
 
 test('review preserves preview and distinguishes saved checks, acceptance and source application', async t => {
@@ -218,7 +219,12 @@ test('a new change in the same hunk must start unreviewed', async t => {
   await click('.result-summary [data-tab=changes]');
   await wait("$('.diff-viewer')?.innerText.includes('Alice')", 'first diff');
 
-  const pressed = () => read("$('.hunk-accept').getAttribute('aria-pressed')");
+  // The diff can render while work is draining. Read the first available
+  // review state atomically, without waiting for the expected value.
+  const pressed = () => waitFor(
+    () => read("$('.diff-viewer .hunk-accept')?.getAttribute('aria-pressed') || ''"),
+    'review control in the current diff',
+  );
   assert.equal(await pressed(), 'false');
   await click('.hunk-accept');
   assert.equal(await pressed(), 'true');
