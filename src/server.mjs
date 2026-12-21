@@ -2,7 +2,7 @@ import { createVeniceCatalog, isCatalogModel, veniceEndpoint } from './venice-ca
 import { APP_VERSION, APP_COMMIT } from './version.mjs';
 import { VISUALIZER_CSP } from './visualizer.mjs';
 import http from 'node:http';
-import { createPromptCommands, revisePromptCommand, generateHomeWidget, fetchWidgetData } from './prompt-commands.mjs';
+import { createPromptCommands, revisePromptCommand, generateHomeWidget, fetchWidgetData, PROMPT_COMMAND_CATALOG, PROMPT_COMMAND_CATEGORIES } from './prompt-commands.mjs';
 import { discoverEcosystem, importEcosystem } from './import-ecosystem.mjs';
 import { MCP_CATALOG, probeMcpServer, redactMcpServerForApi } from './mcp-registry.mjs';
 import { createMcpRegistry } from './mcp-credentials.mjs';
@@ -474,10 +474,10 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if(req.method==='POST' && action==='check') return send(res,200,await worktrees.check(id,await readBody(req)));
       }
       if (url.pathname === '/api/prompt-commands') {
-        if (req.method === 'GET') return send(res,200,{commands:promptCommands.list(),revision:promptCommands.revision});
+        if (req.method === 'GET') return send(res,200,{commands:promptCommands.list(),revision:promptCommands.revision,catalog:PROMPT_COMMAND_CATALOG,categories:PROMPT_COMMAND_CATEGORIES});
         if (req.method === 'PUT' || req.method === 'DELETE') {
           const commands = promptCommands.change(await readBody(req),req.method === 'DELETE');
-          return send(res,200,{commands,revision:promptCommands.revision});
+          return send(res,200,{commands,revision:promptCommands.revision,catalog:PROMPT_COMMAND_CATALOG,categories:PROMPT_COMMAND_CATEGORIES});
         }
       }
       if (req.method === 'POST' && url.pathname === '/api/prompt-commands/revise')

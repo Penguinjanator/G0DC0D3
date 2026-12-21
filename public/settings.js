@@ -865,7 +865,26 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <div id="settings-section-prompts" class="settings-subsection">
         <div class="settings-card">
           <div class="prompt-library-head"><div><h4>Prompt Commands (<code>!shortcuts</code>)</h4><p class="field-help">Save reusable <code>!tags</code> so you never re-type favorite instructions. Type <code>!</code> in chat to trigger.</p></div><button type="button" class="button button-primary" id="prompt-new">+ New command</button></div>
-          <div id="prompt-library"><label for="prompt-search" class="visually-hidden">Search prompt commands</label><input id="prompt-search" type="search" placeholder="Search commands by tag or text…" autocomplete="off"><div id="prompt-list"></div></div>
+          <div id="prompt-library">
+            <div class="prompt-mode-tabs" role="tablist" aria-label="Prompt command views">
+              <button type="button" class="prompt-mode-tab is-active" id="prompt-tab-mine" role="tab" aria-selected="true" aria-controls="prompt-pane-mine">My commands <span class="prompt-tab-count" id="prompt-mine-count"></span></button>
+              <button type="button" class="prompt-mode-tab" id="prompt-tab-catalog" role="tab" aria-selected="false" aria-controls="prompt-pane-catalog">Meta-Prompt Library <span class="prompt-tab-count" id="prompt-catalog-count"></span></button>
+            </div>
+            <div id="prompt-pane-mine" role="tabpanel" aria-labelledby="prompt-tab-mine">
+              <label for="prompt-search" class="visually-hidden">Search prompt commands</label>
+              <input id="prompt-search" type="search" placeholder="Search commands by tag or text…" autocomplete="off">
+              <div id="prompt-list"></div>
+            </div>
+            <div id="prompt-pane-catalog" role="tabpanel" aria-labelledby="prompt-tab-catalog" hidden>
+              <div class="prompt-catalog-toolbar">
+                <div class="prompt-catalog-cats" id="prompt-catalog-cats" role="tablist" aria-label="Meta-prompt categories"></div>
+                <button type="button" class="button button-quiet prompt-catalog-add-all" id="prompt-catalog-add-cat" hidden>+ Add category</button>
+              </div>
+              <label for="prompt-catalog-search" class="visually-hidden">Search meta-prompt library</label>
+              <input id="prompt-catalog-search" type="search" placeholder="Filter booklet by tag, topic, or technique…" autocomplete="off">
+              <div id="prompt-catalog-grid" class="prompt-catalog-grid"></div>
+            </div>
+          </div>
           <form id="prompt-editor" hidden>
             <label for="prompt-tag">Command tag</label><input id="prompt-tag" placeholder="!GRADE" required maxlength="33" spellcheck="false" autocomplete="off">
             <label for="prompt-body">Instructions</label><textarea id="prompt-body" rows="7" maxlength="6000" required></textarea>
