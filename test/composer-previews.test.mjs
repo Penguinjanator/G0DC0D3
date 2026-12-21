@@ -146,8 +146,22 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
 
   await t.test('Venice catalog errors offer an immediate retry in the picker', async () => {
     offline = true;
-    await ev('loadVeniceCatalog(true)');
-    await ev('openModels()');
+    // Opening the picker during a manual refresh must not replace its result
+    // with an older cached success or hide the retry button.
+    await ev(`(async () => {
+      const original = window.fetch;
+      const gate = Promise.withResolvers();
+      window.fetch = async (url, opts) => {
+        if (String(url).includes('/venice-models?refresh=1')) await gate.promise;
+        return original(url, opts);
+      };
+      try {
+        const manual = loadVeniceCatalog(true);
+        const opened = openModels();
+        gate.resolve();
+        await Promise.all([manual, opened]);
+      } finally { window.fetch = original; }
+    })()`);
     assert.match(await ev('$("#model-picker-results").innerText'), /last catalog/);
     offline = false;
     await ev("$('[data-venice-retry]').click()");
