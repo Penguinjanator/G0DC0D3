@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildToolPlaybook } from '../src/prompts.mjs';
 import { selectProgressiveTools } from '../src/tool-selection.mjs';
 import { sandboxProfile, validateExecution } from '../src/runner.mjs';
+import { normalizeExecution } from '../src/context-builder.mjs';
 
 test('buildToolPlaybook documents tools.discover, browser.eval/screenshot, credential blocks, and sshAgent posture', () => {
   const tools = ['process.run', 'browser.open', 'browser.eval', 'browser.screenshot', 'tools.discover'];
@@ -35,6 +36,8 @@ test('validateExecution and sandboxProfile enforce fail-closed per-chat sshAgent
   assert.equal(validateExecution({ enabled: true, network: true, sshAgent: true }).sshAgent, true);
   assert.equal(validateExecution({ enabled: true, network: false, sshAgent: true }).sshAgent, undefined);
   assert.equal(validateExecution({ enabled: false, network: true, sshAgent: true }).sshAgent, undefined);
+  assert.equal(normalizeExecution({ enabled: true, network: true, sshAgent: true, timeoutMs: 30000 }).sshAgent, true);
+  assert.equal(normalizeExecution({ network: false }, { enabled: true, network: true, sshAgent: true, timeoutMs: 30000 }).sshAgent, undefined);
 
   const baseArgs = { workspace: '/workspace', scratch: '/scratch', nodeFile: '/usr/bin/node', network: true };
   const withoutSsh = sandboxProfile(baseArgs);
