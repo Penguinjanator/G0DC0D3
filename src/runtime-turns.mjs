@@ -1686,8 +1686,8 @@ export class RuntimeTurnsMixin {
                       if (initialSnap) {
                         const currentSnap = await taskSnapshot(pTask.workspace);
                         if (!this._current(id, epoch, controller.signal)) break;
-                        const initialPaths = new Set(initialSnap.files.map(f => f.path));
-                        const initialContents = new Map(initialSnap.files.map(f => [f.path, f.content]));
+                        const initialPaths = new Set((initialSnap.files || []).map(f => f.path));
+                        const initialContents = new Map((initialSnap.files || []).map(f => [f.path, f.content]));
                         const newFiles = currentSnap.files.filter(f => !initialPaths.has(f.path));
                         const modifiedFiles = currentSnap.files.filter(f => initialContents.has(f.path) && initialContents.get(f.path) !== f.content && !f.path.startsWith('test/'));
                         if (currentSnap.snapshotHash === probeResult.snapshotHash && (newFiles.length > 0 || modifiedFiles.length > 0)) {
@@ -1781,8 +1781,8 @@ export class RuntimeTurnsMixin {
                       if (initialSnap) {
                         const currentSnap = await taskSnapshot(qTask.workspace);
                         if (!this._current(id, epoch, controller.signal)) break;
-                        const initialPaths = new Set(initialSnap.files.map(f => f.path));
-                        const initialContents = new Map(initialSnap.files.map(f => [f.path, f.content]));
+                        const initialPaths = new Set((initialSnap.files || []).map(f => f.path));
+                        const initialContents = new Map((initialSnap.files || []).map(f => [f.path, f.content]));
                         const newFiles = currentSnap.files.filter(f => !initialPaths.has(f.path));
                         const modifiedFiles = currentSnap.files.filter(f => initialContents.has(f.path) && initialContents.get(f.path) !== f.content && !f.path.startsWith('test/'));
                         if (currentSnap.snapshotHash === probeResult.snapshotHash && (newFiles.length > 0 || modifiedFiles.length > 0)) {
@@ -2077,8 +2077,8 @@ export class RuntimeTurnsMixin {
         if (verifiedTask.fixtureId && verifiedTask.initialSnapshot) {
           const currentSnap = await taskSnapshot(verifiedTask.workspace);
           if (!this._current(id, epoch, controller.signal)) break;
-          const initialPaths = new Set(verifiedTask.initialSnapshot.files.map(f => f.path));
-          const initialContents = new Map(verifiedTask.initialSnapshot.files.map(f => [f.path, f.content]));
+          const initialPaths = new Set((verifiedTask.initialSnapshot.files || []).map(f => f.path));
+          const initialContents = new Map((verifiedTask.initialSnapshot.files || []).map(f => [f.path, f.content]));
           const newFiles = currentSnap.files.filter(f => !initialPaths.has(f.path));
           const modifiedFiles = currentSnap.files.filter(f => initialContents.has(f.path) && initialContents.get(f.path) !== f.content && !f.path.startsWith('test/'));
           if (newFiles.length === 0 && modifiedFiles.length === 0) {

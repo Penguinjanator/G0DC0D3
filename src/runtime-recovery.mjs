@@ -546,7 +546,7 @@ export class RuntimeRecoveryMixin {
     }
     // Incident identity is route-independent; switching model or wording cannot
     // reset the task-wide diagnosis history. Route outcomes are tracked separately.
-    const fingerprint = sha256(stableJson([diagnosis.category, task.lastSnapshotHash || task.initialSnapshot.snapshotHash, task.contractVersion || 1]));
+    const fingerprint = sha256(stableJson([diagnosis.category, task.lastSnapshotHash || task.initialSnapshot?.snapshotHash || '', task.contractVersion || 1]));
     const routeFingerprint = sha256(stableJson([fingerprint, task.providerId, task.strategy, profile || null]));
     // Auto-heal context / KV cache overflow once per contract by running emergency compaction + clamping maxOutputTokens on the SAME model (works in both adaptive & ask modes).
     const ctxHealKey = `${task.contractVersion || 1}:${task.providerId}:ctx-overflow`;
@@ -899,7 +899,7 @@ export class RuntimeRecoveryMixin {
           const retryAt = Math.max(Date.now() + backoff, task.providerNotBefore?.[providerKey] || 0);
           this.store.updateTask(id, current => {
             current.routing.transportRetries ||= {}; current.routing.transportRetries[checkpointKey] = retries + 1;
-            current.routing.pendingRetry = { providerId: task.providerId, providerKey, contractVersion: task.contractVersion || 1, checkpointHash: task.lastSnapshotHash || task.initialSnapshot.snapshotHash, retryAt, reason: incident.code };
+            current.routing.pendingRetry = { providerId: task.providerId, providerKey, contractVersion: task.contractVersion || 1, checkpointHash: task.lastSnapshotHash || task.initialSnapshot?.snapshotHash || '', retryAt, reason: incident.code };
             current.strategy = failedStrategy;
             return current;
           }, 'routing.retry_scheduled', {
