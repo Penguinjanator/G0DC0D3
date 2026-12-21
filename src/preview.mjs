@@ -7,6 +7,7 @@ import { injectIntoHtmlHead } from './html-utils.mjs';
 import { renderMarkdownToHtml, wrapSvgAsHtml, wrapImageAsHtml } from './artifact-render.mjs';
 
 const MAX_SESSIONS = 32;
+const MAX_BUNDLE_FILES = 256;
 const SESSION_TTL_MS = 60 * 60 * 1000;
 const MAX_PREVIEW_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_SNIPPET_BYTES = 2 * 1024 * 1024;
@@ -171,10 +172,17 @@ export function createPreviewRegistry(runtime) {
     if (files && typeof files === 'object' && !Array.isArray(files)) {
       const map = new Map();
       let totalBytes = 0;
-      for (const [rawKey, rawVal] of Object.entries(files).slice(0, 24)) {
+      // Never return a successful preview with silently missing dependencies.
+      if (Object.keys(files).length > MAX_BUNDLE_FILES) {
+        throw Object.assign(new Error(`Preview bundles support up to ${MAX_BUNDLE_FILES} files.`), { status: 413, code: 'PREVIEW_TOO_LARGE' });
+      }
+      for (const [rawKey, rawVal] of Object.entries(files)) {
         if (typeof rawVal !== 'string') continue;
         const cleanKey = String(rawKey || '').replace(/\\/g, '/').replace(/^(?:\.\/|\/)+/, '');
         if (!cleanKey || cleanKey.includes('..') || cleanKey.startsWith('.git') || cleanKey.startsWith('.g0dc0d3') || /[\x00-\x1f\x7f]/.test(cleanKey)) continue;
+        if (Buffer.byteLength(cleanKey) > 4096) {
+          throw Object.assign(new Error('Preview filename is too long.'), { status: 413, code: 'PREVIEW_TOO_LARGE' });
+        }
         const size = Buffer.byteLength(rawVal);
         totalBytes += size;
         if (totalBytes > MAX_PREVIEW_FILE_BYTES) {

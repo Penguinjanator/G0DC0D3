@@ -115,6 +115,14 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
     method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
     body: JSON.stringify(payload),
   });
+  const bundle = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`file${i}.js`, '']));
+  const extended = await postPreview({ files: { ...bundle(24), 'index.html': '<h1>Last file</h1>' } });
+  assert.equal(extended.status, 201);
+  const meta = await extended.json();
+  assert.equal(meta.entry, 'index.html');
+  assert.equal(meta.files.length, 25);
+  assert.match(await (await fetch(root + meta.url)).text(), /Last file/);
+  assert.equal((await postPreview({ files: bundle(257) })).status, 413);
   const mib = 1024 * 1024;
   const html = '<html>'.padEnd(2 * mib, '"');
   const files = { 'index.html': html, 'data.json': ' '.repeat(2 * mib) };
