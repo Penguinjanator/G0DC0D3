@@ -519,6 +519,20 @@ export class Runtime {
     const globalRules = this.store.getLocalState('permissionRules', [...DEFAULT_SAFE_PRESET]);
     return Array.isArray(globalRules) ? globalRules : [...DEFAULT_SAFE_PRESET];
   }
+  // Apply transient restrictions at dispatch only. Never save them as task grants.
+  _dispatchPermissionRules(task) {
+    const rules = this._effectivePermissionRules(task);
+    const last = task.lastResolvedApproval;
+    const declined = last?.contractVersion === task.contractVersion ? last?.declined || [] : [];
+    const tools = task.fixtureId ? {} : this.getTransparencyConfig().tools;
+    const disabled = Object.keys(tools || {}).filter(name => tools[name]?.enabled === false);
+    if (!declined.length && !disabled.length) return rules;
+    return [
+      ...rules,
+      ...declined.map(({ tool, argsHash }) => ({ tool, argsHash, action: 'deny', reason: 'Owner declined this action. Do not retry it.' })),
+      ...disabled.map(tool => ({ tool, action: 'deny', reason: 'Tool disabled in Settings.' })),
+    ];
+  }
   _recordInterceptedToolError(taskId, call, epoch, code, message) {
     return this._recordInterceptedToolResult(taskId, call, epoch, { ok: false, error: { code, message } });
   }

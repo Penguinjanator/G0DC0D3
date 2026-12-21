@@ -20,14 +20,20 @@ export function suggestedProjectCheck(task, snapshot, rules, operations, epoch, 
   const manifest = snapshot.files.find(f => f.path === check.source);
   if (!original?.sha256 || original.sha256 !== manifest?.sha256) return null;
 
-  // The Windows app bundles Node, but npm.cmd may be unavailable in
-  // AppContainer. Only use a literal Node test with no npm lifecycle hooks.
-  // Never pass arbitrary manifest text to the shell or bypass an npm rule.
+  // Check permissions and prior attempts for equivalent spellings as well
+  // as the selected command. An alias must never retry a denied check.
   const commands = [check.command];
-  if (platform === 'win32' && check.command === 'npm test') {
+  let selected = check.command;
+  if (check.command === 'pytest') commands.push('python -m pytest', 'python3 -m pytest');
+  if (check.command === 'npm test') {
+    commands.push('npm run test');
     const { scripts } = JSON.parse(manifest.content); // already parsed by detectProjectChecks
-    if (!scripts.pretest && !scripts.posttest && ['node test.js', 'node test.cjs', 'node test.mjs', 'node --test'].includes(scripts.test))
-      commands.push(scripts.test);
+    const direct = ['node test.js', 'node test.cjs', 'node test.mjs', 'node --test'].find(cmd => cmd === scripts.test);
+    if (direct) {
+      commands.push(direct);
+      // AppContainer may only have staged Node. Preserve npm lifecycle hooks.
+      if (platform === 'win32' && !scripts.pretest && !scripts.posttest) selected = direct;
+    }
   }
   for (const command of commands) {
     if (operations.some((op, i) => op.name === 'process.run' && op.args?.command === command &&
@@ -36,5 +42,5 @@ export function suggestedProjectCheck(task, snapshot, rules, operations, epoch, 
     const permission = evaluatePermission(rules, call.name, call.args);
     if (!permission.rule?.routine || routineAction(task, call, permission) !== 'allow') return null;
   }
-  return { name: 'process.run', args: { command: commands.at(-1) } };
+  return { name: 'process.run', args: { command: selected } };
 }

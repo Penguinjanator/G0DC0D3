@@ -168,3 +168,45 @@ test('shell grant resumes offline, while denied commands cannot even request a g
   assert.equal((await blocked.rt.run(blocked.id)).pendingApproval,null);
   assert.equal(blocked.rt.getOperations(blocked.id)[0].result.error.code,'PERMISSION_DENIED');
 });
+
+test('an exact refusal survives other prompts but expires with new owner instructions', async t => {
+  const commands = ['node test.js', 'node --version', 'node test.js', 'node --version'];
+  const request = (command,i) => ({type:'tool', calls:[{id:'cmd-'+i,name:'process.run',args:{command}}]});
+  const {rt,id} = await fixture(t, [...commands.map(request), done, request(commands[0],5)],
+    [...balanced, {tool:'process.run',action:'ask'}]);
+  for (const command of commands.slice(0,2)) {
+    const approval = (await rt.run(id)).pendingApproval;
+    assert.equal(approval.args.command,command);
+    rt.resolveApproval(id,{...approve(approval),decision:'deny'});
+    rt.resume(id);
+  }
+  assert.equal((await rt.run(id)).pendingApproval,null);
+  assert.deepEqual(rt.getOperations(id).map(op => op.result.error?.code),Array(4).fill('PERMISSION_DENIED'));
+  await rt.addMessage(id,'Please retry the test.');
+  rt.resume(id);
+  assert.equal((await rt.run(id)).pendingApproval.args.command,commands[0]);
+});
+
+test('disabled tools cannot run through explicit allows or parallel reads', async t => {
+  const read = {id:'r1',name:'repo.read',args:{path:'test.js'}};
+  const {rt,id} = await fixture(t, [
+    {type:'tool',calls:[read,{...read,id:'r2',args:{path:'two.js'}}]},
+    {type:'tool',calls:[write]},
+  ], [{tool:'repo.*',action:'allow'}], {'test.js':'test','two.js':'two'});
+  rt.updateTransparency({tools:{'repo.read':{enabled:false},'repo.write':{enabled:false}}});
+  assert.equal((await rt.run(id)).pendingApproval,null);
+  assert.deepEqual(rt.getOperations(id).map(op => op.result.error?.code),
+    ['PERMISSION_DENIED','SKIPPED_AFTER_ABORT','PERMISSION_DENIED']);
+});
+
+test('unavailable actions never request grants', async t => {
+  for (const [name,args,options] of [
+    ['process.run',{command:'node test.js'},{planMode:true}],
+    ['repo.delete',{path:'out.js'},{planMode:true}],
+    ['mcp.call',{server:'missing',tool:'status',arguments:{}},{}],
+  ]) {
+    const {rt,id} = await fixture(t, [{type:'tool',calls:[{id:'unavailable',name,args}]}],balanced,{},options);
+    assert.equal((await rt.run(id)).pendingApproval,null);
+    assert.equal(rt.getOperations(id)[0].result.error.code,'PERMISSION_DENIED');
+  }
+});

@@ -228,6 +228,20 @@ function workspacePreset(mode) {
   ]);
 }
 
+// One literal test module or project-relative file. No option parsing,
+// multiple arguments, shell expansion, hidden paths or parent traversal.
+function targetedCheck(command) {
+  const match = /^(node --(?:check|test)|python3? -m (?:unittest|py_compile|pytest)|pytest) (.+)$/.exec(command);
+  if (!match) return false;
+  const [, tool, target] = match;
+  if (tool.endsWith(' unittest') && /^(?:discover|(?:[A-Za-z_]\w*\.)*test\w*(?:\.[A-Za-z_]\w*)*)$/.test(target)) return true;
+  if (!/^(?:\.\/)?(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:[cm]?js|py)$/.test(target)) return false;
+  const extension = tool.startsWith('node ') ? /\.[cm]?js$/ : /\.py$/;
+  if (!extension.test(target)) return false;
+  return tool === 'node --check' || tool.endsWith(' py_compile') ||
+    /(?:^|\/)(?:tests?|__tests__)\/|(?:^|[\/._-])(?:test|spec)[._-]/.test(target);
+}
+
 export function routineAction(task, call, permission, localPreview = false) {
   const { name, args } = call;
   if (!permission.rule?.routine || !['ask', 'auto'].includes(permission.action)) return permission.action;
@@ -240,9 +254,8 @@ export function routineAction(task, call, permission, localPreview = false) {
   // offline, disposable copy, never in a live folder or with credentials.
   if (/^npm (?:ci|install) --ignore-scripts$/.test(args.command)) return 'auto';
   if (task.execution.network !== false) return permission.action;
-  const standard = /^(?:npm (?:test|run (?:test|build|lint|typecheck|check))|(?:yarn|pnpm) (?:run )?(?:test|build|lint|typecheck|check)|node (?:--test|(?:test|build)\.[cm]?js)|(?:python3? -m )?pytest|cargo test|go test \.\/\.\.\.|make test)$/;
-  const syntax = /^node --check (?:\.\/)?(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.[cm]?js$/;
-  return standard.test(args.command) || syntax.test(args.command) ||
+  const standard = /^(?:npm (?:test|run (?:test|build|lint|typecheck|check))|(?:yarn|pnpm) (?:run )?(?:test|build|lint|typecheck|check)|node (?:--test|(?:test|build)\.[cm]?js)|(?:python3? -m )?pytest|python3? -m unittest|cargo test|go test \.\/\.\.\.|make test)$/;
+  return standard.test(args.command) || targetedCheck(args.command) ||
     isSafeOfflineSandboxedCommand(args.command, args, task) ? 'allow' : permission.action;
 }
 
@@ -619,6 +632,19 @@ export function isToolUnconditionallyDenied(rules, toolName) {
 }
 
 export function evaluatePermission(rules, toolName, args = {}) {
+  const permission = matchPermission(rules, toolName, args);
+  // The offline shortcut must respect an owner override on either npm spelling.
+  if (toolName === 'process.run' && permission.rule?.routine) {
+    const command = args.command === 'npm test' ? 'npm run test' : args.command === 'npm run test' ? 'npm test' : null;
+    if (command) {
+      const other = matchPermission(rules, toolName, { ...args, command });
+      if (!other.rule?.routine && ['deny', 'ask'].includes(other.action)) return { ...other, target: permission.target };
+    }
+  }
+  return permission;
+}
+
+function matchPermission(rules, toolName, args) {
   const target = toolTarget(toolName, args);
   const riskClass = toolRiskClass(toolName);
   const hasHardShellDeny = toolName === 'process.run' || toolName === 'process.start';

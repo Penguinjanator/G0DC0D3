@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { promises as fs } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { sha256, conversationWithoutChecks, bindVerification, stableJson, evaluateBounded, scopedPath, READ_ONLY_TOOLS } from './broker.mjs';
+import { sha256, conversationWithoutChecks, bindVerification, stableJson, evaluateBounded, scopedPath, PLAN_MODE_TOOLS, READ_ONLY_TOOLS } from './broker.mjs';
 import { diagnoseIncident, detectRefusal, rankCandidates, requestProfile } from './routing.mjs';
 import { extractDeclineSignature } from './learning.mjs';
 import { selectHyperTunerParams } from './hypertuner.mjs';
@@ -726,13 +726,9 @@ export class RuntimeTurnsMixin {
       if (response.type !== 'tool' || synthesize) deniedOnly = 0;
       // Use the ordinary tool path, including hooks, Overwatch and the durable
       // journal. A successful probe needs no extra model completion.
-      const checkEnabled = () => {
-        const tools = this.getTransparencyConfig().tools;
-        return tools?.['process.run']?.enabled !== false && tools?.['check.run']?.enabled !== false;
-      };
       const check = response.type === 'message' && response.finish === 'done' && !synthesize &&
-        checkAttempts < 2 && !replyOutcome(response) && task.execution?.enabled && checkEnabled() &&
-        suggestedProjectCheck(task, snapshot, this._effectivePermissionRules(task), this.getOperations(id), epoch);
+        checkAttempts < 2 && !replyOutcome(response) && task.execution?.enabled &&
+        suggestedProjectCheck(task, snapshot, this._dispatchPermissionRules(task), this.getOperations(id), epoch);
       const finalAnswer = check ? response : null;
       if (check) {
         checkAttempts++;
@@ -852,7 +848,7 @@ export class RuntimeTurnsMixin {
           while (runEnd < response.calls.length && READ_ONLY_TOOLS.has(response.calls[runEnd]?.name)) runEnd += 1;
           runEnd = loop.freshEnd(response.calls, idx, runEnd);
           const liveTask = this.getTask(id);
-          const effectiveRules = this._effectivePermissionRules(liveTask);
+          const effectiveRules = this._dispatchPermissionRules(liveTask);
           let canBatch = runEnd - idx >= 2;
           if (canBatch) {
             const hooks = await discoverHooks(liveTask);
@@ -975,16 +971,18 @@ export class RuntimeTurnsMixin {
             continue;
           }
           const permTask = this.getTask(id);
-          const perm = evaluatePermission(this._effectivePermissionRules(permTask), call.name, call.args);
-          if (!permTask.fixtureId && (perm.rule?.routine || replay) && this.getTransparencyConfig().tools?.[call.name]?.enabled === false) {
-            this._recordInterceptedToolError(id, call, epoch, 'PERMISSION_DENIED', 'Tool disabled in Settings.');
-            closeRemainingBatchCalls(idx, 'SKIPPED_AFTER_ABORT', 'Skipped after disabled tool.');
-            deniedInTurn = true;
-            break;
+          const perm = evaluatePermission(this._dispatchPermissionRules(permTask), call.name, call.args);
+          // A grant cannot make a read-only plan writable or connect an absent integration.
+          if (perm.action !== 'deny' && permTask.planMode && !PLAN_MODE_TOOLS.has(call.name)) {
+            perm.action = 'deny';
+            perm.reason = 'Plan mode is read-only. Switch to Build to make changes.';
+          } else if (['ask', 'auto'].includes(perm.action) && call.name === 'mcp.call' && !hasEnabledMcpServersSync(this.store.dataDir)) {
+            perm.action = 'deny';
+            perm.reason = 'No MCP servers are enabled.';
           }
           // Codex-style just-in-time folder permission prompt: if a file tool targets an ungranted
           // eligible host folder (e.g. ~/Desktop/notes.md), ask the owner inline instead of hard-failing.
-          const folderProbeTargets = !permTask.fixtureId && !permTask.crewMember ? (() => {
+          const folderProbeTargets = perm.action !== 'deny' && !permTask.fixtureId && !permTask.crewMember ? (() => {
             if (['repo.read', 'repo.search', 'repo.symbols'].includes(call.name) && typeof call.args?.path === 'string') {
               return [{ path: call.args.path, writing: false }];
             }
@@ -1063,7 +1061,7 @@ export class RuntimeTurnsMixin {
           let effectiveAction = routineAction(permTask, call, perm, localPreview);
           let effectiveReason = perm.reason || perm.rule?.reason || null;
           if (finalAnswer && (effectiveAction !== 'allow' || !perm.rule?.routine ||
-              evaluatePermission(this._effectivePermissionRules(permTask), 'check.run', {}).action !== 'allow')) {
+              evaluatePermission(this._dispatchPermissionRules(permTask), 'check.run', {}).action !== 'allow')) {
             response = finalAnswer;
             break toolTurn;
           }
@@ -1338,9 +1336,9 @@ export class RuntimeTurnsMixin {
               result = await this.broker.execute(id, call, { epoch, signal: controller.signal, expectedHash: writeExpectedHash, onOutput, readOnly: Boolean(finalAnswer), outbound: this.outboundOptions(),
                 authorize: routine || replay ? current => {
                   if (this.getTransparencyConfig().tools?.[call.name]?.enabled === false) return false;
-                  if (finalAnswer && (!checkEnabled() || evaluatePermission(this._effectivePermissionRules(current), 'check.run', {}).action !== 'allow')) return false;
+                  if (finalAnswer && evaluatePermission(this._dispatchPermissionRules(current), 'check.run', {}).action !== 'allow') return false;
                   if (replay && replay.scope !== this._approvalScope(current, call.name)) return false;
-                  const latest = evaluatePermission(this._effectivePermissionRules(current), call.name, call.args);
+                  const latest = evaluatePermission(this._dispatchPermissionRules(current), call.name, call.args);
                   return !routine || routineAction(current, call, latest,
                     this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback === true) === 'allow';
                 } : undefined });

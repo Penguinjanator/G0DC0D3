@@ -89,3 +89,5 @@ async function exercise([preset, reviewer, registered, expectedApprovals, expect
 const results = [];
 for (const scenario of cases) results.push(await exercise(scenario));
 console.table(results);
+
+await import('./worker-interventions.mjs');

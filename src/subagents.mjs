@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
-import { evaluatePermission, isToolUnconditionallyDenied, HARD_DENY_SHELL_RULES } from './permissions.mjs';
+import { routineAction, evaluatePermission, isToolUnconditionallyDenied, HARD_DENY_SHELL_RULES } from './permissions.mjs';
 import { runLifecycleHooks } from './hooks.mjs';
 import { judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, scoreOverseerSuitability } from './overseer.mjs';
 import { buildStarterRoster, runExternalHarnessSubagent } from './conclave-roster.mjs';
@@ -411,6 +411,10 @@ async function executeWorktreeTool(worktreeDir, parentTask, call, { signal, priv
   return { ok: false, error: { code: 'TOOL_DENIED', message: `Tool ${call.name} is not available in subagent worktree.` } };
 }
 
+function workerRules(runtime, parent) {
+  return runtime._dispatchPermissionRules?.(parent) ?? runtime._effectivePermissionRules?.(parent) ?? parent?.permissionRules ?? [];
+}
+
 function diffEntryStatus(d) {
   if (d?.status) return d.status;
   return d?.before === null ? 'added' : d?.after === null ? 'deleted' : 'modified';
@@ -528,9 +532,7 @@ async function adoptSubagentWorktreeLocked({ runtime, parentTask, session, paths
     const freshParent = (typeof runtime?.getTask === 'function' && parentTask?.id)
       ? (() => { try { return runtime.getTask(parentTask.id); } catch { return parentTask; } })()
       : parentTask;
-    const effectiveRules = typeof runtime._effectivePermissionRules === 'function'
-      ? runtime._effectivePermissionRules(freshParent)
-      : (freshParent?.permissionRules || []);
+    const effectiveRules = workerRules(runtime, freshParent);
     const baseFile = baselineByPath.get(d.path) || null;
     const parentFile = parentByPath.get(d.path) || null;
     if (diffEntryStatus(d) === 'deleted') {
@@ -896,8 +898,7 @@ export async function driveSubagentSession(session, {
     for (const t of SUBAGENT_WORKTREE_WRITE_TOOLS) allowedToolsSet.add(t);
     if (parentTask.execution?.enabled) allowedToolsSet.add('process.run');
   }
-  const effectiveRules = typeof runtime._effectivePermissionRules === 'function'
-    ? runtime._effectivePermissionRules(parentTask) : parentTask.permissionRules;
+  const effectiveRules = workerRules(runtime, parentTask);
   const advertisedTools = TOOLS.filter(t => allowedToolsSet.has(t.name) && !isToolUnconditionallyDenied(effectiveRules, t.name));
 
   let streamTail = '';
@@ -1259,12 +1260,13 @@ export async function driveSubagentSession(session, {
           const freshParent = (typeof runtime?.getTask === 'function' && parentTask?.id)
             ? (() => { try { return runtime.getTask(parentTask.id); } catch { return liveParent; } })()
             : liveParent;
-          const effectiveRules = typeof runtime._effectivePermissionRules === 'function'
-            ? runtime._effectivePermissionRules(freshParent)
-            : (freshParent?.permissionRules || []);
+          const effectiveRules = workerRules(runtime, freshParent);
           const isIsolatedWorktreeWrite = session.mode === 'worktree' && SUBAGENT_WORKTREE_WRITE_TOOLS.has(tc.name);
           const perm = evaluatePermission(effectiveRules, tc.name, tc.args || {});
-          let subEffectiveAction = perm.action;
+          // Only inherit the lead's offline check path, never its one-time approvals.
+          const routine = session.mode === 'worktree' && tc.name === 'process.run' && perm.rule?.routine &&
+            routineAction(freshParent, tc, perm) === 'allow';
+          let subEffectiveAction = routine ? 'allow' : perm.action;
           let subEffectiveReason = perm.reason || perm.rule?.reason || '';
           if (subEffectiveAction === 'auto' && !isIsolatedWorktreeWrite) {
             const overseer = typeof runtime?._resolveOverseer === 'function' ? runtime._resolveOverseer() : null;
@@ -1316,7 +1318,13 @@ export async function driveSubagentSession(session, {
           if (typeof tc.args?.path === 'string' && tc.args.path.trim()) session.filesTouched.add(tc.args.path.trim());
           if (typeof tc.args?.to === 'string' && tc.args.to.trim()) session.filesTouched.add(tc.args.to.trim());
           emitProgress('tool', { calls: session.totalCalls, step: step + 1, maxTurns: boundTurns });
-          const baseParent = freshParent || liveParent || parentTask;
+          const baseParent = routine ? runtime.getTask(parentTask.id) : freshParent || liveParent || parentTask;
+          if (routine) {
+            const latest = evaluatePermission(workerRules(runtime, baseParent), tc.name, tc.args);
+            if (!latest.rule?.routine || routineAction(baseParent, tc, latest) !== 'allow') {
+              return { tc, toolRes: { ok: false, error: { code: 'PERMISSION_DENIED', message: 'Access changed before worker command.' } } };
+            }
+          }
           const liveSubTaskProxy = session.mode === 'worktree' && session.worktreeDir
             ? { ...baseParent, workspace: effectiveWorkspace, workspaceMode: 'copy', workspaceIdentity: null }
             : { ...baseParent, workspace: effectiveWorkspace };

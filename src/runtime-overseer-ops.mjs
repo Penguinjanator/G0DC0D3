@@ -1613,7 +1613,13 @@ export class RuntimeOverseerOpsMixin {
       }
       const effectiveBefore = this._effectivePermissionRules(current);
       current.pendingApproval = null;
-      current.lastResolvedApproval = { id: approvalId, argsHash: curHash, decision, resolvedAt: now };
+      // Remember exact refusals for this owner request, even across intervening approvals.
+      const last = current.lastResolvedApproval;
+      const declined = last?.contractVersion === current.contractVersion ? last?.declined || [] : [];
+      current.lastResolvedApproval = {
+        id: approvalId, argsHash: curHash, decision, resolvedAt: now, contractVersion: current.contractVersion,
+        declined: decision === 'deny' ? [...declined.slice(-31), { tool: approval.tool, argsHash: curHash }] : declined,
+      };
       if (current.blocker?.code === 'APPROVAL_REQUIRED') current.blocker = null;
       if (approval.kind === 'folder_grant' && decision !== 'deny' && approval.pendingGrant) {
         const list = Array.isArray(current.extraDirectories) ? [...current.extraDirectories] : [];
