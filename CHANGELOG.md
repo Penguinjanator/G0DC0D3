@@ -2,7 +2,14 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
-## 0.4.7 (unreleased)
+## 0.4.8 (unreleased)
+
+- Import workspace history and schedules from other coding assistants for review.
+- Browse code, review changes and run checks in the coding workspace.
+- Explain pending approvals with Overseer and make shell network access easier to configure.
+- Keep large projects usable when a workspace snapshot reaches its limit.
+
+## [0.4.7](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.7) — 2026-12-19
 
 - Review changes, run saved checks and apply files separately. A stale request leaves the previous results intact.
 - Discover tools as needed and show which shell commands need approval. Interrupted steps stay paused after review.

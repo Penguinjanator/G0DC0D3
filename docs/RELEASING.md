@@ -18,12 +18,12 @@
 
 ## 2. Cutting a Release
 
-1. Verify `package.json`, `src/version.mjs`, `native/Info.plist`, and `native/windows/G0DM0D3.csproj` share the exact same version (e.g. `0.4.7`).
+1. Verify `package.json`, `src/version.mjs`, `native/Info.plist`, and `native/windows/G0DM0D3.csproj` share the exact same version (e.g. `0.4.8`).
 2. Run the 4 local gates sequentially:
    ```bash
    npm test && npm run typecheck && npm run smoke:deep && npm run desktop:build
    ```
-3. Once main is green, choose **Actions → Release → Run workflow** on main. Use a new tag matching the package version (e.g. `v0.4.7`), or leave the tag blank to derive it. Leave **prerelease** unchecked for a stable release. Never reuse a published tag.
+3. Once main is green, choose **Actions → Release → Run workflow** on main. Use a new tag matching the package version (e.g. `v0.4.8`), or leave the tag blank to derive it. Leave **prerelease** unchecked for a stable release. Never reuse a published tag.
 4. With Developer ID and notarization configured, keep **allow_unsigned_macos** off. Without those credentials, manual dispatch can explicitly enable **allow_unsigned_macos**. This allows an ad-hoc build with no Apple notarization. Users may see macOS warnings and must replace the app manually. A tag push alone does not set this option.
 5. Check all seven platform artifacts, `SHA256SUMS.txt` and attestations on the published release. Check the website download links after publication. The static site in `site/public` has its own deployment. Its download buttons read the latest stable GitHub release at page load.
 

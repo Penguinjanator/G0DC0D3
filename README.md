@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/elder-plinius/G0DC0D3/releases/latest"><img src="https://img.shields.io/github/v/release/elder-plinius/G0DC0D3?label=download&amp;style=flat-square" alt="Latest published release"></a>
-  <img src="https://img.shields.io/badge/source-v0.4.7-7c3aed?style=flat-square" alt="Source v0.4.7">
+  <img src="https://img.shields.io/badge/source-v0.4.8-7c3aed?style=flat-square" alt="Source v0.4.8">
   <img src="https://img.shields.io/badge/platform-macOS_12%2B_%7C_Linux_(bwrap)_%7C_Windows_10%2F11_(AppContainer)-111111?style=flat-square" alt="macOS 12+, Linux, and Windows 10/11">
   <img src="https://img.shields.io/badge/runtime-Node_22.13%2B-339933?style=flat-square" alt="Node.js 22.13+">
   <img src="https://img.shields.io/badge/npm_deps-0-d97706?style=flat-square" alt="Zero npm dependencies">

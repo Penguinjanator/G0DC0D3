@@ -28,9 +28,9 @@ test('Updater shows actionable states, preserves verification and recovers from 
   await evaluate(`(async () => {
     document.querySelectorAll('dialog[open]').forEach(d => d.close());
     const fetch = window.fetch;
-    window.fixture = { state: 'ready', currentVersion: '0.4.6', manualMacInstall: true,
+    window.fixture = { state: 'ready', currentVersion: '0.4.7', manualMacInstall: true,
       stagedFile: { verifiedSha256: true },
-      latest: { tagName: 'v0.4.7', updateAvailable: true, releaseUrl: 'https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.7',
+      latest: { tagName: 'v0.4.8', updateAvailable: true, releaseUrl: 'https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.8',
         notesPreview: '### Downloads **Windows** <img src=x>', downloadAsset: { url: 'https://example.test' } } };
     window.fetch = (url, opts) => {
       if (String(url).endsWith('/api/updates/status')) return Response.json(fixture);
@@ -53,11 +53,11 @@ test('Updater shows actionable states, preserves verification and recovers from 
     return document.getElementById('settings-update-result').innerText;
   })()`);
   const ready = await show({});
-  assert.match(ready, /v0.4.7 is ready/);
+  assert.match(ready, /v0.4.8 is ready/);
   assert.match(ready, /SHA-256 verified/);
   assert.match(ready, /Show in Finder/);
   assert.doesNotMatch(ready, /Downloads|Windows|<img|restart/i);
-  assert.equal(await evaluate("document.querySelector('#update-notes').href"), 'https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.7');
+  assert.equal(await evaluate("document.querySelector('#update-notes').href"), 'https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.8');
   assert.doesNotMatch(await show({ stagedFile: {} }), /SHA-256 verified/);
   assert.match(await show({ state: 'available' }), /no SHA-256 checksum/);
   assert.equal(await evaluate("document.querySelector('#settings-download-update-btn').offsetWidth"), 0);
@@ -102,5 +102,5 @@ test('Updater shows actionable states, preserves verification and recovers from 
   await show({ manualMacInstall: false, canAutoInstall: true });
   await evaluate('Promise.all([installStagedUpdate(), installStagedUpdate()])');
   assert.deepEqual(await evaluate('quitMessages'), [{ action: 'quitForUpdate' }]);
-  assert.match(await text(), /Installing v0.4.7/);
+  assert.match(await text(), /Installing v0.4.8/);
 });
