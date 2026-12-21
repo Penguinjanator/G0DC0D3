@@ -45,6 +45,7 @@
   <script src="/app.js" defer></script>
   <script src="/app-tasks.js" defer></script>
   <script src="/services-hub.js" defer></script>
+  <script src="/notifications-inbox.js" defer></script>
   <script src="/timeline.js" defer></script>
   <script src="/preview-tabs.js" defer></script>
   <script src="/workspace-docks.js" defer></script>
@@ -92,6 +93,13 @@
     </div>
     <div id="overseer-popover-body" class="overseer-popover-body"></div>
   </div>
+  <div id="notifications-popover" class="theme-popover notifications-popover hidden" role="dialog" aria-label="Notifications">
+    <div class="theme-popover-head">
+      <div><strong>Notifications</strong> <small>Approvals, Advisor &amp; alerts</small></div>
+      <button type="button" class="icon-button" data-close-notifications-popover aria-label="Close notifications">×</button>
+    </div>
+    <div id="notifications-popover-body" class="notifications-popover-body"></div>
+  </div>
   <div id="ultra-popover" class="ultra-popover hidden" role="dialog" aria-label="Smart Router mode"></div>
   <div id="effort-popover" class="ultra-popover effort-popover hidden" role="dialog" aria-label="Thinking effort"></div>
   <div id="context-popover" class="ultra-popover effort-popover context-popover hidden" role="dialog" aria-label="Context density"></div>
@@ -121,9 +129,15 @@
   <div class="app-shell">
     <button type="button" id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-label="Close panel" tabindex="-1"></button>
     <aside class="sidebar" id="sidebar" aria-label="Projects and conversations">
-      <a class="brand" href="/" id="sidebar-brand" aria-label="GODMODƎ home">
-        <span class="brand-name wordmark" id="sidebar-brand-wordmark" role="img" aria-label="GodMode">GODMODƎ</span>
-      </a>
+      <div class="sidebar-brand-row">
+        <a class="brand" href="/" id="sidebar-brand" aria-label="GODMODƎ home">
+          <span class="brand-name wordmark" id="sidebar-brand-wordmark" role="img" aria-label="GodMode">GODMODƎ</span>
+        </a>
+        <button type="button" class="icon-button sidebar-notif-btn" id="notifications-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="notifications-popover" aria-label="Notifications" title="Notifications">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.7L4 12.6v1h12v-1l-1.5-2.4V7.5A4.5 4.5 0 0 0 10 3Z"/><path d="M8.3 15.5a1.8 1.8 0 0 0 3.4 0"/></svg>
+          <span class="notif-count-badge hidden" id="notifications-badge">0</span>
+        </button>
+      </div>
       <button type="button" id="new-thread" class="new-thread-button" aria-label="New conversation"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span id="new-thread-label">New chat</span></button>
       <button type="button" id="conclave-sidebar-btn" class="sidebar-link" aria-label="Conclave — coordinate multiple agents" aria-expanded="false" aria-controls="conclave-dock" title="Conclave — coordinate multiple agents"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="4.5" r="2.2"/><circle cx="4.8" cy="14.5" r="2.2"/><circle cx="15.2" cy="14.5" r="2.2"/><path d="M8.8 6.4 6 12.6M11.2 6.4 14 12.6M7 14.5h6"/></svg><span>Conclave</span><span class="number-badge hidden" id="conclave-nav-count"></span></button>
       <button type="button" id="loops-sidebar-btn" class="sidebar-link loops-trigger" aria-label="Loops — Dreams, Schedules and Autopilot" title="Loops — Dreams, Schedules &amp; Autopilot (/loops)"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6.4 6.5a3.5 3.5 0 1 0 0 7c2.4 0 4.8-7 7.2-7a3.5 3.5 0 1 1 0 7c-2.4 0-4.8-7-7.2-7Z"/></svg><span>Loops</span><span class="loops-nav-badge hidden" id="loops-edge-badge" aria-live="polite"></span></button>

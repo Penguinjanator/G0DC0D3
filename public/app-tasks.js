@@ -1353,6 +1353,10 @@ function closeAllPopovers(exceptId = null) {
     $('#overseer-popover')?.classList.add('hidden');
     $('#overseer-toggle')?.setAttribute('aria-expanded', 'false');
   }
+  if (exceptId !== 'notifications-popover') {
+    $('#notifications-popover')?.classList.add('hidden');
+    $('#notifications-toggle')?.setAttribute('aria-expanded', 'false');
+  }
   if (exceptId !== 'ultra-popover') {
     closeUltraPopover();
   }
