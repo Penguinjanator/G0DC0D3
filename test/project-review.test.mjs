@@ -159,6 +159,22 @@ test('manual verification is snapshot-bound, serialized, and never resumes an ag
   await assert.rejects(pending, { code: 'CHECKS_STALE' });
   assert.deepEqual(rt.getTask(id), changed);
   assert.equal((await run(reviewed)).verification.status, 'pass');
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    await rt.accept(id, freshHash);
+    const execute = command => rt.runOwnerCommand(id, {
+      command, expectedEpoch: rt.getTask(id).epoch, expectedSnapshotHash: freshHash,
+    });
+    assert.equal((await execute('node --version')).exitCode, 0);
+    assert.equal(rt.getTask(id).acceptedSnapshotHash, freshHash);
+    assert.equal((await execute('printf modified > proof.txt')).exitCode, 0);
+    const edited = rt.getTask(id);
+    assert.equal(edited.status, 'waiting_input');
+    assert.equal(edited.blocker.code, 'UNREGISTERED_ACCEPTANCE');
+    assert.equal(edited.acceptedSnapshotHash, undefined);
+    assert.equal(edited.completedAt, undefined);
+    assert.equal(edited.verification, null);
+    await assert.rejects(rt.accept(id, freshHash), { code: 'ACCEPTANCE_STALE' });
+  }
   assert.equal(calls, 0);
 });
 

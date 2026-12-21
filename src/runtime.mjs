@@ -1114,7 +1114,21 @@ export class Runtime {
         });
         return {stdout, stderr, exitCode, timedOut, cancelled, truncated};
       } finally {
-        if (!this.closed) this.store.appendEvent(id, 'owner.command.finished', {});
+        // A completed task may be inspected without reopening it. If the
+        // command changed the accepted files, require a fresh owner review.
+        const after = !this.closed && task.status === 'completed'
+          ? await this.snapshotTask(id).catch(() => null) : null;
+        if (!this.closed && task.status === 'completed' && after?.snapshotHash !== before.snapshotHash) {
+          this.store.updateTask(id, current => {
+            if (current.status !== 'completed') return current;
+            current.status = 'waiting_input';
+            current.blocker = { code: 'UNREGISTERED_ACCEPTANCE', message: 'Review the workspace after the terminal command.' };
+            current.completionKind = null;
+            delete current.completedAt;
+            delete current.acceptedSnapshotHash;
+            return current;
+          }, 'owner.command.finished', { reviewRequired: true });
+        } else if (!this.closed) this.store.appendEvent(id, 'owner.command.finished', {});
       }
     }).finally(() => { if (this.runs.get(id) === entry) this.runs.delete(id); });
     return entry.promise;
