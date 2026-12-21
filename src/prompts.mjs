@@ -464,8 +464,9 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
     const sshNote = sshAgentEnabled
       ? 'SSH agent is enabled for this chat (ssh can authenticate via SSH_AUTH_SOCK without reading ~/.ssh keys).'
       : 'SSH agent is off; for remote SSH tasks, use an existing local tunnel/API or ask the owner to enable SSH agent in Privacy or run SSH in their terminal.';
+    lines.push(`- Credentials: do not read protected locations (~/.ssh, ~/.aws, ~/.gnupg, Keychain) or retry blocked reads. ${sshNote}`);
     const names = ['process.run', 'process.start', 'process.logs', 'process.stop'].filter(n => set.has(n));
-    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Protected credential directories (~/.ssh, ~/.aws, ~/.gnupg, Keychain) are hard-blocked by the OS sandbox and cannot be granted via folder access. Do not retry blocked reads. ${sshNote} Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} For runnable work, share the verified file path and restart command. Local servers stop when the task ends.`);
+    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} For runnable work, share the verified file path and restart command. Local servers stop when the task ends.`);
   }
   if (set.has('tools.discover')) {
     lines.push(
