@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { snapshotWorkspace } from '../src/broker.mjs';
 
 test('Legacy tasks remain readable without exporting unchanged files or allowing ungrounded hunk edits', async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-missing-init-snap-'));
@@ -53,4 +54,32 @@ test('Legacy tasks remain readable without exporting unchanged files or allowing
   });
   assert.equal(edit.status, 409);
   assert.equal(await fs.readFile(path.join(task.workspace, 'original.txt'), 'utf8'), 'pre-existing content');
+});
+
+test('snapshotWorkspace degrades gracefully on maxTotalBytes and maxFiles when strictLimits is false, and still throws when strictLimits is true', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-snap-limits-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  for (let i = 0; i < 6; i++) {
+    await fs.writeFile(path.join(dir, `file-${i}.txt`), 'a'.repeat(500), 'utf8');
+  }
+
+  // Exceeding maxTotalBytes degrades overflow files to metadata-only instead of throwing SNAPSHOT_LIMIT
+  const budgetSnap = await snapshotWorkspace(dir, { maxTotalBytes: 1200, maxFileBytes: 1024, maxFiles: 20 });
+  assert.equal(budgetSnap.files.length, 6);
+  assert.ok(budgetSnap.oversizedCount >= 3);
+  assert.ok(budgetSnap.files.some((f) => f.content !== null));
+  assert.ok(budgetSnap.files.some((f) => f.content === null && f.oversized === true));
+  assert.match(budgetSnap.snapshotWarning, /metadata only/);
+
+  // Exceeding maxFiles truncates cleanly instead of throwing SNAPSHOT_LIMIT
+  const fileCapSnap = await snapshotWorkspace(dir, { maxFiles: 3, maxTotalBytes: 100000, maxFileBytes: 1024 });
+  assert.equal(fileCapSnap.files.length, 3);
+  assert.equal(fileCapSnap.truncatedFileCount, 3);
+  assert.match(fileCapSnap.snapshotWarning, /omitted/);
+
+  // strictLimits: true still throws SNAPSHOT_LIMIT
+  await assert.rejects(
+    snapshotWorkspace(dir, { maxFiles: 3, maxTotalBytes: 100000, maxFileBytes: 1024, strictLimits: true }),
+    (err) => err?.code === 'SNAPSHOT_LIMIT'
+  );
 });

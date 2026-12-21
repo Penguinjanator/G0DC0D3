@@ -402,13 +402,14 @@ function setSnapshotCacheEntry(key, entry) {
 }
 
 export async function snapshotWorkspace(workspace, limits = {}) {
-  const { maxFiles = 2500, maxFileBytes = 1024 * 1024, maxTotalBytes = 32 * 1024 * 1024, expectedRoot, strictSymlinks = false, strictLimits = false } = limits;
+  const { maxFiles = 5000, maxFileBytes = 1024 * 1024, maxTotalBytes = 64 * 1024 * 1024, expectedRoot, strictSymlinks = false, strictLimits = false } = limits;
   const root = await fs.realpath(workspace);
   if (expectedRoot && !pathsEqual(root, path.resolve(expectedRoot))) throw error('WORKSPACE_CHANGED', 'Canonical task workspace was replaced or redirected.');
   const searchPath = limits.searchPath || '';
   const files = [];
   let totalBytes = 0;
   let oversizedCount = 0;
+  let truncatedFileCount = 0;
   const visit = async relative => {
     const directory = path.join(root, relative);
     if (!pathsEqual(await fs.realpath(directory), directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory was redirected.');
@@ -437,11 +438,15 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         if (strictSymlinks) throw error('SNAPSHOT_UNSUPPORTED', `Cannot certify special file: ${name}`);
         continue;
       }
+      if (files.length >= maxFiles) {
+        if (strictLimits) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
+        truncatedFileCount += 1;
+        continue;
+      }
       const filename = path.join(root, name);
       if (!pathsEqual(await fs.realpath(filename), filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
       const inspected = await fs.lstat(filename);
-      if (!strictLimits && inspected.size > maxFileBytes) {
-        if (files.length >= maxFiles) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
+      if (!strictLimits && (inspected.size > maxFileBytes || totalBytes + inspected.size > maxTotalBytes)) {
         oversizedCount += 1;
         files.push({
           path: name,
@@ -462,6 +467,17 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         && cached.ctimeMs === inspected.ctimeMs
         && cached.bytes <= maxFileBytes
       ) {
+        if (!strictLimits && totalBytes + cached.bytes > maxTotalBytes) {
+          oversizedCount += 1;
+          files.push({
+            path: name,
+            content: null,
+            sha256: sha256(`oversized:${inspected.size}:${inspected.mtimeMs}`),
+            bytes: inspected.size,
+            oversized: true,
+          });
+          continue;
+        }
         totalBytes += cached.bytes;
         if (cached.bytes > maxFileBytes || totalBytes > maxTotalBytes || files.length >= maxFiles) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
         files.push({ path: name, content: cached.content, sha256: cached.sha256, bytes: cached.bytes });
@@ -469,6 +485,17 @@ export async function snapshotWorkspace(workspace, limits = {}) {
       }
       const content = await readBoundedFile(filename, maxFileBytes, 'SNAPSHOT_LIMIT', { expectedIdentity: inspected });
       if (!pathsEqual(await fs.realpath(filename), filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file changed during capture.');
+      if (!strictLimits && totalBytes + content.length > maxTotalBytes) {
+        oversizedCount += 1;
+        files.push({
+          path: name,
+          content: null,
+          sha256: sha256(`oversized:${content.length}:${inspected.mtimeMs}`),
+          bytes: content.length,
+          oversized: true,
+        });
+        continue;
+      }
       totalBytes += content.length;
       if (content.length > maxFileBytes || totalBytes > maxTotalBytes || files.length >= maxFiles) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
       const decoded = decodeText(content);
@@ -483,14 +510,21 @@ export async function snapshotWorkspace(workspace, limits = {}) {
   };
   await visit('');
   files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  const snapshotWarning = oversizedCount > 0
-    ? `${oversizedCount} file${oversizedCount === 1 ? '' : 's'} exceed the ${Math.round(maxFileBytes / 1024)} KiB inline snapshot limit and were indexed by metadata only.`
-    : null;
+  const warningParts = [];
+  if (oversizedCount > 0) {
+    warningParts.push(`${oversizedCount} file${oversizedCount === 1 ? '' : 's'} exceed the inline snapshot budget (${Math.round(maxFileBytes / 1024)} KiB/file or ${Math.round(maxTotalBytes / (1024 * 1024))} MiB total) and were indexed by metadata only.`);
+  }
+  if (truncatedFileCount > 0) {
+    warningParts.push(`${truncatedFileCount} additional file${truncatedFileCount === 1 ? '' : 's'} exceeded the ${maxFiles}-file snapshot cap and were omitted; use repo.glob or a subdirectory path to inspect them.`);
+  }
+  const snapshotWarning = warningParts.length ? warningParts.join(' ') : null;
   return {
     snapshotHash: sha256(JSON.stringify(files.map(({ path, sha256 }) => [path, sha256]))),
     files,
     totalBytes,
-    ...(oversizedCount > 0 ? { oversizedCount, snapshotWarning } : {}),
+    ...(oversizedCount > 0 ? { oversizedCount } : {}),
+    ...(truncatedFileCount > 0 ? { truncatedFileCount } : {}),
+    ...(snapshotWarning ? { snapshotWarning } : {}),
   };
 }
 
