@@ -1587,12 +1587,32 @@ $('#net-pop-shell')?.addEventListener('change', async (event) => {
     }
     const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
       method: 'PATCH',
-      body: JSON.stringify({ enabled: true, network: allowNet, timeoutMs: selectedData.task.execution?.timeoutMs || 30000 }),
+      body: JSON.stringify({ enabled: true, network: allowNet, sshAgent: allowNet ? Boolean(selectedData.task.execution?.sshAgent) : false, timeoutMs: selectedData.task.execution?.timeoutMs || 30000 }),
     });
     if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
     toast(allowNet ? 'Shell command network enabled for this chat.' : 'Shell command network disabled for this chat.');
   } catch (err) {
     toast(err?.message || 'Could not update shell network permission.');
+  } finally {
+    shellPermissionBusy = false;
+    syncSecurityPostureChrome();
+  }
+});
+$('#net-pop-ssh-agent')?.addEventListener('change', async (event) => {
+  const task = selectedId && selectedData?.task?.id === selectedId ? selectedData.task : null;
+  if (!task || shellPermissionBusy || shellNetworkBlock(task) || !task.execution?.network) return syncSecurityPostureChrome();
+  const allowSsh = event.target.checked;
+  shellPermissionBusy = true;
+  event.target.disabled = true;
+  try {
+    const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled: true, network: true, sshAgent: allowSsh, timeoutMs: selectedData.task.execution?.timeoutMs || 30000 }),
+    });
+    if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
+    toast(allowSsh ? 'SSH agent signing enabled for this chat (~/.ssh keys remain blocked).' : 'SSH agent disabled for this chat.');
+  } catch (err) {
+    toast(err?.message || 'Could not update SSH agent permission.');
   } finally {
     shellPermissionBusy = false;
     syncSecurityPostureChrome();
