@@ -109,7 +109,7 @@ document.body.insertAdjacentHTML('beforeend', `
     <p id="chat-edit-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="button" class="button button-secondary" id="chat-rewind">Rewind here</button><button type="submit" class="button button-primary" id="chat-edit-save">Save & regenerate</button></div>
   </form></dialog>
   <dialog id="generation-dialog" class="modal generation-modal" aria-labelledby="generation-title"><form id="generation-form">
-    <div class="modal-header"><h2 id="generation-title">Model controls</h2><button type="button" class="icon-button" data-close="generation-dialog" aria-label="Close model controls">×</button></div>
+    <div class="modal-header"><h2 id="generation-title">Params</h2><button type="button" class="icon-button" data-close="generation-dialog" aria-label="Close params">×</button></div>
     <details class="run-disclosure"><summary>Run details</summary><div id="generation-run"></div></details>
     <p class="field-help" id="generation-help"></p><div class="generation-fields">${generationFields.map(([key,label,min,max,step]) => `<label class="field-label" for="generation-${key}">${label}<input id="generation-${key}" name="${key}" type="number" min="${min}" max="${max}" step="${step}" placeholder="Model default"></label>`).join('')}</div>
     <p class="field-help">Drag a slider or type an exact value. Reset leaves the parameter at its default. Model limits are refreshed automatically. Seed is a repeatability hint; results may still vary.</p>
@@ -133,12 +133,30 @@ function renderConversationControls(task) {
   if (parallelOpt) parallelOpt.disabled = !isLiveRunning;
   if (deliveryEl && deliveryEl.value === 'parallel' && !isLiveRunning) deliveryEl.value = 'steer';
   const deliveryVal = deliveryEl?.value || 'steer';
-  if (deliveryEl) {
-    deliveryEl.title = deliveryVal === 'steer'
-      ? 'Send now: redirect the current reply at the next safe step'
-      : deliveryVal === 'parallel'
-        ? 'Ask alongside: get a separate answer without interrupting'
-        : 'Add to queue: send after the current reply finishes';
+  const deliveryWrap = $('#composer-delivery-label');
+  if (deliveryWrap) {
+    deliveryWrap.querySelectorAll('.delivery-pill').forEach((btn) => {
+      const mode = btn.getAttribute('data-delivery');
+      const active = mode === deliveryVal;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      if (mode === 'parallel') btn.disabled = !isLiveRunning;
+    });
+  }
+  const composerInput = $('#composer-input');
+  if (composerInput) {
+    if (!composerInput.dataset.defaultPlaceholder) {
+      composerInput.dataset.defaultPlaceholder = composerInput.getAttribute('placeholder') || '';
+    }
+    if (queued) {
+      composerInput.placeholder = deliveryVal === 'steer'
+        ? 'Steer this run at the next step…'
+        : deliveryVal === 'parallel'
+          ? 'Ask a side question without interrupting…'
+          : 'Queue a follow-up for after this turn…';
+    } else if (composerInput.dataset.defaultPlaceholder) {
+      composerInput.placeholder = composerInput.dataset.defaultPlaceholder;
+    }
   }
   const deliveryHelp = $('#composer-delivery-help');
   if (deliveryHelp) {
@@ -147,12 +165,22 @@ function renderConversationControls(task) {
   }
   $('#composer-parameters').disabled = isCancelled;
   const count = Object.keys(task?.generation || (!task ? generationDefaults() : {})).length;
-  $('#composer-parameters').textContent = count ? `Model controls · ${count}` : 'Model controls';
+  $('#composer-parameters').textContent = count ? `Params · ${count}` : 'Params';
   const controlsBar = document.querySelector('.conversation-controls');
   if (controlsBar) controlsBar.classList.toggle('is-idle', !queued && count === 0);
 }
 generationControls=window.ModelParameterControls($('#generation-dialog .generation-fields'));
 $('#composer-delivery').addEventListener('change', renderComposer);
+$('#composer-delivery-label')?.addEventListener('click', (event) => {
+  const btn = event.target instanceof Element ? event.target.closest('.delivery-pill') : null;
+  if (!btn || btn.disabled) return;
+  const mode = btn.getAttribute('data-delivery');
+  const deliveryEl = $('#composer-delivery');
+  if (!mode || !deliveryEl || deliveryEl.value === mode) return;
+  deliveryEl.value = mode;
+  renderComposer();
+  if (typeof updateComposerState === 'function') updateComposerState();
+});
 function refreshGenerationLimits(task, force=false) {
   const race=task?.answerRace || (!task ? RecoveryUI.preferences().answerRace : null);
   const ids=[...new Set([...(task?.providers || newConversationProviders()),...(race?.models || [])])];
@@ -307,7 +335,7 @@ $('#generation-form').addEventListener('submit', async event => {
     if (generationContext.taskId) await api(`/api/tasks/${encodeURIComponent(generationContext.taskId)}/generation`, { method:'PATCH', body:JSON.stringify(parameters) });
     else localStorage.setItem('g0dc0d3.generation.v1', JSON.stringify(parameters));
     $('#generation-dialog').close(); await refresh(); renderComposer();
-    if (generationContext.taskId) toast(runningNow ? 'Model controls saved — applies to next turn.' : 'Model controls saved.');
+    if (generationContext.taskId) toast(runningNow ? 'Params saved — applies to next turn.' : 'Params saved.');
   } catch (error) { $('#generation-error').textContent = error.message; }
   finally { submit.disabled = false; }
 });

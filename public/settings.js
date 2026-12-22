@@ -99,7 +99,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <p>Quickly revisit first-run connections or take the interactive walkthrough.</p>
         </div>
         <div class="setting-row"><div><h3>Inference connections &amp; permissions</h3><p>Change approvals, Shell, web tools, memory and provider access. Review connections.</p></div><button type="button" class="button button-secondary" data-open-setup>Review setup</button></div>
-        <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Smart Router, and model controls.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
+        <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Smart Router, and params.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
       </div>
 
       <div class="settings-card" id="settings-updates-card">
@@ -319,32 +319,12 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         </div>
         <div class="permission-presets" role="group" aria-label="Permission presets">
           ${workspacePermissionChoices().map(c => `<button type="button" class="permission-preset-card" data-permission-preset="${c.id}" aria-pressed="false">
-            <div class="perm-preset-head"><strong>${c.label}</strong></div><span>${c.desc}</span>
+            <div class="perm-preset-head"><strong>${c.label}</strong>${c.badge ? `<span class="perm-risk-badge ${c.badgeClass || ''}">${c.badge}</span>` : ''}</div><span>${c.desc}</span>
           </button>`).join('')}
         </div>
-        <p class="field-help">With Shell on, Balanced and Autonomous can run project code and check edits automatically in offline copies. Live folders, extra folders and network access require command review. Overseer can screen dependency installs with scripts disabled.</p>
-        <details><summary>More modes</summary>
-        <div class="permission-presets" role="group" aria-label="Additional presets">
-          <button type="button" class="permission-preset-card" data-permission-preset="permissive" aria-pressed="false">
-            <div class="perm-preset-head"><strong>YOLO (Auto-Run All)</strong><span class="perm-risk-badge risk-high">High risk</span></div>
-            <span>Runs edits and workspace commands automatically without confirmation prompts (hard blocks still apply).</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="auto" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Overseer (AI Screened)</strong><span class="perm-risk-badge risk-elevated">Elevated</span></div>
-            <span>Overseer screens shell commands, deletes &amp; fetches; pauses only when an action looks high-impact.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="acceptEdits" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Auto-Edit · Ask Commands</strong><span class="perm-risk-badge risk-moderate">Moderate</span></div>
-            <span>Auto-approves file edits; pauses to ask before shell commands, deletes &amp; commits.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="safe" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Ask Shell &amp; Deletes</strong><span class="perm-risk-badge risk-balanced">Balanced</span></div>
-            <span>Allows reads and edits. Asks for most commands, deletes, commits and MCP calls.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="default" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Ask Every Action</strong><span class="perm-risk-badge risk-strict">Strict</span></div>
-            <span>Pauses to confirm every file edit, delete, shell command, browser action, memory write, and git commit.</span>
-          </button>
+        <p class="field-help">With Shell on, Balanced and Overseer can run project code and check edits automatically in offline copies. Live folders, extra folders and network access require command review. Overseer can screen dependency installs with scripts disabled.</p>
+        <details><summary>Advanced modes</summary>
+        <div class="permission-presets" role="group" aria-label="Advanced presets">
           <button type="button" class="permission-preset-card" data-permission-preset="dontAsk" aria-pressed="false">
             <div class="perm-preset-head"><strong>Headless CI (No Prompts)</strong><span class="perm-risk-badge risk-strict">Locked</span></div>
             <span>Never prompts; silently denies shell commands, deletes, browser actions &amp; commits for unattended runs.</span>
@@ -865,7 +845,26 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <div id="settings-section-prompts" class="settings-subsection">
         <div class="settings-card">
           <div class="prompt-library-head"><div><h4>Prompt Commands (<code>!shortcuts</code>)</h4><p class="field-help">Save reusable <code>!tags</code> so you never re-type favorite instructions. Type <code>!</code> in chat to trigger.</p></div><button type="button" class="button button-primary" id="prompt-new">+ New command</button></div>
-          <div id="prompt-library"><label for="prompt-search" class="visually-hidden">Search prompt commands</label><input id="prompt-search" type="search" placeholder="Search commands by tag or text…" autocomplete="off"><div id="prompt-list"></div></div>
+          <div id="prompt-library">
+            <div class="prompt-mode-tabs" role="tablist" aria-label="Prompt command views">
+              <button type="button" class="prompt-mode-tab is-active" id="prompt-tab-mine" role="tab" aria-selected="true" aria-controls="prompt-pane-mine">My commands <span class="prompt-tab-count" id="prompt-mine-count"></span></button>
+              <button type="button" class="prompt-mode-tab" id="prompt-tab-catalog" role="tab" aria-selected="false" aria-controls="prompt-pane-catalog">Meta-Prompt Library <span class="prompt-tab-count" id="prompt-catalog-count"></span></button>
+            </div>
+            <div id="prompt-pane-mine" role="tabpanel" aria-labelledby="prompt-tab-mine">
+              <label for="prompt-search" class="visually-hidden">Search prompt commands</label>
+              <input id="prompt-search" type="search" placeholder="Search commands by tag or text…" autocomplete="off">
+              <div id="prompt-list"></div>
+            </div>
+            <div id="prompt-pane-catalog" role="tabpanel" aria-labelledby="prompt-tab-catalog" hidden>
+              <div class="prompt-catalog-toolbar">
+                <div class="prompt-catalog-cats" id="prompt-catalog-cats" role="tablist" aria-label="Meta-prompt categories"></div>
+                <button type="button" class="button button-quiet prompt-catalog-add-all" id="prompt-catalog-add-cat" hidden>+ Add category</button>
+              </div>
+              <label for="prompt-catalog-search" class="visually-hidden">Search meta-prompt library</label>
+              <input id="prompt-catalog-search" type="search" placeholder="Filter booklet by tag, topic, or technique…" autocomplete="off">
+              <div id="prompt-catalog-grid" class="prompt-catalog-grid"></div>
+            </div>
+          </div>
           <form id="prompt-editor" hidden>
             <label for="prompt-tag">Command tag</label><input id="prompt-tag" placeholder="!GRADE" required maxlength="33" spellcheck="false" autocomplete="off">
             <label for="prompt-body">Instructions</label><textarea id="prompt-body" rows="7" maxlength="6000" required></textarea>
@@ -994,7 +993,7 @@ $('#model-controls').hidden = false;
   atCard.innerHTML = `<div class="settings-card-head hypertuner-card-head">
     <div>
       <h4>HyperTuner <span class="acp-proto-badge">Empirical Bayes</span></h4>
-      <p>Passively learns optimal sampling archetypes (temperature, top_p, min_p, penalties) per model × task domain × reasoning effort from real verification, Conclave, Overseer, and user outcomes. Never overrides manual Model Controls sliders.</p>
+      <p>Passively learns optimal sampling archetypes (temperature, top_p, min_p, penalties) per model × task domain × reasoning effort from real verification, Conclave, Overseer, and user outcomes. Never overrides manual Params sliders.</p>
     </div>
     <button type="button" class="button button-secondary" id="hypertuner-reset-btn">Reset learned</button>
   </div>
@@ -1464,9 +1463,10 @@ function rulesSignature(rules) {
 
 function workspacePermissionChoices() {
   return [
-    { id: 'review', icon: '◎', label: 'Review', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
-    { id: 'balanced', icon: '⛨', label: 'Balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
-    { id: 'autonomous', icon: '✦', label: 'Autonomous', desc: 'Same local access as Balanced. Overseer screens browser actions and integrations. You decide if unavailable.' },
+    { id: 'review', icon: '◎', label: 'Review', badge: 'Strict', badgeClass: 'risk-strict', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
+    { id: 'balanced', icon: '⛨', label: 'Balanced', badge: 'Default', badgeClass: 'risk-balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
+    { id: 'auto', icon: '✦', label: 'Overseer', badge: 'AI Screened', badgeClass: 'risk-elevated', desc: 'Auto-allows edits and safe offline commands; Overseer AI screens other shell commands, deletes, fetches, browser actions and integrations.' },
+    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', badgeClass: 'risk-high', desc: 'Runs edits and workspace commands automatically without confirmation prompts (hard security protections still apply).' },
   ];
 }
 
@@ -1561,8 +1561,9 @@ function renderPermissionsSection() {
   setText('#permission-gate-scope-note', `${baseScopeNote}${autoOverseerHint}`);
   setText('#permission-gate-badge', permissionSummary(activeRules));
 
+  const visualPreset = preset === 'autonomous' ? 'auto' : preset === 'default' ? 'review' : (preset === 'safe' || preset === 'acceptEdits') ? 'balanced' : preset;
   $$('[data-permission-preset]').forEach(btn => {
-    const active = btn.dataset.permissionPreset === preset;
+    const active = btn.dataset.permissionPreset === visualPreset;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });

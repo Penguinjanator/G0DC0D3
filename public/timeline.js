@@ -434,7 +434,7 @@ function conversationWork(events, openDetails) {
   events = events.filter(e => e.type !== 'evaluation.completed' || e.data?.code !== 'UNREGISTERED_ACCEPTANCE');
   if (!events.length) return '';
   const key = `work-${events[0].id ?? events[0].seq}`;
-  const stepEvents = events.filter((event) => [
+  const stepEvents = events.filter((event) => event._foldedNarration || [
     'tool.completed', 'tool.failed', 'evaluation.completed', 'model.switched',
     'recovery.started', 'recovery.attempt', 'routing.reframe_retry', 'routing.strategy_changed',
     'routing.retry_scheduled', 'owner.refusal_reported', 'overseer.advised', 'overseer.coached', 'overseer.audited', 'overseer.judged', 'hook.blocked',
@@ -531,6 +531,9 @@ function conversationWork(events, openDetails) {
   };
 
   const rowsHtml = stepEvents.map((event) => {
+    if (event._foldedNarration) {
+      return `<div class="work-folded-note">${escapeHTML(event._narrationText)}</div>`;
+    }
     const s = humanizeToolStep(event);
     const stepKey = `step-${event.id ?? event.seq}`;
     const [dotCls, dotSym] = stepIndicator(s);
@@ -584,6 +587,7 @@ function resultSummary(task, events, diff) {
   const exit = lastRun?.data.result?.exitCode;
   const changed = diff.length;
   const count = task.checks?.length || 0;
+  if (task.workspaceKind === 'conversation' && !task.sourcePath && !task.fixtureId && !count && !changed && !verified) return '';
   const configured = count && task.checksContractVersion === (task.contractVersion || 1);
   const needsShell = configured && !task.execution?.enabled && task.checks.some(c => !VerificationUI.isFile(c.command));
   const locked = task.sourceBusy || isCrewBusy(task) || task.pendingMessages?.length || task.draining;
@@ -739,6 +743,22 @@ function renderTimeline(events, total, task) {
         'code.applied': 'Applied ' + data.provider + ' patch', 'code.checked': (data.cancelled ? 'Check cancelled' : data.timedOut ? 'Check timed out' : 'Check exited ' + data.exitCode) + ' · ' + (data.command || ''), 'code.removed': 'Worktree removed' };
       messages.push('<div class="code-receipt"><span class="brand-mark" aria-hidden="true"></span><strong class="wordmark" role="img" aria-label="GodCode">GODCODƎ</strong><span>' + escapeHTML(summary[event.type] || event.type) + '</span></div>');
     } else if (event.type === 'model.response' && !event.data?.superseded && typeof assistantText === 'string' && assistantText.trim()) {
+      const isToolNarration = event.data?.response?.type === 'tool';
+      let hasLaterTurnStep = false;
+      if (isToolNarration) {
+        for (let next = evIdx + 1; next < conversationEvents.length; next++) {
+          const nxt = conversationEvents[next];
+          if (nxt.type === 'user.message' || nxt.type === 'code.intent') break;
+          if (nxt.type === 'tool.completed' || nxt.type === 'tool.failed' || (nxt.type === 'model.response' && !nxt.data?.superseded)) {
+            hasLaterTurnStep = true;
+            break;
+          }
+        }
+      }
+      if (isToolNarration && (!inActiveTurn(evIdx) || hasLaterTurnStep)) {
+        work.push({ ...event, _foldedNarration: true, _narrationText: assistantText.trim() });
+        continue;
+      }
       flush();
       const id = event.data.providerId;
       const provider = providerById(id);
@@ -747,8 +767,8 @@ function renderTimeline(events, total, task) {
         messages.push(`<details class="overseer-audited-draft" data-disclosure="${escapeHTML(draftKey)}" ${openDetails.has(draftKey) ? 'open' : ''}><summary>Earlier draft sent back for revision by Overseer (${escapeHTML(provider ? provider.label : id || 'worker')})</summary><div class="overseer-audited-draft-body">${formatMessageBody(assistantText, true)}</div></details>`);
         continue;
       }
-      // Tool-turn progress asides (Codex/Antigravity-style inline commentary between tool batches)
-      if (event.data?.response?.type === 'tool' && event !== finalAssistantEvent) {
+      // Until the next step arrives, this is live progress, even if it is the latest response.
+      if (isToolNarration) {
         messages.push(`<div class="agent-aside" data-aside-seq="${escapeHTML(String(event.seq ?? ''))}"><span class="agent-aside-dot" aria-hidden="true"></span><div class="agent-aside-body">${formatMessageBody(assistantText, true)}</div></div>`);
         continue;
       }

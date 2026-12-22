@@ -120,9 +120,16 @@ export class ToolLoop {
     if (opened || closed || (action && !['wait', 'hover', 'scroll'].includes(action))) {
       // A new local document needs fresh input. Keep the batch guard, remote
       // actions, failed dispatches and reload itself protected against repeats.
+      // Navigating to a different URL makes returning to a previously visited URL
+      // stateful rather than an idempotent duplicate, and invalidates prior page evals.
+      const currentSig = this.signature(call);
       const page = (opened || action === 'reload') && previewPage(result.url);
       for (const [key, row] of this.recent) {
-        if (row.textRead || (closed && row.tool === 'browser.open') || (opened && row.tool === 'browser.close')
+        if (row.textRead
+            || (closed && row.tool === 'browser.open')
+            || (opened && row.tool === 'browser.close')
+            || (opened && row.tool === 'browser.open' && key !== currentSig)
+            || (opened && row.tool === 'browser.eval')
             || (row.previewPage && row.previewPage === page)) this.recent.delete(key);
       }
     }

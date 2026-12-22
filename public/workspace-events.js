@@ -2017,7 +2017,7 @@ function renderEffortPopover() {
     </div>
     ${hints ? `<small>${escapeHTML(local.stack)} · Context limits, retries and server settings can change these requests.</small>` : ''}
     <div class="ultra-popover-foot">
-      <button type="button" class="button button-quiet effort-open-params" data-effort-open-params>Sampling &amp; Model controls…</button>
+      <button type="button" class="button button-quiet effort-open-params" data-effort-open-params>Params…</button>
       <button type="button" class="button button-quiet" data-effort-open-hypertuner>HyperTuner</button>
     </div>`;
   positionEffortPopover();
@@ -2169,7 +2169,7 @@ function renderPermissionsPopover() {
       ${workspacePermissionChoices().map(c => `<button type="button" class="ultra-pop-card effort-pop-card${current === c.id ? ' active' : ''}" role="radio" aria-checked="${current === c.id}" data-perm-choice="${c.id}"><strong><span aria-hidden="true">${c.icon}</span><span>${escapeHTML(c.label)}</span></strong><span>${c.desc}</span></button>`).join('')}
     </div>
     <div class="ultra-popover-foot">
-      <button type="button" class="button button-quiet" data-perm-open-settings>More modes and rules →</button>
+      <button type="button" class="button button-quiet" data-perm-open-settings>Custom rules &amp; advanced →</button>
     </div>`;
   positionPermissionsPopover();
 }

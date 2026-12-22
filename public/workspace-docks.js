@@ -2525,6 +2525,8 @@ async function refresh() {
       window.G0DNativeApps?.observeTasks(state.tasks, data.harnessActivity);
       window.G0DAlerts?.observeTasks(state.tasks);
       window.G0DAlerts?.observeSchedulesSummary(state.schedulesSummary);
+      window.G0DNotifications?.observeTasks(state.tasks);
+      window.G0DNotifications?.render();
       const mode = state.privacy?.settings;
       const catalogKey = [state.veniceConnectionId, mode?.privateOnly, mode?.strictZdr, mode?.localOnly].join('|');
       if (state.veniceConnectionId && veniceCatalogConnection !== catalogKey) {

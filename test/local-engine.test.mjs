@@ -365,8 +365,21 @@ test('local-engine: failed first install keeps managed trust but a pinned extern
     await fs.writeFile(path.join(dir, 'local-engine-install-receipt.json'), JSON.stringify({
       path: await fs.realpath(partial), sha256: createHash('sha256').update('partial install').digest('hex'),
     }));
+    // Distinct Windows file IDs can round to the same Number. Simulate that on every OS.
+    const managedPath = await fs.realpath(partial);
+    const stat = fs.stat;
+    const mockStat = t.mock.method(fs, 'stat', async (file, options) => {
+      const info = await stat(file, options);
+      if (file === managedPath || file === realExternal) {
+        const id = file === managedPath ? 2n ** 54n : 2n ** 54n + 1n;
+        info.ino = options?.bigint ? id : Number(id);
+      }
+      return info;
+    });
     assert.equal((await pinned.getStatus()).binaryPath, realExternal);
     await assert.rejects(() => pinned.start({ modelPath }), err => err === spawnReached);
+    mockStat.mock.restore();
+    assert.equal((await pinned.getStatus()).binaryPath, realExternal);
     const receiptPath = path.join(dir, 'local-engine-install-receipt.json');
     const validReceipt = await fs.readFile(receiptPath);
     await fs.writeFile(receiptPath, '{not json');
