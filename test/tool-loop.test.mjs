@@ -797,3 +797,28 @@ test('literal DOM text can be read again after a click and unchanged polling sti
   const last = new ToolLoop(READ_ONLY_TOOLS, 4, [...again.recent.values()]);
   assert.equal(last.take({ ...poll, id: 'last' }).error.code, 'CIRCUIT_BREAKER_TRIGGERED');
 });
+
+test('navigating browser.open A -> B -> A is stateful and clears prior page evals while A -> A still dedupes', () => {
+  const openA = { id: 'open-a1', name: 'browser.open', args: { url: 'https://example.org/a' } };
+  const openB = { id: 'open-b1', name: 'browser.open', args: { url: 'https://example.org/b' } };
+  const evalLen = { id: 'eval-1', name: 'browser.eval', args: { expression: 'document.body.innerText.slice(0, 100)' } };
+  const t1 = new ToolLoop(READ_ONLY_TOOLS, 1);
+  assert.equal(t1.take(openA), null);
+  t1.afterEffect(openA, { ok: true, url: 'https://example.org/a' });
+  assert.equal(t1.take(evalLen), null);
+  t1.afterEffect(evalLen, { ok: true, url: 'https://example.org/a' });
+
+  // Immediate repeat of A -> A still triggers REPEAT_DETECTED
+  const tRepeat = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  assert.equal(tRepeat.take({ ...openA, id: 'open-a-dup' }).code, 'REPEAT_DETECTED');
+
+  // Navigating to B invalidates A and prior page evals
+  const t2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  assert.equal(t2.take(openB), null);
+  t2.afterEffect(openB, { ok: true, url: 'https://example.org/b' });
+  assert.equal(t2.take({ ...evalLen, id: 'eval-on-b' }), null);
+
+  // Returning to A after visiting B succeeds without REPEAT_DETECTED or CIRCUIT_BREAKER_TRIGGERED
+  const t3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...t2.recent.values()]);
+  assert.equal(t3.take({ ...openA, id: 'open-a-return' }), null);
+});

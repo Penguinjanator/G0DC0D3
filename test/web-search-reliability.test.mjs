@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDuckDuckGoHtml, safeWebSearch } from '../src/web-fetch.mjs';
+import { parseDuckDuckGoHtml, safeWebFetch, safeWebSearch } from '../src/web-fetch.mjs';
 
 test('search tolerates ordinary HTML attribute and class-list variations', async () => {
   const html = `<main><div class='web-result result highlighted'>
@@ -34,4 +34,28 @@ test('search only unwraps the search provider redirect format and ignores non-we
     <div class="result"><a class="result__a" href="${providerPage}">Provider help</a></div>
     <div class="result"><a class="result__a" href="mailto:hello@example.org">Email</a></div>`;
   assert.deepEqual(parseDuckDuckGoHtml(html).map(result => result.url), [ownQuery, providerPage]);
+});
+
+test('safeWebFetch paginates large text files cleanly via offset, totalChars, and nextOffset', async () => {
+  const payload = 'A'.repeat(600) + 'B'.repeat(600) + 'C'.repeat(200);
+  const fetchImpl = async () => new Response(payload, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  const p1 = await safeWebFetch({ url: 'https://example.org/big.txt', maxChars: 600 }, { fetchImpl, lookup });
+  assert.equal(p1.offset, 0);
+  assert.equal(p1.totalChars, 1400);
+  assert.equal(p1.nextOffset, 600);
+  assert.equal(p1.truncated, true);
+  assert.equal(p1.content, 'A'.repeat(600));
+
+  const p2 = await safeWebFetch({ url: 'https://example.org/big.txt', maxChars: 600, offset: p1.nextOffset }, { fetchImpl, lookup });
+  assert.equal(p2.offset, 600);
+  assert.equal(p2.nextOffset, 1200);
+  assert.equal(p2.truncated, true);
+  assert.equal(p2.content, 'B'.repeat(600));
+
+  const p3 = await safeWebFetch({ url: 'https://example.org/big.txt', maxChars: 600, offset: p2.nextOffset }, { fetchImpl, lookup });
+  assert.equal(p3.offset, 1200);
+  assert.equal(p3.nextOffset, undefined);
+  assert.equal(p3.truncated, false);
+  assert.equal(p3.content, 'C'.repeat(200));
 });
