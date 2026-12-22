@@ -2440,28 +2440,28 @@ details[open] > .thinking-summary .thinking-live-headline {
   margin-left: 0;
 }
 
-/* Hanging disclosure glyphs in left gutter when viewport has breathing room */
-@media (min-width: 641px) {
-  .message-assistant .thinking-block:not(.thinking-embedded) > .thinking-summary > .thinking-icon,
-  #stream-slot .thinking-block:not(.thinking-embedded) > .thinking-summary > .thinking-icon {
+/* Hanging disclosure glyphs in left gutter ONLY when chat is wide & centered (never collide with sidebar border when condensed or a right dock is open) */
+@media (min-width: 1080px) {
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) .message-assistant .thinking-block:not(.thinking-embedded) > .thinking-summary > .thinking-icon,
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) #stream-slot .thinking-block:not(.thinking-embedded) > .thinking-summary > .thinking-icon {
     position: absolute;
-    left: -17px;
+    left: -16px;
     top: 50%;
     transform: translateY(-50%);
-    width: 13px;
+    width: 12px;
     text-align: center;
   }
-  .message-assistant .thinking-block:not(.thinking-embedded)[open] > .thinking-summary > .thinking-icon,
-  #stream-slot .thinking-block:not(.thinking-embedded)[open] > .thinking-summary > .thinking-icon {
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) .message-assistant .thinking-block:not(.thinking-embedded)[open] > .thinking-summary > .thinking-icon,
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) #stream-slot .thinking-block:not(.thinking-embedded)[open] > .thinking-summary > .thinking-icon {
     transform: translateY(-50%) rotate(90deg);
   }
-  .conversation > .work-group-rail:not([open]) > .work-group-summary::before,
-  #timeline-history > .work-group-rail:not([open]) > .work-group-summary::before {
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) .conversation > .work-group-rail:not([open]) > .work-group-summary::before,
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) #timeline-history > .work-group-rail:not([open]) > .work-group-summary::before {
     position: absolute;
-    left: -17px;
+    left: -16px;
     top: 50%;
     transform: translateY(-50%);
-    width: 13px;
+    width: 12px;
     text-align: center;
   }
 }
