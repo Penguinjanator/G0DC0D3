@@ -8,7 +8,7 @@ import { inferModelFamily, providerObservedStats } from './learning.mjs';
 import { adviseUnblock } from './overseer.mjs';
 import { classifyPromptDomain } from './ultra-router.mjs';
 import { effectiveTurnTimeoutMs, normalizeEffort } from './context-builder.mjs';
-import { catalogWaitKey } from './runtime-helpers.mjs';
+import { catalogWaitKey, taskSnapshot } from './runtime-helpers.mjs';
 import { MAX_TOOL_CALLS_PER_RESPONSE, MAX_TOOL_BATCH_REPAIRS, toolBatchRepairGuidance } from './tool-batch.mjs';
 
 export class RuntimeRecoveryMixin {
@@ -492,11 +492,15 @@ export class RuntimeRecoveryMixin {
       const curProvider = this.providers.get(task.providerId);
       const curOut = profile?.maxOutputTokens || curProvider?.capabilities?.outputTokens?.initial || 8192;
       const nextOut = Math.max(2048, Math.min(8192, Math.floor(curOut / 2)));
+      let compaction = 'skipped';
       try {
-        if (typeof this._compactHybrid === 'function') {
-          await this._compactHybrid(id, task, await taskSnapshot(task.workspace), 'context_overflow_auto_heal', { allowSemantic: false, expectedEpoch: epoch });
-        }
-      } catch {}
+        const updated = await this._compactHybrid(id, task, await taskSnapshot(task.workspace), 'context_overflow_auto_heal', { allowSemantic: false, expectedEpoch: epoch, signal });
+        if (updated?.epoch === epoch && updated.eventSeq === task.eventSeq && updated.workingSummary) compaction = 'completed';
+      } catch {
+        // Keep the cheaper retry available. Never copy paths or transcript data into errors.
+        compaction = 'failed';
+      }
+      if (!this._current(id, epoch, signal)) return;
       return this.store.updateTask(id, current => {
         if (current.epoch !== epoch || current.status === 'cancelled') return current;
         current.routing ||= {};
@@ -513,7 +517,8 @@ export class RuntimeRecoveryMixin {
         diagnosis: 'context_overflow',
         before: profile,
         requestProfile: { ...(profile || {}), maxOutputTokens: nextOut },
-        reason: `Context/KV limit reached; compacted history and clamped max_tokens to ${nextOut} for same-model retry.`,
+        compaction,
+        reason: `History compaction ${compaction}. Retrying the same model with an output limit of ${nextOut} tokens.`,
       });
     }
     if (task.policy.mode === 'ask') {
