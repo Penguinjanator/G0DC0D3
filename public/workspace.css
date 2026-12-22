@@ -6,14 +6,14 @@ body { overflow: hidden; }
 .sidebar { grid-column: 1; grid-row: 1 / -1; container: sidebar / inline-size; display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 12px 10px 12px; border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; overflow-x: hidden; }
 .sidebar > * { flex-shrink: 0; min-width: 0; }
 .sidebar-brand-row { position: relative; display: flex; align-items: center; justify-content: center; min-height: 28px; margin: 1px 0 9px; }
-.sidebar-brand-row .brand { flex: 1; min-width: 0; margin: 0; }
+.sidebar-brand-row .brand { flex: 1; min-width: 0; margin: 0; justify-content: center; }
 .sidebar-notif-btn { position: relative; color: var(--muted); }
 .sidebar-notif-btn:hover, .sidebar-notif-btn[aria-expanded="true"] { color: var(--text); background: var(--panel-raised); }
 .sidebar-notif-btn.has-unread { color: var(--text); }
 .sidebar-notif-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.notif-count-badge { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: var(--violet); color: var(--on-accent); font-size: .625rem; font-weight: 700; line-height: 14px; text-align: center; pointer-events: none; }
+.notif-count-badge { position: absolute; top: 3px; right: 12px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: var(--violet); color: var(--on-accent); font-size: .625rem; font-weight: 700; line-height: 14px; text-align: center; pointer-events: none; }
 .notif-count-badge.is-urgent { background: var(--red); color: var(--bg); }
-.theme-popover.notifications-popover { top: 56px; bottom: auto; width: min(360px, calc(100vw - 28px)); max-height: min(76dvh, 560px, calc(100dvh - 68px)); display: flex; flex-direction: column; }
+.theme-popover.notifications-popover { width: min(360px, calc(100vw - 28px)); max-height: min(76dvh, 560px, calc(100dvh - 68px)); display: flex; flex-direction: column; }
 .notifications-popover-body { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; padding-right: 2px; }
 .notif-item { display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-soft); }
 .notif-item.is-high { border-color: color-mix(in srgb, var(--red) 42%, var(--line)); }
