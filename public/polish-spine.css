@@ -2380,3 +2380,142 @@ details[open] > .thinking-summary .thinking-live-headline {
 .artifact-draft-meta {
   font-variant-numeric: tabular-nums;
 }
+
+/* ==========================================================================
+   !zen Timeline Hierarchy (Variant B — Swiss Hanging Gutter)
+   All readable text — AI prose, reasoning/tool labels, and GODMODƎ system
+   notices — locks onto one crisp 0px vertical reading spine. Disclosure
+   glyphs (◇ / ▸) hang quietly in the left gutter on wide viewports.
+   ========================================================================== */
+
+/* Layer 1: Thinking blocks (standalone & live — flush text, hanging ◇ glyph) */
+.message-assistant .thinking-block:not(.thinking-embedded),
+#stream-slot .thinking-block:not(.thinking-embedded) {
+  width: 100%;
+  max-width: 100%;
+  margin: 2px 0 10px 0;
+  padding-left: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.message-assistant .thinking-block:not(.thinking-embedded) > .thinking-summary,
+#stream-slot .thinking-block:not(.thinking-embedded) > .thinking-summary {
+  position: relative;
+  min-height: 24px;
+  padding: 2px 6px 2px 0;
+  font-size: .78rem;
+  color: var(--muted);
+}
+.message-assistant .thinking-block:not(.thinking-embedded)[open] > .thinking-body,
+#stream-slot .thinking-block:not(.thinking-embedded)[open] > .thinking-body {
+  margin-top: 6px;
+}
+
+/* Layer 1: Tool activity rollups & live work rail (flush text, hanging ▸ glyph) */
+.conversation > .work-group-rail:not([open]),
+#timeline-history > .work-group-rail:not([open]) {
+  width: 100%;
+  max-width: 100%;
+  margin: 2px 0 6px 0;
+  padding-left: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.conversation > .work-group-rail:not([open]) > .work-group-summary,
+#timeline-history > .work-group-rail:not([open]) > .work-group-summary {
+  position: relative;
+  min-height: 24px;
+  padding: 2px 6px 2px 0;
+  font-size: .78rem;
+  color: var(--muted);
+}
+.conversation > .work-group-rail[open],
+#timeline-history > .work-group-rail[open],
+.conversation .live-work-rail {
+  width: 100%;
+  max-width: 100%;
+  margin-left: 0;
+}
+
+/* Hanging disclosure glyphs in left gutter ONLY when chat is wide & centered (never collide with sidebar border when condensed or a right dock is open) */
+@media (min-width: 1080px) {
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) .message-assistant .thinking-block:not(.thinking-embedded) > .thinking-summary > .thinking-icon,
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) #stream-slot .thinking-block:not(.thinking-embedded) > .thinking-summary > .thinking-icon {
+    position: absolute;
+    left: -16px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 12px;
+    text-align: center;
+  }
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) .message-assistant .thinking-block:not(.thinking-embedded)[open] > .thinking-summary > .thinking-icon,
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) #stream-slot .thinking-block:not(.thinking-embedded)[open] > .thinking-summary > .thinking-icon {
+    transform: translateY(-50%) rotate(90deg);
+  }
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) .conversation > .work-group-rail:not([open]) > .work-group-summary::before,
+  body:not(.visualizer-open):not(.conclave-open):not(.browser-open):not(.artifact-open) #timeline-history > .work-group-rail:not([open]) > .work-group-summary::before {
+    position: absolute;
+    left: -16px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 12px;
+    text-align: center;
+  }
+}
+
+/* Layer 2: System / GODMODƎ runtime notices — flush-aligned quiet callout */
+.message.message-system {
+  width: 100%;
+  max-width: 100%;
+  margin: 10px 0;
+  padding: 10px 14px;
+  gap: 10px;
+  align-items: flex-start;
+  border: 1px solid var(--line-subtle);
+  border-left: 2px solid var(--muted);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel-soft) 74%, transparent);
+}
+.message.message-system .message-avatar {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  margin-top: 1px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: .82rem;
+}
+.message.message-system .message-header {
+  min-height: 18px;
+  margin-bottom: 3px;
+  gap: 6px;
+}
+.message.message-system .message-author {
+  font-size: .74rem;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.message.message-system .message-body {
+  font-size: .84rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.message.message-system .message-body p:last-child {
+  margin-bottom: 0;
+}
+
+/* Composer entry: remove decorative '>' chevron for clean !zen alignment */
+.composer-entry::before,
+.workspace:has(#welcome:not(.hidden)) .composer-entry::before,
+.composer-shell.composer-compact:not(.composer-options-open) .composer-entry::before {
+  content: none;
+  display: none;
+}
+.composer-entry #composer-input {
+  padding-left: 0;
+}
