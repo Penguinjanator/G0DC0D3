@@ -482,6 +482,9 @@ test('Local model inline <think> streaming splitter, HF recommended parameter au
   const preOpened = splitInlineThinkTags('internal chain of thought\n</think>\nVisible reply');
   assert.equal(preOpened.thinking, 'internal chain of thought');
   assert.equal(preOpened.text, 'Visible reply');
+  for (const close of ['</think>', '</THOUGHT>', '<|/thought|>']) {
+    assert.deepEqual(splitInlineThinkTags('draft only' + close + '\n'), { text: '', thinking: 'draft only' });
+  }
 
   // 2. Extract recommended parameters from generation_config.json and README.md fallback
   const fromGenCfg = extractRecommendedParameters({
