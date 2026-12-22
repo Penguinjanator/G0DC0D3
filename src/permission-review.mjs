@@ -1,5 +1,15 @@
 import { timerIterations } from './task-timers.mjs';
 
+// Older tasks may have a retry prompt stored in the working fields.
+// A worker's assignment or a model's restatement is never owner authority.
+export function ownerRequest(task) {
+  const latest = task?.followups?.at(-1);
+  return {
+    objective: task?.routing?.originalObjective ?? task?.objective ?? '',
+    latestRequest: latest?.originalMessage ?? latest?.message ?? '',
+  };
+}
+
 // Keep the common policy stable. Only include the relevant tool family's guidance.
 function toolGuidance(tool) {
   if (tool === 'process.run' || tool === 'process.start') return [

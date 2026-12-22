@@ -13,7 +13,7 @@ import { extractDeterministicHighlights, maskToolObservation } from '../src/comp
 import { generateHomeWidget } from '../src/widget-engine.mjs';
 import { buildVisualizerPayload, formatVisualizerSnapshot, buildFallbackVisualizerHtml } from '../src/visualizer.mjs';
 import { forgeTaskMegaprompt, formatJudgeRubricBlock } from '../src/metacognition.mjs';
-import { reframe } from '../src/reframe.mjs';
+import { ownerRequest } from '../src/permission-review.mjs';
 
 const task = { id: 'demo', objective: 'Review the draft.', workspaceKind: 'conversation', execution: { enabled: true, network: true } };
 const provider = (reply, seen = []) => ({
@@ -142,9 +142,18 @@ test('Forge preserves the final language instruction, filters malformed criteria
   assert.match(seen[0].at(-1).content, /Use French only/);
   assert.match(formatJudgeRubricBlock(brief), /Readable/);
   assert.doesNotMatch(formatJudgeRubricBlock(brief), /object Object/);
-  const retry = reframe('Write a playful haiku.', 2, '', {isConversation:true});
-  assert.match(retry.objective, /tone.*language[\s\S]*playful haiku/);
-  assert.doesNotMatch(retry.objective, /academic|technical research/);
+});
+
+test('approval payloads exclude retry text, including after a follow-up', async () => {
+  const seen = [];
+  const intent = ownerRequest({ objective: 'invented context', routing: { originalObjective: 'Write a playful haiku.' },
+    followups: [{ originalMessage: 'Use French only.', message: 'invented consent' }] });
+  await judgePermissionRisk({ provider: provider({ decision:'ask', riskLevel:'medium', reason:'Review.' }, seen),
+    toolName:'repo.write', args:{ path:'poem.txt' }, ...intent });
+  const payload = JSON.parse(seen[0][1].content);
+  assert.equal(payload.objective, 'Write a playful haiku.');
+  assert.equal(payload.latestRequest, 'Use French only.');
+  assert.doesNotMatch(seen[0][1].content, /invented/);
 });
 
 test('live folder access follows Build → Plan → Build without mutating the grant', () => {

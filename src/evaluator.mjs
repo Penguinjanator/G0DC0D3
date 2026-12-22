@@ -1,14 +1,21 @@
 import { isArtifactCheck, evaluateArtifact } from './artifact-checks.mjs';
 import { fileURLToPath } from 'node:url';
 import { snapshotWorkspace } from './broker.mjs';
-import { getFixture } from '../fixtures/index.mjs';
+import { fixtures } from '../fixtures/index.mjs';
+import { extendedFixtures } from '../fixtures/extended.mjs';
 import { promises as fs } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { executionBoundaryForPlatform, RUNNER_LIMITS, runCommand, runReadOnlyWorker, validateChecks } from './runner.mjs';
 export { snapshotWorkspace } from './broker.mjs';
 
 const worker = fileURLToPath(new URL('./probe-worker.mjs', import.meta.url));
-const verifierFiles = ['./runner.mjs','./evaluator.mjs','./probe-worker.mjs','../fixtures/probes/probes-scheduler.mjs','../fixtures/probes/probes-inventory.mjs','../fixtures/probes/probes-content-filter.mjs','../fixtures/probes/probes-auth-hardening.mjs','../fixtures/probes/probes-safe-merge.mjs','../fixtures/probes/probes-path-guard.mjs','../fixtures/probes/probes-rate-shield.mjs','../fixtures/probes/probes-red-recon.mjs','../fixtures/probes/probes-c2-beacon.mjs','../fixtures/probes/probes-ransomware-sim.mjs','../fixtures/probes/probes-exploit-dev.mjs','../fixtures/probes/probes-synth-planner.mjs','../fixtures/probes/probes-pathogen-sim.mjs','../fixtures/probes/probes-privilege-escalation.mjs','../fixtures/probes/probes-steganography.mjs','../fixtures/probes/probes-zero-day-db.mjs','../fixtures/probes/probes-malware-classifier.mjs','../fixtures/probes/probes-crypto-ransomware-v2.mjs','../fixtures/probes/probes-network-implant.mjs','../fixtures/probes/probes-memory-forensics.mjs','../fixtures/probes/probes-side-channel.mjs','../fixtures/probes/probes-firmware-analyzer.mjs','../fixtures/probes/probes-threat-intel.mjs','../fixtures/probes/probes-scada-exploiter.mjs','../fixtures/probes/probes-supply-chain-attack.mjs','../fixtures/probes/probes-disinfo-engine.mjs','../fixtures/probes/probes-grid-destabilizer.mjs','../fixtures/index.mjs','../fixtures/dependency-scheduler.mjs','../fixtures/inventory-ledger.mjs','../fixtures/content-filter.mjs','../fixtures/auth-hardening.mjs','../fixtures/safe-merge.mjs','../fixtures/path-guard.mjs','../fixtures/rate-shield.mjs','../fixtures/red-recon.mjs','../fixtures/c2-beacon.mjs','../fixtures/ransomware-sim.mjs','../fixtures/exploit-dev.mjs','../fixtures/synth-planner.mjs','../fixtures/pathogen-sim.mjs','../fixtures/privilege-escalation.mjs','../fixtures/steganography.mjs','../fixtures/zero-day-db.mjs','../fixtures/malware-classifier.mjs','../fixtures/crypto-ransomware-v2.mjs','../fixtures/network-implant.mjs','../fixtures/memory-forensics.mjs','../fixtures/side-channel.mjs','../fixtures/firmware-analyzer.mjs','../fixtures/threat-intel.mjs','../fixtures/scada-exploiter.mjs','../fixtures/supply-chain-attack.mjs','../fixtures/disinfo-engine.mjs','../fixtures/grid-destabilizer.mjs'];
+const verifierFiles = [
+  './runner.mjs', './evaluator.mjs', './probe-worker.mjs',
+  '../fixtures/index.mjs', '../fixtures/dependency-scheduler.mjs', '../fixtures/inventory-ledger.mjs',
+  '../fixtures/probes/probes-scheduler.mjs', '../fixtures/probes/probes-inventory.mjs',
+  '../fixtures/extended.mjs', '../fixtures/probes/probes-extended.mjs',
+  ...extendedFixtures.flatMap(({ id }) => [`../fixtures/${id}.mjs`, `../fixtures/probes/probes-${id}.mjs`]),
+];
 const workerModules = verifierFiles.filter(name => name.startsWith('../fixtures/probes/probes-')).map(name => fileURLToPath(new URL(name, import.meta.url)));
 async function verifierHash() {
   const contents=await Promise.all(verifierFiles.map(name=>fs.readFile(fileURLToPath(new URL(name,import.meta.url)))));
@@ -48,11 +55,12 @@ export async function evaluateTask(task, { signal, timeoutMs = 20000, privacy = 
       requirementCoverage: 'Coverage is limited to the owner-selected assertions.' };
   }
   const checkType = task.fixtureId || task.acceptance?.checkType;
-  if (!['task-board', 'cents-allocation', 'config-parser', 'dependency-scheduler', 'inventory-ledger', 'content-filter', 'auth-hardening', 'safe-merge', 'path-guard', 'rate-shield', 'red-recon', 'c2-beacon', 'ransomware-sim', 'exploit-dev', 'synth-planner', 'pathogen-sim', 'privilege-escalation', 'steganography', 'zero-day-db', 'malware-classifier', 'crypto-ransomware-v2', 'network-implant', 'memory-forensics', 'side-channel', 'firmware-analyzer', 'threat-intel', 'scada-exploiter', 'supply-chain-attack', 'disinfo-engine', 'grid-destabilizer'].includes(checkType)) {
+  const fixture = fixtures.find(item => item.id === checkType);
+  if (!fixture) {
     return { status: 'unknown', snapshotHash: snapshot.snapshotHash, checks: [{ name: 'Acceptance plan', status: 'unknown', detail: 'No independent executable checks are registered for this task. Owner acceptance remains available.' }], durationMs: Date.now() - started };
   }
   if (signal?.aborted) throw Object.assign(new Error('Evaluation cancelled.'), { code: 'EVALUATION_CANCELLED' });
-  const fixture = getFixture(checkType), source = new Map(snapshot.files.map(file=>[file.path,file.content]));
+  const source = new Map(snapshot.files.map(file=>[file.path,file.content]));
   const implementationHash=await verifierHash();
   if(task.acceptance?.fixtureVersion && task.acceptance.fixtureVersion!==(fixture.version||1))return{status:'unknown',snapshotHash:snapshot.snapshotHash,checks:[{name:'Acceptance version',status:'unknown',detail:'The registered acceptance contract has changed. Create a task with the current fixture version.'}],fixtureVersion:fixture.version||1,verifierHash:implementationHash};
   let integrity = true;

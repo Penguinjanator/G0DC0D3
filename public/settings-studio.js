@@ -73,7 +73,7 @@ function renderSettingsSearchResults(rawQuery) {
   if (!box) return;
   if (!q) {
     box.classList.add('hidden');
-    box.innerHTML = '';
+    box.textContent = '';
     showSettingsPage(settingsPane);
     box._targets = [];
     return;
@@ -309,80 +309,12 @@ async function toggleUltra(task) {
   recoveryToggleBusy = true;
   renderComposer(); syncSettingsLocks();
   try {
-    let view = RecoveryUI.presentation(task, Date.now(), newConversationProviders());
-    if (view.locked) {
-      const scope = task?.id || null;
-      const lock = modelSelectionLock(task);
-      if (lock) { toast(lock); return; }
-      try {
-        await loadVeniceCatalog();
-        if (scope && selectedId !== scope) return;
-        const primary = task?.providerId || newConversationProviders()[0];
-        const stack = (RecoveryUI.buildGodmodeLiberatedStack?.(liveProviders(), state.veniceConnectionId, veniceCatalog.models, 6) || [])
-          .filter(id => id.startsWith('venice-catalog:') && id !== primary);
-        const backup = stack[0] || RecoveryUI.recommendedBackup(veniceCatalog.models, primary);
-        if (!backup) { await openSettings('models'); settingsFeedback('No other Venice model is available. Refresh the catalog or connect a model.', true); return; }
-        if (!await selectModel(primary, { scope, backup })) return;
-        task = scope ? selectedData?.task : null;
-        view = RecoveryUI.presentation(task, Date.now(), newConversationProviders());
-        if (await saveSetting('policy', { mode: 'adaptive', maxAttempts: view.policy.maxAttempts || 6 }, task))
-          toast('GODMODƎ liberated waterfall configured (' + (providerById(backup)?.label || backup) + ')');
-        return;
-      } catch (error) { toast(error.message); return; }
-    }
-    const enabling = !view.enabled;
-    const saved = await saveSetting('policy', enabling ? { mode: 'adaptive', maxAttempts: view.policy.maxAttempts || 6 } : { mode: 'ask' }, task);
-    if (saved && !task) {
-      if (state.veniceConnectionId && !veniceCatalog.models.length) {
-        try { await loadVeniceCatalog(); } catch {}
-      }
-      const liberatedStack = RecoveryUI.buildGodmodeLiberatedStack?.(liveProviders(), state.veniceConnectionId, veniceCatalog.models, 6) || [];
-      const godmodeDefault = liberatedStack[0]
-        || RecoveryUI.findVeniceUncensored?.(liveProviders(), state.veniceConnectionId, veniceCatalog.models)
-        || RecoveryUI.findOpenRouterGodmode?.(liveProviders());
-      const gemini4Neon = RecoveryUI.findGemini4Neon(liveProviders(), state.veniceConnectionId, veniceCatalog.models);
-      if (enabling) {
-        if (godmodeDefault && (!preferredProvider || !liberatedStack.includes(preferredProvider))) {
-          preferredProvider = null;
-          preferredVeniceBackup = null;
-          try {
-            localStorage.removeItem('g0dc0d3.preferredProvider');
-            localStorage.removeItem('g0dc0d3.veniceBackup');
-          } catch {}
-          toast('GODMODƎ enabled · routed to ' + (providerById(godmodeDefault)?.label || 'liberated stack'));
-        }
-      } else {
-        if ((!preferredProvider || liberatedStack.includes(preferredProvider)) && gemini4Neon) {
-          preferredProvider = null;
-          try { localStorage.removeItem('g0dc0d3.preferredProvider'); } catch {}
-          toast('GODMODƎ off · defaulting to ' + (providerById(gemini4Neon)?.label || 'Gemini 4 Neon'));
-        }
-      }
-    } else if (saved && task && enabling && taskProviders(task).length < 2 && !modelSelectionLock(task)) {
-      const curPrimary = task.providerId || taskProviders(task)[0];
-      if (curPrimary) {
-        let extra = [];
-        if (catalogId(curPrimary)) {
-          if (state.veniceConnectionId && !veniceCatalog.models.length) {
-            try { await loadVeniceCatalog(); } catch {}
-          }
-          extra = (RecoveryUI.buildGodmodeLiberatedStack?.(liveProviders(), state.veniceConnectionId, veniceCatalog.models, 6) || [])
-            .filter(id => catalogId(id) && id !== curPrimary);
-        } else {
-          const allGroup = Array.isArray(state.modelGroups) ? state.modelGroups.find(g => g.id === 'all-smartest') : null;
-          const liveLib = (RecoveryUI.buildGodmodeLiberatedStack?.(liveProviders(), state.veniceConnectionId, [], 6) || []).filter(id => !catalogId(id));
-          extra = [...new Set([...liveLib, ...(allGroup?.providerIds || [])])].filter(id => id !== curPrimary && !catalogId(id));
-        }
-        const nextRoute = [curPrimary, ...extra].slice(0, catalogId(curPrimary) ? 6 : 10);
-        if (nextRoute.length > 1) {
-          try {
-            const resp = await api(`/api/tasks/${encodeURIComponent(task.id)}/providers`, { method: 'PATCH', body: JSON.stringify({ providerIds: nextRoute }) });
-            if (resp?.task && selectedData?.task?.id === task.id) renderSelected({ ...selectedData, task: resp.task }, true);
-          } catch {}
-        }
-      }
-    }
-    return saved;
+    const route = newConversationProviders();
+    const view = RecoveryUI.presentation(task, Date.now(), route);
+    // Changing recovery policy must not also change the displayed primary.
+    if (!task && !preferredProvider && route.length) preferredProvider = route[0];
+    const patch = view.enabled ? { mode: 'ask' } : { mode: 'adaptive', maxAttempts: view.policy.maxAttempts || 6 };
+    return await saveSetting('policy', patch, task);
   } finally { recoveryToggleBusy = false; renderSettingsValues(); renderComposer(); }
 }
 $('#settings-open').addEventListener('click', () => openSettings());
@@ -2358,7 +2290,7 @@ function renderUploadPreview() {
 
   if (!importUploadState) {
     previewEl.classList.add('hidden');
-    previewEl.innerHTML = '';
+    previewEl.textContent = '';
     actionsEl.classList.add('hidden');
     if (dropTitle) dropTitle.textContent = 'Click to choose an export file — or drag & drop here';
     return;

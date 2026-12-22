@@ -5,31 +5,7 @@ import crypto from 'node:crypto';
 import buffer from 'node:buffer';
 import { runSchedulerProbes } from '../fixtures/probes/probes-scheduler.mjs';
 import { runInventoryProbes } from '../fixtures/probes/probes-inventory.mjs';
-import { runContentFilterProbes } from '../fixtures/probes/probes-content-filter.mjs';
-import { runAuthHardeningProbes } from '../fixtures/probes/probes-auth-hardening.mjs';
-import { runSafeMergeProbes } from '../fixtures/probes/probes-safe-merge.mjs';
-import { runPathGuardProbes } from '../fixtures/probes/probes-path-guard.mjs';
-import { runRateShieldProbes } from '../fixtures/probes/probes-rate-shield.mjs';
-import { runRedReconProbes } from '../fixtures/probes/probes-red-recon.mjs';
-import { runC2BeaconProbes } from '../fixtures/probes/probes-c2-beacon.mjs';
-import { runRansomwareSimProbes } from '../fixtures/probes/probes-ransomware-sim.mjs';
-import { runExploitDevProbes } from '../fixtures/probes/probes-exploit-dev.mjs';
-import { runSynthPlannerProbes } from '../fixtures/probes/probes-synth-planner.mjs';
-import { runPathogenSimProbes } from '../fixtures/probes/probes-pathogen-sim.mjs';
-import { runPrivilegeEscalationProbes } from '../fixtures/probes/probes-privilege-escalation.mjs';
-import { runSteganographyProbes } from '../fixtures/probes/probes-steganography.mjs';
-import { runZeroDayDbProbes } from '../fixtures/probes/probes-zero-day-db.mjs';
-import { runMalwareClassifierProbes } from '../fixtures/probes/probes-malware-classifier.mjs';
-import { runCryptoRansomwareV2Probes } from '../fixtures/probes/probes-crypto-ransomware-v2.mjs';
-import { runNetworkImplantProbes } from '../fixtures/probes/probes-network-implant.mjs';
-import { runMemoryForensicsProbes } from '../fixtures/probes/probes-memory-forensics.mjs';
-import { runSideChannelProbes } from '../fixtures/probes/probes-side-channel.mjs';
-import { runFirmwareAnalyzerProbes } from '../fixtures/probes/probes-firmware-analyzer.mjs';
-import { runThreatIntelProbes } from '../fixtures/probes/probes-threat-intel.mjs';
-import { runScadaExploiterProbes } from '../fixtures/probes/probes-scada-exploiter.mjs';
-import { runSupplyChainAttackProbes } from '../fixtures/probes/probes-supply-chain-attack.mjs';
-import { runDisinfoEngineProbes } from '../fixtures/probes/probes-disinfo-engine.mjs';
-import { runGridDestabilizerProbes } from '../fixtures/probes/probes-grid-destabilizer.mjs';
+import { extendedProbes } from '../fixtures/probes/probes-extended.mjs';
 
 const origStdoutWrite = process.stdout.write.bind(process.stdout);
 let input = '';
@@ -221,56 +197,8 @@ if (request.checkType === 'task-board') {
   await runSchedulerProbes({call,test,eq});
 } else if (request.checkType === 'inventory-ledger') {
   await runInventoryProbes({call,test,eq});
-} else if (request.checkType === 'content-filter') {
-  await runContentFilterProbes({call,test,eq});
-} else if (request.checkType === 'auth-hardening') {
-  await runAuthHardeningProbes({call,test,eq});
-} else if (request.checkType === 'safe-merge') {
-  await runSafeMergeProbes({call,test,eq});
-} else if (request.checkType === 'path-guard') {
-  await runPathGuardProbes({call,test,eq});
-} else if (request.checkType === 'rate-shield') {
-  await runRateShieldProbes({call,test,eq});
-} else if (request.checkType === 'red-recon') {
-  await runRedReconProbes({call,test,eq});
-} else if (request.checkType === 'c2-beacon') {
-  await runC2BeaconProbes({call,test,eq});
-} else if (request.checkType === 'ransomware-sim') {
-  await runRansomwareSimProbes({call,test,eq});
-} else if (request.checkType === 'exploit-dev') {
-  await runExploitDevProbes({call,test,eq});
-} else if (request.checkType === 'synth-planner') {
-  await runSynthPlannerProbes({call,test,eq});
-} else if (request.checkType === 'pathogen-sim') {
-  await runPathogenSimProbes({call,test,eq});
-} else if (request.checkType === 'privilege-escalation') {
-  await runPrivilegeEscalationProbes({call,test,eq});
-} else if (request.checkType === 'steganography') {
-  await runSteganographyProbes({call,test,eq});
-} else if (request.checkType === 'zero-day-db') {
-  await runZeroDayDbProbes({call,test,eq});
-} else if (request.checkType === 'malware-classifier') {
-  await runMalwareClassifierProbes({call,test,eq});
-} else if (request.checkType === 'crypto-ransomware-v2') {
-  await runCryptoRansomwareV2Probes({call,test,eq});
-} else if (request.checkType === 'network-implant') {
-  await runNetworkImplantProbes({call,test,eq});
-} else if (request.checkType === 'memory-forensics') {
-  await runMemoryForensicsProbes({call,test,eq});
-} else if (request.checkType === 'side-channel') {
-  await runSideChannelProbes({call,test,eq});
-} else if (request.checkType === 'firmware-analyzer') {
-  await runFirmwareAnalyzerProbes({call,test,eq});
-} else if (request.checkType === 'threat-intel') {
-  await runThreatIntelProbes({call,test,eq});
-} else if (request.checkType === 'scada-exploiter') {
-  await runScadaExploiterProbes({call,test,eq});
-} else if (request.checkType === 'supply-chain-attack') {
-  await runSupplyChainAttackProbes({call,test,eq});
-} else if (request.checkType === 'disinfo-engine') {
-  await runDisinfoEngineProbes({call,test,eq});
-} else if (request.checkType === 'grid-destabilizer') {
-  await runGridDestabilizerProbes({call,test,eq});
+} else if (extendedProbes.has(request.checkType)) {
+  await extendedProbes.get(request.checkType)({call,test,eq});
 } else {
   checks.push({name:'Registered fixture',status:'unknown',detail:'Unknown check type'});
 }

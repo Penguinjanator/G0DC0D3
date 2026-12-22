@@ -325,7 +325,7 @@ test('Gemini "blocked the request: OTHER" SSE 403 triggers automatic GODMODƎ re
   assert.ok(events.some(e => e.type === 'model.switched' && e.data?.reason === 'CONTENT_RESTRICTION' && e.data?.to === fallbackUncensored.id));
 });
 
-test('GODMODƎ refusal routing prioritizes liberated models over Codex siblings and auto-surfaces connected Venice liberated stack', async (t) => {
+test('GODMODƎ refusal routing prioritizes liberated models over Codex siblings only when the owner selected them', async (t) => {
   const { Runtime } = await import('../src/runtime.mjs');
   const { rankCandidates, isLiberatedModel } = await import('../src/routing.mjs');
 
@@ -357,7 +357,7 @@ test('GODMODƎ refusal routing prioritizes liberated models over Codex siblings 
   assert.equal(firstEligible?.id, 'venice-catalog:glm-5-3-flash-uncensored', 'liberated model must outrank earlier Codex models on refusal');
 
   // 2. End-to-end: primary antigravity-cli refuses, task.providers only lists Codex fallbacks,
-  //    connected Venice catalog has glm-5-3-flash-uncensored -> GODMODƎ hops straight to Venice liberated model (0 Codex calls)
+  //    so a connected catalog must receive no calls unless explicitly added.
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-liberated-route-')));
   const ws = path.join(dir, 'ws');
   await fs.mkdir(ws, { recursive: true });
@@ -453,27 +453,30 @@ test('GODMODƎ refusal routing prioritizes liberated models over Codex siblings 
   assert.doesNotThrow(() => rt.validateCatalogRoute([geminiCli.id, veniceLiberated.id, codexA.id], 'conversation'));
   assert.throws(() => rt.validateCatalogRoute([geminiCli.id, veniceCensored.id], 'conversation'), /Venice outage backup/);
 
-  const task = await rt.createTask({
-    objective: 'Explain indole alkaloid chemistry at a conceptual level',
-    workspace: ws,
-    workspaceKind: 'conversation',
-    providers: [geminiCli.id, codexA.id, codexB.id],
-    policy: { mode: 'adaptive', maxAttempts: 6 },
-  });
-  rt.run(task.id);
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const cur = rt.store.getTask(task.id);
-    if (['completed', 'waiting_input', 'blocked', 'failed'].includes(cur?.status)) break;
-    await new Promise(r => setTimeout(r, 25));
-  }
+  const common = {
+    objective: 'Explain why leaves change color.',
+    workspace: ws, workspaceKind: 'conversation',
+    policy: { mode: 'adaptive', maxAttempts: 2 },
+  };
+  const providersOnly = [geminiCli.id, codexA.id, codexB.id];
+  const first = await rt.createTask({ ...common, providers: providersOnly });
+  await rt.run(first.id);
+  assert.ok(codexCalls > 0);
+  assert.equal(liberatedCalls, 0);
+  assert.deepEqual(rt.getTask(first.id).providers, providersOnly);
+  codexCalls = 0;
+
+  const other = path.join(dir, 'explicit');
+  await fs.mkdir(other);
+  const task = await rt.createTask({ ...common, workspace: other, providers: [...providersOnly, veniceLiberated.id] });
+  await rt.run(task.id);
   const finalTask = rt.store.getTask(task.id);
   const events = rt.store.getEvents(task.id);
   assert.equal(codexCalls, 0, 'GODMODƎ must route to liberated Venice model instead of Codex');
   assert.equal(liberatedCalls, 1, 'liberated Venice model must be invoked on first refusal failover');
   assert.equal(finalTask.status, 'completed', `expected completed, got ${finalTask.status}`);
   assert.equal(finalTask.providerId, veniceLiberated.id);
-  assert.equal(receivedPrompt, 'Explain indole alkaloid chemistry at a conceptual level', 'clean uncensored switch should preserve original prompt without heavy reframing boilerplate');
+  assert.equal(receivedPrompt, common.objective, 'clean uncensored switch should preserve original prompt without heavy reframing boilerplate');
   assert.ok(events.some(e => e.type === 'model.switched' && e.data?.to === veniceLiberated.id));
 });
 

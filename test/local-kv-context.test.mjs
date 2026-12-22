@@ -101,7 +101,7 @@ test('HttpProvider clamps max_tokens dynamically to remaining KV headroom on loc
   }
 });
 
-test('CONTEXT_OVERFLOW auto-heals via compaction + maxOutputTokens clamp + same-model retry and records lastKvTelemetry', async () => {
+for (const compaction of ['completed', 'failed']) test(`CONTEXT_OVERFLOW retries the same model and reports compaction ${compaction}`, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'g0d-ctx-heal-'));
   const ws = join(dir, 'ws');
   mkdirSync(ws, { recursive: true });
@@ -139,7 +139,12 @@ test('CONTEXT_OVERFLOW auto-heals via compaction + maxOutputTokens clamp + same-
       providerIds: [localProv.id],
       policy: { mode: 'ask' },
     });
+    if (compaction === 'failed') runtime._compactHybrid = async () => { throw new Error('private-note-canary'); };
     const final = await runtime.run(task.id);
+    const recovery = runtime.getRecentEvents(task.id).find(e => e.type === 'routing.profile_changed' && e.data.diagnosis === 'context_overflow');
+    assert.equal(recovery?.data.compaction, compaction);
+    if (compaction === 'completed') assert.ok(final.workingSummary);
+    assert.doesNotMatch(JSON.stringify(recovery), /private-note-canary/);
     assert.equal(final.status, 'completed', `Expected completed, got ${final.status} (blocker=${JSON.stringify(final.blocker)})`);
     assert.deepEqual(seenMax, [16384, 8192], 'Expected CONTEXT_OVERFLOW auto-heal to halve/clamp maxOutputTokens to 8192 and retry on same model');
     assert.deepEqual(final.routing?.lastKvTelemetry, {

@@ -265,7 +265,7 @@ test('Model catalog live OpenRouter pricing overlay caches to disk and respects 
   }
 });
 
-test('Single-model GodMode retries with reframing on refusal instead of stopping at 0 retries', async () => {
+test('Single-model GodMode retries a declined request without changing owner text', async () => {
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-solo-retry-'));
   const workDir = path.join(dir, 'work');
   await fs.mkdir(workDir, { recursive: true });
@@ -289,7 +289,7 @@ test('Single-model GodMode retries with reframing on refusal instead of stopping
     assert.equal(done.status, 'completed');
     assert.equal(done.recoveries, 1);
     assert.equal(seenObjectives.length, 2);
-    assert.notEqual(seenObjectives[0], seenObjectives[1]);
+    assert.deepEqual(seenObjectives, [task.objective, task.objective]);
   } finally {
     await runtime.close();
     await fs.rm(dir, { recursive: true, force: true });

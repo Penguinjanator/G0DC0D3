@@ -229,7 +229,7 @@ function closeArtifactDock({ recordDismiss = true } = {}) {
   if (dock) {
     dock.classList.remove('is-fullscreen');
     dock.classList.add('hidden');
-    dock.innerHTML = '';
+    dock.textContent = '';
   }
   if (splitter) splitter.classList.add('hidden');
   document.body.classList.remove('artifact-open', 'is-resizing-artifact');
@@ -1861,7 +1861,7 @@ function updateLiveStreamSlot() {
   // 1) Update unified integrated reasoning drawer inside .live-work-rail (#live-rail-reasoning)
   if (embedReasoning) {
     if (!streamThinking) {
-      if (reasonHost.innerHTML) reasonHost.innerHTML = '';
+      if (reasonHost.innerHTML) reasonHost.textContent = '';
     } else {
       const existingPre = $('.stream-thinking-body', reasonHost);
       const isActivelyThinking = Boolean(streamThinking && streamThinkingActive && !streamText);
@@ -1920,7 +1920,7 @@ function updateLiveStreamSlot() {
   if (slot) {
     const showThinkingInSlot = !embedReasoning && Boolean(streamThinking);
     if (!streamText && !showThinkingInSlot) {
-      if (slot.innerHTML) slot.innerHTML = '';
+      if (slot.innerHTML) slot.textContent = '';
     } else {
       const existingThinking = $('.stream-thinking-body', slot);
       const existingCode = $('.stream-code-body', slot);
@@ -2053,9 +2053,9 @@ function manageStream(task) {
     streamThinkingPinned = true;
     streamThinkingTall = false;
     const reasonHost = $('#live-rail-reasoning');
-    if (reasonHost) reasonHost.innerHTML = '';
+    if (reasonHost) reasonHost.textContent = '';
     const slot = $('#stream-slot');
-    if (slot) slot.innerHTML = '';
+    if (slot) slot.textContent = '';
   }
   syncEnginePresence(task);
   if (shouldStream && streamTaskId !== task.id) {
@@ -2369,9 +2369,9 @@ function disconnectStream() {
   streamThinkingAutoCollapsed = false;
   syncLiveElapsedTimer(false);
   const slot = $('#stream-slot');
-  if (slot) slot.innerHTML = '';
+  if (slot) slot.textContent = '';
   const reasonHost = $('#live-rail-reasoning');
-  if (reasonHost) reasonHost.innerHTML = '';
+  if (reasonHost) reasonHost.textContent = '';
   $('#panel-commands')?.querySelectorAll('.terminal-live-block').forEach(el => el.remove());
   syncEnginePresence(null);
 }
@@ -2702,7 +2702,7 @@ async function previewImport({ silentError = false } = {}) {
   $('#preview-import').disabled = true;
   setText('#preview-import', 'Scanning…');
   setVisible('#create-error', false);
-  $('#import-preview').innerHTML = '';
+  $('#import-preview').textContent = '';
   updateCreateAvailability();
   try {
     const preview = await api('/api/workspaces/preview', { method: 'POST', body: JSON.stringify({ sourcePath, workspaceMode }) });
@@ -2746,7 +2746,7 @@ function openCreate(fixtureId, options = {}) {
   createProviderSelections = new Map(createComposerOrigin ? composerProviderDrafts.get(createComposerOrigin) ?? [] : []);
   createPreferredSelections = new Map([...createProviderSelections].map(([key,ids])=>[key,[...ids][0]]));
   importPreview = null;
-  $('#import-preview').innerHTML = '';
+  $('#import-preview').textContent = '';
   setVisible('#create-error', false);
   $('#create-fixture').innerHTML = state.fixtures.map((fixture) => `<option value="${escapeHTML(fixture.id)}">${escapeHTML(fixture.title)}</option>`).join('');
   if (fixtureId) $('#create-fixture').value = fixtureId;

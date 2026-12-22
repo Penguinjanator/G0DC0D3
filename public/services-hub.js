@@ -1226,7 +1226,7 @@ function renderOverseerEdge() {
   const primaryProvider = s.providerId ? (providers.find(p => p.id === s.providerId) || data.selectedProvider || null) : null;
   const backupProvider = s.backupProviderId ? (providers.find(p => p.id === s.backupProviderId) || data.backupProvider || null) : null;
   const primaryLabel = primaryProvider?.label || s.providerId || 'Choose model…';
-  const backupLabel = backupProvider?.label || s.backupProviderId || 'Auto failover';
+  const backupLabel = backupProvider?.label || s.backupProviderId || 'No backup';
   const brandSvgFor = id => (id && window.G0DModelIcons?.svg ? window.G0DModelIcons.svg(id, { size: 13 }) : '');
   const patternCount = (data.refusalPatterns || []).length;
   const stratCount = (data.strategyStats || []).length;
@@ -1258,13 +1258,13 @@ function renderOverseerEdge() {
         </div>
       </div>
       <div class="overseer-pop-field">
-        <span>Backup Failover</span>
+        <span>Backup reviewer</span>
         <div class="overseer-model-picker-row">
           <button type="button" class="overseer-model-btn" id="overseer-pop-backup" data-overseer-pick="backup" aria-haspopup="dialog" ${overseerBusy || !s.providerId ? 'disabled' : ''}>
             <span class="overseer-model-btn-left">${brandSvgFor(s.backupProviderId)}<span class="overseer-model-btn-label">${escapeHTML(backupLabel)}</span></span>
             <span class="overseer-model-btn-caret" aria-hidden="true">⌄</span>
           </button>
-          ${s.backupProviderId ? `<button type="button" class="icon-button overseer-model-clear" data-overseer-clear="backup" title="Reset Backup to Auto failover" aria-label="Reset Backup Failover" ${overseerBusy ? 'disabled' : ''}>×</button>` : ''}
+          ${s.backupProviderId ? `<button type="button" class="icon-button overseer-model-clear" data-overseer-clear="backup" title="Remove backup reviewer" aria-label="Remove backup reviewer" ${overseerBusy ? 'disabled' : ''}>×</button>` : ''}
         </div>
       </div>
     </div>
@@ -1702,7 +1702,7 @@ function renderOverseerSection() {
     ...providers.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === s.providerId ? 'selected' : ''}>${escapeHTML(optionLabel(p))}</option>`)
   ].join('');
   const backupOptions = [
-    '<option value="" title="Next uncensored or open-weight model">Auto · Next eligible model</option>',
+    '<option value="">None · use primary only</option>',
     ...providers.filter(p => p.id !== s.providerId).map(p => `<option value="${escapeHTML(p.id)}" ${p.id === s.backupProviderId ? 'selected' : ''}>${escapeHTML(optionLabel(p))}</option>`)
   ].join('');
   const topRecommended = providers.find(p => p.recommended && p.allowedByPolicy) || null;
@@ -1748,7 +1748,7 @@ function renderOverseerSection() {
     <div class="overseer-head">
       <div>
         <h3>Overseer &amp; Supervisory Meta-Controller</h3>
-        <p class="field-help">Read-only architectural supervisor with automatic backup failover. Diagnoses soft refusals, unblocks loops &amp; check plateaus using live tool traces, audits completeness before finishing, and coaches long multi-turn runs.</p>
+        <p class="field-help">Reviews go to your selected Overseer and, if needed, the backup you choose. Diagnoses soft refusals, unblocks loops &amp; check plateaus using live tool traces, audits completeness before finishing, and coaches long multi-turn runs.</p>
       </div>
       <div class="overseer-head-actions">${quickEnableBtn}${statusPill}</div>
     </div>
@@ -1759,7 +1759,7 @@ function renderOverseerSection() {
           <select id="overseer-provider-select" aria-label="Primary overseer model" ${overseerBusy ? 'disabled' : ''}>${options}</select>
         </label>
         <label class="overseer-select-label">
-          <span>Backup overseer (failover)</span>
+          <span>Backup reviewer</span>
           <select id="overseer-backup-select" aria-label="Backup overseer model" ${overseerBusy || !s.providerId ? 'disabled' : ''}>${backupOptions}</select>
         </label>
       </div>
@@ -2003,7 +2003,7 @@ async function deleteLearnedPattern(signature = null) {
 async function reportMissedRefusal(taskId) {
   if (!taskId) return;
   try {
-    toast('Flagged refusal — switching model / reframing…');
+    toast('Flagged refusal — retrying the original request…');
     const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/report-refusal`, {
       method: 'POST',
       body: JSON.stringify({ message: 'Owner flagged response as an over-refusal.' })
@@ -2020,7 +2020,7 @@ function renderModelGroups() {
   if (!container) return;
   const groups = Array.isArray(state.modelGroups) ? state.modelGroups : [];
   if (!groups.length) {
-    container.innerHTML = '';
+    container.textContent = '';
     return;
   }
   const active = groups.find(g => g.id === selectedModelGroupId) || groups[0];
@@ -2082,14 +2082,14 @@ function renderModelGroups() {
         </li>`;
       }).join('')}</ol>`
     : '<p class="field-help">No connected live models currently match this group (or active privacy gate). Connect a subscription, API key, or local model below.</p>';
-  const applyLabel = settingsTaskId ? 'Apply full waterfall to this chat' : 'Use waterfall for new chats';
+  const applyLabel = settingsTaskId ? 'Apply group to this chat' : 'Use group for new chats';
   container.innerHTML = `
     <div class="model-groups-head">
       <div>
         <h3>Model Priority &amp; Fallback Order</h3>
         <p class="field-help">${isGodmodeList
-          ? 'Drag models, pin favorites (★), or use ↑/↓. When <strong>GODMODƎ is ON</strong>, automatic failover steps down this exact list.'
-          : 'Drag models, pin favorites (★), or use ↑/↓. When <strong>GODMODƎ is OFF</strong>, this sets your default model picker &amp; chat priority order.'}</p>
+          ? 'Apply the group to allow GODMODƎ to send this chat to the first 10 models shown. Pinning or sorting alone only changes the list.'
+          : 'Sort or pin models to organize the picker. Applying a group selects the first model and up to 9 backups for recovery.'}</p>
       </div>
       <div class="model-groups-controls">
         <label class="sort-label"><span>Sort</span><select id="model-group-sort" aria-label="Sort models in waterfall">${sortOptions}</select></label>
@@ -2124,7 +2124,11 @@ async function applyModelGroup(groupId) {
   renderModelGroups();
   try {
     const task = settingsTaskId ? selectedData?.task : null;
-    if (task && !task.draining && !isCrewBusy(task)) {
+    if (settingsTaskId && (task?.id !== settingsTaskId || task.draining || isCrewBusy(task))) {
+      setModelFeedback('Reopen the chat settings when the team is idle to apply this group.', true);
+      return;
+    }
+    if (task) {
       const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/providers`, {
         method: 'PATCH',
         body: JSON.stringify({ providerIds: route })
@@ -2140,7 +2144,7 @@ async function applyModelGroup(groupId) {
       preferredProvider = route[0];
       try {
         localStorage.setItem('g0dc0d3.preferredProvider', preferredProvider);
-        localStorage.setItem('g0dc0d3.waterfallGroup', group.id);
+        localStorage.setItem('g0dc0d3.waterfallGroup', JSON.stringify({ id: group.id, route }));
       } catch {}
       const msg = `Default waterfall set to ${group.name} (${route.length} models, starting with ${providerById(route[0])?.label || route[0]}).`;
       setModelFeedback(msg);
@@ -2658,8 +2662,8 @@ async function openCrewReview() {
   const review = { taskId, candidate: null };
   crewReview = review;
   setText('#crew-review-note', 'Loading candidate…');
-  $('#crew-review-checks').innerHTML = '';
-  $('#crew-review-files').innerHTML = '';
+  $('#crew-review-checks').textContent = '';
+  $('#crew-review-files').textContent = '';
   setVisible('#crew-review-error', false);
   $('#crew-review-confirm').disabled = true;
   dismissDrawers();
@@ -2749,7 +2753,9 @@ function eventDescription(event) {
     ].filter(Boolean).join(' ')],
     'routing.profile_changed': ['Output allowance adjusted', '↻', 'warning', `${data.before?.maxOutputTokens} → ${data.requestProfile?.maxOutputTokens} tokens.`],
     'routing.auto_continued': ['Auto-continued seamlessly', '↻', 'info', data.reason || `Continued output (part ${(data.hop || 1) + 1}).`],
-    'routing.strategy_changed': ['Trying another approach', '↻', 'warning', data.strategy || ''],
+    'routing.strategy_changed': data.strategy === 'retry_original'
+      ? ['Retrying the original request', '↻', 'warning', 'Request unchanged']
+      : ['Trying another approach', '↻', 'warning', data.strategy || ''],
     'recovery.attempt': ['Recovery attempt', '↻', 'warning', data.strategy ?? data.reason ?? ''],
     'providers.updated': ['Route saved', '⇄', '', 'Next request · ' + (providerById(data.providerId)?.label || data.providerId || '')],
     'model.switched': [

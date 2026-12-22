@@ -80,7 +80,11 @@ test('macOS installer retries transient image locks only and never skips verific
     assert.equal(retry.status, 0);
     assert.equal(retry.stdout, 'create\nverify\nverified\n');
     assert.equal(retry.stderr, op + '\n' + error + '\n');
-    for (const [message, count] of [[error, 3], ['Permission denied', 1]]) {
+    const delayed = simulate(op, error, 4);
+    assert.equal(delayed.status, 0);
+    assert.equal(delayed.stdout, 'create\nverify\nverified\n');
+    assert.equal(delayed.stderr, (op + '\n' + error + '\n').repeat(4));
+    for (const [message, count] of [[error, 5], ['Permission denied', 1]]) {
       const failed = simulate(op, message, 10);
       assert.equal(failed.status, 17);
       assert.equal(failed.stderr, (op + '\n' + message + '\n').repeat(count));

@@ -1168,7 +1168,7 @@ function renderComposerAttachments() {
   const total = composerAttachments.length + composerFileAttachments.length;
   updateAttachmentNotice();
   tray.classList.toggle('hidden', !total);
-  if (!total) { tray.innerHTML = ''; renderComposer(); return; }
+  if (!total) { tray.textContent = ''; renderComposer(); return; }
   const imgChips = composerAttachments.map((att, idx) =>
     `<span class="attachment-chip" role="listitem">${att.mediaType.startsWith('image/') ? `<img class="attachment-thumb" src="${escapeHTML(att.dataUrl)}" alt="${escapeHTML(att.name)}">` : `<span class="attachment-file-size">${att.compressedMB ? 'Compressed · ' + escapeHTML(att.compressedMB) + ' MB' : att.mediaType.startsWith('audio/') ? 'Audio' : 'Video'}</span>`}<span class="attachment-name">${escapeHTML(att.name)}</span><button type="button" class="icon-button attachment-remove" data-remove-attachment="${idx}" aria-label="Remove ${escapeHTML(att.name)}">×</button></span>`
   );
