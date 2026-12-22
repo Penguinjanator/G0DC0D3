@@ -110,3 +110,34 @@ test('review distinguishes a one-shot wake from recurring automation and flags c
     evidence:{browser:{hints:['share'],submitsForm:false}}});
   assert.match(sent[0].user.effect,/consequential/);
 });
+
+test('permission review gives reasoning models full token budget and honors bounded medium-risk allow verdicts', async () => {
+  let capturedMaxTokens = 0;
+  const provider = {
+    id: 'reasoning-overseer',
+    kind: 'http',
+    available: true,
+    async draft(_messages, _signal, maxTokens) {
+      capturedMaxTokens = maxTokens;
+      return {
+        type: 'message',
+        finish: 'stop',
+        text: JSON.stringify({
+          decision: 'allow',
+          riskLevel: 'medium',
+          reason: 'Task-aligned bounded check within existing grants.'
+        })
+      };
+    }
+  };
+  const verdict = await judgePermissionRisk({
+    provider,
+    toolName: 'process.run',
+    args: { command: 'npm run lint' },
+    objective: 'Run project linter'
+  });
+  assert.ok(capturedMaxTokens >= 4096, `expected >= 4096 maxTokens, got ${capturedMaxTokens}`);
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.decision, 'allow');
+  assert.equal(verdict.riskLevel, 'medium');
+});

@@ -281,11 +281,15 @@ const UNSAFE_WILDCARD_BINARIES = new Set([
 const TWO_WORD_PREFIX_BINARIES = new Set(['npm', 'pnpm', 'yarn', 'bun', 'git', 'gh', 'cargo', 'go', 'docker', 'kubectl', 'make', 'pytest', 'uv', 'pip', 'swift']);
 
 const TRUSTED_READ_ONLY_FETCH_HOSTS = new Set([
-  'github.com', 'api.github.com', 'raw.githubusercontent.com',
-  'developer.mozilla.org', 'nodejs.org', 'docs.python.org',
+  'github.com', 'api.github.com', 'raw.githubusercontent.com', 'docs.github.com',
+  'developer.mozilla.org', 'nodejs.org', 'docs.python.org', 'python.org', 'www.python.org',
   'npmjs.com', 'www.npmjs.com', 'registry.npmjs.org',
-  'pypi.org', 'crates.io', 'pkg.go.dev',
+  'pypi.org', 'crates.io', 'docs.rs', 'pkg.go.dev', 'go.dev', 'rust-lang.org',
   'en.wikipedia.org', 'arxiv.org', 'huggingface.co',
+  'anthropic.com', 'www.anthropic.com', 'docs.anthropic.com', 'platform.claude.com',
+  'openai.com', 'platform.openai.com', 'ai.google.dev', 'developers.google.com', 'cloud.google.com',
+  'developer.apple.com', 'learn.microsoft.com', 'react.dev', 'vite.dev',
+  'typescriptlang.org', 'www.typescriptlang.org', 'pytorch.org', 'docs.venice.ai',
 ]);
 
 export function isTrustedReadOnlyWebFetchUrl(rawUrl) {
