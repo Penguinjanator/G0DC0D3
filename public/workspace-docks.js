@@ -1810,7 +1810,7 @@ function buildLiveReasoningHtml(openDetails = null) {
   const label = isActivelyThinking
     ? 'Thinking'
     : (thinkSecs >= 60 ? `Thought for ${Math.floor(thinkSecs / 60)}m ${thinkSecs % 60}s` : (thinkSecs >= 1 ? `Thought for ${thinkSecs}s` : 'Thought'));
-  const liveHeadline = isActivelyThinking && !isOpen ? liveThinkingHeadlineThrottled(streamThinking, isActivelyThinking) : '';
+  const liveHeadline = !isOpen && !streamText ? liveThinkingHeadlineThrottled(streamThinking, true) : '';
   return `<details class="thinking-block thinking-live thinking-embedded${isActivelyThinking ? ' is-streaming' : ''}${tallCls}" data-disclosure="${escapeHTML(liveKey)}" ${isOpen ? 'open' : ''}><summary class="thinking-summary"><span class="thinking-icon" aria-hidden="true">◇</span><span class="thinking-label">${escapeHTML(label)}</span>${isActivelyThinking ? '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>' : ''}<span class="thinking-meta">${escapeHTML(formatLiveThinkingMeta(streamThinking, isActivelyThinking, isOpen) + segSuffix)}</span><span class="thinking-live-headline${liveHeadline ? '' : ' hidden'}">${escapeHTML(liveHeadline)}</span>${isActivelyThinking && !isOpen ? '<span class="thinking-hover-hint">· click to view</span>' : ''}<button type="button" class="thinking-follow-btn${followCls}" data-thinking-follow title="Scroll back to live thinking tokens">↓ Live</button><button type="button" class="thinking-expand-btn" data-expand-thinking aria-pressed="${streamThinkingTall ? 'true' : 'false'}" title="${streamThinkingTall ? 'Restore thinking box height' : 'Expand thinking box height'}" aria-label="${streamThinkingTall ? 'Restore thinking box height' : 'Expand thinking box height'}">${streamThinkingTall ? '⤡' : '⤢'}</button></summary><pre class="thinking-body stream-thinking-body" tabindex="0" role="region" aria-label="Live model reasoning">${escapeHTML(streamThinking)}</pre></details>`;
 }
 
@@ -1835,6 +1835,16 @@ function wireLiveThinkingScroll(container) {
     const followBtn = pre.closest('.thinking-live')?.querySelector('[data-thinking-follow]');
     if (followBtn) followBtn.classList.toggle('hidden', streamThinkingPinned || !Boolean(streamThinking && streamThinkingActive && !streamText));
   }, { passive: true });
+  const details = pre.closest('.thinking-live');
+  if (details && details.dataset.toggleHydrateWired !== '1') {
+    details.dataset.toggleHydrateWired = '1';
+    details.addEventListener('toggle', () => {
+      if (details.open && streamThinking && pre.textContent !== streamThinking) {
+        pre.textContent = streamThinking;
+        if (streamThinkingPinned) pre.scrollTop = pre.scrollHeight;
+      }
+    });
+  }
 }
 
 let streamFlushRaf = 0;
@@ -1905,7 +1915,7 @@ function updateLiveStreamSlot() {
           if (metaEl && metaEl.textContent !== nextMeta) metaEl.textContent = nextMeta;
           const headlineEl = $('.thinking-live-headline', liveDetails);
           if (headlineEl) {
-            const hl = isActivelyThinking && !isOpen ? liveThinkingHeadlineThrottled(streamThinking, isActivelyThinking) : '';
+            const hl = !isOpen && !streamText ? liveThinkingHeadlineThrottled(streamThinking, true) : '';
             if (headlineEl.textContent !== hl) headlineEl.textContent = hl;
             headlineEl.classList.toggle('hidden', !hl);
           }
