@@ -1850,8 +1850,16 @@ export class HttpProvider {
         if(typeof raw!=='string'||!raw)return '';
         const m=raw.match(/"(?:content|new_text|patch|code|html|command)"\s*:\s*"/);
         if(!m)return raw.slice(-24000);
+        const startIdx=m.index+m[0].length;
+        // Slice only the trailing ~32 KiB window so large writes stay O(1) instead of O(N²).
+        let i=Math.max(startIdx,raw.length-32768);
+        if(i>startIdx){
+          // Avoid splitting a multi-byte escape sequence at the window boundary.
+          let bs=0;
+          while(i-1-bs>=startIdx&&raw[i-1-bs]==='\\')bs++;
+          if(bs%2===1)i++;
+        }
         let out='';
-        let i=m.index+m[0].length;
         const n=raw.length;
         while(i<n){
           const ch=raw[i];
@@ -2426,7 +2434,11 @@ export class HttpProvider {
       return { type: 'error', code: response.status === 429 ? 'rate_limit' : `http_${response.status}`, message: `Continuation HTTP ${response.status}`, retryable, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) };
     }
     if (body.stream && response.body && !(response.headers?.get('content-type') || '').toLowerCase().includes('application/json')) {
-      let text = '', refusal = false, outputLimited = false, sawTerminal = false, lineBuf = '', bytes = 0, currentEvent = '', streamError = null;
+      let text = '', thinking = '', refusal = false, outputLimited = false, sawTerminal = false, lineBuf = '', bytes = 0, currentEvent = '', streamError = null;
+      const thinkSplit = createThinkTagSplitter({
+        onText: chunk => { try { onDelta({ type: 'text', text: chunk }); } catch {} },
+        onThinking: chunk => { try { onDelta({ type: 'thinking', text: chunk }); } catch {} },
+      });
       const decoder = new TextDecoder();
       const handleLine = rawLine => {
         const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
@@ -2486,8 +2498,14 @@ export class HttpProvider {
           if (ch?.finish_reason) sawTerminal = true;
           if (ch?.finish_reason === 'length') outputLimited = true;
           if (isRefusalFinishReason(ch?.finish_reason)) refusal = true;
+          const rDelta = ch?.delta?.reasoning_content ?? ch?.delta?.reasoning;
+          if (typeof rDelta === 'string' && rDelta) {
+            thinking = appendThinking(thinking, rDelta);
+            try { onDelta({ type: 'thinking', text: rDelta }); } catch {}
+          }
           if (typeof ch?.delta?.content === 'string' && ch.delta.content) {
-            text += ch.delta.content; try { onDelta({ type: 'text', text: ch.delta.content }); } catch {}
+            text += ch.delta.content;
+            thinkSplit.push(ch.delta.content);
           }
           if (typeof ch?.delta?.refusal === 'string' && ch.delta.refusal) { refusal = true; text += ch.delta.refusal; }
         }
@@ -2504,6 +2522,10 @@ export class HttpProvider {
       }
       lineBuf += decoder.decode();
       if (lineBuf.trim()) for (const line of lineBuf.split('\n')) handleLine(line);
+      thinkSplit.flush();
+      const splitInline = splitInlineThinkTags(text);
+      if (splitInline.thinking) thinking = appendThinking(thinking, splitInline.thinking);
+      text = splitInline.text;
       if (streamError) {
         let errMsg = String(streamError.message || streamError.code || 'Continuation stream error');
         if (key) errMsg = errMsg.split(key).join('[redacted credential]');
@@ -2515,6 +2537,9 @@ export class HttpProvider {
         return { type: 'error', code: 'provider_incomplete', message: 'Continuation stream ended before completion.', retryable: true };
       }
       if (!refusal && !text.trim()) {
+        if (outputLimited && thinking.trim()) {
+          return { type: 'error', code: 'output_limit', exhaustedReasoning: true, message: 'Continuation exhausted output tokens while reasoning.', retryable: true };
+        }
         return { type: 'error', code: 'provider_incomplete', message: 'Continuation stream ended with no text.', retryable: true };
       }
       return { type: 'message', text, finish: refusal ? 'refusal' : outputLimited ? 'length' : 'done' };

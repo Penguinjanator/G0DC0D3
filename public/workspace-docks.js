@@ -1982,8 +1982,7 @@ function updateLiveStreamSlot() {
           }
         }
         if (existingCode) {
-          const openF = findTrailingUnclosedFence(streamText);
-          const codeBody = openF ? streamText.slice(openF.index + openF.len) : streamText;
+          const codeBody = openFenceCheck ? streamText.slice(openFenceCheck.index + openFenceCheck.len) : streamText;
           const tail = codeBody.length > 4000 ? '…\n' + codeBody.slice(-4000) : codeBody;
           const metaEl = $('.stream-code-meta', slot);
           if (metaEl) metaEl.textContent = `streaming · ${codeBody.length.toLocaleString()} chars`;
@@ -1996,13 +1995,14 @@ function updateLiveStreamSlot() {
           if (nearInnerCode) existingCode.scrollTop = existingCode.scrollHeight;
         } else if (existingMd) {
           const now = Date.now();
-          if (now - streamMdLastRenderAt >= 75 || streamText.length < 240) {
+          const mdThrottleMs = streamText.length > 24000 ? 500 : streamText.length > 8000 ? 250 : 75;
+          if (now - streamMdLastRenderAt >= mdThrottleMs || streamText.length < 240) {
             clearTimeout(streamMdTrailTimer);
             streamMdTrailTimer = null;
             streamMdLastRenderAt = now;
             existingMd.innerHTML = `${formatMessageBody(streamText, true, { cache: false })}<span class="stream-cursor" aria-hidden="true"></span>`;
           } else if (!streamMdTrailTimer) {
-            streamMdTrailTimer = setTimeout(() => { streamMdTrailTimer = null; scheduleStreamFlush(); }, 80);
+            streamMdTrailTimer = setTimeout(() => { streamMdTrailTimer = null; scheduleStreamFlush(); }, mdThrottleMs + 10);
           }
         }
         const rateEl = $('.stream-live-rate', slot);
@@ -2131,6 +2131,9 @@ function manageStream(task) {
               streamThinkingActive = true;
             }
             streamThinking += delta.text;
+            if (streamThinking.length > 131072) {
+              streamThinking = '…[earlier reasoning trimmed]…\n' + streamThinking.slice(-120000);
+            }
             streamToolName = '';
             streamDraftTool = null;
             const liveHead = $('#live-rail-core > .live-work-head');
@@ -2227,6 +2230,7 @@ function manageStream(task) {
             if (artifactDockState.open && artifactDockState.liveDraft && streamDraftTool) {
               updateLiveDraftDock(streamDraftTool, 'Saving…');
             }
+            if (streamThinkingStartedAt && !streamThinkingEndedAt) streamThinkingEndedAt = Date.now();
             streamToolName = delta.name || '';
             streamDraftTool = null;
             streamText = '';

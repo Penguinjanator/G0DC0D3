@@ -449,10 +449,35 @@ async function computeSubagentDiffSummary(session) {
   }
 }
 
+function compactSubagentArgs(args) {
+  if (!args || typeof args !== 'object') return args;
+  const out = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (typeof v === 'string' && v.length > 2048) {
+      out[k] = `${v.slice(0, 1400)}…[${v.length} chars]`;
+    } else if (Array.isArray(v) && JSON.stringify(v).length > 3072) {
+      out[k] = `[${v.length} items compacted]`;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 function trimSubagentHistory(history) {
   const out = [...history];
   while (out.length > 4 && Buffer.byteLength(JSON.stringify(out), 'utf8') > MAX_SUBAGENT_HISTORY_BYTES) {
-    out.splice(1, 2);
+    // Evict one atomic turn group (model.response + all immediately following tool.completed events)
+    // so tool-call / tool-result pairing is never orphaned.
+    let dropEnd = 2;
+    if (out[1]?.type === 'model.response') {
+      while (dropEnd < out.length && out[dropEnd]?.type === 'tool.completed') dropEnd++;
+    }
+    if (dropEnd >= out.length) {
+      out.splice(1, 1);
+    } else {
+      out.splice(1, dropEnd - 1);
+    }
   }
   return out;
 }
@@ -1335,7 +1360,7 @@ export async function driveSubagentSession(session, {
             ? { ...baseParent, workspace: effectiveWorkspace, workspaceMode: 'copy', workspaceIdentity: null }
             : { ...baseParent, workspace: effectiveWorkspace };
           const toolRes = SUBAGENT_READ_TOOLS.has(tc.name)
-            ? await runtime.broker._runReadOnly(liveSubTaskProxy, `${parentTask.id}:subagent:${session.id || 'worker'}`, tc, { signal: activeSignal, outbound })
+            ? await runtime.broker._runReadOnly(liveSubTaskProxy, `${parentTask.id}:subagent:${session.workerId || 'worker'}`, tc, { signal: activeSignal, outbound })
             : await executeWorktreeTool(effectiveWorkspace, baseParent, tc, { signal: activeSignal, privacy: outbound?.privacy || null });
           loop.afterEffect(tc, toolRes, tc.args?.expectedHash);
           await runLifecycleHooks('PostToolUse', liveParent || parentTask, tc.name, tc.args || {}, { signal: activeSignal }).catch(() => {});
@@ -1374,7 +1399,7 @@ export async function driveSubagentSession(session, {
           seq: session.seq,
           type: 'tool.completed',
           time: new Date().toISOString(),
-          data: { operationId: `${parentTask.id}:subagent:${wId}:${tc.id}`, callId: tc.id, name: tc.name, args: tc.args, status: toolRes?.ok === false ? 'failed' : 'succeeded', result: boundedRes },
+          data: { operationId: `${parentTask.id}:subagent:${wId}:${tc.id}`, callId: tc.id, name: tc.name, args: compactSubagentArgs(tc.args), status: toolRes?.ok === false ? 'failed' : 'succeeded', result: boundedRes },
         });
       }
       for (const tc of overflowCalls) {
