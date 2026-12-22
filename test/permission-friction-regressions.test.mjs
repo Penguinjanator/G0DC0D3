@@ -288,6 +288,35 @@ test('overseer: judgePermissionRisk includes latestRequest and priorOwnerApprova
   assert.deepEqual(parsed.priorOwnerApprovals, [{ tool: 'process.run', target: 'ssh nvidia@launchpad.example "hostname"' }]);
 });
 
+test('workspace-grants: probeExternalFolderGrant prompts for read/write upgrade on @extra/<alias> paths granted read-only', async (t) => {
+  const tmpRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-extra-upgrade-')));
+  const wsDir = path.join(tmpRoot, 'ws');
+  const extraDir = path.join(tmpRoot, 'HX-FM');
+  await fs.mkdir(wsDir, { recursive: true });
+  await fs.mkdir(extraDir, { recursive: true });
+  t.after(() => fs.rm(tmpRoot, { recursive: true, force: true }));
+
+  const roGrant = await createSessionDirectoryGrant({ dirPath: extraDir, access: 'ro' });
+  const task = { workspace: wsDir, extraDirectories: [roGrant] };
+
+  // Reading via @extra/<alias> needs no approval
+  const readProbe = await probeExternalFolderGrant(task, `@extra/${roGrant.alias}/app.py`, { writing: false });
+  assert.equal(readProbe.needsApproval, false);
+
+  // Writing via @extra/<alias> triggers inline rw upgrade prompt
+  const writeProbe = await probeExternalFolderGrant(task, `@extra/${roGrant.alias}/app.py`, { writing: true });
+  assert.equal(writeProbe.needsApproval, true);
+  assert.equal(writeProbe.upgradeExistingId, roGrant.id);
+  assert.equal(writeProbe.requestedAccess, 'rw');
+  assert.equal(writeProbe.targetDir, roGrant.path);
+  assert.equal(writeProbe.pendingGrant.access, 'rw');
+
+  // Once upgraded to rw, writing needs no approval
+  const rwTask = { workspace: wsDir, extraDirectories: [{ ...roGrant, access: 'rw' }] };
+  const afterUpgrade = await probeExternalFolderGrant(rwTask, `@extra/${roGrant.alias}/app.py`, { writing: true });
+  assert.equal(afterUpgrade.needsApproval, false);
+});
+
 test('Overseer requires owner confirmation for disabled SSH host verification', async () => {
   const result = await judgePermissionRisk({
     toolName: 'process.run', args: { command: 'ssh -o StrictHostKeyChecking=no example.test hostname' },

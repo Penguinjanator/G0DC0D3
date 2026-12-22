@@ -383,7 +383,23 @@ export function expandHomePath(rawPath) {
 export async function probeExternalFolderGrant(task, rawPath, { writing = false } = {}) {
   if (typeof rawPath !== 'string' || !rawPath.trim()) return { needsApproval: false };
   const trimmed = rawPath.trim();
-  if (trimmed.startsWith('@extra/') || trimmed.startsWith('@artifacts') || (!trimmed.startsWith('~/') && !(process.platform === 'win32' && trimmed.startsWith('~\\')) && !path.isAbsolute(trimmed))) {
+  const extraRef = parseExtraDirRef(trimmed);
+  if (extraRef) {
+    if (!writing) return { needsApproval: false };
+    const grants = Array.isArray(task?.extraDirectories) ? task.extraDirectories : [];
+    const grant = grants.find(g => g && g.alias === extraRef.alias);
+    if (grant && grant.access !== 'rw') {
+      return {
+        needsApproval: true,
+        upgradeExistingId: grant.id,
+        targetDir: grant.path,
+        requestedAccess: 'rw',
+        pendingGrant: { ...grant, access: 'rw' },
+      };
+    }
+    return { needsApproval: false };
+  }
+  if (trimmed.startsWith('@artifacts') || (!trimmed.startsWith('~/') && !(process.platform === 'win32' && trimmed.startsWith('~\\')) && !path.isAbsolute(trimmed))) {
     return { needsApproval: false };
   }
   // If this is a glob pattern like "~/Desktop/**/*.md", strip from the first glob wildcard segment.
