@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { mkdtemp, mkdir, writeFile, readFile, rm, cp, realpath } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import net from 'node:net';
 import { Runtime } from '../src/runtime.mjs';
 import { adoptSubagentWorktree } from '../src/subagents.mjs';
@@ -70,12 +70,13 @@ test('1. agent.adopt protects newer owner edits and deletes, returning conflicts
 
 test('2. Windows packaging includes bench and data, and staged packaged layout starts cleanly with router data', async t => {
   const ps1 = await readFile(path.join(REPO_ROOT, 'scripts/package-windows.ps1'), 'utf8');
-  for (const dirName of ['src', 'public', 'bin', 'fixtures', 'bench', 'data']) {
+  for (const dirName of ['src', 'public', 'bin', 'data']) {
     assert.ok(ps1.includes(`'${dirName}'`), `package-windows.ps1 must bundle '${dirName}'`);
   }
 
   // Stage a clean packaged runtime layout with ONLY the bundled directories and verify server boots + router data works
   const stageDir = await mkdtemp(path.join(tmpdir(), 'godmode-b2-winpkg-'));
+  assert.match(ps1, /scripts\/stage-examples\.mjs/);
   const dataDir = path.join(stageDir, 'app-data');
   let child;
   t.after(async () => {
@@ -88,9 +89,10 @@ test('2. Windows packaging includes bench and data, and staged packaged layout s
     await rm(stageDir, { recursive: true, force: true });
   });
 
-  for (const dirName of ['src', 'public', 'bin', 'fixtures', 'bench', 'data']) {
+  for (const dirName of ['src', 'public', 'bin', 'data']) {
     await cp(path.join(REPO_ROOT, dirName), path.join(stageDir, dirName), { recursive: true });
   }
+  execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts/stage-examples.mjs'), stageDir]);
   await cp(path.join(REPO_ROOT, 'package.json'), path.join(stageDir, 'package.json'));
   if (process.platform === 'win32') {
     const helper = path.join(stageDir, 'native', 'windows', 'bin', 'g0d-win-sandbox.exe');

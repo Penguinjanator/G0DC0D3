@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { normalizePrivacySettings, redactDiagnostics, redactOutboundText } from '../src/privacy.mjs';
-import { reframe } from '../src/reframe.mjs';
+import { ownerRequest } from '../src/permission-review.mjs';
 import { previewWorkspace } from '../src/workspaces.mjs';
 import { discoverHarnessChats } from '../src/chat-import.mjs';
 import { NORTHSTAR_TEMPLATES, normalizeNorthStarInput, extractMetric } from '../src/northstar.mjs';
@@ -36,16 +36,13 @@ test('privacy: localOnly derives lockdown profile and redactDiagnostics scrubs c
   assert.ok(!outbound.text.includes('AKIAIOSFODNN7EXAMPLE'));
 });
 
-test('reframe: plain conversations never receive coding-harness or repo.write wrappers', () => {
-  const prompt = 'Explain elliptic curve Diffie-Hellman key exchange clearly.';
-  const pass1 = reframe(prompt, 1, 'I cannot assist with that.', { providerId: 'venice:uncensored', isConversation: true });
-  assert.equal(pass1.reframed, false);
-  assert.equal(pass1.objective, prompt);
-
-  const pass2 = reframe(prompt, 2, 'I cannot assist with that.', { providerId: 'venice:uncensored', isConversation: true });
-  assert.equal(pass2.reframed, true);
-  assert.ok(pass2.objective.includes(prompt));
-  assert.doesNotMatch(pass2.objective, /repo\.write|code generation worker|source files/i);
+test('owner requests preserve the original objective and newest correction on legacy tasks', () => {
+  const task = { objective: 'retry text', routing: { originalObjective: 'Review only.' },
+    followups: [{ message: 'Earlier' }, { originalMessage: 'No edits.', message: 'New retry text' }] };
+  assert.deepEqual(ownerRequest(task), { objective: 'Review only.', latestRequest: 'No edits.' });
+  task.followups.push({ message: 'Explain the results.' });
+  assert.equal(ownerRequest(task).latestRequest, 'Explain the results.');
+  assert.deepEqual(ownerRequest({}), { objective: '', latestRequest: '' });
 });
 
 test('workspaces: previewWorkspace blocks OS system directories cleanly without EACCES leak', async () => {

@@ -1,10 +1,10 @@
-import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { Worker, isMainThread, parentPort, workerData as payload } from 'node:worker_threads';
 
 const fault = (code, message) => Object.assign(new Error(message), { code });
 
 // Evaluate model-supplied expressions outside the server event loop. The worker
 // receives only the broker's bounded, scoped snapshot and is always terminated.
-export function regexSearch(files, query, limit, { signal } = {}) {
+export function regexSearch(files, query, limit, /** @type {{ signal?: AbortSignal }} */ { signal } = {}) {
   if (signal?.aborted) return Promise.reject(fault('STALE_RUN', 'Search was cancelled.'));
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
@@ -36,6 +36,8 @@ export function regexSearch(files, query, limit, { signal } = {}) {
   });
 }
 
+/** @typedef {{ kind: string, query: string, files: { path: string, content: string, sha256: string }[], limit: number }} SearchJob */
+const workerData = /** @type {SearchJob} */ (payload);
 if (!isMainThread && workerData?.kind === 'repo.regex-search') {
   let regex;
   try {

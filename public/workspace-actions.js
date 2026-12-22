@@ -78,7 +78,7 @@ function renderCreateRecentProjects() {
   const bar = $('#create-recent-projects');
   if (!bar) return;
   const recent = loadRecentProjects();
-  if (!recent.length) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  if (!recent.length) { bar.classList.add('hidden'); bar.textContent = ''; return; }
   bar.classList.remove('hidden');
   bar.innerHTML = `<span class="recent-projects-label">Recent</span>${recent.slice(0, 5).map(item => `<button type="button" class="recent-project-chip" data-recent-create-path="${escapeHTML(item.path)}" title="${escapeHTML(item.path)}"><span>${escapeHTML(item.name)}</span></button>`).join('')}`;
 }
@@ -1323,7 +1323,7 @@ function renderLocalScanResults() {
   const reachableStacks = lastDiscoveredLocalStacks.filter(s => s.reachable);
   if (!models.length && !reachableStacks.length) {
     box.classList.add('hidden');
-    box.innerHTML = '';
+    box.textContent = '';
     return;
   }
   const savedIds = new Set((state.localProviders?.registered || []).map(r => r.id));
@@ -1370,7 +1370,7 @@ function renderLocalModelsList() {
   if (!listEl) return;
   const saved = Array.isArray(state.localProviders?.registered) ? state.localProviders.registered : [];
   if (!saved.length) {
-    listEl.innerHTML = '';
+    listEl.textContent = '';
   } else {
     listEl.innerHTML = `<div class="local-saved-head"><span>Saved local models (${saved.length})</span><small>Connections saved · key storage shown below</small></div>` + saved.map(item => {
       const netLabel = item.remoteInference ? 'CLOUD VIA ENDPOINT' : item.networkClass === 'loopback' ? 'LOCAL ENDPOINT' : item.networkClass === 'lan' ? 'LOCAL LAN' : 'CUSTOM';
@@ -1643,9 +1643,9 @@ function invalidateHfInspectState() {
   hfInspectSeq += 1;
   lastHfInspect = null;
   const quantsBox = $('#local-hf-quants');
-  if (quantsBox) { quantsBox.classList.add('hidden'); quantsBox.innerHTML = ''; }
+  if (quantsBox) { quantsBox.classList.add('hidden'); quantsBox.textContent = ''; }
   const recipesBox = $('#local-hf-recipes');
-  if (recipesBox) { recipesBox.classList.add('hidden'); recipesBox.innerHTML = ''; }
+  if (recipesBox) { recipesBox.classList.add('hidden'); recipesBox.textContent = ''; }
   const btn = $('#local-hf-recipes-btn');
   if (btn) { btn.disabled = false; btn.textContent = 'Inspect'; }
   updateHfActionButtons();
@@ -1672,7 +1672,7 @@ function renderHuggingFaceInspect(res) {
         }).join('');
     } else {
       quantsBox.classList.add('hidden');
-      quantsBox.innerHTML = '';
+      quantsBox.textContent = '';
     }
   }
   if (box && res?.recipes) {
@@ -2351,7 +2351,7 @@ $('#create-source-path').addEventListener('input', () => {
   importPreviewBusy = false;
   $('#preview-import').disabled = false;
   setText('#preview-import', 'Preview copy');
-  $('#import-preview').innerHTML = '';
+  $('#import-preview').textContent = '';
   updateCreateAvailability();
   clearTimeout(autoPreviewTimer);
   const val = $('#create-source-path').value.trim();

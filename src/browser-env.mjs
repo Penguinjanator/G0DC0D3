@@ -1,3 +1,4 @@
+import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timers';
 import { spawn, execFile } from 'node:child_process';
 import dns from 'node:dns/promises';
 import { promises as fs, constants as fsConstants } from 'node:fs';
@@ -115,6 +116,11 @@ export const DEFAULT_BROWSER_SETTINGS = Object.freeze({
   autoOpenMirror: true,
 });
 
+/**
+ * @typedef {{ visibleWindow: boolean, liveMirror: boolean, autoOpenMirror: boolean }} BrowserSettings
+ * @param {Partial<BrowserSettings>} input
+ * @param {BrowserSettings} current
+ */
 export function normalizeBrowserSettings(input = {}, current = DEFAULT_BROWSER_SETTINGS) {
   const base = { ...DEFAULT_BROWSER_SETTINGS, ...(current && typeof current === 'object' ? current : {}) };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return base;
@@ -125,6 +131,10 @@ export function normalizeBrowserSettings(input = {}, current = DEFAULT_BROWSER_S
   };
 }
 
+/**
+ * @typedef {{ width: number, height: number }} Viewport
+ * @param {{headless?: boolean, isHeadlessShell?: boolean, viewport?: Viewport, profileDir?: string, proxyPort?: number, platform?: string}} [options]
+ */
 export function buildChromiumLaunchArgs({
   headless = true,
   isHeadlessShell = false,
@@ -253,7 +263,7 @@ function isBlockedPrivateHost(host) {
   return false;
 }
 
-export function assertBrowserUrlAllowed(rawUrl, { privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound } = {}) {
+export function assertBrowserUrlAllowed(rawUrl, /** @type {import('./web-fetch.mjs').WebOptions} */ { privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound } = {}) {
   let parsed;
   try { parsed = new URL(String(rawUrl || '').trim()); }
   catch { throw fault('BROWSER_URL_DENIED', 'Provide a valid http:// or https:// URL.'); }
@@ -506,7 +516,7 @@ class CdpSession {
       const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
       this.ws = ws;
       const timer = setTimeout(() => reject(fault('BROWSER_CONNECT_TIMEOUT', 'Timed out connecting to contained browser WebSocket.')), process.platform === 'win32' ? 10000 : 5000);
-      ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+      ws.addEventListener('open', () => { clearTimeout(timer); resolve(undefined); }, { once: true });
       ws.addEventListener('error', () => { clearTimeout(timer); reject(fault('BROWSER_CONNECT_FAILED', 'Failed to connect to contained browser WebSocket.')); }, { once: true });
       ws.addEventListener('message', ev => this._onMessage(String(ev.data || '')));
       ws.addEventListener('close', () => {
@@ -866,6 +876,7 @@ class CdpSession {
     };
   }
 
+  /** @param {{maxChars?: number, ref?: string, selector?: string}} [options] */
   async snapshot({ maxChars = 8000, ref, selector } = {}) {
     const limit = Math.max(500, Math.min(24000, Number(maxChars) || 8000));
     const snapshotArgs = JSON.stringify({ maxChars: limit, namespace: this.refNamespace, sequence: ++this.snapshotSequence, ref, selector });
@@ -935,6 +946,7 @@ class CdpSession {
     return pt;
   }
 
+  /** @param {{url: string, viewport?: Viewport, waitMs?: number}} options */
   async open({ url, viewport, waitMs = 350 }, outboundOpts, { assertActive = () => {} } = {}) {
     this.touch();
     const safeUrl = await assertBrowserUrlDnsAllowed(url, outboundOpts);
@@ -1275,7 +1287,7 @@ class CdpSession {
         sendSig('SIGTERM');
         await new Promise(resolve => {
           let done = false;
-          const finish = () => { if (done) return; done = true; clearTimeout(killT); clearTimeout(finalT); resolve(); };
+          const finish = () => { if (done) return; done = true; clearTimeout(killT); clearTimeout(finalT); resolve(undefined); };
           const killT = setTimeout(() => {
             if (proc.exitCode === null && proc.signalCode === null) sendSig('SIGKILL');
           }, 1500);

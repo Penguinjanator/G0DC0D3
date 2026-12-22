@@ -1,4 +1,4 @@
-import { projectEvidence } from './permission-review.mjs';
+import { ownerRequest, projectEvidence } from './permission-review.mjs';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -184,59 +184,28 @@ export async function discoverSubagents(task, runtime = null) {
   return agents;
 }
 
-function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy, { strictRoute = false } = {}) {
+function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy) {
+  // Workflow slots provide their own parent route. A model-generated hint
+  // can reorder that route, but cannot authorize another connected model.
+  const fallbackAllowed = parentTask.policy?.autoSwitch !== false
+    && ['adaptive', 'switch_model', 'hybrid'].includes(parentTask.policy?.mode)
+    && Number(parentTask.policy?.maxAttempts ?? 1) > 0;
+  const allowed = new Set([parentTask.providerId, ...(parentTask.providers || [])].filter(Boolean));
+  const hint = String(modelHint || spec?.model || '').trim();
+  // An owner-saved roster assignment is scoped to that role. Neither a
+  // generated hint nor a project persona may substitute another destination.
+  const pinned = spec?.source === 'conclave_roster' && spec.model;
+  const ids = new Set([pinned || (allowed.has(hint) ? hint : parentTask.providerId)]);
+  if (!pinned && fallbackAllowed) for (const id of allowed) ids.add(id);
   const ordered = [];
-  const seen = new Set();
-  const push = (p) => {
-    if (!p || seen.has(p.id) || p.available === false || p.closed) return;
-    if (!checkProviderPrivacyAllowed(p, privacy).allowed) return;
-    seen.add(p.id);
-    ordered.push(p);
-  };
-  if (strictRoute) {
-    const allowedIds = new Set([parentTask.providerId, ...(parentTask.providers || [])].filter(Boolean));
-    const rawHint = String(modelHint || spec?.model || '').trim();
-    if (rawHint && allowedIds.has(rawHint)) {
-      push(runtime.selectedProvider(rawHint, parentTask.workspaceKind) || runtime.providers.get(rawHint) || runtime.catalog?.get?.(rawHint));
-    }
-    const parentProv = runtime.selectedProvider(parentTask.providerId, parentTask.workspaceKind);
-    if (parentProv) push(parentProv);
-    const fallbackAllowed = ['adaptive', 'switch_model', 'hybrid'].includes(parentTask?.policy?.mode)
-      && Number(parentTask?.policy?.maxAttempts ?? 1) > 0;
-    if (fallbackAllowed) {
-      for (const pid of (parentTask.providers || [])) {
-        push(runtime.selectedProvider(pid, parentTask.workspaceKind) || runtime.providers.get(pid) || runtime.catalog?.get?.(pid));
-      }
-    }
-    return ordered;
+  for (const id of ids) {
+    if (!id) continue;
+    const model = runtime.selectedProvider(id, parentTask.workspaceKind) || runtime.providers.get(id) || runtime.catalog?.get?.(id);
+    if (model?.id === id && model.available !== false && !model.closed && checkProviderPrivacyAllowed(model, privacy).allowed) ordered.push(model);
   }
-
-  const rawHint = String(modelHint || spec?.model || '').trim();
-  const hint = rawHint.toLowerCase();
-  if (rawHint && typeof runtime.catalog?.get === 'function') {
-    push(runtime.catalog.get(rawHint));
+  if (spec?.name === 'uncensored' && !allowed.has(hint)) {
+    ordered.sort((a, b) => scoreOverseerSuitability(b).score - scoreOverseerSuitability(a).score);
   }
-  const live = [...runtime.providers.values()].filter(p =>
-    p && p.available !== false && !p.closed && p.kind !== 'scripted' && checkProviderPrivacyAllowed(p, privacy).allowed
-  );
-  const allEligible = live.length
-    ? live
-    : [...runtime.providers.values()].filter(p => p && p.available !== false && !p.closed && checkProviderPrivacyAllowed(p, privacy).allowed);
-
-  if (hint) {
-    const exact = allEligible.find(p => p.id.toLowerCase() === hint || String(p.model || '').toLowerCase() === hint || String(p.label || '').toLowerCase().includes(hint));
-    if (exact) push(exact);
-  }
-  if (spec?.name === 'uncensored') {
-    const ranked = [...allEligible].sort((a, b) => scoreOverseerSuitability(b).score - scoreOverseerSuitability(a).score);
-    for (const r of ranked) push(r);
-  }
-  const parentProv = runtime.selectedProvider(parentTask.providerId, parentTask.workspaceKind);
-  if (parentProv) push(parentProv);
-  for (const pid of (parentTask.providers || [])) {
-    push(runtime.providers.get(pid) || runtime.catalog?.get?.(pid));
-  }
-  for (const p of allEligible) push(p);
   return ordered;
 }
 
@@ -699,7 +668,6 @@ export async function createSubagentSession({
   modelHint,
   mode = 'read_only',
   workerId = null,
-  strictRoute = false,
   builtinOnly = false,
   attachments = [],
 }) {
@@ -723,7 +691,7 @@ export async function createSubagentSession({
     baselineSnapshot = wt.baselineSnapshot;
   }
 
-  const providerChain = selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy, { strictRoute });
+  const providerChain = selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy);
   return {
     workerId: wId,
     parentTaskId: parentTask.id,
@@ -1315,8 +1283,7 @@ export async function driveSubagentSession(session, {
                 toolName: tc.name,
                 args: tc.args || {},
                 target: perm.target,
-                objective: freshParent?.objective || session.prompt || '',
-                latestRequest: freshParent?.followups?.at(-1)?.message || '',
+                ...ownerRequest(freshParent),
                 priorOwnerApprovals,
                 customInstructions: overseer.settings.customInstructions,
                 sandboxContext: permissionSandboxContext(freshParent, tc, review.privacy, session.mode),
@@ -1472,11 +1439,10 @@ export async function runSpecialistSubagent({
   workerId = null,
   onProgress = null,
   retainSession = false,
-  strictRoute = false,
   builtinOnly = false,
   attachments = [],
 }) {
-  const session = await createSubagentSession({ runtime, parentTask, role, prompt, modelHint, mode, workerId, strictRoute, builtinOnly, attachments });
+  const session = await createSubagentSession({ runtime, parentTask, role, prompt, modelHint, mode, workerId, builtinOnly, attachments });
   try {
     const result = await driveSubagentSession(session, { runtime, parentTask, maxTurns, signal, onProgress });
     if (builtinOnly) {

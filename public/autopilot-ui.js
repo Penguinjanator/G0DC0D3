@@ -81,7 +81,7 @@
       if (banner.dataset.taskId !== '') {
         banner.dataset.taskId = '';
         banner.dataset.lastHtml = '';
-        banner.innerHTML = '';
+        banner.textContent = '';
       }
       ensureCountdownTicker();
       return;

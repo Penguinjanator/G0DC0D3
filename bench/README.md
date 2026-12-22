@@ -30,6 +30,8 @@ Run the portable smoke suite with a configured model using the following command
 npm run bench:godmode -- --suite bench/suites/portable.json --providers candidate-id --effort high --attempts 3 --skip-grade
 ```
 
+A temporary runtime requires authentication and starts without copying desktop connections. On macOS, add `--use-saved-connections` only if you want it to copy connection metadata and the saved vault into its temporary directory. The directory is removed on normal shutdown. Use a dedicated test account for paid comparisons. The flag cannot be combined with `--url`.
+
 Use `--attempts` from 1 through 5 and `--effort fast|medium|high|max`. For a controlled comparison, use one candidate, freeze model weights, server, sampling settings, inference hardware and budgets, and repeat the same suite. Compare the suite SHA-256 and selected case IDs in `summary.json`. The effort label records the request. Server support and compatibility retries can change what reaches the model.
 
 The three examples check refund arithmetic, calendar boundaries and duplicate-event reconciliation. They require Node and `sh` for verification. Each command compares data from an output file to a known answer. These public smoke tasks exercise the harness and are too small for model rankings.
@@ -48,8 +50,8 @@ The [Harness Leaderboard method](https://huggingface.co/spaces/harness-hub/harne
 
 ## Optional independent judge
 
-For a reviewed suite and configured providers, use `npm run bench:godmode -- --suite cases.json --providers candidate-id --grader judge-id`. The suite's verification commands execute locally. Only run suites whose commands and inputs you trust.
+For a reviewed suite and configured providers, use `npm run bench:godmode -- --suite cases.json --providers candidate-id --grader judge-id`. Verification commands run locally inside the same OS boundary as Shell, with a read-only workspace and network access disabled. Only run suites whose commands and inputs you trust.
 
-Use distinct provider IDs for candidates and the judge. With automatic selection the runner reserves the last fallback as judge when possible. When you specify `--providers`, pass `--grader` to opt in to a separate judge. With no independent judge it records checks only. Two IDs can still refer to the same underlying model. Use `--skip-grade` for a checks-only run.
+Name every candidate with `--providers`. A judge must be selected separately with `--grader`. Omit it for checks only. The runner never reserves a connected model for judging.
 
 Give each criterion a unique name. The judge sees the original prompt, required files, check results and bounded excerpts. The runner requires one integer from 1 to 5 per criterion and computes the mean. A pass requires a mean of at least 4, a finished turn, every exact relative path and every verification command exiting successfully. Owner-review handoffs count as finished only for `UNREGISTERED_ACCEPTANCE`. Invalid or unavailable grades have null scores and verdicts. Count these separately when comparing runs. The report records `requirementsMet`, missing files, candidate `durationMs` and `gradingMs`.

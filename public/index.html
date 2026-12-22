@@ -368,7 +368,7 @@
         <form id="composer-form" class="composer-form">
           <div id="composer-splitter" class="panel-splitter-h composer-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize message input" aria-controls="composer-shell" aria-valuemin="44" aria-valuemax="420" aria-valuenow="96" title="Drag to resize input · Arrow keys to resize · Enter to auto-size · Double-click to auto-size" tabindex="0"></div>
           <button type="button" id="ultra-mode-strip" class="ultra-mode-strip hidden" aria-controls="ultra-popover" aria-expanded="false" aria-haspopup="dialog" aria-label="Configure Smart Router"></button>
-          <div class="conversation-controls"><div id="composer-delivery-label" class="delivery-segmented" role="group" aria-label="Message delivery while running" hidden><button type="button" class="delivery-pill is-active" data-delivery="steer" aria-pressed="true" title="Redirect this run at the next safe step">Steer</button><button type="button" class="delivery-pill" data-delivery="queue" aria-pressed="false" title="Wait and run right after this turn finishes">Queue</button><button type="button" class="delivery-pill" data-delivery="parallel" aria-pressed="false" title="Answer a side question without interrupting">Sidecar</button><select id="composer-delivery" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="steer">Steer</option><option value="queue">Queue</option><option value="parallel">Sidecar</option></select></div><button type="button" class="button button-quiet" id="composer-parameters" aria-haspopup="dialog" aria-expanded="false">Params</button><span id="composer-delivery-help"></span></div>
+          <div class="conversation-controls"><div id="composer-delivery-label" class="delivery-segmented" role="group" aria-label="Message delivery while running" hidden><button type="button" class="delivery-pill is-active" data-delivery="steer" aria-pressed="true" title="Redirect this run at the next safe step">Steer</button><button type="button" class="delivery-pill" data-delivery="queue" aria-pressed="false" title="Wait and run right after this turn finishes">Queue</button><select id="composer-delivery" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="steer">Steer</option><option value="queue">Queue</option></select></div><button type="button" class="button button-quiet" id="composer-parameters" aria-haspopup="dialog" aria-expanded="false">Params</button><span id="composer-delivery-help"></span></div>
           <div id="review-notes" aria-label="Attached review notes"></div>
           <div class="composer-mentions hidden" id="composer-mentions" role="list" aria-label="Referenced files"></div>
           <div class="hidden" id="composer-attachment-notice" role="status"></div>
@@ -627,9 +627,9 @@
       </div>
       <div id="venice-list" class="openrouter-list" role="region" aria-label="Venice models"></div>
       <div id="venice-backup-options" hidden>
-        <label for="venice-backup">Outage backup (optional)</label>
+        <label for="venice-backup">Fallback model (optional)</label>
         <select id="venice-backup"><option value="">None</option></select>
-        <p class="field-help">With GODMODƎ recovery on, the backup gets one turn if Venice returns a gateway outage.</p>
+        <p class="field-help">With GODMODƎ on, this model can receive your conversation if the first model fails or declines. Choose None to retry only the selected model.</p>
       </div>
     </section>
     <div class="settings-card settings-connections-card" data-model-subtab="connections">
@@ -819,5 +819,19 @@
     </div>
   </dialog>
   <div class="toast hidden" id="toast" role="status" popover="manual"></div>
+  <template id="local-preview-template">
+    <div class="artifact-toolbar">
+      <div class="artifact-title-wrap"><span class="artifact-live-dot" aria-hidden="true"></span><span class="artifact-title"></span></div>
+      <div class="artifact-actions">
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-reload title="Reload preview" aria-label="Reload preview">↻</button>
+        <a class="icon-button artifact-action-btn" data-preview-link target="_blank" rel="noopener noreferrer" title="Open in external browser" aria-label="Open in external browser">↗</a>
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-full title="Toggle fullscreen" aria-label="Toggle fullscreen">⤢</button>
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-close title="Close preview" aria-label="Close preview">✕</button>
+      </div>
+    </div>
+    <div class="artifact-stage vp-desktop">
+      <iframe class="artifact-iframe" allow="autoplay; clipboard-read; clipboard-write"></iframe>
+    </div>
+  </template>
 </body>
 </html>

@@ -1,3 +1,4 @@
+import { setTimeout, clearTimeout } from 'node:timers';
 import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -26,7 +27,7 @@ function paceSearchRequest(signal) {
       await new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           signal?.removeEventListener?.('abort', onAbort);
-          resolve();
+          resolve(undefined);
         }, delay);
         timer.unref?.();
         const onAbort = () => {
@@ -329,6 +330,13 @@ function pinnedHttpGet(targetUrl, { headers, signal, maxBytes = MAX_RESPONSE_BYT
   });
 }
 
+/**
+ * @typedef {{ privacy?: typeof DEFAULT_PRIVACY_SETTINGS | ReturnType<typeof import('./privacy.mjs').normalizePrivacySettings>,
+ *   onOutbound?: (event: object) => void, signal?: AbortSignal, policySignal?: AbortSignal,
+ *   extraSecrets?: string[], fetchImpl?: typeof fetch, lookup?: typeof dns.lookup }} WebOptions
+ * @param {{url?: string, maxChars?: number, offset?: number}} request
+ * @param {WebOptions} options
+ */
 export async function safeWebFetch({ url, maxChars = DEFAULT_MAX_CHARS, offset = 0 } = {}, { privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, signal, policySignal, fetchImpl = fetch, lookup = dns.lookup } = {}) {
   signal = withPolicySignal(signal, policySignal);
   const boundedMax = Math.max(256, Math.min(HARD_MAX_CHARS, Number(maxChars) || DEFAULT_MAX_CHARS));
@@ -518,6 +526,10 @@ export function parseDuckDuckGoHtml(html, limit = 6) {
   return results;
 }
 
+/**
+ * @param {{query?: string, limit?: number}} request
+ * @param {WebOptions} options
+ */
 export async function safeWebSearch({ query, limit = 6 } = {}, { privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, signal, policySignal, extraSecrets = [], fetchImpl = fetch } = {}) {
   signal = withPolicySignal(signal, policySignal);
   const q = String(query || '').trim();

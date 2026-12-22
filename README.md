@@ -32,7 +32,7 @@ Hover above the message box in a new chat and choose **✦ Customize** to pick y
 
 ## What Makes It Different
 
-- **GODMODƎ** is the switch beside your message. When a coding task stalls, supported models can retry or hand off to a fallback you’ve configured. [Repeated tool calls](#repeated-tool-calls) trigger a warning, then a forced break.
+- **GODMODƎ** is the switch beside your message. When a coding task stalls, supported models can retry or hand off to a fallback you’ve configured. Connecting a provider doesn’t add its models to a chat’s recovery route. [Repeated tool calls](#repeated-tool-calls) trigger a warning, then a forced break.
 - **[Conclave](docs/conclave-workflows.md)** pairs a writer with a reviewer or puts a lead in charge of specialists. Mix models, follow each conversation, and pause or redirect individual workers.
 - Open **[Conclave → Harnesses](docs/conclave-workflows.md#use-installed-apps)** to work with Codex, Claude Code and Antigravity. Type `/harness` to draft a message, check available plan limits or ask another app for a second opinion.
 - **Smart Router** picks one model for a new chat with **Auto**. For a comparison, open `/router` and choose **Conclave Race** to send the same context to 2–4 writers and a judge. Each gets a separate call.
@@ -276,7 +276,7 @@ Start with the behavior you want to change. The focused tests below use disposab
 | Loops | [Routes](src/routes/loops.mjs) · [Controls](src/loop-controls.mjs) | [Loop lifecycle](test/unified-loops.test.mjs) |
 | Releases | [Release guide](docs/RELEASING.md) · [Publish policy](scripts/release-policy.mjs) | [Channel checks](test/release-policy.test.mjs) |
 
-> **Note on `fixtures/`**: The 30 test fixtures under `fixtures/` are 100% synthetic, offline JavaScript math/graph/protocol unit-test puzzles (zero live exploits, network payloads, or hazardous procedures), used solely to benchmark false-positive refusal recovery in coding agents.
+> **Examples** · Desktop downloads include five offline coding exercises. The source checkout also contains [research fixtures](fixtures/README.md) with security-sensitive scenarios. Scripted runs test the controller and its checks. For live model evaluation, see the [benchmark guide](bench/README.md).
 
 ---
 

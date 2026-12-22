@@ -2,17 +2,17 @@
 
 > **Zero external npm runtime dependencies · Zero telemetry · Strict CSP (`style-src 'self'`, zero inline `style=`) · Node.js ≥22.13 (`node:sqlite`) · Native macOS WKWebView + Swift.**
 
-## 1. Repository Map (Modularized v0.3.6)
+## 1. Repository Map
 
-### Backend (`src/` — Native ESM `.mjs`, every file <2K LOC)
+### Backend (`src/` — Native ESM `.mjs`)
 - **Core Runtime & Turn Engine:**
-  - `src/runtime.mjs` (~970 LOC) — `Runtime` core constructor, SSE stream pub/sub, `createTask`, pause/cancel/resume/policy/checks.
-  - `src/runtime-turns.mjs` (~1.4K LOC) — `_run()` main turn & tool execution loop.
-  - `src/runtime-helpers.mjs` (~135 LOC) — Pure status constants, validators, followup helpers, `copyWorkspaceSafely`, `attachRuntimeMixin`.
-  - `src/runtime-subagents-conclave.mjs` (~790 LOC) — `agent.spawn`/`message`/`wait`/`adopt`, parallel sidecars, worker steering, Conclave orchestration.
-  - `src/runtime-recovery.mjs` (~670 LOC) — `_learnCompletion` + `_recover` failover & retry state machine.
-  - `src/runtime-overseer-ops.mjs` (~1.4K LOC) — Model groups, Privacy/Permissions/Browser, Overseer/Overwatch/Advisor, `burnSession`, `purgeTask`, `resolveApproval`, `reportRefusal`.
-  - `src/runtime-lifecycle.mjs` (~1.1K LOC) — `autoTitleTask`, `forkTask`, hybrid compaction, `rewindTask`, `submitMessage`, `addMessage` (in-place chronological autopilot rolling), Cron Scheduler.
+  - `src/runtime.mjs` — `Runtime` core constructor, SSE stream pub/sub, `createTask`, pause/cancel/resume/policy/checks.
+  - `src/runtime-turns.mjs` — `_run()` main turn & tool execution loop.
+  - `src/runtime-helpers.mjs` — Pure status constants, validators, followup helpers, `copyWorkspaceSafely`, `attachRuntimeMixin`.
+  - `src/runtime-subagents-conclave.mjs` — `agent.spawn`/`message`/`wait`/`adopt`, parallel sidecars, worker steering, Conclave orchestration.
+  - `src/runtime-recovery.mjs` — `_learnCompletion` + `_recover` failover & retry state machine.
+  - `src/runtime-overseer-ops.mjs` — Model groups, Privacy/Permissions/Browser, Overseer/Overwatch/Advisor, `burnSession`, `purgeTask`, `resolveApproval`, `reportRefusal`.
+  - `src/runtime-lifecycle.mjs` — `autoTitleTask`, `forkTask`, hybrid compaction, `rewindTask`, `submitMessage`, `addMessage` (in-place chronological autopilot rolling), Cron Scheduler.
 - **Providers, Context & Tooling:**
   - `src/provider-sampling.mjs` owns sampling limits and compatibility. `src/provider-thinking.mjs` handles streamed and buffered reasoning tags. `src/gguf-library.mjs` shares model discovery and shard sizing with `src/local-engine.mjs`.
   - `src/providers.mjs` (barrel) → `src/providers-http.mjs` (`HttpProvider` for `anthropic`, `openai-responses`, `openai-chat`, protocol-whitelisted `draft()` sampling + `max_tokens`/`max_output_tokens` clamping) + `src/providers-cli.mjs` (Codex, Claude, Gemini, Antigravity, ACP, Copilot CLI bridges).
@@ -30,25 +30,25 @@
 ### Frontend (`public/` — Zero-Bundler Strict-CSP Modules, every `.js` <2.5K LOC)
 - **JavaScript (loaded in deterministic `<script defer>` order via `public/index.html`):**
   - `public/model-icons.js` — Monochrome `currentColor` SVG brand icons dynamically compiled from `window.__G0D_MODEL_BRANDS` (synced eagerly on `/api/state` load).
-  - `public/app.js` (~1.5K) + `public/app-tasks.js` (~1.8K) — Core state, API client, Home Dashboard, Composer + Task Actions, Checkpoints, Usage Strip, Slash Commands, OpenRouter list.
-  - `public/services-hub.js` (~2.1K) — Connected Services Hub, Direct Catalogs, API/CLI toggles, Overseer/Overwatch/Advisor/Router panels, Sidebar `renderTasks()`, Event Descriptions.
-  - `public/timeline.js` (~1.8K) — Activity ledger, Conversation Messages, Unified Calm Spine (`conversationWork` + `renderTimeline` with index-based `inActiveTurn` & cross-mode reasoning handoff), Diff/Files/Checks/Inspector.
-  - `public/workspace-docks.js` (~2.5K) — Panel Splitters, Live Artifact/Game Canvas Dock, Command Palette (`⌘K`), `renderSelected`, SSE Streaming, `refresh()`, Save-as-Skill, Benchmark, About.
-  - `public/workspace-events.js` (~1.4K) + `public/workspace-actions.js` (~1.7K) — Task row menus, Ultra/Effort popovers + Recent Projects, Project Popover, Local/HF Stack, DOM Event Bindings, `initializeSession`.
+  - `public/app.js` (~1.5K) + `public/app-tasks.js` — Core state, API client, Home Dashboard, Composer + Task Actions, Checkpoints, Usage Strip, Slash Commands, OpenRouter list.
+  - `public/services-hub.js` — Connected Services Hub, Direct Catalogs, API/CLI toggles, Overseer/Overwatch/Advisor/Router panels, Sidebar `renderTasks()`, Event Descriptions.
+  - `public/timeline.js` — Activity ledger, Conversation Messages, Unified Calm Spine (`conversationWork` + `renderTimeline` with index-based `inActiveTurn` & cross-mode reasoning handoff), Diff/Files/Checks/Inspector.
+  - `public/workspace-docks.js` — Panel Splitters, Live Artifact/Game Canvas Dock, Command Palette (`⌘K`), `renderSelected`, SSE Streaming, `refresh()`, Save-as-Skill, Benchmark, About.
+  - `public/workspace-events.js` (~1.4K) + `public/workspace-actions.js` — Task row menus, Ultra/Effort popovers + Recent Projects, Project Popover, Local/HF Stack, DOM Event Bindings, `initializeSession`.
   - `public/model-picker.js` — `/commands` & `@file` Autocomplete, Unified Model Picker, `G0DVisualizer` live sidecar dock, `window.G0DApp` bridge & boot `initializeSession()`.
-  - `public/settings.js` (~2.1K) + `public/settings-studio.js` (~2.2K) — Settings Studio split into connections/routing/models + search/transparency/schedules/memory/privacy.
-  - `public/conclave-stage.js` (~1.1K) + `public/conclave.js` (~2.3K) — Conclave presets, demo state, radar & canvas stage drawers + Conclave arena UI & roster builder.
+  - `public/settings.js` (~2.1K) + `public/settings-studio.js` — Settings Studio split into connections/routing/models + search/transparency/schedules/memory/privacy.
+  - `public/conclave-stage.js` (~1.1K) + `public/conclave.js` — Conclave presets, demo state, radar & canvas stage drawers + Conclave arena UI & roster builder.
   - `public/autopilot-ui.js` — Right-click Autopilot dialog, live countdown banner, 15s 304-proof ticker, Twin profile & Loops cross-sync.
   - `public/dictation.js` — Voice Dictation 2.0 (pause-reset accumulation, `Intl.Segmenter` CJK words & spacing, boundary-safe segment dedupe, non-greedy number guard, Backspace & chat-switch isolation via `pointerdown` + `G0DDictation.flushAndStop()`, modal-safe `⌘⇧M` / `Esc`).
   - `public/gguf-library.js` renders searchable local model rows for `public/loops.js`.
   - `public/loops.js`, `public/northstar.js`, `public/browser-live.js`, `public/themes.js`, `public/message-format.js`.
 - **Stylesheets (modularized by domain; flat duplicate workspace rules merged):**
   - `public/styles.css` — Design tokens & primitives.
-  - `public/workspace.css` (~1.4K) — Core layout, sidebar, header, composer, diff/files/code, light theme base.
-  - `public/panels-settings.css` (~2.8K) — Settings Studio, Connected Services Hub, Router, Transparency, Schedules, North Star.
-  - `public/conclave-docks.css` (~2.1K) + `public/browser-docks.css` (~2.1K) — Conclave Arena, Roster, Live Browser Mirror & Split Docks.
-  - `public/polish-spine.css` (~1.7K) + `public/responsive-polish.css` (~1.7K) — Unified Calm Spine, Visualizer, GODMODƎ Switch, Mermaid, Plan Card & Responsive Polish.
-  - `public/features.css` (~300) — Brand Icons, Voice Dictation 2.0 bar, Conversation Autopilot UI.
+  - `public/workspace.css` — Core layout, sidebar, header, composer, diff/files/code, light theme base.
+  - `public/panels-settings.css` — Settings Studio, Connected Services Hub, Router, Transparency, Schedules, North Star.
+  - `public/conclave-docks.css` (~2.1K) + `public/browser-docks.css` — Conclave Arena, Roster, Live Browser Mirror & Split Docks.
+  - `public/polish-spine.css` (~1.7K) + `public/responsive-polish.css` — Unified Calm Spine, Visualizer, GODMODƎ Switch, Mermaid, Plan Card & Responsive Polish.
+  - `public/features.css` — Brand Icons, Voice Dictation 2.0 bar, Conversation Autopilot UI.
   - `public/themes.css` + `public/desktop.css` — All 11 dark & light themes and native macOS desktop chrome.
 
 ### Native Desktop (`native/`)

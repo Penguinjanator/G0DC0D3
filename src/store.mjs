@@ -278,6 +278,19 @@ export class Store {
     this._stmt('INSERT INTO task_snapshots(task_id, initial_snapshot, import_manifest) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET initial_snapshot=excluded.initial_snapshot, import_manifest=excluded.import_manifest')
       .run(taskId, nextInit, nextManifest);
   }
+  _parseSnapshot(value, column) {
+    if (value == null) return undefined;
+    try { return JSON.parse(value); }
+    catch {
+      // Polling the same task must not flood the log or expose the damaged JSON.
+      this.snapshotWarnings ??= new Set();
+      if (!this.snapshotWarnings.has(column)) {
+        this.snapshotWarnings.add(column);
+        process.emitWarning(`Could not read a saved task's ${column}. Review the current files before applying changes.`, { code: 'TASK_SNAPSHOT_UNREADABLE' });
+      }
+      return undefined;
+    }
+  }
   _hydrateTaskRow(row, { includeSnapshots = true } = {}) {
     if (!row) return undefined;
     const task = safeParse(row);
@@ -286,11 +299,11 @@ export class Store {
       task.eventSeq = Math.max(Number(task.eventSeq || 0), Number(row.event_seq || 0));
     }
     if (includeSnapshots) {
-      if (task.initialSnapshot === undefined && row.initial_snapshot) {
-        try { task.initialSnapshot = JSON.parse(row.initial_snapshot); } catch {}
+      if (task.initialSnapshot === undefined && row.initial_snapshot != null) {
+        task.initialSnapshot = this._parseSnapshot(row.initial_snapshot, 'initial_snapshot');
       }
-      if (task.importManifest === undefined && row.import_manifest) {
-        try { task.importManifest = JSON.parse(row.import_manifest); } catch {}
+      if (task.importManifest === undefined && row.import_manifest != null) {
+        task.importManifest = this._parseSnapshot(row.import_manifest, 'import_manifest');
       }
     }
     return task;
@@ -301,8 +314,7 @@ export class Store {
   }
   _loadTaskSnapshotField(taskId, column) {
     const row = this._stmt(`SELECT ${column} AS val FROM task_snapshots WHERE task_id=?`).get(taskId);
-    if (!row?.val) return undefined;
-    try { return JSON.parse(row.val); } catch { return undefined; }
+    return this._parseSnapshot(row?.val, column);
   }
   getTask(id) {
     const row = this._stmt('SELECT t.data, t.event_seq, s.initial_snapshot, s.import_manifest FROM tasks t LEFT JOIN task_snapshots s ON s.task_id=t.id WHERE t.id=?').get(id);

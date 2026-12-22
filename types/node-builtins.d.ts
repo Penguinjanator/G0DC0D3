@@ -2,6 +2,8 @@ declare const process: {
   argv: string[];
   env: Record<string, string | undefined>;
   pid: number;
+  arch: string;
+  getuid?(): number;
   execPath: string;
   platform: string;
   exitCode?: number;
@@ -78,4 +80,39 @@ declare module 'node:dns/promises' { export function lookup(...args: any[]): Pro
 declare module 'node:fs/promises' { export function chmod(...args: any[]): Promise<void>; }
 declare module 'node:string_decoder' {
   export class StringDecoder { constructor(encoding?: string); write(buffer: any): string; end(): string; }
+}
+
+declare module 'node:timers' {
+  interface Timer { unref(): this }
+  export function setTimeout(callback: (value?: undefined) => void, delay?: number): Timer;
+  export function clearTimeout(timer?: Timer): void;
+  export function setInterval(callback: () => void, delay?: number): Timer;
+  export function clearInterval(timer?: Timer): void;
+}
+declare module 'node:https' {
+  import http from 'node:http';
+  export default http;
+}
+declare module 'node:zlib' {
+  interface DecodedBuffer extends Uint8Array { toString(encoding?: string): string }
+  type Decoder = (data: Uint8Array, options?: { maxOutputLength?: number, finishFlush?: number }) => DecodedBuffer;
+  const zlib: {
+    constants: { Z_SYNC_FLUSH: number, BROTLI_OPERATION_FLUSH: number };
+    inflateSync: Decoder; inflateRawSync: Decoder; gunzipSync: Decoder; brotliDecompressSync: Decoder;
+  };
+  export default zlib;
+}
+declare module 'node:worker_threads' {
+  export const isMainThread: boolean;
+  export const workerData: unknown;
+  export const parentPort: { postMessage(message: unknown): void } | null;
+  export class Worker {
+    constructor(url: URL, options: {
+      workerData: unknown, execArgv: string[], resourceLimits: { maxOldGenerationSizeMb: number, stackSizeMb: number }
+    });
+    once(event: 'error', callback: (error: Error) => void): this;
+    once(event: 'exit', callback: (code: number) => void): this;
+    once(event: 'message', callback: (message: { error?: { code: string, message: string }, result?: unknown }) => void): this;
+    terminate(): Promise<number>;
+  }
 }

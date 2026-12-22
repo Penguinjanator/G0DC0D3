@@ -561,9 +561,9 @@ test('[P1-5] Windows launcher uses server-issued #session= URL and authenticates
 test('[P2-1] Release packaging includes bin/g0d wrapper and /api/cli/g0d-status validates target', async () => {
   const macSh = await fs.readFile(path.join(ROOT, 'scripts', 'package-macos.sh'), 'utf8');
   const linSh = await fs.readFile(path.join(ROOT, 'scripts', 'package-linux.sh'), 'utf8');
-  assert.match(macSh, /cp -R src public data fixtures bin/, 'package-macos.sh must include bin/');
+  assert.match(macSh, /cp -R src public data bin/, 'package-macos.sh must include bin/');
   assert.match(macSh, /cat > "\$rt\/bin\/g0d"/, 'package-macos.sh must emit bundled-Node g0d launcher');
-  assert.match(linSh, /cp -R src public data fixtures bin/, 'package-linux.sh must include bin/');
+  assert.match(linSh, /cp -R src public data bin/, 'package-linux.sh must include bin/');
   assert.match(linSh, /cat > "\$bundle\/bin\/g0d"/, 'package-linux.sh must emit bundled-Node g0d launcher');
 
   // Verify g0d CLI runs cleanly

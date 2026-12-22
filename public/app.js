@@ -509,7 +509,11 @@ let commandItems = [];
 let commandIndex = 0;
 let commandReturnFocus = null;
 let preferredProvider = null, preferredVeniceBackup = null;
-try { preferredVeniceBackup = JSON.parse(localStorage.getItem('g0dc0d3.veniceBackup')); } catch {}
+try {
+  // Older versions stored auto-selected models in the same field as owner choices.
+  const saved = JSON.parse(localStorage.getItem('g0dc0d3.veniceBackup'));
+  if (saved?.chosen === true) preferredVeniceBackup = saved;
+} catch {}
 let connectionBusy = false;
 try { preferredProvider = localStorage.getItem('g0dc0d3.preferredProvider'); } catch {}
 const narrowLayout = window.matchMedia('(max-width: 900px)');
@@ -647,54 +651,28 @@ function newConversationProviders() {
   const veniceConnection = allowCatalog ? state.veniceConnectionId : null;
   const pol = RecoveryUI.policy(null);
   const godmodeOn = pol.mode !== 'ask' && (pol.maxAttempts || 0) > 0;
-  const prioMode = godmodeOn ? 'godmode' : 'regular';
-  const prio = window.G0DModelPriority?.get?.(prioMode) || { order: [], pinned: [] };
   const liveIds = new Set(live.map(p => p.id));
   const canPick = id => liveIds.has(id) || (allowCatalog && catalogId(id) && (!locked || catalogModels.some(m => m.id === id)));
-  const customChain = [...new Set([...prio.pinned, ...prio.order])].filter(canPick);
   const allGroup = Array.isArray(state.modelGroups) ? state.modelGroups.find(g => g.id === 'all-smartest') : null;
   const godmodeDefault = godmodeOn
     ? (RecoveryUI.findVeniceUncensored?.(live, veniceConnection, catalogModels) || RecoveryUI.findOpenRouterGodmode?.(live))
     : null;
   const gemini4Neon = !godmodeOn ? RecoveryUI.findGemini4Neon(live, veniceConnection, catalogModels) : null;
   const preferred = ((!locked && allowCatalog) || canPick(preferredProvider)) ? preferredProvider : null;
-  // Pins and list order rank fallbacks. Only choosing a model changes the primary.
   const defaultChoice = preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => (!projectCopy && !locked) || liveIds.has(id)) ?? null);
-  const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels,
-    { godmodeWaterfall: godmodeOn }).filter(id => !locked || canPick(id));
+  const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels)
+    .filter(id => !locked || canPick(id));
   if (locked && !base.length && catalogModels.length) base.push(catalogModels[0].id);
-  if (!base.length || base[0]?.startsWith('venice-catalog:')) {
-    if (godmodeOn && customChain.length && base.length) {
-      const veniceCustom = customChain.filter(id => catalogId(id) && id !== base[0]);
-      if (veniceCustom.length) return [...new Set([base[0], ...veniceCustom, ...base.slice(1)])].slice(0, 6);
-    }
-    return base;
-  }
-  if (!godmodeOn) return base;
-  const veniceAllowed = Boolean(veniceConnection) && !state.privacy?.settings?.localOnly;
-  const liveLiberated = RecoveryUI.buildGodmodeLiberatedStack?.(
-    live,
-    veniceAllowed ? veniceConnection : null,
-    veniceAllowed ? catalogModels : [],
-    6
-  ) || [];
-  const nonCatalogCustom = customChain.filter(id => !catalogId(id) && liveIds.has(id));
+  if (!godmodeOn || !base.length || catalogId(base[0])) return base;
+  // A group is a snapshot of the route the owner applied. New connections
+  // and changes to the picker sort order cannot expand it.
   try {
-    const groupId = localStorage.getItem('g0dc0d3.waterfallGroup');
-    if (groupId && Array.isArray(state.modelGroups)) {
-      const group = state.modelGroups.find(g => g.id === groupId);
-      const liveGroupIds = (group?.providerIds || []).filter(id => liveIds.has(id));
-      if (liveGroupIds.length && liveGroupIds.includes(base[0])) {
-        return [...new Set([base[0], ...nonCatalogCustom, ...liveLiberated, ...liveGroupIds])].slice(0, 10);
-      }
+    const group = JSON.parse(localStorage.getItem('g0dc0d3.waterfallGroup'));
+    if (Array.isArray(group?.route) && group.route[0] === base[0]) {
+      return group.route.filter(id => liveIds.has(id)).slice(0, 10);
     }
   } catch {}
-  if (allGroup?.providerIds?.length) {
-    const liveAllGroupIds = allGroup.providerIds.filter(id => liveIds.has(id));
-    const liveGodmode = godmodeDefault && (liveIds.has(godmodeDefault) || (veniceAllowed && catalogId(godmodeDefault))) ? [godmodeDefault] : [];
-    return [...new Set([...base, ...nonCatalogCustom, ...liveLiberated, ...liveGodmode, ...liveAllGroupIds])].slice(0, 10);
-  }
-  return (nonCatalogCustom.length || liveLiberated.length) ? [...new Set([...base, ...nonCatalogCustom, ...liveLiberated])].slice(0, 10) : base;
+  return base;
 }
 function taskProviders(task) { return task.providers ?? task.providerIds ?? (task.providerId ? [task.providerId] : []); }
 function projectLabel(task) {
@@ -857,7 +835,7 @@ function renderComposerMentions() {
   const files = selectedData?.task?.id === selectedId ? (selectedData.files || []) : [];
   const mentions = extractDraftFileMentions(input.value, files);
   if (!mentions.length) {
-    if (row.innerHTML) row.innerHTML = '';
+    if (row.innerHTML) row.textContent = '';
     setVisible('#composer-mentions', false);
     return;
   }
@@ -928,7 +906,7 @@ function renderComposer() {
     sendBtn.dataset.composerStop = canStop ? '1' : '';
     sendBtn.classList.toggle('is-stop-mode', canStop);
     sendBtn.disabled = canStop ? Boolean(actionBusy) : (attachmentReads > 0 || Boolean(mediaIssue) || !online || loading || task?.draining || task?.sourceBusy || sourceActionBusy || isCrewBusy(task) || cancelled || busy || (Boolean(selectedId) && actionBusy) || (!hasPayload && !needsConnection));
-    const sendLabel = canStop ? 'Stop generation' : busy ? 'Sending message' : needsConnection ? 'Connect to send' : queueing ? ($('#composer-delivery')?.value === 'steer' ? 'Steer current turn' : $('#composer-delivery')?.value === 'parallel' ? 'Run parallel sidecar' : 'Queue next message') : 'Send message';
+    const sendLabel = canStop ? 'Stop generation' : busy ? 'Sending message' : needsConnection ? 'Connect to send' : queueing ? ($('#composer-delivery')?.value === 'steer' ? 'Steer current turn' : 'Queue next message') : 'Send message';
     sendBtn.setAttribute('aria-label', sendLabel);
     sendBtn.title = canStop ? 'Stop current turn (Esc)' : mediaIssue || sendLabel;
     sendBtn.setAttribute('aria-busy', String(busy));
@@ -1096,7 +1074,7 @@ function renderRecoveryControl(task, loading = false) {
     ultraStripEl.disabled = raceDisabled;
     if (activeUltraForm === 'off') {
       ultraStripEl.classList.add('hidden');
-      ultraStripEl.innerHTML = '';
+      ultraStripEl.textContent = '';
       delete ultraStripEl.dataset.lastHtml;
     } else {
       const metaMode = state.router?.metacognition || 'smart';
@@ -1154,9 +1132,8 @@ function renderRecoveryControl(task, loading = false) {
   }
   $('#composer-ultra').setAttribute('aria-checked', String(view.enabled));
   $('#composer-ultra').classList.toggle('enabled', view.enabled);
-  const setupLock = view.locked ? (ACTIVE.has(task?.status) ? 'Wait for this response to finish or pause before changing the outage backup.' : modelSelectionLock(task)) : '';
-  $('#composer-ultra').disabled = Boolean(setupLock) || loading || Boolean(task?.draining) || isCrewBusy(task) || task?.status === 'cancelled' || (typeof settingsBusy !== 'undefined' && settingsBusy) || (typeof recoveryToggleBusy !== 'undefined' && recoveryToggleBusy);
-  $('#composer-ultra').title = setupLock || (ultraOn
+  $('#composer-ultra').disabled = loading || Boolean(task?.draining) || isCrewBusy(task) || task?.status === 'cancelled' || (typeof settingsBusy !== 'undefined' && settingsBusy) || (typeof recoveryToggleBusy !== 'undefined' && recoveryToggleBusy);
+  $('#composer-ultra').title = (ultraOn
     ? (view.enabled ? 'G0DM0D3 recovery is active alongside Smart Router (auto-recovers errors, declines & output limits).' : 'Turn on G0DM0D3 to auto-recover Smart Router errors, declines & output limits.')
     : view.detail);
   setText('#inspector-recovery-state', routerMode === 'auto_route' && !racing
@@ -1834,7 +1811,7 @@ function renderTodoStrip(task) {
   if (!todos.length) {
     setVisible('#todo-strip', false);
     setVisible('#todo-strip-dismiss', false);
-    if ($('#todo-strip-list')) $('#todo-strip-list').innerHTML = '';
+    if ($('#todo-strip-list')) $('#todo-strip-list').textContent = '';
     return;
   }
   const isActive = ['running', 'recovering', 'verifying', 'queued'].includes(task?.status);
@@ -2544,7 +2521,7 @@ function renderHomeDashboard({ tickOnly = false } = {}) {
   if (!htmlCards.length) {
     grid.classList.add('hidden');
     grid.classList.remove('is-customizing');
-    grid.innerHTML = '';
+    grid.textContent = '';
     if (homeDashTick) { clearInterval(homeDashTick); homeDashTick = null; }
     return;
   }

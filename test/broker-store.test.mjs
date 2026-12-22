@@ -133,3 +133,25 @@ test('git helpers never escape a non-git workspace into an ancestor git reposito
     assert.equal(await gitLog(parentRepo), initialParentLog);
   });
 });
+
+test('damaged snapshot warnings are bounded and omit private file data', async t => {
+  await withTempDir(async dir => {
+    const store = new Store(dir);
+    const warn = t.mock.method(process, 'emitWarning', () => {});
+    try {
+      const raw = '{"private-note-canary":';
+      const row = { data: '{"id":"fixture"}', initial_snapshot: raw, import_manifest: raw };
+      for (let i = 0; i < 3; i++) {
+        const task = store._hydrateTaskRow(row);
+        assert.equal(task.initialSnapshot, undefined);
+        assert.equal(task.importManifest, undefined);
+      }
+      assert.equal(warn.mock.callCount(), 2);
+      for (const { arguments: [message, options] } of warn.mock.calls) {
+        assert.equal(options.code, 'TASK_SNAPSHOT_UNREADABLE');
+        assert.doesNotMatch(message, /private-note-canary/);
+      }
+      assert.deepEqual(store._hydrateTaskRow({ ...row, initial_snapshot: '{"files":[]}' }).initialSnapshot, { files: [] });
+    } finally { store.close(); }
+  });
+});

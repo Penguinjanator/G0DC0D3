@@ -129,9 +129,7 @@ function renderConversationControls(task) {
   const queued = Boolean(task && !isCancelled && (isLiveRunning || task.pendingMessages?.length || task.deferredMessages?.length));
   $('#composer-delivery-label').hidden = !queued;
   const deliveryEl = $('#composer-delivery');
-  const parallelOpt = deliveryEl?.querySelector('option[value="parallel"]');
-  if (parallelOpt) parallelOpt.disabled = !isLiveRunning;
-  if (deliveryEl && deliveryEl.value === 'parallel' && !isLiveRunning) deliveryEl.value = 'steer';
+  if (deliveryEl && deliveryEl.value !== 'steer' && deliveryEl.value !== 'queue') deliveryEl.value = 'steer';
   const deliveryVal = deliveryEl?.value || 'steer';
   const deliveryWrap = $('#composer-delivery-label');
   if (deliveryWrap) {
@@ -140,7 +138,6 @@ function renderConversationControls(task) {
       const active = mode === deliveryVal;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
-      if (mode === 'parallel') btn.disabled = !isLiveRunning;
     });
   }
   const composerInput = $('#composer-input');
@@ -151,9 +148,7 @@ function renderConversationControls(task) {
     if (queued) {
       composerInput.placeholder = deliveryVal === 'steer'
         ? 'Steer this run at the next step…'
-        : deliveryVal === 'parallel'
-          ? 'Ask a side question without interrupting…'
-          : 'Queue a follow-up for after this turn…';
+        : 'Queue a follow-up for after this turn…';
     } else if (composerInput.dataset.defaultPlaceholder) {
       composerInput.placeholder = composerInput.dataset.defaultPlaceholder;
     }

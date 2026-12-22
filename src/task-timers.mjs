@@ -1,3 +1,4 @@
+import { setTimeout, clearTimeout } from 'node:timers';
 import crypto from 'node:crypto';
 
 const MAX_TIMERS_PER_TASK = 8;

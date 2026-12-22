@@ -133,8 +133,8 @@ test('Pass 11 Runtime, Server & Preview: ephemeral cron/retitle gate, strict rea
     veniceCatalog,
     { godmodeWaterfall: true }
   ));
-  assert.equal(route.length, 6, `Stored backup must not collapse 6-hop liberated waterfall: ${JSON.stringify(route)}`);
-  assert.equal(route[1], 'venice-catalog:abliteration-abliterated-model-large-flash', 'Explicit backup should sit at hop #2 ahead of remaining stack');
+  assert.equal(route.length, 2, `Only the selected backup may receive the conversation: ${JSON.stringify(route)}`);
+  assert.equal(route[1], 'venice-catalog:abliteration-abliterated-model-large-flash', 'Explicit backup should sit at hop #2');
 
   // 3. Ephemeral mode blocks /retitle and cron execution; readOptionalBody rejects malformed JSON (400) and wrong Content-Type (415)
   await withTempDir(async dir => {
