@@ -3434,16 +3434,45 @@ dialog.modal {
   #settings-dialog .ultra-metacog-btn { overflow-wrap: normal; }
 }
 
-/* ── Quick !Commands Composer Popover ───────────────────────────────────── */
-#composer-commands {
-  font-size: .74rem;
-  font-weight: 500;
-  color: var(--muted);
-  padding: 2px 7px;
-  min-height: 24px;
-  border-radius: 6px;
+/* ── Quick !Commands Composer Popover & Controls Alignment ──────────────── */
+.conversation-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  min-height: 36px;
 }
-#composer-commands:hover,
+.conversation-controls .delivery-segmented {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 2px;
+  gap: 2px;
+}
+.conversation-controls .delivery-pill {
+  height: 20px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.conversation-controls :is(#composer-parameters, #composer-commands) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  margin: 0;
+  border-radius: 7px;
+  font-size: .75rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.conversation-controls :is(#composer-parameters, #composer-commands):hover,
 #composer-commands[aria-expanded="true"] {
   color: var(--text);
   background: color-mix(in srgb, var(--panel-raised) 82%, transparent);
@@ -3452,60 +3481,77 @@ dialog.modal {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 10px);
   z-index: 45;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-width: 520px;
-  max-height: min(360px, 52vh);
-  padding: 10px;
+  gap: 10px;
+  max-width: 540px;
+  max-height: min(380px, 54vh);
+  padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--panel);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, .42);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .46);
 }
 .commands-popover.hidden { display: none; }
 .commands-popover-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .commands-popover-search {
   flex: 1 1 0;
   min-width: 0;
-  height: 30px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 11px;
   border: 1px solid var(--line-subtle);
   border-radius: 8px;
   background: var(--panel-soft);
   color: var(--text);
   font-size: .8rem;
+  outline: none;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.commands-popover-search:focus {
+  border-color: var(--line);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--text)) 22%, transparent);
 }
 .commands-popover-manage {
   flex-shrink: 0;
-  font-size: .74rem;
-  padding: 4px 8px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  font-size: .75rem;
+  border-radius: 8px;
 }
 .commands-popover-cats {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  flex-shrink: 0;
   overflow-x: auto;
+  overflow-y: visible;
   scrollbar-width: none;
-  padding-bottom: 2px;
+  padding: 2px 0 4px;
 }
 .commands-popover-cats::-webkit-scrollbar { display: none; }
 .commands-cat-pill {
   flex: 0 0 auto;
-  padding: 3px 9px;
+  padding: 4px 11px;
   border: 1px solid var(--line-subtle);
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: .72rem;
+  font-size: .73rem;
   font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
+  white-space: nowrap;
+  transition: color .12s ease, border-color .12s ease, background .12s ease;
 }
 .commands-cat-pill:hover { color: var(--text); border-color: var(--line); }
 .commands-cat-pill.is-active {
@@ -3519,29 +3565,34 @@ dialog.modal {
   gap: 2px;
   overflow-y: auto;
   min-height: 0;
+  padding-right: 2px;
 }
 .commands-popover-item {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 12px;
   width: 100%;
-  padding: 7px 9px;
+  padding: 8px 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  transition: background .12s ease;
 }
 .commands-popover-item:hover,
 .commands-popover-item:focus-visible {
   background: var(--panel-raised);
+  outline: none;
 }
 .commands-popover-tag {
   flex: 0 0 auto;
+  min-width: 108px;
   font-family: var(--mono);
   font-size: .78rem;
   font-weight: 600;
+  letter-spacing: .01em;
   color: var(--accent, var(--text));
 }
 .commands-popover-desc {
@@ -3550,20 +3601,21 @@ dialog.modal {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: .77rem;
+  font-size: .78rem;
   color: var(--text-secondary);
 }
 .commands-popover-add {
   flex: 0 0 auto;
-  font-size: .68rem;
+  font-size: .69rem;
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
   color: var(--muted);
+  white-space: nowrap;
 }
 .commands-popover-empty {
-  margin: 8px 4px;
+  margin: 10px 4px;
   font-size: .78rem;
   color: var(--muted);
 }
