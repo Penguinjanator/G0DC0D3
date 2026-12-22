@@ -384,7 +384,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
     res.setHeader('Cross-Origin-Resource-Policy','same-origin');
     res.setHeader('X-Permitted-Cross-Domain-Policies','none');
     res.setHeader('Permissions-Policy','camera=(), geolocation=(), payment=(), usb=(), bluetooth=(), display-capture=(), microphone=(self)');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self' blob: http://127.0.0.1:* http://localhost:*; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     try {
       if(closing)return send(res,503,{error:'Application is stopping'});
       const address=server.address();
