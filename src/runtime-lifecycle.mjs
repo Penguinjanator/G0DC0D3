@@ -412,6 +412,15 @@ export class RuntimeLifecycleMixin {
       current.workingSummary = finalSummary;
       current.stallSignature = null;
       current.stallTurns = 0;
+      // Compaction folds prior repo.read/inspection outputs out of hot context; clear
+      // seenObservationHashes so re-reading compacted files isn't falsely flagged as NO_PROGRESS.
+      if (current.progressState && typeof current.progressState === 'object') {
+        current.progressState = {
+          ...current.progressState,
+          seenObservationHashes: [],
+          noNewObservationTurns: 0,
+        };
+      }
       current.noWriteTurns = 0;
       // Compaction changes the transcript, not the workspace or owner request.
       // Keep bounded tool references and any pending text-only turn.

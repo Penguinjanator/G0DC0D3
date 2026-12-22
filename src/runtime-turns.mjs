@@ -1545,6 +1545,13 @@ export class RuntimeTurnsMixin {
                 delete current.routing.overseerGuidance;
               }
               current.workingSummary = summary;
+              if (current.progressState && typeof current.progressState === 'object') {
+                current.progressState = {
+                  ...current.progressState,
+                  seenObservationHashes: [],
+                  noNewObservationTurns: 0,
+                };
+              }
               return current;
             }, 'task.compacted', { reason: compactReason, calls: stalled.calls, modifiedFiles: summary.modifiedFiles.length, failingChecks: summary.latestFailingChecks.length });
             await this._recover(id, epoch, {
