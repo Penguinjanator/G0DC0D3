@@ -1,7 +1,7 @@
 /* Shared presentation of controller-owned recovery state. No model decisions here. */
 'use strict';
 const RecoveryUI = (() => {
-  const defaults = Object.freeze({ mode: 'adaptive', maxAttempts: 15, maxCalls: 600, explicitMaxCalls: false, strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'], requestTimeoutMs: 600000, explicitRequestTimeout: false, maxNoProgressTurns: 6, returnToPrimary: true, stickyOnRefusal: true, learning: true, autoContinue: true, maxContinuations: 10 });
+  const defaults = Object.freeze({ mode: 'adaptive', maxAttempts: 15, maxCalls: 1000, explicitMaxCalls: false, strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'], requestTimeoutMs: 600000, explicitRequestTimeout: false, maxNoProgressTurns: 6, returnToPrimary: true, stickyOnRefusal: true, learning: true, autoContinue: true, maxContinuations: 10 });
 
   const TOOL_STATUS_LABELS = Object.freeze({
     'repo.read': 'Reading file',

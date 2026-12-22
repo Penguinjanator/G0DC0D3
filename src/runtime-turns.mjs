@@ -1945,7 +1945,7 @@ export class RuntimeTurnsMixin {
             // Optional Budget Boost Mode: scale call budget headroom for multi-round consensus revisions
             const mult = Number(cSettings.consensusBudgetMultiplier || 1);
             if (mult > 1 && !task.routing?.consensusBudgetBoosted) {
-              const curMax = Number(task.policy?.maxCalls || 600);
+              const curMax = Number(task.policy?.maxCalls || 1000);
               const boosted = Math.min(10000, Math.max(curMax + 20, Math.round(curMax * mult)));
               task = this.store.updateTask(id, current => {
                 current.policy = { ...(current.policy || {}), maxCalls: boosted };
