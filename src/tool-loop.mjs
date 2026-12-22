@@ -63,6 +63,36 @@ export class ToolLoop {
     // A reused operation ID can return an old batch skip after an edit.
     // Only a different ID may request the command that never ran.
     if (!prior || (prior.batchSkipped && prior.callId !== call.id)) {
+      if (call.name === 'task.history') {
+        let historyCalls = 0;
+        let unfilteredHistoryCalls = 0;
+        for (const row of this.recent.values()) {
+          if (row.tool === 'task.history') {
+            historyCalls += 1;
+            if (row.unfiltered) unfilteredHistoryCalls += 1;
+          }
+        }
+        const isUnfiltered = !String(call.args?.query || '').trim();
+        if (historyCalls >= 4 || (isUnfiltered && unfilteredHistoryCalls >= 3)) {
+          const entry = { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: historyCalls, escape: true, unfiltered: isUnfiltered };
+          this.recent.set(sig, entry);
+          this.tripped = entry;
+          return {
+            ok: false, skipped: true,
+            error: {
+              code: 'CIRCUIT_BREAKER_TRIGGERED',
+              message: 'Stopped linear task.history pagination loop. Do NOT call task.history again this turn — act on your workingSummary, workspace files, or reply directly.'
+            }
+          };
+        }
+        if (isUnfiltered && unfilteredHistoryCalls >= 2) {
+          this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0, unfiltered: true });
+          return {
+            ok: false, skipped: true, code: 'HISTORY_PAGINATION_LIMIT',
+            message: 'Stop paginating unfiltered task.history linearly. Pass a targeted query string (e.g. query: "<keyword>") or act directly on your workingSummary and workspace files.'
+          };
+        }
+      }
       if (!this.readOnly.has(call.name)) {
         // Live polls are only tracked in the batch. A click, process stop or
         // worker message makes the previous observation stale immediately.
@@ -77,7 +107,8 @@ export class ToolLoop {
           }
         }
       }
-      this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0 });
+      const isUnfilteredHistory = call.name === 'task.history' && !String(call.args?.query || '').trim();
+      this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0, ...(isUnfilteredHistory ? { unfiltered: true } : {}) });
       return null;
     }
     const repeats = prior.repeats + 1;
