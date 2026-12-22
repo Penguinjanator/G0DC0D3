@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,7 +20,8 @@ test('each installer ships only the five coding examples and their working verif
     assert.match(script, /stage-examples\.mjs/);
     assert.doesNotMatch(script, /cp .*fixtures|cp bench\/\*|'fixtures', 'bench'/);
   }
-  const runtime = await mkdtemp(join(tmpdir(), 'godmode examples '));
+  // Windows TEMP can use a short path. Import from the same canonical directory the verifier checks.
+  const runtime = await realpath(await mkdtemp(join(tmpdir(), 'godmode examples ')));
   t.after(() => rm(runtime, { recursive: true, force: true, maxRetries: 5 }));
   const stage = () => spawnSync(process.execPath, [join(root, 'scripts/stage-examples.mjs'), runtime], { encoding: 'utf8' });
   const staged = stage();
