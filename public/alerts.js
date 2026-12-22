@@ -435,6 +435,7 @@
     const eventKind = canonicalKind(kind);
     if (!force) {
       if (prefs.muted || !prefs.soundsEnabled) return false;
+      if (window.G0DDictation?.isActive?.()) return false;
       if (prefs.events[eventKind] === false) return false;
       if (prefs.onlySoundWhenUnfocused && isAppFocused()) return false;
     }
