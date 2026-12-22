@@ -9,6 +9,8 @@ import { findWindowsExecutableSync } from './win-native.mjs';
 
 const IDLE_SHUTDOWN_MS = 15 * 60 * 1000;
 const MAX_WAV_BYTES = 25 * 1024 * 1024;
+export const MLX_WHISPER_REPO = 'mlx-community/whisper-large-v3-turbo';
+export const FASTER_WHISPER_REPO = 'Systran/faster-whisper-base';
 
 function findExecutable(candidates) {
   if (process.platform === 'win32') {
@@ -35,47 +37,81 @@ function findExecutable(candidates) {
   return null;
 }
 
-function findCachedHfSnapshot(repoSlug) {
-  const hubDir = path.join(os.homedir(), '.cache', 'huggingface', 'hub', `models--${repoSlug.replace('/', '--')}`, 'snapshots');
+function resolveHfHubDir(homeDir = os.homedir()) {
+  if (process.env.HF_HUB_CACHE) return process.env.HF_HUB_CACHE;
+  if (process.env.HF_HOME) return path.join(process.env.HF_HOME, 'hub');
+  return path.join(homeDir, '.cache', 'huggingface', 'hub');
+}
+
+function findCachedHfSnapshot(repoSlug, homeDir = os.homedir()) {
+  const hubDir = path.join(resolveHfHubDir(homeDir), `models--${repoSlug.replace('/', '--')}`, 'snapshots');
   try {
     const entries = readdirSync(hubDir, { withFileTypes: true }).filter(e => e.isDirectory());
-    if (entries.length) return path.join(hubDir, entries[0].name);
+    for (const entry of entries) {
+      const snapPath = path.join(hubDir, entry.name);
+      try {
+        if (readdirSync(snapPath).length > 0) return snapPath;
+      } catch {}
+    }
   } catch {}
   return null;
 }
 
-export function detectLocalWhisper() {
-  const uvBin = findExecutable(['uv']);
-  const mlxRepo = 'mlx-community/whisper-large-v3-turbo';
-  const mlxSnap = findCachedHfSnapshot(mlxRepo);
-  if (uvBin && process.platform === 'darwin' && process.arch === 'arm64' && mlxSnap) {
+export function detectLocalWhisper({
+  platform = process.platform,
+  arch = process.arch,
+  homeDir = os.homedir(),
+  findExec = findExecutable,
+  findSnapshot = (repo) => findCachedHfSnapshot(repo, homeDir),
+} = {}) {
+  const isAppleSilicon = platform === 'darwin' && arch === 'arm64';
+  const recommendedEngine = isAppleSilicon ? 'mlx-whisper' : 'faster-whisper';
+  const recommendedModel = isAppleSilicon ? MLX_WHISPER_REPO : FASTER_WHISPER_REPO;
+  const uvBin = findExec(['uv']);
+  const pythonBin = uvBin ? null : findExec(platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']);
+  const bin = uvBin || pythonBin || null;
+  const binKind = uvBin ? 'uv' : (pythonBin ? 'python' : null);
+
+  const mlxSnap = isAppleSilicon ? findSnapshot(MLX_WHISPER_REPO) : null;
+  if (bin && isAppleSilicon && mlxSnap) {
     return {
       available: true,
+      installable: false,
       engine: 'mlx-whisper',
-      model: mlxRepo,
+      recommendedEngine,
+      model: MLX_WHISPER_REPO,
+      recommendedModel,
       modelPath: mlxSnap,
-      bin: uvBin,
+      bin,
+      binKind,
       uncensored: true,
     };
   }
-  const fasterRepo = 'Systran/faster-whisper-base';
-  const fasterSnap = findCachedHfSnapshot(fasterRepo);
-  if (uvBin && fasterSnap) {
+  const fasterSnap = findSnapshot(FASTER_WHISPER_REPO);
+  if (bin && fasterSnap) {
     return {
       available: true,
+      installable: false,
       engine: 'faster-whisper',
-      model: fasterRepo,
+      recommendedEngine,
+      model: FASTER_WHISPER_REPO,
+      recommendedModel,
       modelPath: fasterSnap,
-      bin: uvBin,
+      bin,
+      binKind,
       uncensored: true,
     };
   }
   return {
     available: false,
-    engine: process.platform === 'win32' ? 'windows-speech' : process.platform === 'darwin' ? 'apple-speech' : 'browser-speech',
+    installable: Boolean(bin),
+    engine: platform === 'win32' ? 'windows-speech' : platform === 'darwin' ? 'apple-speech' : 'browser-speech',
+    recommendedEngine,
     model: null,
+    recommendedModel,
     modelPath: null,
-    bin: null,
+    bin,
+    binKind,
     uncensored: false,
   };
 }
@@ -147,10 +183,21 @@ def read_wav_f32(wav_path):
     with wave.open(wav_path, 'rb') as wf:
         ch = wf.getnchannels()
         sw = wf.getsampwidth()
+        sr = wf.getframerate()
         raw = wf.readframes(wf.getnframes())
-    data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if sw == 2:
+        data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    elif sw == 4:
+        data = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f"Unsupported sample width: {sw}")
     if ch > 1:
         data = data.reshape(-1, ch).mean(axis=1)
+    if sr != 16000 and len(data) > 0:
+        target_len = max(1, int(round(len(data) * 16000.0 / sr)))
+        x_old = np.linspace(0.0, 1.0, len(data), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
+        data = np.interp(x_new, x_old, data).astype(np.float32)
     return data
 
 sys.stdout.write(json.dumps({"ready": True}) + "\\n")
@@ -164,9 +211,18 @@ for line in sys.stdin:
     try:
         req = json.loads(line)
         audio = read_wav_f32(req["wavPath"])
-        segments, _ = model.transcribe(audio, vad_filter=True, condition_on_previous_text=False)
-        text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
-        out = {"ok": True, "text": text, "durationMs": int((time.time() - t0) * 1000)}
+        rms = float(np.sqrt(np.mean(audio * audio))) if len(audio) > 0 else 0.0
+        if len(audio) < 800 or rms < 0.0015:
+            out = {"ok": True, "text": "", "durationMs": int((time.time() - t0) * 1000)}
+        else:
+            segments, _ = model.transcribe(
+                audio,
+                vad_filter=True,
+                condition_on_previous_text=False,
+                language=req.get("language") or None,
+            )
+            text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+            out = {"ok": True, "text": text, "durationMs": int((time.time() - t0) * 1000)}
     except Exception as exc:
         out = {"ok": False, "error": str(exc), "durationMs": int((time.time() - t0) * 1000)}
     sys.stdout.write(json.dumps(out) + "\\n")
@@ -183,14 +239,24 @@ export function whisperVenvPythonPath(dataDir, engine) {
     : path.join(venvDir, 'bin', 'python3');
 }
 
-export function createLocalWhisperService({ dataDir = null, getLocalOnly = null } = {}) {
-  const info = detectLocalWhisper();
+export function createLocalWhisperService({ dataDir = null, getLocalOnly = null, detect = detectLocalWhisper } = {}) {
+  let info = detect();
   let child = null;
   let readyPromise = null;
+  let setupPromise = null;
+  let setupState = { installing: false, lastError: null };
   let idleTimer = null;
   let lineBuffer = '';
   let pendingQueue = [];
   let closed = false;
+
+  const refreshInfo = () => {
+    const latest = detect();
+    if (latest.available || !info.available) {
+      info = latest;
+    }
+    return info;
+  };
 
   const resetIdle = () => {
     if (idleTimer) clearTimeout(idleTimer);
@@ -246,15 +312,24 @@ export function createLocalWhisperService({ dataDir = null, getLocalOnly = null 
     });
   });
 
-  const bootstrapPinnedVenv = async (pkg) => {
-    const venvPy = whisperVenvPythonPath(dataDir, info.engine);
+  const bootstrapPinnedVenv = async (packages, engine = info.engine) => {
+    const baseDir = dataDir || path.join(os.tmpdir(), 'g0dc0d3-whisper');
+    const venvPy = whisperVenvPythonPath(baseDir, engine);
     if (!venvPy || !info.bin) return null;
+    const pkgList = Array.isArray(packages) ? packages : [packages];
     const venvDir = path.dirname(path.dirname(venvPy));
-    await fs.mkdir(dataDir, { recursive: true });
-    if (!existsSync(venvPy)) {
-      await runCommand(info.bin, ['venv', '--quiet', venvDir], 60000);
+    await fs.mkdir(baseDir, { recursive: true });
+    if (info.binKind === 'uv') {
+      if (!existsSync(venvPy)) {
+        await runCommand(info.bin, ['venv', '--quiet', venvDir], 60000);
+      }
+      await runCommand(info.bin, ['pip', 'install', '--quiet', '--python', venvPy, ...pkgList], 240000);
+    } else {
+      if (!existsSync(venvPy)) {
+        await runCommand(info.bin, ['-m', 'venv', venvDir], 90000);
+      }
+      await runCommand(venvPy, ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', ...pkgList], 300000);
     }
-    await runCommand(info.bin, ['pip', 'install', '--quiet', '--python', venvPy, pkg], 180000);
     return existsSync(venvPy) ? venvPy : null;
   };
 
@@ -327,6 +402,7 @@ export function createLocalWhisperService({ dataDir = null, getLocalOnly = null 
   });
 
   const ensureWorker = () => {
+    if (!info.available) refreshInfo();
     if (!info.available) throw Object.assign(new Error('Local Whisper is not installed on this machine.'), { status: 503, code: 'WHISPER_UNAVAILABLE' });
     if (closed) throw Object.assign(new Error('Local Whisper service is closed.'), { status: 503, code: 'WHISPER_CLOSED' });
     if (child && readyPromise) { resetIdle(); return readyPromise; }
@@ -336,33 +412,51 @@ export function createLocalWhisperService({ dataDir = null, getLocalOnly = null 
     const pinnedPy = whisperVenvPythonPath(dataDir, info.engine);
 
     readyPromise = (async () => {
-      // 1. Prefer the app's own pinned Whisper venv so global `uv` cache refreshes never break offline dictation.
+      // 1. Prefer the app's own pinned Whisper venv so global `uv`/Python refreshes never break offline dictation.
       if (pinnedPy && existsSync(pinnedPy)) {
         try {
           await spawnWorkerProcess(pinnedPy, ['-u', '-c', pyScript, info.modelPath]);
           return;
         } catch {
-          // Fall through to uv if the pinned venv was invalidated (e.g. OS Python upgrade).
+          // Fall through if the pinned venv was invalidated (e.g. OS Python upgrade).
         }
       }
-      // 2. Try offline uv cache first (zero network, works in Local-Only Airgap mode).
-      try {
-        await spawnWorkerProcess(info.bin, ['run', '--offline', '--with', pkg, 'python3', '-u', '-c', pyScript, info.modelPath]);
-        return;
-      } catch (offlineErr) {
-        const isCacheMiss = UV_CACHE_MISS_RE.test(String(offlineErr?.stderrTail || offlineErr?.message || ''));
-        const localOnly = Boolean(typeof getLocalOnly === 'function' ? getLocalOnly() : false);
-        if (!isCacheMiss || localOnly) {
-          throw Object.assign(offlineErr, { status: 503, code: 'WHISPER_START_FAILED' });
-        }
-        // 3. When online and uv's global index drifted ahead of cached wheels, bootstrap a pinned local venv once
-        //    so this very dictation succeeds and future dictations stay 100% offline.
-        const freshPy = await bootstrapPinnedVenv(pkg).catch(() => null);
-        if (freshPy) {
-          await spawnWorkerProcess(freshPy, ['-u', '-c', pyScript, info.modelPath]);
+      // 2. If `uv` is available, try offline uv cache first (zero network, works in Local-Only Airgap mode).
+      if (info.binKind === 'uv') {
+        try {
+          await spawnWorkerProcess(info.bin, ['run', '--offline', '--with', pkg, 'python3', '-u', '-c', pyScript, info.modelPath]);
+          return;
+        } catch (offlineErr) {
+          const isCacheMiss = UV_CACHE_MISS_RE.test(String(offlineErr?.stderrTail || offlineErr?.message || ''));
+          const localOnly = Boolean(typeof getLocalOnly === 'function' ? getLocalOnly() : false);
+          if (!isCacheMiss || localOnly) {
+            throw Object.assign(offlineErr, { status: 503, code: 'WHISPER_START_FAILED' });
+          }
+          // 3. When online and uv's global index drifted ahead of cached wheels, bootstrap a pinned local venv once
+          //    so this very dictation succeeds and future dictations stay 100% offline.
+          const freshPy = await bootstrapPinnedVenv([pkg], info.engine).catch(() => null);
+          if (freshPy) {
+            await spawnWorkerProcess(freshPy, ['-u', '-c', pyScript, info.modelPath]);
+            return;
+          }
+          await spawnWorkerProcess(info.bin, ['run', '--with', pkg, 'python3', '-u', '-c', pyScript, info.modelPath]);
           return;
         }
-        await spawnWorkerProcess(info.bin, ['run', '--with', pkg, 'python3', '-u', '-c', pyScript, info.modelPath]);
+      }
+      // 3. Standard Python fallback (machines without `uv`): try system python directly first, then bootstrap pinned venv if online.
+      try {
+        await spawnWorkerProcess(info.bin, ['-u', '-c', pyScript, info.modelPath]);
+        return;
+      } catch (pyErr) {
+        const localOnly = Boolean(typeof getLocalOnly === 'function' ? getLocalOnly() : false);
+        if (localOnly) {
+          throw Object.assign(pyErr, { status: 503, code: 'WHISPER_START_FAILED' });
+        }
+        const freshPy = await bootstrapPinnedVenv([pkg], info.engine).catch(() => null);
+        if (!freshPy) {
+          throw Object.assign(pyErr, { status: 503, code: 'WHISPER_START_FAILED' });
+        }
+        await spawnWorkerProcess(freshPy, ['-u', '-c', pyScript, info.modelPath]);
       }
     })().catch(err => {
       readyPromise = null;
@@ -374,15 +468,85 @@ export function createLocalWhisperService({ dataDir = null, getLocalOnly = null 
 
   let serializeChain = Promise.resolve();
 
+  const buildStatus = () => {
+    if (!info.available) refreshInfo();
+    return {
+      available: info.available,
+      installable: Boolean(info.installable),
+      installing: Boolean(setupState.installing),
+      setupError: setupState.lastError,
+      engine: info.engine,
+      recommendedEngine: info.recommendedEngine,
+      model: info.model,
+      recommendedModel: info.recommendedModel,
+      binKind: info.binKind,
+      uncensored: info.uncensored,
+      warm: Boolean(child),
+    };
+  };
+
   return {
     status() {
-      return {
-        available: info.available,
-        engine: info.engine,
-        model: info.model,
-        uncensored: info.uncensored,
-        warm: Boolean(child),
-      };
+      return buildStatus();
+    },
+    async setup({ localOnly = null } = {}) {
+      if (closed) {
+        throw Object.assign(new Error('Local Whisper service is closed.'), { status: 503, code: 'WHISPER_CLOSED' });
+      }
+      refreshInfo();
+      if (info.available) {
+        return { ok: true, alreadyAvailable: true, status: buildStatus() };
+      }
+      const isLocalOnly = localOnly !== null
+        ? Boolean(localOnly)
+        : Boolean(typeof getLocalOnly === 'function' ? getLocalOnly() : false);
+      if (isLocalOnly) {
+        throw Object.assign(
+          new Error('Local-Only mode is enabled — automatic Whisper model download is disabled.'),
+          { status: 403, code: 'PRIVACY_LOCAL_ONLY' }
+        );
+      }
+      if (!info.installable || !info.bin) {
+        throw Object.assign(
+          new Error('Python 3 or uv is required to install Local Whisper on this machine.'),
+          { status: 503, code: 'WHISPER_NO_RUNTIME' }
+        );
+      }
+      if (setupPromise) return setupPromise;
+
+      const targetEngine = info.recommendedEngine || 'faster-whisper';
+      const targetRepo = info.recommendedModel || FASTER_WHISPER_REPO;
+      const targetPkg = targetEngine === 'mlx-whisper' ? 'mlx-whisper' : 'faster-whisper';
+
+      setupPromise = (async () => {
+        setupState = { installing: true, lastError: null };
+        try {
+          const venvPy = await bootstrapPinnedVenv([targetPkg, 'huggingface_hub'], targetEngine);
+          if (!venvPy) {
+            throw new Error('Could not create local Whisper Python environment.');
+          }
+          await runCommand(
+            venvPy,
+            ['-c', 'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1])', targetRepo],
+            600000
+          );
+          refreshInfo();
+          if (!info.available) {
+            throw new Error(`Whisper model ${targetRepo} downloaded, but no cached snapshot was detected.`);
+          }
+          return { ok: true, installed: true, status: buildStatus() };
+        } catch (err) {
+          setupState.lastError = err?.message || 'Local Whisper setup failed.';
+          throw Object.assign(err instanceof Error ? err : new Error(String(err)), {
+            status: err?.status || 503,
+            code: err?.code || 'WHISPER_SETUP_FAILED',
+          });
+        } finally {
+          setupState.installing = false;
+          setupPromise = null;
+        }
+      })();
+      return setupPromise;
     },
     async transcribeWav(wavBuffer, { language = null } = {}) {
       if (!Buffer.isBuffer(wavBuffer) || wavBuffer.length < 44) {
