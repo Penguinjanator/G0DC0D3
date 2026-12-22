@@ -2382,24 +2382,28 @@ details[open] > .thinking-summary .thinking-live-headline {
 }
 
 /* ==========================================================================
-   !zen Timeline Hierarchy — primary AI prose flush-left; thinking, tool
-   rollups, and system/GODMODƎ notices cleanly nested underneath
+   !zen Timeline Hierarchy (Variant B — Swiss Hanging Gutter)
+   All readable text — AI prose, reasoning/tool labels, and GODMODƎ system
+   notices — locks onto one crisp 0px vertical reading spine. Disclosure
+   glyphs (◇ / ▸) hang quietly in the left gutter on wide viewports.
    ========================================================================== */
 
-/* Layer 1: Thinking blocks (standalone & live, never double-indent embedded rail) */
+/* Layer 1: Thinking blocks (standalone & live — flush text, hanging ◇ glyph) */
 .message-assistant .thinking-block:not(.thinking-embedded),
 #stream-slot .thinking-block:not(.thinking-embedded) {
-  width: auto;
-  max-width: calc(100% - 12px);
-  margin: 2px 0 10px 12px;
-  padding-left: 10px;
-  border-left: 1.5px solid var(--line-subtle);
+  width: 100%;
+  max-width: 100%;
+  margin: 2px 0 10px 0;
+  padding-left: 0;
+  border: 0;
   border-radius: 0;
+  overflow: visible;
 }
 .message-assistant .thinking-block:not(.thinking-embedded) > .thinking-summary,
 #stream-slot .thinking-block:not(.thinking-embedded) > .thinking-summary {
+  position: relative;
   min-height: 24px;
-  padding: 2px 6px 2px 4px;
+  padding: 2px 6px 2px 0;
   font-size: .78rem;
   color: var(--muted);
 }
@@ -2408,38 +2412,65 @@ details[open] > .thinking-summary .thinking-live-headline {
   margin-top: 6px;
 }
 
-/* Layer 1: Tool activity rollups & live work rail — aligned with thinking rail */
+/* Layer 1: Tool activity rollups & live work rail (flush text, hanging ▸ glyph) */
 .conversation > .work-group-rail:not([open]),
 #timeline-history > .work-group-rail:not([open]) {
-  width: auto;
-  max-width: calc(100% - 12px);
-  margin: 2px 0 6px 12px;
-  padding-left: 10px;
+  width: 100%;
+  max-width: 100%;
+  margin: 2px 0 6px 0;
+  padding-left: 0;
   border: 0;
-  border-left: 1.5px solid var(--line-subtle);
   border-radius: 0;
   background: transparent;
+  overflow: visible;
 }
 .conversation > .work-group-rail:not([open]) > .work-group-summary,
 #timeline-history > .work-group-rail:not([open]) > .work-group-summary {
+  position: relative;
   min-height: 24px;
-  padding: 2px 6px 2px 4px;
+  padding: 2px 6px 2px 0;
   font-size: .78rem;
   color: var(--muted);
 }
 .conversation > .work-group-rail[open],
 #timeline-history > .work-group-rail[open],
 .conversation .live-work-rail {
-  width: auto;
-  max-width: calc(100% - 12px);
-  margin-left: 12px;
+  width: 100%;
+  max-width: 100%;
+  margin-left: 0;
 }
 
-/* Layer 2: System / GODMODƎ runtime notices — compact indented callout */
+/* Hanging disclosure glyphs in left gutter when viewport has breathing room */
+@media (min-width: 641px) {
+  .message-assistant .thinking-block:not(.thinking-embedded) > .thinking-summary > .thinking-icon,
+  #stream-slot .thinking-block:not(.thinking-embedded) > .thinking-summary > .thinking-icon {
+    position: absolute;
+    left: -17px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 13px;
+    text-align: center;
+  }
+  .message-assistant .thinking-block:not(.thinking-embedded)[open] > .thinking-summary > .thinking-icon,
+  #stream-slot .thinking-block:not(.thinking-embedded)[open] > .thinking-summary > .thinking-icon {
+    transform: translateY(-50%) rotate(90deg);
+  }
+  .conversation > .work-group-rail:not([open]) > .work-group-summary::before,
+  #timeline-history > .work-group-rail:not([open]) > .work-group-summary::before {
+    position: absolute;
+    left: -17px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 13px;
+    text-align: center;
+  }
+}
+
+/* Layer 2: System / GODMODƎ runtime notices — flush-aligned quiet callout */
 .message.message-system {
-  width: auto;
-  max-width: calc(100% - 12px);
-  margin: 10px 0 10px 12px;
+  width: 100%;
+  max-width: 100%;
+  margin: 10px 0;
   padding: 10px 14px;
   gap: 10px;
   align-items: flex-start;
@@ -2476,18 +2507,4 @@ details[open] > .thinking-summary .thinking-live-headline {
 }
 .message.message-system .message-body p:last-child {
   margin-bottom: 0;
-}
-
-@media (max-width: 600px) {
-  .message-assistant .thinking-block:not(.thinking-embedded),
-  #stream-slot .thinking-block:not(.thinking-embedded),
-  .conversation > .work-group-rail:not([open]),
-  #timeline-history > .work-group-rail:not([open]),
-  .conversation > .work-group-rail[open],
-  #timeline-history > .work-group-rail[open],
-  .conversation .live-work-rail,
-  .message.message-system {
-    margin-left: 8px;
-    max-width: calc(100% - 8px);
-  }
 }
