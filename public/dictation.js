@@ -373,7 +373,7 @@
         if (!discard && !immediate && !preserveDomValue) {
           updateBar(session, session.submitOnFinish ? 'Sending…' : 'Finishing…');
           if (typeof setTimeout === 'function') {
-            const waitMs = session.useWhisper ? 6000 : 1200;
+            const waitMs = session.useWhisper ? 45000 : 1200;
             session.stopTimer = setTimeout(() => cleanupSession(session), waitMs);
           } else {
             cleanupSession(session);

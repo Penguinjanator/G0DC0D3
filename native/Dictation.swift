@@ -23,7 +23,7 @@ final class Dictation {
     private var wavPcmData = Data()
     private var wavConverter: AVAudioConverter?
     private let wavOutFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
-    private let maxWavPcmBytes = 16000 * 2 * 120 // 120 seconds of 16kHz mono 16-bit PCM
+    private let maxWavPcmBytes = 16000 * 2 * 600 // 10 minutes of 16kHz mono 16-bit PCM (~19.2 MB, under 25 MiB server limit)
 
     private var committedText = ""
     private var currentSegmentText = ""
@@ -190,12 +190,19 @@ final class Dictation {
                     try self.installTapAndStartEngine(session: current)
                     self.observeConfigChanges(session: current)
                     if onPartial != nil {
-                        self.wavPartialTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
+                        var partialTicks = 0
+                        self.wavPartialTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
                             guard let self = self, self.sessionGen == current, self.isListening, !self.isStopping, self.captureWavOnly else { return }
+                            partialTicks += 1
                             self.audioQueue.async { [weak self] in
                                 guard let self = self else { return }
+                                // Pace live partials on longer recordings so WebKit IPC never stalls on multi-MB base64 strings:
+                                // every 1.5s up to 30s, every 3.0s up to 90s, then record silently until Done for the final pass.
+                                let count = self.wavPcmData.count
+                                if count > 16000 * 2 * 90 { return }
+                                if count > 16000 * 2 * 30 && (partialTicks % 2 != 0) { return }
                                 // Require at least ~0.5s total audio and ~0.2s of new PCM since last partial snapshot
-                                guard self.wavPcmData.count >= 16000, self.wavPcmData.count >= self.lastPartialWavBytes + 6400 else { return }
+                                guard count >= 16000, count >= self.lastPartialWavBytes + 6400 else { return }
                                 let pcm = self.wavPcmData
                                 self.lastPartialWavBytes = pcm.count
                                 let wavB64 = Self.buildWavData(fromPcm16: pcm).base64EncodedString()
@@ -335,28 +342,51 @@ final class Dictation {
             queue: .main
         ) { [weak self] _ in
             guard let self = self, self.sessionGen == current, self.isListening else { return }
-            // Debounce AirPods/Bluetooth route bursts (150ms) before re-arming mic cleanly.
+            // Debounce AirPods/Bluetooth route bursts (200ms) before re-arming mic cleanly with retries.
             self.configDebounceTimer?.invalidate()
-            self.configDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
-                guard let self = self, self.sessionGen == current, self.isListening else { return }
-                self.commitCurrentSegment()
-                do {
-                    try self.installTapAndStartEngine(session: current)
-                    if !self.captureWavOnly {
-                        self.beginRecognitionTask(session: current, gracefulOverlap: false)
-                    }
-                } catch {
-                    if self.captureWavOnly {
-                        let wavCb = self.wavHandler
+            self.configDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self] _ in
+                self?.rearmAudioEngineAfterConfigChange(session: current, attempt: 1)
+            }
+        }
+    }
+
+    private func rearmAudioEngineAfterConfigChange(session current: Int, attempt: Int) {
+        guard self.sessionGen == current, self.isListening else { return }
+        self.commitCurrentSegment()
+        do {
+            try self.installTapAndStartEngine(session: current)
+            if !self.captureWavOnly {
+                self.beginRecognitionTask(session: current, gracefulOverlap: false)
+            }
+        } catch {
+            // macOS Bluetooth/AirPods route switches often take 300-800ms to settle; retry before giving up.
+            if attempt < 3 {
+                let backoff = attempt == 1 ? 0.45 : 0.9
+                self.configDebounceTimer?.invalidate()
+                self.configDebounceTimer = Timer.scheduledTimer(withTimeInterval: backoff, repeats: false) { [weak self] _ in
+                    self?.rearmAudioEngineAfterConfigChange(session: current, attempt: attempt + 1)
+                }
+                return
+            }
+            if self.captureWavOnly {
+                let wavCb = self.wavHandler
+                let msg = "Microphone changed: \(error.localizedDescription)"
+                // Flush any already-recorded PCM instead of discarding the user's voice prompt!
+                self.audioQueue.async { [weak self] in
+                    guard let self = self else { return }
+                    let pcm = self.wavPcmData
+                    let wavB64 = pcm.isEmpty ? nil : Self.buildWavData(fromPcm16: pcm).base64EncodedString()
+                    DispatchQueue.main.async {
+                        guard self.sessionGen == current else { return }
                         self.cancel()
-                        wavCb?(nil, "Microphone changed: \(error.localizedDescription)")
-                    } else {
-                        let finalText = self.combinedText()
-                        let cb = self.reportHandler
-                        self.cancel()
-                        cb?(finalText, true, "Microphone changed: \(error.localizedDescription)")
+                        wavCb?(wavB64, wavB64 == nil ? msg : nil)
                     }
                 }
+            } else {
+                let finalText = self.combinedText()
+                let cb = self.reportHandler
+                self.cancel()
+                cb?(finalText, true, "Microphone changed: \(error.localizedDescription)")
             }
         }
     }
