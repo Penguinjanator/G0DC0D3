@@ -1908,6 +1908,11 @@ function updateLiveStreamSlot() {
             const hl = isActivelyThinking && !isOpen ? liveThinkingHeadlineThrottled(streamThinking, isActivelyThinking) : '';
             if (headlineEl.textContent !== hl) headlineEl.textContent = hl;
             headlineEl.classList.toggle('hidden', !hl);
+            if (isActivelyThinking && !streamToolName && !streamDraftTool && hl) {
+              const phaseEl = $('#live-rail-core .activity-phase-text');
+              const nextPhase = `Thinking · ${hl}`;
+              if (phaseEl && phaseEl.textContent !== nextPhase) phaseEl.textContent = nextPhase;
+            }
           }
           const followBtn = $('[data-thinking-follow]', liveDetails);
           if (followBtn) followBtn.classList.toggle('hidden', !isActivelyThinking || !isOpen || streamThinkingPinned);
