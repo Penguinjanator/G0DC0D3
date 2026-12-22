@@ -532,7 +532,7 @@ function conversationWork(events, openDetails) {
 
   const rowsHtml = stepEvents.map((event) => {
     if (event._foldedNarration) {
-      return `<div class="work-folded-note">${escapeHTML(String(event._narrationText || '').slice(0, 400))}</div>`;
+      return `<div class="work-folded-note">${escapeHTML(event._narrationText)}</div>`;
     }
     const s = humanizeToolStep(event);
     const stepKey = `step-${event.id ?? event.seq}`;
@@ -767,8 +767,8 @@ function renderTimeline(events, total, task) {
         messages.push(`<details class="overseer-audited-draft" data-disclosure="${escapeHTML(draftKey)}" ${openDetails.has(draftKey) ? 'open' : ''}><summary>Earlier draft sent back for revision by Overseer (${escapeHTML(provider ? provider.label : id || 'worker')})</summary><div class="overseer-audited-draft-body">${formatMessageBody(assistantText, true)}</div></details>`);
         continue;
       }
-      // Tool-turn progress asides (Codex/Antigravity-style inline commentary between tool batches)
-      if (event.data?.response?.type === 'tool' && event !== finalAssistantEvent) {
+      // Until the next step arrives, this is live progress, even if it is the latest response.
+      if (isToolNarration) {
         messages.push(`<div class="agent-aside" data-aside-seq="${escapeHTML(String(event.seq ?? ''))}"><span class="agent-aside-dot" aria-hidden="true"></span><div class="agent-aside-body">${formatMessageBody(assistantText, true)}</div></div>`);
         continue;
       }
