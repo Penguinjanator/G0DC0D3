@@ -1263,6 +1263,7 @@ export class RuntimeOverseerOpsMixin {
     return this.getPrivacy();
   }
   async burnSession({ includeTasks = false } = {}) {
+    this.store.snapshotWarnings?.clear();
     this._autoPermissionCache?.clear();
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     const failures = [];
