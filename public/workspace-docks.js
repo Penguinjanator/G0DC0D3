@@ -290,6 +290,71 @@ function renderArtifactCodePane(dock) {
     </div>`).join('');
 }
 
+function openLocalUrlPreview(rawUrl, title = '') {
+  let parsed;
+  try { parsed = new URL(String(rawUrl || '').trim()); } catch { return; }
+  if (!['http:', 'https:'].includes(parsed.protocol) || !['127.0.0.1', 'localhost'].includes(parsed.hostname)
+      || !parsed.port || parsed.username || parsed.password || parsed.origin === location.origin) return;
+  const href = parsed.href;
+  const label = title || `:${parsed.port}${parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : ''}`;
+  initArtifactSplitter();
+  window.closeChatCode?.();
+  if (window.G0DBrowserLive?.isOpen?.()) window.G0DBrowserLive.close();
+  if (window.G0DConclave?.isOpen?.()) window.G0DConclave.close();
+  if (window.G0DVisualizer?.isOpen?.()) window.G0DVisualizer.close();
+  if (typeof setInspector === 'function') setInspector(false);
+  if (window.innerWidth <= 1220 && !document.body.classList.contains('sidebar-collapsed')) setSidebar(false);
+  if (artifactDockState.onMessage) window.removeEventListener('message', artifactDockState.onMessage);
+  if (artifactDockState.onKey) window.removeEventListener('keydown', artifactDockState.onKey);
+
+  artifactDockState.open = true;
+  artifactDockState.liveDraft = false;
+  artifactDockState.key = `local-url:${href}`;
+  artifactDockState.manualOverrideForKey = '__manual__';
+  artifactDockState.taskId = selectedId || null;
+  artifactDockState.session = { url: href, entry: label, mediaKind: 'html' };
+  artifactDockState.title = label;
+  artifactDockState.files = null;
+  artifactDockState.logs = [];
+  artifactDockState.viewMode = 'preview';
+  artifactDockState.consoleOpen = false;
+  artifactDockState.fullscreen = false;
+  artifactDockState.inspectMode = false;
+  artifactDismissedKeys.delete(artifactDockState.key);
+
+  const dock = $('#artifact-dock');
+  const splitter = $('#artifact-splitter');
+  if (!dock) return;
+  dock.classList.remove('hidden', 'is-fullscreen');
+  splitter?.classList.remove('hidden');
+  document.body.classList.add('artifact-open');
+  if (currentTab !== 'timeline') chooseTab('timeline');
+  codingPane.sync();
+
+  dock.innerHTML = `
+    <div class="artifact-toolbar">
+      <div class="artifact-title-wrap"><span class="artifact-live-dot" aria-hidden="true"></span><span class="artifact-title" title="${escapeHTML(href)}">${escapeHTML(label)}</span></div>
+      <div class="artifact-actions">
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-reload title="Reload preview" aria-label="Reload preview">↻</button>
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-full title="Toggle fullscreen" aria-label="Toggle fullscreen">⤢</button>
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-close title="Close preview" aria-label="Close preview">✕</button>
+      </div>
+    </div>
+    <div class="artifact-stage vp-desktop">
+      <iframe class="artifact-iframe" title="Local preview of ${escapeHTML(label)}" src="${escapeHTML(href)}" allow="autoplay; clipboard-read; clipboard-write"></iframe>
+    </div>`;
+
+  dock.querySelector('[data-local-preview-reload]')?.addEventListener('click', () => {
+    const frame = dock.querySelector('.artifact-iframe');
+    if (frame) frame.src = href;
+  });
+  dock.querySelector('[data-local-preview-full]')?.addEventListener('click', () => {
+    artifactDockState.fullscreen = !artifactDockState.fullscreen;
+    dock.classList.toggle('is-fullscreen', artifactDockState.fullscreen);
+  });
+  dock.querySelector('[data-local-preview-close]')?.addEventListener('click', () => closeLivePreview());
+}
+
 async function openLivePreview({ taskId, entry, html, files, title, artifactKey, auto = false } = {}) {
   const openSeq = ++artifactOpenSeq;
   const requestedTaskId = taskId || selectedId || null;

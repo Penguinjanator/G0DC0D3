@@ -388,6 +388,15 @@ document.addEventListener('click', (event) => {
     }
     return;
   }
+  const openLocalBtn = event.target.closest('[data-open-local-preview]');
+  if (openLocalBtn) {
+    const href = String(openLocalBtn.dataset.openLocalPreview || '').trim();
+    const label = String(openLocalBtn.dataset.previewLabel || '').trim();
+    if (href && typeof openLocalUrlPreview === 'function') {
+      openLocalUrlPreview(href, label);
+    }
+    return;
+  }
   const openFileBtn = event.target.closest('[data-open-workspace-file]');
   if (openFileBtn && selectedId) {
     let rawPath = String(openFileBtn.dataset.openWorkspaceFile || '').replace(/^\.\//, '');
