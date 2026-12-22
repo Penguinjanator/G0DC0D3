@@ -157,14 +157,23 @@ try {
     // Both deferred scripts and the first workspace refresh must finish before interaction.
     const openWorkspace = async (session, width, height) => {
       await pool.open(session, { url: `${baseUrl}/`, viewport: { width, height }, waitMs: 0 }, { privacy: { localOnly: false } });
-      const deadline = Date.now() + 10000;
+      // Allow for cold Windows startup. Every viewport still needs a fully loaded, idle workspace.
+      const timeoutMs = process.platform === 'win32' ? 30000 : 10000;
+      const deadline = Date.now() + timeoutMs;
+      let pending;
       do {
-        const ready = await pool.evaluate(session, { expression: `Boolean(document.readyState === 'complete' && window.G0DApp?.getState()?.version &&
-          !refreshing && document.querySelector('#initial-loading.hidden') && typeof window.openSettings === 'function')` });
-        if (ready.result === 'true') return;
+        const { result } = await pool.evaluate(session, { expression: `(() => {
+          if (document.readyState !== 'complete') return 'document';
+          if (!window.G0DApp?.getState()?.version) return 'initial state';
+          if (refreshing || !document.querySelector('#initial-loading.hidden')) return 'workspace refresh';
+          if (typeof window.openSettings !== 'function') return 'settings';
+          return 'ready';
+        })()` });
+        if (result === 'ready') return;
+        pending = result;
         await new Promise(resolve => setTimeout(resolve, 50));
       } while (Date.now() < deadline);
-      throw new Error(`Workspace failed to initialize at ${width}×${height} within 10s`);
+      throw new Error(`Workspace failed to initialize at ${width}×${height} within ${timeoutMs / 1000}s (waiting for ${pending})`);
     };
     await openWorkspace(sid, 1280, 800);
     // Await browser-side work before serializing: JSON.stringify(Promise) loses
