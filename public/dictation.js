@@ -615,6 +615,14 @@
             native.postMessage({ id: session.id, action: 'start', captureWavOnly: true });
           } else {
             const onDeviceOnly = Boolean(window.G0DApp?.getState?.()?.privacy?.settings?.localOnly);
+            if (whisperInfo?.installable && !whisperInfo?.installing && !onDeviceOnly && !whisperSetupAttempted) {
+              triggerWhisperAutoSetup();
+              if (typeof toast === 'function') {
+                toast('Setting up local uncensored Whisper in the background — using system speech for this turn.');
+              }
+            } else {
+              loadWhisperStatus();
+            }
             native.postMessage({ id: session.id, action: 'start', ...(onDeviceOnly ? { onDeviceOnly: true } : {}) });
           }
         } else {
@@ -628,12 +636,39 @@
   }
 
   let whisperInfo = null;
+  let whisperSetupAttempted = false;
   const loadWhisperStatus = () => {
     if (typeof fetch !== 'function') return Promise.resolve(null);
     return fetch('/api/voice/status')
       .then(r => (r.ok ? r.json() : null))
       .then(data => { if (data && typeof data === 'object') whisperInfo = data; return whisperInfo; })
       .catch(() => null);
+  };
+  const triggerWhisperAutoSetup = () => {
+    if (whisperSetupAttempted || typeof fetch !== 'function') return Promise.resolve(null);
+    if (window.G0DApp?.getState?.()?.privacy?.settings?.localOnly) return Promise.resolve(null);
+    whisperSetupAttempted = true;
+    if (whisperInfo && typeof whisperInfo === 'object') {
+      whisperInfo = { ...whisperInfo, installing: true };
+    }
+    return fetch('/api/voice/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+      body: '{}',
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data?.status && typeof data.status === 'object') {
+          whisperInfo = data.status;
+          if (whisperInfo.available && typeof toast === 'function') {
+            toast('Local uncensored Whisper is ready for voice dictation.');
+          }
+        } else {
+          return loadWhisperStatus();
+        }
+        return whisperInfo;
+      })
+      .catch(() => loadWhisperStatus());
   };
   loadWhisperStatus();
 

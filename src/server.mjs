@@ -1689,6 +1689,13 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
       if(req.method==='GET'&&url.pathname==='/api/voice/status') {
         return send(res,200,localWhisper.status());
       }
+      if(req.method==='POST'&&url.pathname==='/api/voice/setup') {
+        await readBody(req).catch(() => ({}));
+        const out = await localWhisper.setup({
+          localOnly: Boolean(runtime.getPrivacy().settings?.localOnly),
+        });
+        return send(res, 200, out);
+      }
       if(req.method==='POST'&&url.pathname==='/api/voice/transcribe') {
         const body=await readBody(req, 36 * 1024 * 1024);
         const rawB64 = typeof body?.wavBase64 === 'string' ? body.wavBase64.trim() : '';
