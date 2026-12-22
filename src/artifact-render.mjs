@@ -589,7 +589,7 @@ export async function withEphemeralArtifactServer({ rootDir, entryRelPath }, fn)
     server.once('error', onErr);
     server.listen(0, '127.0.0.1', () => {
       server.off('error', onErr);
-      resolve();
+      resolve(undefined);
     });
   });
 
@@ -602,7 +602,7 @@ export async function withEphemeralArtifactServer({ rootDir, entryRelPath }, fn)
   } finally {
     await new Promise(resolve => {
       try { server.closeAllConnections?.(); } catch {}
-      server.close(() => resolve());
+      server.close(() => resolve(undefined));
     });
   }
 }

@@ -123,7 +123,7 @@ function extractSymbolsFromText(filePath, content) {
   return symbols;
 }
 
-export async function queryWorkspaceSymbols(workspaceOrSnapshot, { path: targetPath, query, kind, includeReferences = false, limit = 80 } = {}) {
+export async function queryWorkspaceSymbols(workspaceOrSnapshot, /** @type {{ path?: string, query?: string, kind?: string, includeReferences?: boolean, limit?: number }} */ { path: targetPath, query, kind, includeReferences = false, limit = 80 } = {}) {
   const files = typeof workspaceOrSnapshot === 'string'
     ? await collectCodeFiles(workspaceOrSnapshot, targetPath)
     : (Array.isArray(workspaceOrSnapshot?.files) ? workspaceOrSnapshot.files : []);

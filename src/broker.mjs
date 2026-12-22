@@ -191,7 +191,7 @@ export function compileGlob(pattern) {
   return candidate => typeof candidate === 'string' && compiled.some(tokens => matchGlobTokens(tokens, candidate));
 }
 
-async function globWorkspace(workspace, matcher, { limit = 200, maxFileBytes = MAX_TEXT_FILE_BYTES, expectedRoot } = {}) {
+async function globWorkspace(workspace, matcher, /** @type {{limit?: number, maxFileBytes?: number, expectedRoot?: string}} */ { limit = 200, maxFileBytes = MAX_TEXT_FILE_BYTES, expectedRoot } = {}) {
   const root = await fs.realpath(workspace);
   if (expectedRoot && !pathsEqual(root, path.resolve(expectedRoot))) throw error('WORKSPACE_CHANGED', 'Canonical task workspace was replaced or redirected.');
   const files = [];
@@ -230,7 +230,7 @@ async function globWorkspace(workspace, matcher, { limit = 200, maxFileBytes = M
   return { files, truncated };
 }
 
-export async function readBoundedFile(target, maxBytes = MAX_TEXT_FILE_BYTES, limitCode = 'READ_LIMIT', { expectedIdentity } = {}) {
+export async function readBoundedFile(target, maxBytes = MAX_TEXT_FILE_BYTES, limitCode = 'READ_LIMIT', /** @type {{expectedIdentity?: {dev: number, ino: number, size?: number, mtimeMs?: number}}} */ { expectedIdentity } = {}) {
   let handle;
   try { handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW || 0)); }
   catch (cause) { if (cause.code === 'ELOOP') throw error('SYMLINK_DENIED', 'Symbolic links are not supported by scoped tools.'); throw cause; }
@@ -277,7 +277,7 @@ export function evaluationTimeoutMs(task) {
 }
 
 /** Bound controller waiting even when an evaluator fails to honor cancellation. */
-export async function evaluateBounded(evaluator, task, { signal, timeoutMs = evaluationTimeoutMs(task) } = {}) {
+export async function evaluateBounded(evaluator, task, /** @type {{signal?: AbortSignal, timeoutMs?: number}} */ { signal, timeoutMs = evaluationTimeoutMs(task) } = {}) {
   if (signal?.aborted) throw error('EVALUATION_CANCELLED', 'Evaluation cancelled.');
   const controller = new AbortController();
   let timer, abort;
@@ -648,7 +648,21 @@ export function applyPatchText(text, args = {}) {
   return content;
 }
 
+/**
+ * @typedef {{epoch?: number, signal?: AbortSignal, expectedHash?: string, readOnly?: boolean,
+ *   onOutput?: Function, outbound?: import('./web-fetch.mjs').WebOptions & { getPrivacy?: Function },
+ *   authorize?: (task: object) => boolean, reviewedTarget?: object }} ExecutionOptions
+ */
 export class Broker {
+  /** @type {ReturnType<typeof import('./project-connections.mjs').createProjectConnections>} */
+  projectConnections;
+  /** @type {(providerId: string) => boolean} */
+  providerSupportsVision;
+  /** @type {import('./task-timers.mjs').TaskTimerManager} */
+  timers;
+  /** @type {{ configure(id: string, options: object, meta: { source: string }): { autopilot: Record<string, unknown> }, stop(id: string, options: object): void }} */
+  autopilot;
+
   constructor({ store, evaluator, faultInjector, memory, browser, daemons, mcpRegistry }) {
     this.store = store;
     this.evaluator = evaluator;
@@ -708,7 +722,7 @@ export class Broker {
     this.locks.set(taskId, run);
     try { return await run; } finally { if (this.locks.get(taskId) === run) this.locks.delete(taskId); }
   }
-  async _runReadOnly(task, taskId, call, { signal, outbound } = {}) {
+  async _runReadOnly(task, taskId, call, /** @type {ExecutionOptions} */ { signal, outbound } = {}) {
     if (call.name === 'repo.list') {
       await resolveTaskTargetRoot(task, '', { writing: false });
       const snapshot = await snapshotWorkspace(task.workspace, { expectedRoot: task.workspace });
@@ -983,7 +997,7 @@ export class Broker {
     }
     throw error('INVALID_TOOL', `Unsupported read-only tool: ${call.name}`);
   }
-  async _executeReadBatch(taskId, calls, { epoch, signal, outbound } = {}) {
+  async _executeReadBatch(taskId, calls, /** @type {ExecutionOptions} */ { epoch, signal, outbound } = {}) {
     const task = this.assertCurrent(taskId, epoch, signal);
     if (!Array.isArray(calls) || !calls.length) return [];
     const allowed = new Set(taskTools(task).map(tool => tool.name));
@@ -1106,7 +1120,7 @@ export class Broker {
     }
     return entries.map(entry => entry.aliasOf ? entry.aliasOf.entry.result : entry.result);
   }
-  async _execute(taskId, call, { epoch, signal, expectedHash, onOutput, outbound, authorize, reviewedTarget, readOnly = false } = {}) {
+  async _execute(taskId, call, /** @type {ExecutionOptions} */ { epoch, signal, expectedHash, onOutput, outbound, authorize, reviewedTarget, readOnly = false } = {}) {
     const task = this.assertCurrent(taskId, epoch, signal);
     if (!call || typeof call.id !== 'string' || !call.id || call.id.length > 240 || !TOOLS.some(tool => tool.name === call.name) || !call.args || typeof call.args !== 'object' || Array.isArray(call.args)) throw error('INVALID_TOOL', 'Invalid tool call identity, name, or arguments.');
     if (authorize && !authorize(task)) throw error('PERMISSION_DENIED', 'Access changed before dispatch.');
