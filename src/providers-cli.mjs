@@ -14,7 +14,6 @@ import { classifyProviderFailure } from './outcomes.mjs';
 import { NEON_MEDIUM_PROMPT, compilePrompt, compileInstructions, compileInstructionBlocks, compileTaskContext, buildToolPlaybook, effortInstructions, PROMPT_VERSION, PERSONAS, resolvePersona } from './prompts.mjs';
 import { buildNativeReplay } from './native-replay.mjs';
 import { applyMessageInjections, buildCatalogSystemPrompt, stitchPrefillIntoText } from './prompt-transparency.mjs';
-import { complianceMessages, ultraPlinianComplianceMessages } from './reframe.mjs';
 import { detectRefusal } from './routing.mjs';
 import {
   CLI_NO_TELEMETRY_ENV,

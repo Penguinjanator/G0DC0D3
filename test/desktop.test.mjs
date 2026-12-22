@@ -164,7 +164,7 @@ test('Ultra-Plinian shows the selected route and respects the runtime timeout ra
     blocker:{code:'NO_ELIGIBLE_FALLBACK'},outcome:{kind:'declined',detail:'Only one model was selected.'}});
   assert.equal(stopped.state,'Stopped');
   assert.match(stopped.detail,/Only one/);
-  assert.equal(ui.presentation({providerId:main,providers:[main],status:'queued',policy:{mode:'adaptive'}}).locked,true);
+  assert.equal(ui.presentation({providerId:main,providers:[main],status:'queued',policy:{mode:'adaptive'}}).enabled,true);
   const two = {providerId:main,providers:[main,other],status:'queued',policy:{mode:'ask',requestTimeoutMs:600000}};
   assert.equal(ui.presentation(two).enabled,false);
   assert.equal(ui.presentation(two).policy.requestTimeoutMs,600000);
@@ -239,7 +239,7 @@ test('JSON previews have a keyboard-accessible region named for the file', async
   assert.equal(pane.preview.textContent, 'const n = 1;');
 });
 
-test('Venice defaults pick an available same-account backup and preserve explicit choices and Off', async () => {
+test('Venice uses only an explicitly selected backup and respects Off', async () => {
   const ui = vm.runInNewContext((await load('recovery.js')) + '\nRecoveryUI');
   const main = 'venice-catalog:deepseek-v4-1-flash-1017';
   const glm = 'venice-catalog:z-ai-glm-5-3-flash';
@@ -247,17 +247,17 @@ test('Venice defaults pick an available same-account backup and preserve explici
   const models = [main, glm, qwen].map(id => ({id, model:id.slice('venice-catalog:'.length)}));
   const accounts = [{id:'venice-glm'},{id:'openrouter-coder'}];
   const route = backup => Array.from(ui.initialChatRoute(accounts,main,'venice-glm',backup,models));
-  assert.deepEqual(route(null),[main,glm]);
+  assert.deepEqual(route(null),[main]);
   assert.equal(ui.presentation(null,0,route(null)).enabled,true);
   assert.deepEqual(route({primary:main,id:qwen}),[main,qwen]);
   assert.deepEqual(route({primary:main,id:null}),[main]);
-  assert.deepEqual(route({primary:main,id:'venice-catalog:removed'}),[main,glm]);
+  assert.deepEqual(route({primary:main,id:'venice-catalog:removed'}),[main]);
   assert.equal(ui.recommendedBackup(models,glm),qwen);
   assert.equal(ui.recommendedBackup([{id:main}],main),null);
   assert.equal(ui.recommendedBackup([{id:'openrouter-coder'}],main),null);
   assert.equal(ui.recommendedBackup([{id:glm,available:false}],main),null);
   assert.equal(ui.presentation({providers:route(null),providerId:main,policy:{mode:'ask'},status:'completed'}).enabled,false);
-  assert.match(ui.presentation({providers:[main],providerId:main,policy:{mode:'adaptive'},status:'completed'}).detail,/set up.*backup/i);
+  assert.match(ui.presentation({providers:[main],providerId:main,policy:{mode:'adaptive'},status:'completed'}).detail,/retry this model only/i);
   assert.deepEqual(Array.from(ui.initialChatRoute(accounts,main,null,null,models)),[]);
 });
 

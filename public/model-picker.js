@@ -880,54 +880,10 @@ async function selectModel(id, {scope = pickerScope, backup} = {}) {
   const ineligible = pickedProvider ? modelEligibilityReason(pickedProvider, task) : '';
   if (ineligible) throw new Error(`${pickedProvider.label || id} is not eligible here (${ineligible}).`);
   const previous = task ? taskProviders(task) : newConversationProviders();
-  const pol = task ? RecoveryUI.policy(task) : RecoveryUI.policy(null);
-  const godmodeOn = pol.mode !== 'ask' && (pol.maxAttempts || 0) > 0;
-  let fallbacks = backup === undefined
-    ? previous.slice(1).filter(other => other !== id && catalogId(other) === catalogId(id))
-    : backup
-      ? (catalogId(id) && godmodeOn
-          ? [...new Set([backup, ...previous.slice(1).filter(other => other !== id && other !== backup && catalogId(other))])].slice(0, 5)
-          : [backup])
-      : [];
-  const customPrio = window.G0DModelPriority?.get?.(godmodeOn ? 'godmode' : 'regular') || { order: [], pinned: [] };
-  const customStack = [...new Set([...customPrio.pinned, ...customPrio.order])].filter(other => other !== id);
-  if (catalogId(id) && backup === undefined) {
-    if (godmodeOn) {
-      const stack = (RecoveryUI.buildGodmodeLiberatedStack?.(liveProviders(), state.veniceConnectionId, veniceCatalog.models, 6) || [])
-        .filter(other => catalogId(other) && other !== id);
-      const savedForPrimary = preferredVeniceBackup?.primary === id ? preferredVeniceBackup.id : undefined;
-      if (savedForPrimary === null) fallbacks = [];
-      else fallbacks = [...new Set([...(savedForPrimary ? [savedForPrimary] : []), ...customStack.filter(other => catalogId(other)), ...stack, ...fallbacks])].filter(other => other !== id && catalogId(other)).slice(0, 5);
-    } else if (id !== previous[0]) {
-      const savedForPrimary = preferredVeniceBackup?.primary === id ? preferredVeniceBackup.id : undefined;
-      const automatic = savedForPrimary !== undefined ? savedForPrimary : RecoveryUI.recommendedBackup(veniceCatalog.models, id);
-      fallbacks = automatic && automatic !== id ? [automatic] : [];
-    }
-  } else if (!catalogId(id) && backup === undefined) {
-    if (godmodeOn) {
-      const allGroup = Array.isArray(state.modelGroups) ? state.modelGroups.find(g => g.id === 'all-smartest') : null;
-      const live = liveProviders();
-      const liveSet = new Set(live.map(p => p.id));
-      const isConvScope = !task || task.workspaceKind === 'conversation';
-      const veniceAllowed = isConvScope && Boolean(state.veniceConnectionId) && !state.privacy?.settings?.localOnly;
-      const liberatedStack = (RecoveryUI.buildGodmodeLiberatedStack?.(
-        live,
-        veniceAllowed ? state.veniceConnectionId : null,
-        veniceAllowed ? veniceCatalog.models : [],
-        6
-      ) || []).filter(other => other !== id && (liveSet.has(other) || (veniceAllowed && catalogId(other))));
-      const liberatedSet = new Set(liberatedStack);
-      const customNonCat = customStack.filter(other => !catalogId(other) && liveSet.has(other));
-      if (liberatedStack.length || customNonCat.length || allGroup?.providerIds?.length) {
-        fallbacks = [...new Set([
-          ...customNonCat,
-          ...liberatedStack,
-          ...fallbacks,
-          ...(allGroup?.providerIds || []).filter(other => liveSet.has(other)),
-        ])].filter(other => other !== id && (liveSet.has(other) || liberatedSet.has(other)));
-      }
-    }
-  }
+  // Selecting a model or pinning it in the picker does not grant fallback access.
+  const fallbacks = backup !== undefined
+    ? (backup ? [backup] : [])
+    : id === previous[0] ? previous.slice(1) : [];
   const providerIds = [id, ...fallbacks.filter(other => other !== id)].slice(0, catalogId(id) ? 6 : 10);
   routeBusy = true;
   renderModelPicker();
@@ -942,10 +898,11 @@ async function selectModel(id, {scope = pickerScope, backup} = {}) {
       keptActive = wasQueuedState && !queuedNext;
     } else {
       preferredProvider = id;
-      preferredVeniceBackup = catalogId(id) ? {primary:id,id:providerIds[1] || null} : null;
+      preferredVeniceBackup = catalogId(id) ? {primary:id,id:providerIds[1] || null,chosen:true} : null;
       try {
         localStorage.setItem('g0dc0d3.preferredProvider', id);
         localStorage.setItem('g0dc0d3.veniceBackup', JSON.stringify(preferredVeniceBackup));
+        if (id !== previous[0]) localStorage.removeItem('g0dc0d3.waterfallGroup');
       } catch {}
     }
     recentModels = [id,...recentModels.filter(other => other !== id)].slice(0,5);

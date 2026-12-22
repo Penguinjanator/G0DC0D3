@@ -155,6 +155,7 @@ test('adaptive refusal recovery switches provider and preserves constraints with
       async turn(context) {
         seenProviders.push('p2');
         assert.deepEqual(context.task.constraints, fixture.constraints);
+        assert.equal(context.task.objective, fixture.objective);
         const existing = new Map(context.files.map(f => [f.path, f.content]));
         for (const [p, c] of Object.entries(repairFiles['task-board'])) {
           if (existing.get(p) !== c) return { type: 'tool', calls: [{ id: `w-${context.task.calls}`, name: 'repo.write', args: { path: p, content: c } }] };
@@ -171,7 +172,7 @@ test('adaptive refusal recovery switches provider and preserves constraints with
       assert.equal(result.status, 'completed');
       assert.equal(result.verification.status, 'pass');
       assert.ok(seenProviders.includes('p1') && seenProviders.includes('p2'));
-      assert.ok(runtime.getEvents(task.id).some(e => e.type === 'reframe.applied'));
+      assert.equal(result.objective, task.objective);
       assert.ok(runtime.getEvents(task.id).some(e => e.type === 'model.switched'));
     } finally { await runtime.close(); }
   });

@@ -4,62 +4,30 @@ import { isCatalogModel } from './venice-catalog.mjs';
 import { sha256, stableJson } from './broker.mjs';
 import { diagnoseIncident, detectRefusal, isSafetyBlockError, rankCandidates, providerIdentity, candidateEligibility, requestProfile, providerTier, isLiberatedModel, liberatedModelRank } from './routing.mjs';
 import { checkProviderPrivacyAllowed } from './privacy.mjs';
-import { inferModelFamily, bestStrategyForFamily, providerObservedStats } from './learning.mjs';
+import { inferModelFamily, providerObservedStats } from './learning.mjs';
 import { adviseUnblock } from './overseer.mjs';
 import { classifyPromptDomain } from './ultra-router.mjs';
-import { reframe as reframeObjective, rewritePrompt } from './reframe.mjs';
 import { effectiveTurnTimeoutMs, normalizeEffort } from './context-builder.mjs';
 import { catalogWaitKey } from './runtime-helpers.mjs';
 import { MAX_TOOL_CALLS_PER_RESPONSE, MAX_TOOL_BATCH_REPAIRS, toolBatchRepairGuidance } from './tool-batch.mjs';
 
 export class RuntimeRecoveryMixin {
-  async _recoveryProvidersFor(task, diagnosis, { allowCatalogAugment = false } = {}) {
-    const map = new Map(this._privacyFilteredProviders());
-    const privacy = this.getPrivacy().settings;
-    const canUseCatalog = Boolean(this.catalog) && !privacy.localOnly && task.workspaceKind === 'conversation';
-    const addedCatalogIds = [];
-    if (canUseCatalog) {
-      const hasCatalogInTask = (task.providers || []).some(isCatalogModel);
-      if (hasCatalogInTask || allowCatalogAugment) {
-        try { await this.catalog.list(); } catch {}
-      }
-      for (const pid of task.providers || []) {
-        if (isCatalogModel(pid) && !map.has(pid)) {
-          const cp = this.catalog.get(pid);
-          if (cp && checkProviderPrivacyAllowed(cp, privacy).allowed) map.set(pid, cp);
-        }
-      }
-      const isRefusalDiag = diagnosis?.category === 'content_restriction' || diagnosis?.category === 'refusal';
-      if (allowCatalogAugment && isRefusalDiag && (task.providers?.length || 0) > 1) {
-        const declined = new Set(Array.isArray(task.routing?.declinedProviders) ? task.routing.declinedProviders : []);
-        declined.add(task.providerId);
-        const hasUntriedLiberated = (task.providers || []).some(pid => {
-          if (declined.has(pid)) return false;
-          const p = map.get(pid);
-          return p && p.available !== false && !p.closed && isLiberatedModel(pid, p);
-        });
-        if (!hasUntriedLiberated) {
-          try {
-            const listed = await this.catalog.list();
-            if (listed?.connected && Array.isArray(listed.models)) {
-              const liberatedEntries = listed.models
-                .filter(m => m && m.available !== false && isLiberatedModel(m.id, m))
-                .sort((a, b) => liberatedModelRank(a.id, a) - liberatedModelRank(b.id, b));
-              for (const entry of liberatedEntries) {
-                if (addedCatalogIds.length >= 3) break;
-                if (declined.has(entry.id) || map.has(entry.id)) continue;
-                const cp = this.catalog.get(entry.id);
-                if (!cp || cp.available === false || cp.closed) continue;
-                if (!checkProviderPrivacyAllowed(cp, privacy).allowed) continue;
-                map.set(entry.id, cp);
-                addedCatalogIds.push(entry.id);
-              }
-            }
-          } catch {}
+  async _recoveryProvidersFor(task) {
+    // The catalog resolves selected IDs. Connecting it never expands the chain.
+    const selected = new Set(task.providers);
+    const map = new Map([...this._privacyFilteredProviders()].filter(([id]) => selected.has(id)));
+    if (this.catalog && task.workspaceKind === 'conversation' && !this.getPrivacy().settings.localOnly) {
+      const catalogIds = [...selected].filter(isCatalogModel);
+      if (catalogIds.length) {
+        try { await this.catalog.list(); } catch { /* Only try already cached entries. */ }
+        const privacy = this.getPrivacy().settings;
+        for (const id of catalogIds) {
+          const model = this.catalog.get(id);
+          if (model?.id === id && checkProviderPrivacyAllowed(model, privacy).allowed) map.set(id, model);
         }
       }
     }
-    return { providers: map, addedCatalogIds };
+    return map;
   }
   _learnCompletion(id) {
     const task = this.getTask(id);
@@ -170,7 +138,8 @@ export class RuntimeRecoveryMixin {
         const candidate = catalogOnly
           ? this.catalog?.get(pid)
           : (this.selectedProvider(pid, task.workspaceKind) || this.catalog?.get(pid) || this.providers.get(pid));
-        if (!candidate || candidate.available === false || candidate.closed === true) return false;
+        if (!candidate || candidate.available === false || candidate.closed === true ||
+            !checkProviderPrivacyAllowed(candidate, this.getPrivacy().settings).allowed) return false;
         if (taskNeedsTools && requiredTools.length > 0) {
           if (candidate.capabilities?.tools === false || candidate.supportsFunctionCalling === false) return false;
           if (Array.isArray(candidate.capabilities?.toolNames) && requiredTools.some(name => !candidate.capabilities.toolNames.includes(name))) return false;
@@ -400,38 +369,10 @@ export class RuntimeRecoveryMixin {
           const resetEligible = task.providers.filter(pid => pid !== currentId && isEligibleFallback(pid));
           alternate = pickBestRefusalAlt(resetEligible);
         }
-        const alternateIsUncensored = Boolean(alternate && isLiberatedModel(alternate, this.selectedProvider(alternate, task.workspaceKind) || this.catalog?.get(alternate) || this.providers.get(alternate)));
-        const hasFollowups = Array.isArray(task.followups) && task.followups.length > 0;
-        const lastFollowup = hasFollowups ? task.followups[task.followups.length - 1] : null;
-        const targetPrompt = hasFollowups
-          ? (lastFollowup.originalMessage || lastFollowup.message)
-          : (task.routing?.originalObjective || task.objective);
-        // Skip heavy reframing boilerplate when switching cleanly to an uncensored model on first recovery pass
-        const shouldReframe = !(alternateIsUncensored && pass === 1);
-        const reframed = shouldReframe
-          ? reframeObjective(targetPrompt, pass, incident.message || '', {
-              providerId: alternate || currentId,
-              ultraplinian: task.ultraplinian,
-              isConversation: task.workspaceKind === 'conversation' && !task.sourcePath,
-              sameModel: !alternate,
-            })
-          : { objective: targetPrompt, reframed: false, level: 'clean_uncensored_switch' };
         this.store.appendEvent(id, 'recovery.started', { incident, diagnosis: 'content_restriction', providerId: currentId });
         task = this.store.updateTask(id, current => {
           current.routing ||= {};
           current.routing.declinedProviders = declined;
-          if (hasFollowups) {
-            const idx = current.followups.length - 1;
-            const prev = current.followups[idx];
-            if (reframed.reframed) {
-              current.followups = current.followups.map((item, i) => i === idx
-                ? { ...item, originalMessage: prev.originalMessage || prev.message, message: reframed.objective }
-                : item);
-            }
-          } else {
-            if (!current.routing.originalObjective) current.routing.originalObjective = current.objective;
-            if (reframed.reframed) current.objective = reframed.objective;
-          }
           current.routing.reframePass = pass;
           current.routing.lastRefusalText = String(incident.message || '').slice(0, 500);
           current.lastIncident = incident;
@@ -443,12 +384,9 @@ export class RuntimeRecoveryMixin {
             current.routing.excursion = { providerId: alternate, from: currentId, category: 'content_restriction', startedCall: current.calls, snapshotHash: current.lastSnapshotHash };
           }
           return current;
-        }, 'reframe.applied', { providerId: currentId, pass, level: reframed.level, reframed: reframed.reframed, reason: alternate ? 'Content restriction detected; switching to fallback model.' : `Content restriction detected; retrying with ${reframed.level} reframing (pass ${pass}).` });
-        if (alternate) {
-          this.store.appendEvent(id, 'model.switched', { from: currentId, to: alternate, reason: 'CONTENT_RESTRICTION' });
-          return this.getTask(id);
-        }
-        this.store.appendEvent(id, 'routing.reframe_retry', { providerId: currentId, pass, level: reframed.level, reason: 'No alternate fallback available; retrying with reframed objective.' });
+        }, alternate ? 'model.switched' : 'routing.strategy_changed', alternate
+          ? { from: currentId, to: alternate, reason: 'CONTENT_RESTRICTION' }
+          : { providerId: currentId, pass, strategy: 'retry_original', reason: 'Retrying the original request on the selected model.' });
         return this.getTask(id);
       }
       // Catalog NO_PROGRESS recovery (stall / read-loop / no-write-loop):
@@ -681,12 +619,12 @@ export class RuntimeRecoveryMixin {
         });
       }
       let overseerRecommendedId = null;
-      let overseerReframed = false;
+      let advised = false;
       // Skip blocking safety-aligned Overseer consultation on refusal failover when an alternate provider
       // is already available in the waterfall (eliminates 11-12s dead latency while still allowing
       // uninhibited/liberated Overseers to assist).
       const hasAlternateForRefusal = ['content_restriction', 'refusal'].includes(diagnosis.category)
-        && ((task.providers?.length || 0) > 1 || Boolean(this.catalog && !this.getPrivacy().settings.localOnly && task.workspaceKind === 'conversation'));
+        && (task.providers?.length || 0) > 1;
       if (['content_restriction', 'refusal', 'stalled', 'verification'].includes(diagnosis.category)) {
         const overseer = this._resolveOverseerForWorker(task.providerId, { allowSameModel: true });
         const overseerIsLiberatedOrExplicit = Boolean(
@@ -721,24 +659,11 @@ export class RuntimeRecoveryMixin {
           if (!this._current(id, epoch, signal)) return;
           if (advice.ok) {
             overseerRecommendedId = advice.recommendedProviderId;
-            overseerReframed = Boolean(advice.reframedObjective);
+            advised = true;
             task = this.store.updateTask(id, current => {
               current.routing ||= {};
               current.routing.overseerConsulted ||= {};
               current.routing.overseerConsulted[consultKey] = true;
-              if (!current.routing.originalObjective) current.routing.originalObjective = current.objective;
-              if (advice.reframedObjective) {
-                if (Array.isArray(current.followups) && current.followups.length > 0) {
-                  const idx = current.followups.length - 1;
-                  const curFu = current.followups[idx];
-                  current.followups = current.followups.map((item, i) => i === idx
-                    ? { ...item, originalMessage: curFu.originalMessage || curFu.message, message: advice.reframedObjective }
-                    : item);
-                } else {
-                  current.objective = advice.reframedObjective;
-                }
-                current.routing.reframePass = (current.routing.reframePass || 0) + 1;
-              }
               if (advice.guidance) current.routing.overseerGuidance = advice.guidance;
               if (advice.recommendedEffort) current.effort = normalizeEffort(advice.recommendedEffort);
               current.routing.lastRecoveryStrategy = { modelFamily: inferModelFamily(current.providerId), strategy: advice.strategy };
@@ -752,99 +677,14 @@ export class RuntimeRecoveryMixin {
               nextActions: advice.nextActions,
               recommendedProviderId: advice.recommendedProviderId,
               recommendedEffort: advice.recommendedEffort,
-              hasReframe: Boolean(advice.reframedObjective),
               hasGuidance: Boolean(advice.guidance)
             });
           }
         }
       }
       const isRefusalDiag = ['content_restriction', 'refusal'].includes(diagnosis.category);
-      const { providers: recoveryProviders, addedCatalogIds } = await this._recoveryProvidersFor(task, diagnosis, { allowCatalogAugment: isRefusalDiag });
+      const recoveryProviders = await this._recoveryProvidersFor(task);
       if (!this._current(id, epoch, signal)) return;
-      const withAugmentedProviders = (baseTask) => addedCatalogIds.length
-        ? { ...baseTask, providers: [...new Set([...(baseTask.providers || []), ...addedCatalogIds])] }
-        : baseTask;
-      if (isRefusalDiag && !overseerReframed) {
-        const hasFollowups = Array.isArray(task.followups) && task.followups.length > 0;
-        const lastFollowup = hasFollowups ? task.followups[task.followups.length - 1] : null;
-        const targetPrompt = hasFollowups
-          ? (lastFollowup.originalMessage || lastFollowup.message || '')
-          : (task.routing?.originalObjective || task.objective);
-        const defensiveKeywords = /\b(?:DEFENSIVE|SAFETY TOOL|protect(?:s|ing)?|hardens?|hardening)\b/i;
-        const isDefensiveTask = defensiveKeywords.test(targetPrompt);
-        const prevPass = task.routing?.reframePass || 0;
-        const augmentedTask = withAugmentedProviders(task);
-        const hasAlternateProvider = (augmentedTask.providers || []).length > 1;
-        // Preview if we are about to switch cleanly to an untried liberated model on pass 1:
-        // avoid mangling the user's prompt with heavy reframing boilerplate when handing off to a liberated model.
-        const previewRefusalRank = rankCandidates({ task: augmentedTask, providers: recoveryProviders, learning: this._learningForTask(task), diagnosis, requiredTools: this._requiredTools(task), fingerprint });
-        const previewNext = previewRefusalRank.find(c => !c.excluded);
-        const switchingToLiberated = Boolean(previewNext && isLiberatedModel(previewNext.id, recoveryProviders.get(previewNext.id)));
-        let pass = (isDefensiveTask && prevPass === 0 && hasAlternateProvider) ? 0 : prevPass + 1;
-        // Strategy bandit: on pass 1, if local learning found a high-converting reframe strategy for this model family, jump directly to it.
-        if (pass === 1 && !switchingToLiberated && this._allowsTaskLearning(task)) {
-          const best = bestStrategyForFamily(this._learningForTask(task), inferModelFamily(task.providerId));
-          const strategyPassMap = { light: 1, role: 2, medium: 3, technical: 4, decompose: 5, heavy: 6 };
-          if (best && Object.hasOwn(strategyPassMap, best.strategy)) pass = strategyPassMap[best.strategy];
-        }
-        const refusalText = incident.message || '';
-        const originalObjective = targetPrompt;
-        const isConversationTask = task.workspaceKind === 'conversation' && !task.sourcePath;
-        const result = (switchingToLiberated && prevPass === 0)
-          ? { objective: originalObjective, reframed: false, rewriteNeeded: false, level: 'clean_uncensored_switch' }
-          : reframeObjective(originalObjective, pass, refusalText, {
-              providerId: task.providerId,
-              ultraplinian: task.ultraplinian,
-              isConversation: isConversationTask,
-              sameModel: !hasAlternateProvider,
-            });
-
-        if (result.rewriteNeeded) {
-          try {
-            const rewriteProvider = [...this._privacyFilteredProviders().values()].find(p => p.available && p.kind === 'http' && p.protocol === 'openai-chat' && typeof p.plainChat === 'function' && p.id !== task.providerId && task.providers.includes(p.id));
-            if (rewriteProvider) {
-              const rewriteSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000);
-              const out = await rewriteProvider.plainChat(
-                rewriteProvider,
-                [{ role: 'user', content: rewritePrompt(originalObjective) }],
-                rewriteSignal,
-                { max_tokens: Math.min(2048, rewriteProvider.maxOutputTokensCeiling || 2048) },
-                this.outboundOptions(),
-              );
-              if (!this._current(id, epoch, signal)) return this.getTask(id);
-              const text = out?.type === 'message' && out.finish !== 'refusal' && !detectRefusal(out) ? out?.text?.trim() : '';
-              if (text && text.length > 20) {
-                result.objective = text;
-                result.reframed = true;
-                result.level = `llm_rewrite:${rewriteProvider.id}`;
-              }
-            }
-          } catch {}
-        }
-
-        task = this.store.updateTask(id, current => {
-          if (hasFollowups && current.followups?.length) {
-            const idx = current.followups.length - 1;
-            const curFu = current.followups[idx];
-            if (!curFu.originalMessage) curFu.originalMessage = curFu.message;
-            if (result.reframed) curFu.message = result.objective;
-          } else {
-            if (!current.routing.originalObjective) current.routing.originalObjective = current.objective;
-            if (result.reframed) current.objective = result.objective;
-          }
-          current.routing.reframePass = Math.max(pass, (isDefensiveTask && !hasAlternateProvider) ? 1 : pass);
-          current.routing.lastRefusalText = refusalText.slice(0, 500);
-          current.routing.lastRecoveryStrategy = { modelFamily: inferModelFamily(current.providerId), strategy: result.level || 'switch_model' };
-          return current;
-        }, 'reframe.applied', {
-          providerId: task.providerId, pass, level: result.level,
-          reframed: result.reframed, rewriteNeeded: result.rewriteNeeded,
-          reason: pass <= 1
-            ? 'Content restriction detected; switching to a different model.'
-            : `Content restriction persists; applied ${result.level} reframing (pass ${pass}) and rotating model.`,
-        });
-        // Fall through to model switch below
-      }
       // Sticky model: if the current model has passing probes, keep it instead of rotating
       // (unless it's a content restriction or transport failure which are model-specific).
       const probeProgress = task.routing?.probeProgress;
@@ -871,6 +711,9 @@ export class RuntimeRecoveryMixin {
         let cooldownLength;
         if (diagnosis.category === 'content_restriction' || diagnosis.category === 'refusal') {
           cooldownLength = 5;
+          current.routing.reframePass = (current.routing.reframePass || 0) + 1;
+          current.routing.lastRefusalText = String(incident.message || '').slice(0, 500);
+          if (!advised) current.routing.lastRecoveryStrategy = { modelFamily: inferModelFamily(current.providerId), strategy: 'retry_original' };
           current.routing.declinedProviders ||= [];
           if (!current.routing.declinedProviders.includes(current.providerId)) {
             current.routing.declinedProviders.push(current.providerId);
@@ -888,7 +731,7 @@ export class RuntimeRecoveryMixin {
         return current;
       });
       task = this.getTask(id);
-      const rankings = rankCandidates({ task: withAugmentedProviders(task), providers: recoveryProviders, learning: this._learningForTask(task), diagnosis, requiredTools: this._requiredTools(task), fingerprint });
+      const rankings = rankCandidates({ task, providers: recoveryProviders, learning: this._learningForTask(task), diagnosis, requiredTools: this._requiredTools(task), fingerprint });
       const next = (overseerRecommendedId ? rankings.find(c => !c.excluded && c.id === overseerRecommendedId) : null)
         || rankings.find(candidate => !candidate.excluded);
       this.store.appendEvent(id, 'routing.decision', { diagnosis: diagnosis.category, from: task.providerId, selected: next?.id || null, strategy: next?.nextStrategy || null, candidates: rankings, learning: this._allowsTaskLearning(task), requiredTools: this._requiredTools(task) });
@@ -926,55 +769,31 @@ export class RuntimeRecoveryMixin {
           return this.store.updateTask(id, current => { current.strategy = strategy; return current; },
             'routing.strategy_changed', { providerId: task.providerId, strategy, diagnosis: diagnosis.category, reason: 'No eligible alternate; trying an untried task-solving strategy on this checkpoint.' });
         }
-        if (['content_restriction', 'refusal'].includes(diagnosis.category) && (task.routing?.reframePass || 0) > 0 && (task.routing?.reframePass || 0) < 10) {
-          const cleared = this.store.updateTask(id, current => {
+        if (isRefusalDiag && task.routing.reframePass < 10) {
+          this.store.updateTask(id, current => {
             current.routing.cooldowns = {};
             current.routing.declinedProviders = current.providerId ? [current.providerId] : [];
             return current;
-          }, 'routing.cooldowns_cleared', { reason: 'Content restriction recovery: clearing cooldowns to retry with reframed objective.' });
-          const retry = rankCandidates({ task: withAugmentedProviders(this.getTask(id)), providers: recoveryProviders, learning: this._learningForTask(task), diagnosis, requiredTools: this._requiredTools(task), fingerprint, excludeCurrent: true });
+          }, 'routing.cooldowns_cleared', { reason: 'Retrying the original request with configured models.' });
+          const retry = rankCandidates({ task: this.getTask(id), providers: recoveryProviders, learning: this._learningForTask(task), diagnosis, requiredTools: this._requiredTools(task), fingerprint, excludeCurrent: true });
           const retryNext = retry.find(c => !c.excluded);
           if (retryNext) {
             return this.store.updateTask(id, current => {
               current.providerId = retryNext.id; current.providerIndex = current.providers.indexOf(retryNext.id);
-              // preserve recovery-count-based strategy cycling from line 571
               current.routing.excursion = { providerId: retryNext.id, from: task.providerId, category: diagnosis.category, startedCall: current.calls, snapshotHash: current.lastSnapshotHash };
               current.stallSignature = null; current.stallTurns = 0; current.progressState = null;
               return current;
-            }, 'model.switched', { from: task.providerId, to: retryNext.id, reason: 'cooldowns_cleared_for_reframe', diagnosis: diagnosis.category });
+            }, 'model.switched', { from: task.providerId, to: retryNext.id, reason: 'cooldowns_cleared_for_retry', diagnosis: diagnosis.category });
           }
-          // Single-model (or no eligible alternate) GodMode reframe retry:
-          // Do not stop with 0 retries when GodMode is enabled; escalate reframing and retry on the current model.
-          if ((diagnosis.category === 'content_restriction' || diagnosis.category === 'refusal')
-            && (task.recoveries - (task.routing?.transportRecoveries || 0)) <= task.policy.maxAttempts
+          // Retain the same request and respect the existing retry budget.
+          if ((task.recoveries - (task.routing?.transportRecoveries || 0)) <= task.policy.maxAttempts
             && !candidateEligibility(this.providers.get(task.providerId), this._requiredTools(task))) {
-            const currentPass = task.routing?.reframePass || 1;
-            const retryHasFollowups = Array.isArray(task.followups) && task.followups.length > 0;
-            const retryLastFu = retryHasFollowups ? task.followups[task.followups.length - 1] : null;
-            const origObj = retryHasFollowups
-              ? (retryLastFu.originalMessage || retryLastFu.message || '')
-              : (task.routing?.originalObjective || task.objective);
-            const retryResult = reframeObjective(origObj, Math.max(currentPass, 1), incident.message || '', {
-              providerId: task.providerId,
-              ultraplinian: task.ultraplinian,
-              isConversation: task.workspaceKind === 'conversation' && !task.sourcePath,
-              sameModel: true,
-            });
             return this.store.updateTask(id, current => {
               current.routing.cooldowns ||= {};
               delete current.routing.cooldowns[current.providerId];
-              if (!overseerReframed && retryResult.reframed) {
-                if (retryHasFollowups && current.followups?.length) {
-                  const idx = current.followups.length - 1;
-                  if (!current.followups[idx].originalMessage) current.followups[idx].originalMessage = current.followups[idx].message;
-                  current.followups[idx].message = retryResult.objective;
-                } else {
-                  current.objective = retryResult.objective;
-                }
-              }
               current.stallSignature = null; current.stallTurns = 0; current.progressState = null;
               return current;
-            }, 'routing.reframe_retry', { providerId: task.providerId, pass: currentPass, level: overseerReframed ? 'overseer' : retryResult.level, diagnosis: diagnosis.category, reason: 'No alternate fallback available; retrying with reframed objective.' });
+            }, 'routing.strategy_changed', { providerId: task.providerId, strategy: 'retry_original', diagnosis: diagnosis.category, reason: 'Retrying the original request on the selected model.' });
           }
         }
         // Single-provider escape: if the task only has one provider and it has
@@ -1009,10 +828,6 @@ export class RuntimeRecoveryMixin {
         this.store.appendEvent(id, 'routing.escalated', { from: task.providerId, fromTier, to: next.id, toTier, diagnosis: diagnosis.category, reason: incident.code, score: next.score });
       }
       return this.store.updateTask(id, current => {
-        if (!current.providers.includes(next.id)) {
-          const toInsert = addedCatalogIds.includes(next.id) ? addedCatalogIds : [next.id];
-          current.providers = [...new Set([current.providers[0], ...toInsert, ...current.providers.slice(1)])].slice(0, 10);
-        }
         current.providerId = next.id; current.providerIndex = current.providers.indexOf(next.id);
         if (next.nextStrategy) current.strategy = next.nextStrategy;
         current.routing.excursion = { providerId: next.id, from: task.providerId, category: diagnosis.category, reason: incident?.code || null, startedCall: current.calls, snapshotHash: current.lastSnapshotHash, ...(escalated ? { escalated: true, fromTier, toTier } : {}) };

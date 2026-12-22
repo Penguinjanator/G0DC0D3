@@ -155,21 +155,13 @@ const RecoveryUI = (() => {
     }
     return available.find(model => /(?:uncensored|abliterat|heretic|flash|mini|turbo)/i.test(model.model || model.id))?.id || available[0]?.id || null;
   }
-  function initialChatRoute(connected, preferred, veniceConnectionId, backup, models = [], { godmodeWaterfall = false } = {}) {
+  function initialChatRoute(connected, preferred, veniceConnectionId, backup, models = []) {
     if (preferred?.startsWith('venice-catalog:')) {
       if (!veniceConnectionId) return [];
       if (backup?.primary === preferred && backup.id === null) return [preferred];
       const explicitBackup = (backup?.primary === preferred && backup.id?.startsWith('venice-catalog:') && backup.id !== preferred
         && (!models.length || models.some(model => model.id === backup.id))) ? backup.id : null;
-      if (godmodeWaterfall) {
-        const stack = buildGodmodeLiberatedStack(connected, veniceConnectionId, models, 6)
-          .filter(id => id.startsWith('venice-catalog:'));
-        const ordered = [...new Set([preferred, ...(explicitBackup ? [explicitBackup] : []), ...stack])];
-        if (ordered.length >= 2) return ordered.slice(0, 6);
-      }
-      if (explicitBackup) return [preferred, explicitBackup];
-      const automatic = recommendedBackup(models, preferred);
-      return automatic ? [preferred, automatic] : [preferred];
+      return explicitBackup ? [preferred, explicitBackup] : [preferred];
     }
     const id = preferred || veniceConnectionId || connected[0]?.id;
     return connected.some(model => model.id === id) ? [id] : [];
@@ -211,18 +203,17 @@ const RecoveryUI = (() => {
     const value = policy(task), route = task?.providers || defaultRoute;
     const single = route.length === 1;
     const direct = (task?.providerId || route[0])?.startsWith('venice-catalog:');
-    const locked = direct && route.length < 2;
     const switchMode = ['adaptive','hybrid','switch_model'].includes(value.mode);
-    const enabled = value.mode !== 'ask' && value.maxAttempts > 0 && (!direct || (switchMode && !locked));
+    const enabled = value.mode !== 'ask' && value.maxAttempts > 0;
     const label = value.mode === 'adaptive' || value.mode === 'ask' ? 'G0DM0D3' : 'Custom recovery';
     let state = enabled ? 'ON' : 'OFF', detail = enabled ? 'Recovery enabled' : 'Ask before retrying';
-    if (direct) detail = locked ? 'Direct Venice chat · no outage backup selected' : enabled ? 'Venice outage backup ready' : 'Venice outage backup off';
+    if (direct && enabled && single) detail = 'Retry this model only · choose a backup in Settings';
     else if (enabled && single) detail = 'One model selected · no fallback';
     else if (enabled && switchMode && route.length > 1) detail = (route.length - 1) + (route.length === 2 ? ' fallback selected' : ' fallbacks selected');
     if (task) {
       const cancelled = task.status === 'cancelled';
       if (task.status === 'cancelled') detail = 'Cancelled';
-      else if (task.status === 'completed') detail = task.recoveries ? `${task.recoveries} ${task.recoveries === 1 ? 'recovery attempt' : 'recovery attempts'}` : 'Ready for your next message';
+      else if (task.status === 'completed' && !(enabled && single && !task.recoveries)) detail = task.recoveries ? `${task.recoveries} ${task.recoveries === 1 ? 'recovery attempt' : 'recovery attempts'}` : 'Ready for your next message';
       else if (['paused', 'waiting_input', 'blocked', 'failed', 'paused_budget'].includes(task.status)) {
         detail = task.status === 'paused' ? 'Paused' : task.blocker?.code === 'NO_ELIGIBLE_FALLBACK' ? 'No available fallback' : task.status === 'waiting_input' ? 'Waiting for you' : task.status === 'paused_budget' ? 'Call limit reached' : 'Stopped · needs attention';
       } else if (task.routing?.pendingRetry) {
@@ -245,8 +236,7 @@ const RecoveryUI = (() => {
         }
       }
     }
-    if (locked && (!task || (['queued', 'completed'].includes(task.status) && !task.recoveries && (!task.outcome || task.outcome.kind === 'answered') && !(task.calls >= value.maxCalls)))) detail = 'Turn on to set up a Venice outage backup';
-    return { label, state, detail, enabled, locked, policy: value };
+    return { label, state, detail, enabled, policy: value };
   }
   return { defaults, LIBERATED_VENICE_ORDER, findVeniceUncensored, buildGodmodeLiberatedStack, findOpenRouterGodmode, findGemini4Neon, recommendedBackup, initialChatRoute, preferences, policy, presentation, validate, milliseconds, updatedPolicy, harnessStatus, liberationMessage };
 })();

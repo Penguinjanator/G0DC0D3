@@ -1067,19 +1067,8 @@ export class RuntimeOverseerOpsMixin {
     const resolveCandidate = id => (id ? (this.providers.get(id) || this.catalog?.get?.(id) || null) : null);
     const primary = resolveCandidate(settings.providerId);
     const explicitBackup = resolveCandidate(settings.backupProviderId);
-    const candidateMap = new Map();
-    for (const p of this.providers.values()) if (isUsable(p)) candidateMap.set(p.id, p);
-    for (const p of (this.catalog?.cached?.() || [])) if (isUsable(p) && !candidateMap.has(p.id)) candidateMap.set(p.id, p);
-    // Build resilient failover chain: primary -> explicit backup (e.g. Hermes-4-405B / Venice Uncensored) -> any other high-agency recommended local/ZDR model
-    const autoBackups = [...candidateMap.values()]
-      .filter(p => p.id !== settings.providerId && p.id !== settings.backupProviderId && scoreOverseerSuitability(p).recommended)
-      .sort((a, b) => scoreOverseerSuitability(b).score - scoreOverseerSuitability(a).score)
-      .slice(0, 2);
-    const chain = [
-      ...(isUsable(primary) ? [primary] : []),
-      ...(isUsable(explicitBackup) ? [explicitBackup] : []),
-      ...autoBackups
-    ];
+    // Only an explicitly selected backup may receive the review payload.
+    const chain = [primary, explicitBackup].filter(isUsable);
     if (!chain.length) return null;
     return { settings, provider: chain[0], backupProviders: chain.slice(1) };
   }

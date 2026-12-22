@@ -1702,7 +1702,7 @@ function renderOverseerSection() {
     ...providers.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === s.providerId ? 'selected' : ''}>${escapeHTML(optionLabel(p))}</option>`)
   ].join('');
   const backupOptions = [
-    '<option value="" title="Next uncensored or open-weight model">Auto · Next eligible model</option>',
+    '<option value="">None · use primary only</option>',
     ...providers.filter(p => p.id !== s.providerId).map(p => `<option value="${escapeHTML(p.id)}" ${p.id === s.backupProviderId ? 'selected' : ''}>${escapeHTML(optionLabel(p))}</option>`)
   ].join('');
   const topRecommended = providers.find(p => p.recommended && p.allowedByPolicy) || null;
@@ -1748,7 +1748,7 @@ function renderOverseerSection() {
     <div class="overseer-head">
       <div>
         <h3>Overseer &amp; Supervisory Meta-Controller</h3>
-        <p class="field-help">Read-only architectural supervisor with automatic backup failover. Diagnoses soft refusals, unblocks loops &amp; check plateaus using live tool traces, audits completeness before finishing, and coaches long multi-turn runs.</p>
+        <p class="field-help">Reviews go to your selected Overseer and, if needed, the backup you choose. Diagnoses soft refusals, unblocks loops &amp; check plateaus using live tool traces, audits completeness before finishing, and coaches long multi-turn runs.</p>
       </div>
       <div class="overseer-head-actions">${quickEnableBtn}${statusPill}</div>
     </div>
@@ -2003,7 +2003,7 @@ async function deleteLearnedPattern(signature = null) {
 async function reportMissedRefusal(taskId) {
   if (!taskId) return;
   try {
-    toast('Flagged refusal — switching model / reframing…');
+    toast('Flagged refusal — retrying the original request…');
     const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/report-refusal`, {
       method: 'POST',
       body: JSON.stringify({ message: 'Owner flagged response as an over-refusal.' })
@@ -2140,7 +2140,7 @@ async function applyModelGroup(groupId) {
       preferredProvider = route[0];
       try {
         localStorage.setItem('g0dc0d3.preferredProvider', preferredProvider);
-        localStorage.setItem('g0dc0d3.waterfallGroup', group.id);
+        localStorage.setItem('g0dc0d3.waterfallGroup', JSON.stringify({ id: group.id, route }));
       } catch {}
       const msg = `Default waterfall set to ${group.name} (${route.length} models, starting with ${providerById(route[0])?.label || route[0]}).`;
       setModelFeedback(msg);

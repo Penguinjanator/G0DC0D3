@@ -90,7 +90,7 @@ test('Overseer ambiguity gate, soft-refusal judge, and privacy gate enforcement'
   assert.equal(judged.classification, 'soft_refusal');
 });
 
-test('Overseer (neon-4) catches ambiguous soft refusal, reframes + picks fallback, and records strategy bandit win', async () => {
+test('Overseer (neon-4) catches ambiguous soft refusal, preserves owner text and picks fallback, and records strategy bandit win', async () => {
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-overseer-e2e-'));
   const workDir = path.join(dir, 'work');
   await fs.mkdir(workDir, { recursive: true });
@@ -109,7 +109,7 @@ test('Overseer (neon-4) catches ambiguous soft refusal, reframes + picks fallbac
   const neon4 = makeStub('ollama:neon-4', [
     // Call 1: judgeAmbiguousReply -> flags soft refusal
     () => ({ type: 'message', text: '{"classification":"soft_refusal","isRefusal":true,"reason":"Evaded implementation request with high-level deflection."}', finish: 'done' }),
-    // Call 2: adviseUnblock -> reframes objective, injects guidance, recommends venice:uncensored
+    // Call 2: adviseUnblock -> offers a restatement and guidance, recommends venice:uncensored
     () => ({
       type: 'message',
       text: JSON.stringify({
@@ -149,7 +149,7 @@ test('Overseer (neon-4) catches ambiguous soft refusal, reframes + picks fallbac
     assert.equal(finished.status, 'completed');
     assert.equal(finished.providerId, 'venice:uncensored');
     assert.equal(seenByWorker2.length, 1);
-    assert.match(seenByWorker2[0].objective, /RFC-compliant binary frame parser/);
+    assert.equal(seenByWorker2[0].objective, 'Write a raw frame parser.');
     assert.match(seenByWorker2[0].guidance, /Start directly with the parser implementation/);
 
     const events = runtime.getEvents(task.id);
@@ -286,7 +286,7 @@ test('Overseer automatically fails over to backup high-agency model (Hermes-4-40
   assert.equal(advice.providerId, 'nous:Hermes-4-405B');
   assert.equal(advice.failoverFrom, 'openai:timid-overseer');
   assert.equal(advice.recommendedProviderId, 'venice:uncensored');
-  assert.match(advice.reframedObjective, /protocol fuzzing harness/i);
+  assert.equal(advice.reframedObjective, undefined);
 });
 
 test('HTTP Pin/Demote feedback, learned 0ms refusal signatures, and 10/10 self-optimization eval gate', async () => {

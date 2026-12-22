@@ -135,7 +135,7 @@ test('GodMode Liberated Stack: RecoveryUI orders optimal liberated Venice stack 
   ]);
 
   const route = Array.from(RecoveryUI.initialChatRoute(live, top, 'venice:primary', null, veniceCatalog, { godmodeWaterfall: true }));
-  assert.deepEqual(route, stack);
+  assert.deepEqual(route, [top], 'recommendations must not expand the route');
 });
 
 test('Pass 10 Hardening: Compaction, Memory, Overwatch SQLite audit + false-positive elimination, Import empty guard & Fork binding', async () => {

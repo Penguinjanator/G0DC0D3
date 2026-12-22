@@ -804,7 +804,6 @@ export class Runtime {
           runtime: this,
           parentTask: this.getTask(id),
           role: 'explore',
-          strictRoute: true,
           attachments: Array.isArray(attachments) ? attachments : [],
           prompt: `Parallel side-request from the user while the main agent continues working:\n\n${prompt}${attachments?.length ? `\n\n(${attachments.length} attachment(s) attached)` : ''}`,
           workerId,
