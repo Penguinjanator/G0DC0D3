@@ -872,7 +872,11 @@ export class Broker {
       return { ok: true, group: call.args.group, note: 'Check the next tool list. Only enabled tools are shown. Normal approvals still apply.' };
     }
     if (call.name === 'task.history') {
-      return this.store.searchEvents(taskId, call.args);
+      const res = this.store.searchEvents(taskId, call.args);
+      if (res?.ok && res.hasMore && !String(call.args?.query || '').trim()) {
+        return { ...res, hint: 'Pass a specific query string (e.g. query: "<keyword>") instead of linearly paginating unfiltered history.' };
+      }
+      return res;
     }
     if (call.name === 'memory.search') {
       if (outbound?.privacy?.ephemeralSession || task?.contextMode === 'clean') {
