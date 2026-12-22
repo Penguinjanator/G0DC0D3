@@ -23,6 +23,8 @@ test('composer uses actual routing, effort and permission state and only approve
   });
   const runtime = app.runtime;
   runtime.updateOverseer({ enabled: true, providerId: 'missing', backupProviderId: null });
+  assert.ok(!runtime.getOverseer().effectiveProvider, 'missing reviewer cannot select a connected model without consent');
+  runtime.updateOverseer({ enabled: true, providerId: 'missing', backupProviderId: provider.id });
   assert.equal(runtime.getOverseer().effectiveProvider?.id, provider.id);
   runtime.updateOverseer({ enabled: false });
   const rules = [...PERMISSION_PRESETS.safe, ...['web.*', 'browser.*'].map(tool =>

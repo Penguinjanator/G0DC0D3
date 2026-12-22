@@ -1866,7 +1866,7 @@
     if (rosterRow) rosterRow.classList.toggle('hidden', active);
     if (!active) {
       wrap.classList.add('hidden');
-      wrap.innerHTML = '';
+      wrap.textContent = '';
       return;
     }
     wrap.classList.remove('hidden');

@@ -49,7 +49,7 @@ test('picker priority and local discovery respect explicit model choices', async
     assert.equal(focused, true);
   });
 
-  await t.test('pinning a fallback cannot redirect a draft', async () => {
+  await t.test('pinning changes picker order without authorizing a fallback', async () => {
     const primary = await read('newConversationProviders()[0]');
     const other = [...providers.keys()].find(key => key !== primary);
     await pool.act(id, { action: 'type', selector: '#composer-input', text: 'Hello' });
@@ -60,7 +60,19 @@ test('picker priority and local discovery respect explicit model choices', async
     await pool.act(id, { action: 'press', key: 'Escape' });
     const route = await read('newConversationProviders()');
     assert.equal(route[0], primary);
-    assert.ok(route.slice(1).includes(other));
+    assert.deepEqual(route, [primary]);
+    const selected = await read(`(() => {
+      const key = 'g0dc0d3.waterfallGroup';
+      const before = localStorage.getItem(key);
+      try {
+        localStorage.setItem(key, JSON.stringify({ route: ${JSON.stringify([primary, 'missing', other])} }));
+        return newConversationProviders();
+      } finally {
+        if (before === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, before);
+      }
+    })()`);
+    assert.deepEqual(selected, [primary, other]);
     await pool.act(id, { action: 'click', selector: '#composer-send' });
     await waitForBrowserState(pool, id, 'Boolean(selectedData?.task?.status === "completed")', 'the initial reply', 20000);
     assert.equal(await read('selectedData.task.providerId'), primary);

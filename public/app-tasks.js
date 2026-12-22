@@ -319,7 +319,7 @@ function renderBranchLineage(task) {
   if (!section || !listEl) return;
   if (!task?.id) {
     section.classList.add('hidden');
-    listEl.innerHTML = '';
+    listEl.textContent = '';
     return;
   }
   const byId = new Map();
@@ -371,7 +371,7 @@ function renderBranchLineage(task) {
 
   if (rows.length <= 1) {
     section.classList.add('hidden');
-    listEl.innerHTML = '';
+    listEl.textContent = '';
     return;
   }
   section.classList.remove('hidden');
@@ -441,7 +441,7 @@ function runDetails(task, events = []) {
 function renderSovereigntySummary(task, events = []) {
   const el = $('#sovereignty-summary');
   if (!el) return;
-  if (!task) { el.innerHTML = ''; return; }
+  if (!task) { el.textContent = ''; return; }
   const priv = state.privacy || {};
   const privSettings = priv.settings || {};
   // The audit is bounded and session-local. Do not infer historical routes
@@ -625,7 +625,7 @@ function computeTaskUsageSummary(task, events) {
 function renderTaskMetaStrip(task) {
   const strip = $('#task-meta-strip');
   if (!strip) return;
-  if (!task) { setVisible('#task-meta-strip', false); strip.innerHTML = ''; return; }
+  if (!task) { setVisible('#task-meta-strip', false); strip.textContent = ''; return; }
   const provider = providerById(task.providerId);
   const modelLabel = task.answerRace ? `${task.answerRace.models.length} Conclave writers` : provider?.label || task.providerId || (task.importedFrom?.harnessLabel ? `Imported · ${task.importedFrom.harnessLabel}` : providerById(newConversationProviders()[0])?.label || 'Auto');
   const tier = String(provider?.tier || 'standard').toLowerCase();

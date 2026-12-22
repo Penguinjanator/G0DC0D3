@@ -8,14 +8,13 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { planAttempts, summarizeAttempts } from './reliability.mjs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { runCommand } from '../src/runner.mjs';
 import { createApp } from '../src/server.mjs';
 import { turnFinished } from '../src/runtime-helpers.mjs';
 import { missingDeliverables, scoreGrade, ungraded } from './grade.mjs';
 import { nativeKeychain } from '../src/provider-settings.mjs';
 
-const execFileAsync = promisify(execFile);
+
 
 function parseArgs(argv) {
   const opts = {
@@ -39,11 +38,13 @@ function parseArgs(argv) {
     else if (a === '--limit') opts.limit = Number(argv[++i]);
     else if (a === '--attempts') opts.attempts = Number(argv[++i]);
     else if (a === '--effort') opts.effort = argv[++i];
+    else if (a === '--use-saved-connections') opts.savedConnections = true;
     else if (a === '--skip-grade') opts.skipGrade = true;
     else throw new Error(`Invalid or incomplete benchmark option: ${a}`);
   }
   if (opts.limit !== Infinity && (!Number.isSafeInteger(opts.limit) || opts.limit < 1)) throw new Error('Choose a positive integer for --limit.');
-  if (opts.providers?.length === 0) throw new Error('Specify at least one candidate with --providers.');
+  if (opts.savedConnections && opts.url) throw new Error('Choose a temporary runtime or --url, not both.');
+  if (!opts.providers?.length) throw new Error('Specify at least one candidate with --providers.');
   if (!['fast', 'medium', 'high', 'max'].includes(opts.effort)) throw new Error('Choose --effort fast, medium, high or max.');
   return opts;
 }
@@ -51,16 +52,18 @@ function parseArgs(argv) {
 async function seedEphemeralConfig(tmpDir) {
   const prodDir = path.join(os.homedir(), 'Library', 'Application Support', 'G0DC0D3');
   for (const name of ['cli-connections.json', 'model-catalog-cache.json', 'provider-references.json']) {
-    try { await fs.copyFile(path.join(prodDir, name), path.join(tmpDir, name)); } catch {}
+    try { await fs.copyFile(path.join(prodDir, name), path.join(tmpDir, name)); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  try { await fs.cp(path.join(prodDir, '.vault'), path.join(tmpDir, '.vault'), { recursive: true }); } catch {}
+  try { await fs.cp(path.join(prodDir, '.vault'), path.join(tmpDir, '.vault'), { recursive: true }); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
 
-function apiAt(baseUrl) {
+function apiAt(baseUrl, session = null) {
   return async (route, method = 'GET', body = null, signal = AbortSignal.timeout(30000)) => {
     const res = await fetch(`${baseUrl}${route}`, {
-      method, signal,
-      headers: { origin: baseUrl, 'x-g0d-request': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
+      method, signal, redirect: 'error',
+      headers: { origin: baseUrl, ...(session ? { authorization: `Bearer ${session}` } : {}), 'x-g0d-request': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     const text = await res.text();
@@ -71,22 +74,30 @@ function apiAt(baseUrl) {
   };
 }
 
-async function createClient(explicitUrl) {
-  if (explicitUrl) return { api: apiAt(explicitUrl), close: async () => {} };
+async function createClient({ url, savedConnections }) {
+  if (url) return { api: apiAt(url), close: async () => {} };
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-bench-run-'));
-  await seedEphemeralConfig(tmpDir);
-  const appBin = path.resolve('dist/G0DM0D3.app/Contents/MacOS/G0DM0D3');
-  let keychain;
-  try { await fs.access(appBin); keychain = nativeKeychain(appBin); } catch {}
-  const app = await createApp({ dataDir: tmpDir, auth: false, startScheduler: false, keychain });
-  const baseUrl = await app.listen(0);
-  return {
-    api: apiAt(baseUrl),
-    close: async () => {
-      await app.close().catch(() => {});
-      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-    },
+  let app;
+  const close = async () => {
+    try { await app?.close(); }
+    finally { await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 3 }); }
   };
+  try {
+    let keychain;
+    if (savedConnections) {
+      await seedEphemeralConfig(tmpDir);
+      const appBin = path.resolve('dist/G0DM0D3.app/Contents/MacOS/G0DM0D3');
+      try { await fs.access(appBin); keychain = nativeKeychain(appBin); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    app = await createApp({ dataDir: tmpDir, auth: true, startScheduler: false, keychain });
+    const baseUrl = await app.listen(0);
+    const session = new URL(app.accessUrl).hash.replace(/^#session=/, '');
+    return { api: apiAt(baseUrl, session), close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
 
 async function listWorkspaceFiles(rootDir, rel = '') {
@@ -178,26 +189,12 @@ async function main() {
   if (!cases.length) throw new Error(`No cases found in ${opts.suite}`);
 
   const plan = planAttempts(cases, opts.attempts);
-  const client = await createClient(opts.url);
+  const waterfall = opts.providers;
+  const graderProvider = opts.skipGrade ? null : opts.graderProvider;
+  if (graderProvider && waterfall.includes(graderProvider)) throw new Error('Choose a --grader outside --providers, or use --skip-grade.');
+  const client = await createClient(opts);
   try {
     const health = await client.api('/api/health');
-    const state = await client.api('/api/state');
-    const available = (state.providers || []).filter(p => p.available !== false && p.kind !== 'scripted').map(p => p.id);
-    const waterfall = opts.providers?.length
-      ? opts.providers
-      : [
-          ...available.filter(id => /venice|uncensored|hermes|abliterat/i.test(id) && !/deepseek/i.test(id)),
-          ...available.filter(id => /^(?:codex-cli|antigravity-cli|claude-code|gemini-cli|grok-cli):/i.test(id)),
-          ...available.filter(id => !/deepseek/i.test(id)),
-        ].filter((v, i, a) => a.indexOf(v) === i).slice(0, 5);
-    // Never send an explicitly scoped run to an unselected provider.
-    const graderProvider = opts.skipGrade ? null : opts.graderProvider
-      || (!opts.providers && waterfall.length > 1 ? waterfall.at(-1) : null);
-    if (graderProvider && waterfall.includes(graderProvider)) {
-      if (opts.providers) throw new Error('Choose a --grader outside --providers, or use --skip-grade.');
-      waterfall.splice(waterfall.indexOf(graderProvider), 1);
-    }
-    if (!waterfall.length) throw new Error('No candidate provider available.');
     if (!opts.skipGrade && !graderProvider) console.warn('No independent grader available. Recording checks only.');
 
     const runStamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -246,8 +243,13 @@ async function main() {
         const checkResults = [];
         for (const cmd of (finished ? c.verificationCommands || [] : [])) {
           try {
-            const { stdout } = await execFileAsync('sh', ['-lc', cmd], { cwd: workDir, timeout: 30000 });
-            checkResults.push({ cmd, exitCode: 0, stdout: stdout.slice(0, 500) });
+            const result = await runCommand({
+              workspace: workDir, execution: { enabled: true, network: false, timeoutMs: 30000 },
+            }, { command: cmd }, { readOnly: true, authenticateGh: false });
+            const incomplete = result.timedOut || result.cancelled || result.detachedObserved || result.drainUncertain;
+            const exitCode = incomplete ? 1 : result.exitCode ?? 1;
+            checkResults.push({ cmd, exitCode, boundary: result.executionBoundary,
+              ...(exitCode ? { stderr: result.stderr.slice(0, 500) } : { stdout: result.stdout.slice(0, 500) }) });
           } catch (err) {
             checkResults.push({ cmd, exitCode: err.code ?? 1, stderr: String(err.stderr || err.message || '').slice(0, 500) });
           }

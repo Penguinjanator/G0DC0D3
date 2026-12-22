@@ -16,9 +16,9 @@ test('Batch 8 #1: Model picker enforces eligibility (availability, privacy, chat
   assert.match(pickerSrc, /function modelEligibilityReason\(p, task\)/);
   assert.match(pickerSrc, /aria-disabled="\$\{ineligibleReason \? 'true' : 'false'\}"/);
   assert.match(pickerSrc, /if \(ineligible\) throw new Error/);
-  assert.match(pickerSrc, /allGroup\?\.providerIds \|\| \[\]\)\.filter\(other => liveSet\.has\(other\)\)/);
+  assert.doesNotMatch(pickerSrc, /\ballGroup\b|buildGodmodeLiberatedStack/);
   assert.match(appSrc, /function isProviderPrivacyAllowed\(provider\)/);
-  assert.match(appSrc, /allGroup\.providerIds\.filter\(id => liveIds\.has\(id\)\)/);
+  assert.match(appSrc, /group\.route\.filter\(id => liveIds\.has\(id\)\)/);
 });
 
 test('Batch 8 #2: Switching to CLI or tighter API model automatically deactivates/clamps incompatible sampling parameters', async () => {

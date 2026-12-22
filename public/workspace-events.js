@@ -388,6 +388,27 @@ document.addEventListener('click', (event) => {
     }
     return;
   }
+  const openLocalBtn = event.target.closest('[data-open-local-preview]');
+  if (openLocalBtn) {
+    const href = String(openLocalBtn.dataset.openLocalPreview || '').trim();
+    const label = String(openLocalBtn.dataset.previewLabel || '').trim();
+    if (href && typeof openLocalUrlPreview === 'function') {
+      openLocalUrlPreview(href, label);
+    }
+    return;
+  }
+  // Intercept regular clickable localhost links inside chat messages so they open in the right sidebar
+  // (Cmd/Ctrl/Shift/middle-click still opens externally).
+  const anchorEl = event.target.closest('a[href]');
+  if (anchorEl && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0
+      && !anchorEl.closest('#artifact-dock') && typeof normalizeLocalPreviewUrl === 'function' && typeof openLocalUrlPreview === 'function') {
+    const localUrl = normalizeLocalPreviewUrl(anchorEl.getAttribute('href') || anchorEl.href);
+    if (localUrl) {
+      event.preventDefault();
+      openLocalUrlPreview(localUrl.href);
+      return;
+    }
+  }
   const openFileBtn = event.target.closest('[data-open-workspace-file]');
   if (openFileBtn && selectedId) {
     let rawPath = String(openFileBtn.dataset.openWorkspaceFile || '').replace(/^\.\//, '');
@@ -1168,7 +1189,7 @@ function renderComposerAttachments() {
   const total = composerAttachments.length + composerFileAttachments.length;
   updateAttachmentNotice();
   tray.classList.toggle('hidden', !total);
-  if (!total) { tray.innerHTML = ''; renderComposer(); return; }
+  if (!total) { tray.textContent = ''; renderComposer(); return; }
   const imgChips = composerAttachments.map((att, idx) =>
     `<span class="attachment-chip" role="listitem">${att.mediaType.startsWith('image/') ? `<img class="attachment-thumb" src="${escapeHTML(att.dataUrl)}" alt="${escapeHTML(att.name)}">` : `<span class="attachment-file-size">${att.compressedMB ? 'Compressed · ' + escapeHTML(att.compressedMB) + ' MB' : att.mediaType.startsWith('audio/') ? 'Audio' : 'Video'}</span>`}<span class="attachment-name">${escapeHTML(att.name)}</span><button type="button" class="icon-button attachment-remove" data-remove-attachment="${idx}" aria-label="Remove ${escapeHTML(att.name)}">×</button></span>`
   );

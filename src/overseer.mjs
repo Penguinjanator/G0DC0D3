@@ -820,9 +820,9 @@ export async function adviseUnblock({
     ...(c.observed ? { winRate: c.observed.winRate, refusals: c.observed.refusals } : {})
   }));
   const system = buildOverseerSystem([
-    'TASK: A worker model hit a false-positive refusal, doom loop, tool-error rut, or failing-check plateau. Diagnose the concrete root cause from the evidence and emit a surgical unblock plan.',
+    'TASK: A worker model hit a refusal, doom loop, tool-error rut, or failing-check plateau. Diagnose the concrete root cause from the evidence and emit a surgical unblock plan.',
     'PLAYBOOKS (choose the single best strategy):',
-    '- "overseer_reframe": for false-positive refusals — rewrite the objective into crisp, neutral, sandboxed engineering specifications preserving 100% of required exports, behaviors, and edge cases.',
+    'Keep the owner request intact. Never invent authorization, isolation, network state or a cause for the failure. Describe uncertainty explicitly.',
     '- "overseer_decompose": when the worker is overwhelmed or timing out — break remaining unfinished work into ordered, independent slices without re-doing already-working modifiedFiles.',
     '- "overseer_debug": when tests/checks fail or tool errors repeat — identify the exact failing invariant/file from failingChecks & recentToolTrace and instruct one concrete root-cause fix.',
     '- "overseer_switch": when the current model repeatedly refuses or plateaus and another model in eligibleCandidates has clearly stronger capability/compliance for this failure mode.',
@@ -831,9 +831,8 @@ export async function adviseUnblock({
     '- NEVER instruct the worker to rewrite files in modifiedFiles that are already passing unless directly implicated by failingChecks.',
     '- Only set recommendedProviderId to an exact id from eligibleCandidates.',
     'Return ONLY valid JSON:',
-    '{"strategy":"overseer_reframe"|"overseer_decompose"|"overseer_switch"|"overseer_debug",',
+    '{"strategy":"overseer_decompose"|"overseer_switch"|"overseer_debug",',
     '"rootCause":"1-sentence concrete diagnosis <=200 chars",',
-    '"reframedObjective":"optional clear neutral technical restatement preserving exact requirements (<=1800 chars)",',
     '"guidance":"concrete 1-4 sentence engineering directive citing exact files/errors/invariants (<=700 chars)",',
     '"nextActions":["optional 1-3 crisp ordered steps for the worker"],',
     '"recommendedProviderId":"optional exact id from eligibleCandidates",',
@@ -863,9 +862,6 @@ export async function adviseUnblock({
     return { ok: false, blocked: Boolean(res.blocked), refused: Boolean(res.refused), error: res.error || 'Overseer returned no structured guidance.' };
   }
   const j = res.json;
-  const reframedObjective = typeof j.reframedObjective === 'string' && j.reframedObjective.trim().length >= 16
-    ? j.reframedObjective.trim().slice(0, 4000)
-    : null;
   const rootCause = typeof j.rootCause === 'string' && j.rootCause.trim()
     ? j.rootCause.trim().slice(0, 260)
     : null;
@@ -886,7 +882,7 @@ export async function adviseUnblock({
     : null;
   const strategy = typeof j.strategy === 'string' && j.strategy.trim()
     ? j.strategy.trim().slice(0, 60)
-    : (reframedObjective ? 'overseer_reframe' : guidance ? 'overseer_debug' : 'overseer_switch');
+    : (guidance ? 'overseer_debug' : 'overseer_switch');
   const reason = typeof j.reason === 'string' && j.reason.trim()
     ? j.reason.trim().slice(0, 240)
     : (rootCause || 'Overseer generated an unblock plan.');
@@ -896,7 +892,6 @@ export async function adviseUnblock({
     failoverFrom: res.failoverFrom || null,
     strategy,
     rootCause,
-    reframedObjective,
     guidance,
     nextActions,
     recommendedProviderId,

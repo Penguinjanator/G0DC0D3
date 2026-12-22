@@ -103,7 +103,7 @@
   min-width: 0;
   min-height: 3.375rem;
   padding: 8px 18px;
-  z-index: 5;
+  z-index: 30;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
   container-type: inline-size;
@@ -859,7 +859,7 @@ details[open] > .thinking-summary .thinking-hover-hint {
 }
 .live-work-rail .activity-label {
   min-width: 0;
-  flex: 1 1 120px;
+  flex: 1 1 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

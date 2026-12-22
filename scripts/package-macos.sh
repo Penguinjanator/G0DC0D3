@@ -51,7 +51,7 @@ rt="$app/Contents/Resources/runtime"
 cp package.json LICENSE THIRD_PARTY_LICENSES.md "$rt/"
 build_commit="$(git rev-parse --short=7 HEAD 2>/dev/null || echo 'unknown')"
 node -e "const fs=require('node:fs'),p=process.argv[1],v=process.argv[2],c=process.argv[3],j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=v;j.buildCommit=c;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');" "$rt/package.json" "$version" "$build_commit"
-cp -R src public data fixtures bin "$rt/"
+cp -R src public data bin "$rt/"
 chmod 755 "$rt/bin/g0d.mjs"
 cat > "$rt/bin/g0d" <<'G0DCLI'
 #!/bin/sh
@@ -68,7 +68,7 @@ dir="$(cd "$(dirname "$self")" && pwd)"
 exec "$dir/../../node" "$dir/g0d.mjs" "$@"
 G0DCLI
 chmod 755 "$rt/bin/g0d"
-cp bench/*.mjs "$rt/bench/"
+node scripts/stage-examples.mjs "$rt"
 find "$rt" -name '.DS_Store' -delete 2>/dev/null || true
 
 # Bundle Node.js 22.13+ binary matching target arch
@@ -189,7 +189,7 @@ retry_hdiutil() {
     fi
     printf '%s\n' "$output" >&2
     case "$output" in
-      *"Resource busy"*|*"Resource temporarily unavailable"*) [ "$attempt" -lt 3 ] || return "$status" ;;
+      *"Resource busy"*|*"Resource temporarily unavailable"*) [ "$attempt" -lt 5 ] || return "$status" ;;
       *) return "$status" ;;
     esac
     sleep "$((attempt * 2))"

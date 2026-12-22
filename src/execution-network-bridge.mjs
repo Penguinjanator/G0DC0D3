@@ -24,6 +24,7 @@ server.listen(0, '127.0.0.1', () => {
   proxyUrl.port = String(server.address().port);
   proxyUrl.username = 'g0d'; proxyUrl.password = token;
   const url = proxyUrl.href;
+  /** @type {Record<string, string | undefined>} */
   const env = { ...process.env, HTTP_PROXY: url, HTTPS_PROXY: url, ALL_PROXY: url, http_proxy: url, https_proxy: url, all_proxy: url, NO_PROXY: '', no_proxy: '' };
   delete env.G0D_EXECUTION_PROXY_TOKEN;
   const child = spawn(command[0], command.slice(1), { env, stdio: 'inherit' });

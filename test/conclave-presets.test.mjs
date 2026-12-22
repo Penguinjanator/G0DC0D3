@@ -27,6 +27,8 @@ test('specialist fallback re-filters generation settings for the actual destinat
   try {
     const task = await runtime.createTask({ objective: 'Review fixture', workspace, providers: ['local:openai-chat'], effort: 'fast',
       generation: { temperature: 0, seed: 7 }, policy: { mode: 'adaptive', maxCalls: 5, maxAttempts: 2, learning: false } });
+    // Add a backup after sampling was configured for the primary alone.
+    task.providers = [...task.providers, 'local:anthropic'];
     const result = await runSpecialistSubagent({ runtime, parentTask: task, role: 'reviewer', prompt: 'Return a short review.', builtinOnly: true });
     assert.equal(result.ok, true);
     assert.equal(result.providerId, 'local:anthropic');

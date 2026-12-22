@@ -209,6 +209,20 @@ test('a new change in the same hunk must start unreviewed', async t => {
   const wait = (expression, label) => waitForBrowserState(pool, id, expression, label, process.platform === 'win32' ? 45000 : 20000);
   const read = async expression => (await pool.evaluate(id, { expression })).result;
   const type = (selector, text, submit = false) => pool.act(id, { action: 'type', selector, text, clear: true, submit }, { privacy: { localOnly: false } });
+  // The preview and the result card can move while the last refresh settles.
+  // Require the same visible button in the same place before a single real click.
+  const openChanges = async () => {
+    await wait(`(async () => {
+      const button = $('.result-summary [data-tab=changes]');
+      if (refreshing || refreshQueued || !button?.checkVisibility() || button.disabled) return false;
+      const before = button.getBoundingClientRect();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const after = button.getBoundingClientRect();
+      return !refreshing && !refreshQueued && button.isConnected && button.checkVisibility()
+        && before.x === after.x && before.y === after.y;
+    })()`, 'stable review button');
+    await click('.result-summary [data-tab=changes]');
+  };
   const summary = text => wait(`Boolean($('.result-summary')?.innerText.includes(${JSON.stringify(text)}))`, text);
   await click('#composer-project');
   await type('[data-project-quick-input]', project, true);
@@ -216,7 +230,7 @@ test('a new change in the same hunk must start unreviewed', async t => {
   await type('#composer-input', 'Change the heading to Hello Alice.', true);
   await summary('1 file not applied');
   await wait("Boolean($('#artifact-dock iframe')?.checkVisibility())", 'live preview');
-  await click('.result-summary [data-tab=changes]');
+  await openChanges();
   await wait("$('.diff-viewer')?.innerText.includes('Alice')", 'first diff');
 
   // The diff can render while work is draining. Read the first available
@@ -241,7 +255,7 @@ test('a new change in the same hunk must start unreviewed', async t => {
   await click('.workspace-tab[data-tab=timeline]');
   await type('#composer-input', 'Change the heading to Hello Mina.', true);
   await wait("selectedData?.diff?.[0]?.after?.includes('Mina') && !selectedData.task.draining && !ACTIVE.has(selectedData.task.status) && !!$('.result-summary [data-tab=changes]')", 'updated diff');
-  await click('.result-summary [data-tab=changes]');
+  await openChanges();
   await wait("$('.diff-viewer')?.innerText.includes('Mina')", 'open new diff');
   assert.equal(await fs.readFile(original, 'utf8'), '<h1>Welcome</h1>');
   assert.equal(await pressed(), 'false', 'Hello Mina incorrectly inherited the review mark for Hello Alice');

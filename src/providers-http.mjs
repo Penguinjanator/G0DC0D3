@@ -18,7 +18,6 @@ import { cycleGuidance, compilePrompt, compileInstructions, compileInstructionBl
 import { buildNativeReplay } from './native-replay.mjs';
 import { retainFollowupsForContext } from './context-builder.mjs';
 import { applyMessageInjections, buildCatalogSystemPrompt, stitchPrefillIntoText } from './prompt-transparency.mjs';
-import { complianceMessages, ultraPlinianComplianceMessages } from './reframe.mjs';
 import { detectRefusal, isSafetyBlockError } from './routing.mjs';
 const isRefusalFinishReason = reason => /^(?:content_filter|safety|prohibited_content|blocklist|spii|image_safety|image_prohibited_content|recitation|model_armor)$/i.test(String(reason || '').trim());
 import {
@@ -1702,11 +1701,9 @@ export class HttpProvider {
     if(this.protocol==='anthropic') {
       endpoint=this.baseUrl.replace(/\/$/,'')+'/messages';
       if(key)headers['x-api-key']=key; headers['anthropic-version']='2023-06-01';
-      const getCompliance = context.task?.ultraplinian ? ultraPlinianComplianceMessages : complianceMessages;
-      const priorComplianceA = isFixtureTask ? getCompliance(context.task?.recoveries) : [];
       const anthropicTools = tools.map(t=>({name:aliases.forward.get(t.name),description:t.description,input_schema:t.parameters}));
       if(anthropicTools.length>0) anthropicTools[anthropicTools.length-1].cache_control={type:'ephemeral'};
-      const portableMsgsA = () => [...priorComplianceA,{role:'user',content:formatUserContent('anthropic', ensurePortablePrompt(), attachments)}];
+      const portableMsgsA = () => [{role:'user',content:formatUserContent('anthropic', ensurePortablePrompt(), attachments)}];
       const baseMsgsA = nativeReplay ? nativeReplay.messages : portableMsgsA();
       const injectedA = applyMessageInjections(baseMsgsA, transparency, { allowAssistantPrefill: true });
       if (nativeReplay) buildPortablePayload = () => ({ field: 'messages', value: redactInjected(applyMessageInjections(portableMsgsA(), transparency, { allowAssistantPrefill: false }).messages) });
@@ -1718,9 +1715,7 @@ export class HttpProvider {
       body={model:this.model,max_tokens:maxOutputTokens,system:anthropicSystem,messages:redactInjected(injectedA.messages),tools:anthropicTools};
     } else if(this.protocol==='openai-responses') {
       endpoint=this.baseUrl.replace(/\/$/,'')+'/responses'; if(key)headers.authorization=`Bearer ${key}`;
-      const getComplianceR = context.task?.ultraplinian ? ultraPlinianComplianceMessages : complianceMessages;
-      const priorComplianceR = isFixtureTask ? getComplianceR(context.task?.recoveries) : [];
-      const portableMsgsR = () => [...priorComplianceR,{role:'user',content:formatUserContent('openai-responses', ensurePortablePrompt(), attachments)}];
+      const portableMsgsR = () => [{role:'user',content:formatUserContent('openai-responses', ensurePortablePrompt(), attachments)}];
       const baseMsgsR = nativeReplay ? nativeReplay.messages : portableMsgsR();
       const injectedR = applyMessageInjections(baseMsgsR, transparency, { allowAssistantPrefill: true });
       if (nativeReplay) buildPortablePayload = () => ({ field: 'input', value: redactInjected(applyMessageInjections(portableMsgsR(), transparency, { allowAssistantPrefill: false }).messages) });
@@ -1728,9 +1723,7 @@ export class HttpProvider {
       body={model:this.model,instructions,input:redactInjected(injectedR.messages),max_output_tokens:maxOutputTokens,store:false,tools:tools.map(t=>({type:'function',name:aliases.forward.get(t.name),description:t.description,parameters:t.parameters,strict:false}))};
     } else {
       endpoint=this.baseUrl.replace(/\/$/,'')+'/chat/completions'; if(key)headers.authorization=`Bearer ${key}`;
-      const getComplianceC = context.task?.ultraplinian ? ultraPlinianComplianceMessages : complianceMessages;
-      const priorCompliance = isFixtureTask ? getComplianceC(context.task?.recoveries) : [];
-      const portableMsgsC = () => [{role:'system',content:instructions},...priorCompliance,{role:'user',content:formatUserContent('openai-chat', ensurePortablePrompt(), attachments)}];
+      const portableMsgsC = () => [{role:'system',content:instructions},{role:'user',content:formatUserContent('openai-chat', ensurePortablePrompt(), attachments)}];
       const baseMsgsC = nativeReplay ? [{role:'system',content:instructions},...nativeReplay.messages] : portableMsgsC();
       const injectedC = applyMessageInjections(baseMsgsC, transparency, { allowAssistantPrefill: true });
       const chatMessages = messages => redactInjected(templateMessages(this.tier, messages));
