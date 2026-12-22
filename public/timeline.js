@@ -252,6 +252,7 @@ function humanizeToolStep(event) {
     return { verb: 'Reframed', target: 'Adjusted approach & retrying', badge: 'GODMODƎ', badgeKind: 'recovery', isErr: false, isRecovery: true };
   }
   if (event?.type === 'routing.strategy_changed') {
+    if (data.strategy === 'retry_original') return { verb: 'Retrying', target: 'Original request unchanged', badge: 'GODMODƎ', badgeKind: 'recovery', isErr: false, isRecovery: true };
     return { verb: 'Strategy', target: String(data.strategy || data.reason || 'Adjusted recovery strategy').replace(/_/g, ' '), badge: 'route', badgeKind: 'recovery', isErr: false, isRecovery: true };
   }
   if (event?.type === 'routing.retry_scheduled') {
@@ -1340,7 +1341,7 @@ function renderTimeline(events, total, task) {
   } else if (typeof historyEl.replaceChildren === 'function') {
     historyEl.replaceChildren(...desiredNodes);
   } else {
-    historyEl.innerHTML = '';
+    historyEl.textContent = '';
     for (const node of desiredNodes) historyEl.appendChild(node);
   }
 
@@ -1393,8 +1394,8 @@ function renderTimeline(events, total, task) {
   const isStreamingThisTask = Boolean(ACTIVE.has(task.status) && streamTaskId === task.id && (streamText || streamThinking));
   if (!isStreamingThisTask) {
     const reasonEl = liveRailEl.querySelector('#live-rail-reasoning');
-    if (reasonEl && reasonEl.innerHTML) reasonEl.innerHTML = '';
-    if (streamSlotEl.innerHTML) streamSlotEl.innerHTML = '';
+    if (reasonEl && reasonEl.innerHTML) reasonEl.textContent = '';
+    if (streamSlotEl.innerHTML) streamSlotEl.textContent = '';
   } else {
     updateLiveStreamSlot();
   }
@@ -1770,7 +1771,7 @@ async function openSourceReview(mode = 'apply', applicationId) {
   setText('#source-review-title', mode === 'undo' ? 'Review undo' : 'Review source changes');
   setText('#source-review-destination', task.sourcePath);
   setText('#source-review-note', 'Preparing the file review…');
-  $('#source-review-files').innerHTML = '';
+  $('#source-review-files').textContent = '';
   setVisible('#source-selection', false);
   $('#source-review-confirm').disabled = true;
   setText('#source-review-error', ''); setVisible('#source-review-error', false);

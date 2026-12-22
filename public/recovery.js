@@ -41,10 +41,11 @@ const RecoveryUI = (() => {
     if (task.status === 'recovering') {
       const code = String(task.lastIncident?.code || '').toUpperCase();
       if (recent?.type === 'model.switched') return 'Switching to fallback model';
+      if (recent?.data?.strategy === 'retry_original') return 'Retrying the original request';
       if (recent?.type === 'reframe.applied') return 'Reframing for retry';
       if (recent?.type === 'routing.profile_changed') return 'Adjusting output ceiling';
       if (recent?.type === 'routing.retry_scheduled') return 'Scheduling retry';
-      if (code === 'CONTENT_RESTRICTION' || task.lastIncident?.kind === 'refusal') return 'Rerouting around restriction';
+      if (code === 'CONTENT_RESTRICTION' || task.lastIncident?.kind === 'refusal') return 'Reviewing a declined request';
       if (code === 'VENICE_RATE_LIMIT' || code === 'RATE_LIMIT') return 'Waiting on rate limit';
       if (code === 'OUTPUT_LIMIT' || code === 'VENICE_OUTPUT_LIMIT') return 'Extending output ceiling';
       return 'Recovering turn';

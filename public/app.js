@@ -835,7 +835,7 @@ function renderComposerMentions() {
   const files = selectedData?.task?.id === selectedId ? (selectedData.files || []) : [];
   const mentions = extractDraftFileMentions(input.value, files);
   if (!mentions.length) {
-    if (row.innerHTML) row.innerHTML = '';
+    if (row.innerHTML) row.textContent = '';
     setVisible('#composer-mentions', false);
     return;
   }
@@ -1074,7 +1074,7 @@ function renderRecoveryControl(task, loading = false) {
     ultraStripEl.disabled = raceDisabled;
     if (activeUltraForm === 'off') {
       ultraStripEl.classList.add('hidden');
-      ultraStripEl.innerHTML = '';
+      ultraStripEl.textContent = '';
       delete ultraStripEl.dataset.lastHtml;
     } else {
       const metaMode = state.router?.metacognition || 'smart';
@@ -1811,7 +1811,7 @@ function renderTodoStrip(task) {
   if (!todos.length) {
     setVisible('#todo-strip', false);
     setVisible('#todo-strip-dismiss', false);
-    if ($('#todo-strip-list')) $('#todo-strip-list').innerHTML = '';
+    if ($('#todo-strip-list')) $('#todo-strip-list').textContent = '';
     return;
   }
   const isActive = ['running', 'recovering', 'verifying', 'queued'].includes(task?.status);
@@ -2521,7 +2521,7 @@ function renderHomeDashboard({ tickOnly = false } = {}) {
   if (!htmlCards.length) {
     grid.classList.add('hidden');
     grid.classList.remove('is-customizing');
-    grid.innerHTML = '';
+    grid.textContent = '';
     if (homeDashTick) { clearInterval(homeDashTick); homeDashTick = null; }
     return;
   }

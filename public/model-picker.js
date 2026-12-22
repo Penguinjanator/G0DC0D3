@@ -614,7 +614,7 @@ function renderModelPicker() {
       filterBar.innerHTML = chips.join('');
     } else {
       filterBar.classList.add('hidden');
-      filterBar.innerHTML = '';
+      filterBar.textContent = '';
     }
   }
   const prioMode = window.G0DModelPriority?.activeMode?.(task) || 'godmode';

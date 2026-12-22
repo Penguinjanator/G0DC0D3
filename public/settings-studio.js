@@ -73,7 +73,7 @@ function renderSettingsSearchResults(rawQuery) {
   if (!box) return;
   if (!q) {
     box.classList.add('hidden');
-    box.innerHTML = '';
+    box.textContent = '';
     showSettingsPage(settingsPane);
     box._targets = [];
     return;
@@ -2290,7 +2290,7 @@ function renderUploadPreview() {
 
   if (!importUploadState) {
     previewEl.classList.add('hidden');
-    previewEl.innerHTML = '';
+    previewEl.textContent = '';
     actionsEl.classList.add('hidden');
     if (dropTitle) dropTitle.textContent = 'Click to choose an export file — or drag & drop here';
     return;
