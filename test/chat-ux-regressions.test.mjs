@@ -58,6 +58,23 @@ function stream() {
   vm.runInNewContext(fn(app, 'syncStreamConversation') + '\n' + fn(docks, 'buildLiveReasoningHtml'), context);
   return { context, removed };
 }
+test('live headings cannot carry over to another chat, instruction or tool pass', () => {
+  const c = { streamTaskId: 'A', streamContractVersion: 1, streamThinkingSegments: 1, Date: { now: () => 4000 } };
+  vm.runInNewContext(docks.slice(docks.indexOf('let lastThinkingHeadline ='), docks.indexOf('function formatLiveThinkingMeta')), c);
+  const headline = title => c.liveThinkingHeadlineThrottled('**' + title + '** ' + 'details '.repeat(12), true);
+  assert.equal(headline('Reviewing the first project'), 'Reviewing the first project');
+  assert.equal(headline('Too soon to change'), 'Reviewing the first project');
+  c.streamTaskId = 'B';
+  assert.equal(c.liveThinkingHeadlineThrottled('short', true), '');
+  assert.equal(headline('Checking the second project'), 'Checking the second project');
+  c.streamContractVersion++;
+  assert.equal(headline('Checking a new request'), 'Checking a new request');
+  c.streamThinkingSegments++;
+  const previous = '**Previous phase** ' + 'details '.repeat(12);
+  assert.equal(c.liveThinkingHeadlineThrottled(previous + '\n── Pass 2 ──\nshort', true), '');
+  assert.equal(headline('Running the final checks'), 'Running the final checks');
+});
+
 test('steering starts a clean collapsed reasoning disclosure', () => {
   const { context: c, removed } = stream(); c.syncStreamConversation(2);
   assert.equal(c.streamThinking, ''); assert.equal(c.streamText, '');

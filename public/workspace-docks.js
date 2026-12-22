@@ -1622,6 +1622,7 @@ function renderStreamTextMarkup(text) {
 
 let lastThinkingHeadline = '';
 let lastThinkingHeadlineAt = 0;
+let lastThinkingScope = '';
 
 function extractLiveThinkingHeadline(rawThinking) {
   const s = String(rawThinking || '').trim();
@@ -1657,10 +1658,17 @@ function extractLiveThinkingHeadline(rawThinking) {
 }
 
 function liveThinkingHeadlineThrottled(rawThinking, isActivelyThinking) {
-  if (!isActivelyThinking) { lastThinkingHeadline = ''; return ''; }
+  const scope = JSON.stringify([streamTaskId, streamContractVersion, streamThinkingSegments]);
+  if (!isActivelyThinking || lastThinkingScope !== scope) {
+    lastThinkingScope = scope;
+    lastThinkingHeadline = '';
+  }
+  if (!isActivelyThinking) return '';
   const now = Date.now();
   if (lastThinkingHeadline && now - lastThinkingHeadlineAt < 2800) return lastThinkingHeadline;
-  const next = extractLiveThinkingHeadline(rawThinking);
+  const marker = `── Pass ${streamThinkingSegments} ──`;
+  const start = streamThinkingSegments > 1 ? rawThinking.lastIndexOf(marker) : -1;
+  const next = extractLiveThinkingHeadline(start < 0 ? rawThinking : rawThinking.slice(start + marker.length));
   if (next && next !== lastThinkingHeadline) {
     lastThinkingHeadline = next;
     lastThinkingHeadlineAt = now;
@@ -1994,16 +2002,22 @@ function updateLiveStreamSlot() {
             const hl = isActivelyThinking && !isOpen ? liveThinkingHeadlineThrottled(streamThinking, isActivelyThinking) : '';
             if (headlineEl.textContent !== hl) headlineEl.textContent = hl;
             headlineEl.classList.toggle('hidden', !hl);
-            if (isActivelyThinking && !streamToolName && !streamDraftTool && hl) {
-              const phaseEl = $('#live-rail-core .activity-phase-text');
-              const nextPhase = `Thinking · ${hl}`;
-              if (phaseEl && phaseEl.textContent !== nextPhase) phaseEl.textContent = nextPhase;
-            }
+
           }
           const followBtn = $('[data-thinking-follow]', liveDetails);
           if (followBtn) followBtn.classList.toggle('hidden', !isActivelyThinking || !isOpen || streamThinkingPinned);
         }
       }
+    }
+  }
+
+  // Update the first chunk as well as later chunks. Never replace a tool or approval label.
+  if (reasonHost && !streamToolName && !streamDraftTool) {
+    const phase = $('#live-rail-core .activity-phase-text');
+    if (phase && (phase.textContent === 'Thinking' || phase.textContent.startsWith('Thinking · '))) {
+      const headline = $('.thinking-live-headline:not(.hidden)', reasonHost)?.textContent;
+      const label = streamText ? 'Responding' : (streamThinkingActive && headline ? `Thinking · ${headline}` : 'Thinking');
+      if (phase.textContent !== label) phase.textContent = label;
     }
   }
 
