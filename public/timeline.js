@@ -1080,12 +1080,14 @@ function renderTimeline(events, total, task) {
       const args = ev.data?.args || {};
       const res = ev.data?.result || {};
       if (name === 'process.start' || name === 'process.logs' || name === 'browser.open') {
-        const candidates = [res.url, args.url, ...(String(res.stdout || '').match(/https?:\/\/(?:127\.0\.0\.1|localhost):\d+[^\s"'<>)]*/g) || [])].filter(Boolean);
+        const candidates = [res.url, args.url, ...(String(res.stdout || '').match(/https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+[^\s"'<>)]*/g) || [])].filter(Boolean);
         for (const raw of candidates) {
           try {
             const u = new URL(String(raw));
-            if (['http:', 'https:'].includes(u.protocol) && ['127.0.0.1', 'localhost'].includes(u.hostname)
+            const h = u.hostname.toLowerCase();
+            if (['http:', 'https:'].includes(u.protocol) && ['127.0.0.1', 'localhost', '0.0.0.0', '[::1]', '::1'].includes(h)
                 && u.port && !u.username && !u.password && u.origin !== location.origin) {
+              if (h === '0.0.0.0' || h === '[::1]' || h === '::1') u.hostname = '127.0.0.1';
               const label = `:${u.port}${u.pathname && u.pathname !== '/' ? u.pathname : ''}`;
               liveUrls.set(label, { href: u.href, label });
             }

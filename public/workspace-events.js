@@ -397,6 +397,18 @@ document.addEventListener('click', (event) => {
     }
     return;
   }
+  // Intercept regular clickable localhost links inside chat messages so they open in the right sidebar
+  // (Cmd/Ctrl/Shift/middle-click still opens externally).
+  const anchorEl = event.target.closest('a[href]');
+  if (anchorEl && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0
+      && !anchorEl.closest('#artifact-dock') && typeof normalizeLocalPreviewUrl === 'function' && typeof openLocalUrlPreview === 'function') {
+    const localUrl = normalizeLocalPreviewUrl(anchorEl.getAttribute('href') || anchorEl.href);
+    if (localUrl) {
+      event.preventDefault();
+      openLocalUrlPreview(localUrl.href);
+      return;
+    }
+  }
   const openFileBtn = event.target.closest('[data-open-workspace-file]');
   if (openFileBtn && selectedId) {
     let rawPath = String(openFileBtn.dataset.openWorkspaceFile || '').replace(/^\.\//, '');

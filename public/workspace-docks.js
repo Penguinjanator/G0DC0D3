@@ -290,11 +290,21 @@ function renderArtifactCodePane(dock) {
     </div>`).join('');
 }
 
-function openLocalUrlPreview(rawUrl, title = '') {
+function normalizeLocalPreviewUrl(rawUrl) {
   let parsed;
-  try { parsed = new URL(String(rawUrl || '').trim()); } catch { return; }
-  if (!['http:', 'https:'].includes(parsed.protocol) || !['127.0.0.1', 'localhost'].includes(parsed.hostname)
-      || !parsed.port || parsed.username || parsed.password || parsed.origin === location.origin) return;
+  try { parsed = new URL(String(rawUrl || '').trim()); } catch { return null; }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!['127.0.0.1', 'localhost', '0.0.0.0', '[::1]', '::1'].includes(host)) return null;
+  if (host === '0.0.0.0' || host === '[::1]' || host === '::1') parsed.hostname = '127.0.0.1';
+  if (!parsed.port || parsed.origin === location.origin) return null;
+  return parsed;
+}
+
+function openLocalUrlPreview(rawUrl, title = '') {
+  const parsed = normalizeLocalPreviewUrl(rawUrl);
+  if (!parsed) return;
+  ++artifactOpenSeq;
   const href = parsed.href;
   const label = title || `:${parsed.port}${parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : ''}`;
   initArtifactSplitter();
@@ -336,6 +346,7 @@ function openLocalUrlPreview(rawUrl, title = '') {
       <div class="artifact-title-wrap"><span class="artifact-live-dot" aria-hidden="true"></span><span class="artifact-title" title="${escapeHTML(href)}">${escapeHTML(label)}</span></div>
       <div class="artifact-actions">
         <button type="button" class="icon-button artifact-action-btn" data-local-preview-reload title="Reload preview" aria-label="Reload preview">↻</button>
+        <a class="icon-button artifact-action-btn" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" title="Open in external browser" aria-label="Open in external browser">↗</a>
         <button type="button" class="icon-button artifact-action-btn" data-local-preview-full title="Toggle fullscreen" aria-label="Toggle fullscreen">⤢</button>
         <button type="button" class="icon-button artifact-action-btn" data-local-preview-close title="Close preview" aria-label="Close preview">✕</button>
       </div>
@@ -346,13 +357,27 @@ function openLocalUrlPreview(rawUrl, title = '') {
 
   dock.querySelector('[data-local-preview-reload]')?.addEventListener('click', () => {
     const frame = dock.querySelector('.artifact-iframe');
-    if (frame) frame.src = href;
+    if (!frame) return;
+    frame.src = 'about:blank';
+    setTimeout(() => { if (frame.isConnected) frame.src = href; }, 16);
   });
   dock.querySelector('[data-local-preview-full]')?.addEventListener('click', () => {
     artifactDockState.fullscreen = !artifactDockState.fullscreen;
     dock.classList.toggle('is-fullscreen', artifactDockState.fullscreen);
   });
-  dock.querySelector('[data-local-preview-close]')?.addEventListener('click', () => closeLivePreview());
+  dock.querySelector('[data-local-preview-close]')?.addEventListener('click', () => closeArtifactDock({ recordDismiss: true }));
+  const onKey = (event) => {
+    if (event.key === 'Escape' && artifactDockState.open && !dock.classList.contains('hidden') && !document.querySelector('dialog[open]') && (Date.now() - lastDialogCloseAt > 120)) {
+      if (artifactDockState.fullscreen) {
+        artifactDockState.fullscreen = false;
+        dock.classList.remove('is-fullscreen');
+      } else {
+        closeArtifactDock({ recordDismiss: true });
+      }
+    }
+  };
+  artifactDockState.onKey = onKey;
+  window.addEventListener('keydown', onKey);
 }
 
 async function openLivePreview({ taskId, entry, html, files, title, artifactKey, auto = false } = {}) {
@@ -972,7 +997,7 @@ function syncArtifactDockForTask(data, taskChanged) {
   }
   if (ACTIVE.has(task.status) || task.draining) return;
   if (artifactDockState.open && artifactDockState.key === artifact.artifactKey) return;
-  if (artifactDockState.open && artifactDockState.taskId === task.id && String(artifactDockState.key || '').startsWith('ui-open:')) return;
+  if (artifactDockState.open && artifactDockState.taskId === task.id && (String(artifactDockState.key || '').startsWith('ui-open:') || String(artifactDockState.key || '').startsWith('local-url:'))) return;
   if (artifactDockState.open && artifactDockState.manualOverrideForKey === artifact.artifactKey) return;
   if (artifactDismissedKeys.has(artifact.artifactKey)) return;
   if (!qolPrefs.autoOpenPreview) return;
