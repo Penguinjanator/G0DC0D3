@@ -511,6 +511,9 @@ function buildRealWorldInstructions(context = {}) {
     ...(extrasLabel ? [`- Granted extra folders: ${extrasLabel}`] : []),
     ...(isNativeReplay ? [] : [`- Detected stack: ${stack.length ? stack.join(', ') : 'none detected yet'}`]),
     `- Execution grants: ${execLine}`,
+    ...(Array.isArray(task.projectConnections) && task.projectConnections.length
+      ? [`- Saved project API connections: ${task.projectConnections.map(c => `${c.connection} (${c.label}) — ${c.usage}`).join(' | ')}`]
+      : []),
     ...(tools.length ? [`- Advertised tools: ${tools.join(', ')}`] : [])
   ];
   const transparency = context.transparency || null;
