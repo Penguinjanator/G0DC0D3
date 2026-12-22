@@ -1087,9 +1087,13 @@ function renderTimeline(events, total, task) {
         }
       }
     }
+    // When a live localhost server preview pill is already shown, omit redundant static .html/.htm file preview pills
+    const filteredPreviewFiles = liveUrls.size
+      ? [...previewFiles.entries()].filter(([filePath]) => !/\.html?$/i.test(filePath))
+      : [...previewFiles.entries()];
     const deliverableChips = [
       ...[...liveUrls.values()].slice(-2).map(({ href, label }) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-local-preview="${escapeHTML(href)}" data-preview-label="${escapeHTML(label)}" title="Open ${escapeHTML(href)} in right sidebar">↗ Open preview · ${escapeHTML(label)}</button>`),
-      ...[...previewFiles.entries()].slice(-2).map(([filePath, base]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-workspace-file="${escapeHTML(filePath)}" title="Preview ${escapeHTML(filePath)} in side panel">↗ Preview ${escapeHTML(base)}</button>`),
+      ...filteredPreviewFiles.slice(-2).map(([filePath, base]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-workspace-file="${escapeHTML(filePath)}" title="Preview ${escapeHTML(filePath)} in side panel">↗ Preview ${escapeHTML(base)}</button>`),
     ].slice(0, 3);
     if (deliverableChips.length) {
       messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="turn-deliverable-bar" role="group" aria-label="Try what was built">${deliverableChips.join('')}</div>`;
