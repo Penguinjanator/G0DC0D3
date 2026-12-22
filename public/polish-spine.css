@@ -2508,3 +2508,14 @@ details[open] > .thinking-summary .thinking-live-headline {
 .message.message-system .message-body p:last-child {
   margin-bottom: 0;
 }
+
+/* Composer entry: remove decorative '>' chevron for clean !zen alignment */
+.composer-entry::before,
+.workspace:has(#welcome:not(.hidden)) .composer-entry::before,
+.composer-shell.composer-compact:not(.composer-options-open) .composer-entry::before {
+  content: none;
+  display: none;
+}
+.composer-entry #composer-input {
+  padding-left: 0;
+}
