@@ -243,20 +243,24 @@ function targetedCheck(command) {
 }
 
 export function routineAction(task, call, permission, localPreview = false) {
-  const { name, args } = call;
+  const { name } = call;
   if (!permission.rule?.routine || !['ask', 'auto'].includes(permission.action)) return permission.action;
   if (name === 'browser.act' || name === 'browser.eval') return localPreview ? 'allow' : permission.action;
-  if (name !== 'process.run' || task.workspaceMode !== 'copy' || task.planMode || task.crewMember ||
+  return routineShellAction(task, call) ?? permission.action;
+}
+
+export function routineShellAction(task, { name, args = {} }) {
+  if (name !== 'process.run' || !args || task.workspaceMode !== 'copy' || task.planMode || task.crewMember ||
       task.fixtureId || task.extraDirectories?.length || task.execution?.enabled !== true ||
       args.connection !== undefined || (args.cwd !== undefined && args.cwd !== '.') ||
-      typeof args.command !== 'string' || /[\r\n]/.test(args.command)) return permission.action;
+      typeof args.command !== 'string' || /[\r\n]/.test(args.command)) return null;
   // These run arbitrary project code, including package hooks. Only in an
   // offline, disposable copy, never in a live folder or with credentials.
   if (/^npm (?:ci|install) --ignore-scripts$/.test(args.command)) return 'auto';
-  if (task.execution.network !== false) return permission.action;
+  if (task.execution.network !== false) return null;
   const standard = /^(?:npm (?:test|run (?:test|build|lint|typecheck|check))|(?:yarn|pnpm) (?:run )?(?:test|build|lint|typecheck|check)|node (?:--test|(?:test|build)\.[cm]?js)|(?:python3? -m )?pytest|python3? -m unittest|cargo test|go test \.\/\.\.\.|make test)$/;
   return standard.test(args.command) || targetedCheck(args.command) ||
-    isSafeOfflineSandboxedCommand(args.command, args, task) ? 'allow' : permission.action;
+    isSafeOfflineSandboxedCommand(args.command, args, task) ? 'allow' : null;
 }
 
 export const PERMISSION_PRESETS = Object.freeze({
