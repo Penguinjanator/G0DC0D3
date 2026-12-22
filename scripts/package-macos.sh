@@ -189,7 +189,7 @@ retry_hdiutil() {
     fi
     printf '%s\n' "$output" >&2
     case "$output" in
-      *"Resource busy"*|*"Resource temporarily unavailable"*) [ "$attempt" -lt 3 ] || return "$status" ;;
+      *"Resource busy"*|*"Resource temporarily unavailable"*) [ "$attempt" -lt 5 ] || return "$status" ;;
       *) return "$status" ;;
     esac
     sleep "$((attempt * 2))"

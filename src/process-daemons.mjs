@@ -1,8 +1,7 @@
 // @ts-check
 /**
  * Sandboxed Background Process / Dev-Server Pool (`process.start`, `process.logs`, `process.stop`).
- * Every daemon uses the shared task runner (currently exposed on macOS) with
- * loopback-only bind allowed even in Local-Only Airgap mode, ring-buffered logs, and
+ * Every daemon uses the shared task runner, the task network policy, ring-buffered logs, and
  * bounded process-group cleanup on stop, idle timeout, or task/runtime close.
  */
 import { spawn } from 'node:child_process';
@@ -77,8 +76,8 @@ export class ProcessDaemonPool {
   async start(task, { command, cwd = '.', waitMs = 1500 } = {}, { signal = null, privacy = null } = {}) {
     const grant = validateExecution(task.execution);
     if (!grant.enabled) throw fault('EXECUTION_DENIED', 'The owner has not enabled command execution for this task.');
-    if (!isSandboxSupportedPlatform() || (process.platform !== 'darwin' && process.platform !== 'win32')) {
-      throw fault('ISOLATION_UNAVAILABLE', 'Sandboxed background daemons require macOS Seatbelt or Windows AppContainer.');
+    if (!isSandboxSupportedPlatform()) {
+      throw fault('ISOLATION_UNAVAILABLE', 'Sandboxed background daemons require macOS Seatbelt, Linux bubblewrap or Windows AppContainer.');
     }
     if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > RUNNER_LIMITS.maxCommandChars) {
       throw fault('INVALID_TOOL', 'Command must be nonempty and at most 16000 characters.');
@@ -101,6 +100,9 @@ export class ProcessDaemonPool {
     const processId = `proc_${randomUUID().slice(0, 8)}`;
     let readyResolve, readyReject;
     const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
+    // Reserve before asynchronous setup so simultaneous starts share the limit
+    // and task cleanup can see a job even while its boundary is being prepared.
+    map.set(processId, { processId, command, startedAt: Date.now(), running: true, starting: ready, stdout: '', stderr: '', exitCode: null });
     const completion = withTaskProcess(task, { command, cwd }, { signal, privacy, allowLoopback: true, authenticateGh: false }, (executable, args, options) => new Promise((resolve, reject) => {
       const isWin = process.platform === 'win32';
       const proc = spawn(executable, args, {
@@ -114,7 +116,9 @@ export class ProcessDaemonPool {
       proc.once('close', () => resolve({}));
       readyResolve(proc);
     })).catch(err => { readyReject(err); });
-    const child = await ready;
+    let child;
+    try { child = await ready; }
+    catch (error) { map.delete(processId); throw error; }
     if (child.pid) {
       ACTIVE_DAEMON_PIDS.add(child.pid);
       child.once('exit', () => ACTIVE_DAEMON_PIDS.delete(child.pid));
@@ -259,6 +263,10 @@ export class ProcessDaemonPool {
     const map = this.byTask.get(String(taskId || 'default'));
     const record = processId ? map?.get(processId) : null;
     if (!record) throw fault('PROCESS_NOT_FOUND', `No background process with id "${processId}" exists for this task.`);
+    if (record.starting) {
+      await record.starting;
+      return this.stop(taskId, { processId });
+    }
     if (record.ttlTimer) { clearTimeout(record.ttlTimer); record.ttlTimer = null; }
     if (Number.isInteger(record.pid) && record.running) {
       let groupAlive = true;

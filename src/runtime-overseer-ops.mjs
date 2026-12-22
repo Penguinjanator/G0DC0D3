@@ -234,8 +234,10 @@ export class RuntimeOverseerOpsMixin {
     });
   }
   async getConclaveRoster() {
-    const candidates = await this.listRoutableCandidates('conversation');
-    const harnesses = await detectExternalHarnesses({ providers: this.providers, catalog: this.catalog });
+    const [candidates, harnesses] = await Promise.all([
+      this.listRoutableCandidates('conversation'),
+      detectExternalHarnesses({ providers: this.providers, catalog: this.catalog }),
+    ]);
     const routerSettings = this.getRouterSettings();
     const matrix = loadBenchmarkMatrix(routerSettings.customBenchmarks || {});
     const learning = this.getLearning();

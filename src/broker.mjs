@@ -1,7 +1,7 @@
 import { isArtifactCheck } from './artifact-checks.mjs';
 import { regexSearch } from './regex-search.mjs';
 import { TOOLS, validateTool } from './tool-schema.mjs';
-import { runCommand, validateExecution, validateChecks } from './runner.mjs';
+import { isSandboxSupportedPlatform, runCommand, validateExecution, validateChecks } from './runner.mjs';
 import { applyFileEffect } from './file-effects.mjs';
 import { gitDiff, gitLog, gitCommit, hasGit } from './git.mjs';
 import { queryWorkspaceSymbols } from './symbols.mjs';
@@ -56,7 +56,7 @@ export const taskTools = task => {
   let base = task?.crewMember?.role === 'challenger' ? TOOLS.filter(tool => challengerTools.has(tool.name))
     : task?.planMode === true ? TOOLS.filter(tool => PLAN_MODE_TOOLS.has(tool.name))
       : conversationWithoutChecks(task) ? TOOLS.filter(tool => tool.name !== 'check.run') : TOOLS;
-  if (process.platform !== 'darwin' && process.platform !== 'win32') {
+  if (!isSandboxSupportedPlatform()) {
     base = base.filter(tool => !daemonTools.has(tool.name));
   }
   return (task && task.execution && task.execution.enabled === false)
