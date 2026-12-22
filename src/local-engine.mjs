@@ -372,7 +372,10 @@ export function createLocalEngineManager({
       const managedCanonical = await fs.realpath(receipt.path).catch(() => null);
       if (canonical === managedCanonical) return null;
       if (managedCanonical) {
-        const [selected, installed] = await Promise.all([fs.stat(canonical), fs.stat(managedCanonical)]).catch(() => []);
+        // Keep all 64 bits of the file IDs when checking for hard links.
+        const [selected, installed] = await Promise.all([
+          fs.stat(canonical, { bigint: true }), fs.stat(managedCanonical, { bigint: true }),
+        ]).catch(() => []);
         if (selected?.ino && selected.ino === installed?.ino && selected.dev === installed.dev) return null;
       }
     }

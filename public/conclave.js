@@ -2638,7 +2638,7 @@
       ? decisions.map(d => {
           const isFirstPending = !d.resolved && !firstPendingSeen;
           if (isFirstPending) firstPendingSeen = true;
-          const kindLabel = d.kind === 'approval' ? 'Safety Check' : (d.kind === 'tension' ? 'Disagreement' : 'Direction Call');
+          const kindLabel = d.kind === 'approval' ? 'Security Check' : (d.kind === 'tension' ? 'Disagreement' : 'Direction Call');
           const optsHtml = d.resolved
             ? `<div class="chamber-dec-resolved">✓ Decided · ${esc(d.resolvedChoice || 'Locked')}</div>`
             : `<div class="chamber-dec-opts">${(d.options || []).map((o, idx) => `<button type="button" class="button ${o.danger ? 'button-danger' : (o.primary ? 'button-primary' : 'button-quiet')} chamber-dec-btn" data-chamber-decide="${esc(d.id)}" data-chamber-action="${esc(o.action || 'decide')}" data-chamber-choice="${esc(o.choice || o.label)}" data-chamber-worker="${esc(o.targetWorkerId || 'orchestrator')}" data-chamber-value="${esc(o.value || '')}" data-chamber-provider="${esc(o.providerId || '')}" data-chamber-race="${esc(o.raceId || '')}" data-chamber-wt="${esc(o.worktreeId || '')}" data-chamber-cand="${esc(o.candidateId || '')}">${isFirstPending && idx < 3 ? `<kbd class="chamber-keycap">${idx + 1}</kbd>` : ''}<span>${esc(o.label)}</span></button>`).join('')}</div>`;
