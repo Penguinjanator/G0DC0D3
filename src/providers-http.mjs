@@ -2435,7 +2435,10 @@ export class HttpProvider {
     }
     if (body.stream && response.body && !(response.headers?.get('content-type') || '').toLowerCase().includes('application/json')) {
       let text = '', thinking = '', refusal = false, outputLimited = false, sawTerminal = false, lineBuf = '', bytes = 0, currentEvent = '', streamError = null;
-      const thinkSplit = createThinkTagSplitter(onDelta);
+      const thinkSplit = createThinkTagSplitter({
+        onText: chunk => { try { onDelta({ type: 'text', text: chunk }); } catch {} },
+        onThinking: chunk => { try { onDelta({ type: 'thinking', text: chunk }); } catch {} },
+      });
       const decoder = new TextDecoder();
       const handleLine = rawLine => {
         const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
@@ -2497,7 +2500,7 @@ export class HttpProvider {
           if (isRefusalFinishReason(ch?.finish_reason)) refusal = true;
           const rDelta = ch?.delta?.reasoning_content ?? ch?.delta?.reasoning;
           if (typeof rDelta === 'string' && rDelta) {
-            thinking += rDelta;
+            thinking = appendThinking(thinking, rDelta);
             try { onDelta({ type: 'thinking', text: rDelta }); } catch {}
           }
           if (typeof ch?.delta?.content === 'string' && ch.delta.content) {
@@ -2521,7 +2524,7 @@ export class HttpProvider {
       if (lineBuf.trim()) for (const line of lineBuf.split('\n')) handleLine(line);
       thinkSplit.flush();
       const splitInline = splitInlineThinkTags(text);
-      if (splitInline.thinking) thinking = thinking ? `${thinking}\n${splitInline.thinking}` : splitInline.thinking;
+      if (splitInline.thinking) thinking = appendThinking(thinking, splitInline.thinking);
       text = splitInline.text;
       if (streamError) {
         let errMsg = String(streamError.message || streamError.code || 'Continuation stream error');
