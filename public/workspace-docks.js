@@ -2636,7 +2636,7 @@ async function refresh() {
       const catalogKey = [state.veniceConnectionId, mode?.privateOnly, mode?.strictZdr, mode?.localOnly].join('|');
       if (state.veniceConnectionId && veniceCatalogConnection !== catalogKey) {
         veniceCatalogConnection = catalogKey;
-        await loadVeniceCatalog();
+        await loadVeniceCatalog(!mode?.localOnly);
         if (versionAtStart !== selectionVersion) { reschedule = true; return; }
       } else if (!state.veniceConnectionId) {
         veniceCatalogConnection = null;
