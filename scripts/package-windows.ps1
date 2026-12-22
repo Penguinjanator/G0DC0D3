@@ -42,12 +42,14 @@ function Resolve-CscExe {
 }
 
 # 1. Bundle zero-dependency runtime assets
-foreach ($dir in @('src', 'public', 'bin', 'fixtures', 'bench', 'data', 'native')) {
+foreach ($dir in @('src', 'public', 'bin', 'data', 'native')) {
   $srcPath = Join-Path $Root $dir
   if (Test-Path $srcPath) {
     Copy-Item -Recurse -Force $srcPath (Join-Path $RuntimeDir $dir)
   }
 }
+& node (Join-Path $Root 'scripts/stage-examples.mjs') $RuntimeDir
+if ($LASTEXITCODE -ne 0) { throw "Could not stage the desktop examples." }
 foreach ($file in @('package.json', 'LICENSE', 'README.md')) {
   $srcFile = Join-Path $Root $file
   if (Test-Path $srcFile) {

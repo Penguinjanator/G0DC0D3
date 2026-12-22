@@ -14,7 +14,7 @@ import {
 import { compileInstructions, taskContextData } from '../src/prompts.mjs';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
-import { waitFor } from './helpers/wait-for.mjs';
+import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
 
 test('Tier 1 0ms Domain × Model-Family Metacognition frames all 7 deep domains, skips fast_general/fast effort, and keeps system prefix cache-stable', () => {
   assert.equal(detectModelFamily('gemini:gemini-4-neon'), 'gemini');
@@ -227,24 +227,13 @@ test('End-to-end Ultra-Plinian Auto-Forge HTTP API, Arena Judge rubric propagati
       assert.equal(judgeReceivedRubric, true, 'Expected Blind Judge to receive forged acceptance rubric');
     }
 
-    // 4. Verify UI selector in Settings -> Models -> Routing & Arena
-    await pool.open('mc-ui', { url: root + '/', viewport: { width: 1280, height: 820 }, waitMs: 900 }, { privacy: { localOnly: false } });
-    await waitFor(async () => (await pool.evaluate('mc-ui', {
-      expression: `Boolean(window.G0DApp && !refreshing && document.querySelector('#connection.online'))`,
-    })).result === 'true', 'initial app refresh and onboarding to settle');
-    await pool.evaluate('mc-ui', {
-      expression: `(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); return true; })()`
-    });
-    await pool.act('mc-ui', { action: 'click', selector: '#settings-open', waitMs: 700 }, { privacy: { localOnly: false } });
-    // Retry opening settings if an async onboarding dialog intercepted the first click on slower runners
-    const settingsOpen = (await pool.evaluate('mc-ui', {
-      expression: `Boolean(document.querySelector('#settings-dialog[open]'))`
-    })).result === 'true';
-    if (!settingsOpen) {
-      await pool.evaluate('mc-ui', {
-        expression: `(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.querySelector('#settings-open')?.click(); return true; })()`
-      });
-    }
+    // This is a returning owner. Finish setup before the browser can open an onboarding dialog.
+    createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
+    await pool.open('mc-ui', { url: root + '/', viewport: { width: 1280, height: 820 } }, { privacy: { localOnly: false } });
+    await waitForBrowserState(pool, 'mc-ui', `Boolean(window.G0DApp && !refreshing && state.setup?.status === 'deferred'
+      && document.querySelector('#connection.online') && !document.querySelector('dialog[open]'))`,
+      'connected workspace after setup', 15000);
+    await pool.act('mc-ui', { action: 'click', selector: '#settings-open' }, { privacy: { localOnly: false } });
     await pool.act('mc-ui', { action: 'wait', selector: '#settings-dialog[open] #settings-tab-autonomy', waitMs: 8000 });
     await pool.act('mc-ui', { action: 'click', selector: '#settings-tab-autonomy', waitMs: 400 }, { privacy: { localOnly: false } });
     await pool.act('mc-ui', { action: 'wait', selector: '[data-router-metacog].active', waitMs: 15000 });

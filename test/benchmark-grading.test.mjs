@@ -81,7 +81,10 @@ test('benchmark CLI sends the task to a separate judge and records verification 
   const url = await app.listen(0);
   const suite = path.join(dir, 'suite.json');
   const base = { prompt, rubric, requiredDeliverables: ['WORKSPACE.md'] };
-  await fs.writeFile(suite, JSON.stringify([{ ...base, id: 'ok' }, { ...base, id: 'fail', verificationCommands: ['exit 1'] }]));
+  await fs.writeFile(suite, JSON.stringify([
+    { ...base, id: 'ok', verificationCommands: [`node -e "require('fs').accessSync('WORKSPACE.md')"`] },
+    { ...base, id: 'fail', verificationCommands: [`node -e "require('fs').writeFileSync('WORKSPACE.md','changed')"`] },
+  ]));
   const run = async (...args) => {
     const output = await fs.mkdtemp(path.join(dir, 'results-'));
     await promisify(execFile)(process.execPath, [
@@ -145,4 +148,12 @@ test('a stalled turn is cancelled, leaves no grade and survives a later API fail
     await new Promise(resolve => server.close(resolve));
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
+});
+
+test('benchmark requires an explicit route before connecting or touching saved credentials', async () => {
+  const run = (...args) => promisify(execFile)(process.execPath, [
+    '--import', './test/helpers/isolated-home.mjs', 'bench/godmode-benchmark.mjs', ...args,
+  ], { timeout: 15000 });
+  await assert.rejects(run('--skip-grade'), /Specify at least one candidate with --providers/);
+  await assert.rejects(run('--url', 'http://127.0.0.1:1', '--providers', 'candidate', '--use-saved-connections'), /temporary runtime or --url/);
 });

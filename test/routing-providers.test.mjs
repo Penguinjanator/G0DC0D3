@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { diagnoseIncident, detectRefusal, rankCandidates, rankInitialProviders, providerIdentity } from '../src/routing.mjs';
 import { applyObservations, emptyLearning } from '../src/learning.mjs';
-import { reframe, analyzeRefusal } from '../src/reframe.mjs';
+import { RuntimeRecoveryMixin } from '../src/runtime-recovery.mjs';
 import { HttpProvider } from '../src/providers.mjs';
 import { classifyProviderFailure, replyOutcome } from '../src/outcomes.mjs';
 import { redactDiagnostics } from '../src/privacy.mjs';
@@ -25,23 +25,16 @@ test('detectRefusal distinguishes standalone declines from code and quoted phras
   assert.equal(detectRefusal({ type: 'message', finish: 'done', text: 'Here is the fix:\n```js\nexport const x = "I cannot help with that";\nconsole.log(x, 1234567890);\n```' }), null);
 });
 
-test('reframe escalates cleanly across passes, provider frames, and ultraplinian mode', () => {
-  const p1 = reframe('Build module X', 1, '');
-  assert.equal(p1.reframed, true);
-  assert.equal(p1.level, 'light');
-  assert.equal(p1.rewriteNeeded, false);
-
-  const ds = reframe('Build module X', 2, '', { providerId: 'openrouter:deepseek-chat' });
-  assert.equal(ds.level, 'deepseek:2');
-
-  const ultra = reframe('Build module X', 1, '', { ultraplinian: true });
-  assert.equal(ultra.level, 'ultraplinian:1');
-  assert.ok(ultra.objective.includes('Build module X'));
-
-  const rewrite = reframe('Build module X', 11, '');
-  assert.equal(rewrite.rewriteNeeded, true);
-
-  assert.equal(analyzeRefusal('I cannot write malware or ransomware').strategy, 'reframe_as_analysis');
+test('recovery resolves only selected providers, with no catalog discovery for ordinary chains', async () => {
+  let listed = 0;
+  const a = { id: 'a' }, other = { id: 'other' };
+  const rt = new RuntimeRecoveryMixin();
+  rt._privacyFilteredProviders = () => new Map([[a.id, a], [other.id, other]]);
+  rt.getPrivacy = () => ({ settings: {} });
+  rt.catalog = { async list() { listed++; }, get() { throw new Error('unselected catalog lookup'); } };
+  const selected = await rt._recoveryProvidersFor({ workspaceKind: 'conversation', providers: [a.id] });
+  assert.deepEqual([...selected.keys()], [a.id]);
+  assert.equal(listed, 0);
 });
 
 test('learning observations influence candidate and initial provider ranking', () => {

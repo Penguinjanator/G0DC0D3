@@ -1,5 +1,5 @@
 /* Extracted Runtime turn-execution loop: RuntimeTurnsMixin */
-import { projectEvidence } from './permission-review.mjs';
+import { ownerRequest, projectEvidence } from './permission-review.mjs';
 import { suggestedProjectCheck } from './project-check.mjs';
 import { runAnswerRace } from './answer-race.mjs';
 import { stitchContinuation } from './providers.mjs';
@@ -147,7 +147,17 @@ export async function restoreCheckpointSnapshot(workspace, rawCheckpoint) {
 
 export class RuntimeTurnsMixin {
   async _run(id, controller) {
-    let task = this.store.updateTask(id, current => { current.status = 'running'; current.epoch += 1; current.blocker = null; return current; }, 'task.status', { status: 'running' });
+    let task = this.store.updateTask(id, current => {
+      // Restore owner text on resume for tasks saved by the former rewrite path.
+      current.objective = ownerRequest(current).objective;
+      for (const item of current.followups || []) {
+        if (typeof item.originalMessage === 'string') item.message = item.originalMessage;
+      }
+      current.status = 'running';
+      current.epoch += 1;
+      current.blocker = null;
+      return current;
+    }, 'task.status', { status: 'running' });
     // Bulk migrations can contain thousands of idle chats. Initialize only on first use.
     if (task.importedFrom?.workspaceImport && task.calls === 0 && !task.codeWorkspace) {
       try { if (!(await fs.readdir(task.workspace)).length) await gitInit(task.workspace); } catch {}
@@ -1120,11 +1130,12 @@ export class RuntimeTurnsMixin {
                 let taskCache = this._autoPermissionCache.get(id);
                 if (!taskCache) { taskCache = new Map(); this._autoPermissionCache.set(id, taskCache); }
                 const outbound = this.outboundOptions();
+                const intent = ownerRequest(permTask);
                 const sandboxContext = permissionSandboxContext(permTask, call, outbound.privacy);
                 const pageAction = call.name === 'browser.act' || call.name === 'browser.eval';
                 const cacheable = !writes && !pageAction && !['mcp.call', 'workflow.run', 'task.schedule'].includes(call.name);
                 const cacheKey = cacheable && sha256(stableJson([overseer.provider.id, call.name, call.args || {},
-                  sandboxContext, snapshot.snapshotHash, permTask.contractVersion, permTask.followups?.at(-1)?.message || '']));
+                  sandboxContext, snapshot.snapshotHash, permTask.contractVersion, intent]));
                 const cached = cacheKey && taskCache.get(cacheKey);
                 screenedCache = taskCache;
                 if (cached && (Date.now() - cached.at) < 10 * 60 * 1000) {
@@ -1145,7 +1156,6 @@ export class RuntimeTurnsMixin {
                     overseerProviderId: overseer.provider.id,
                   });
                   const priorOwnerApprovals = collectRecentOwnerApprovals(this.store.getRecentEvents(id, 200));
-                  const latestRequest = permTask.followups?.at(-1)?.message || '';
                   const page = pageAction && this.broker.browser?.reviewTarget
                     ? await this.broker.browser.reviewTarget(id, call.args, controller.signal).catch(() => null)
                     : null;
@@ -1160,8 +1170,7 @@ export class RuntimeTurnsMixin {
                       toolName: call.name,
                       args: call.args || {},
                       target: perm.target,
-                      objective: permTask.objective,
-                      latestRequest,
+                      ...intent,
                       priorOwnerApprovals,
                       customInstructions: overseer.settings.customInstructions,
                       sandboxContext,

@@ -1282,7 +1282,7 @@ body.browser-open .app-header {
   grid-column: 2;
   padding-inline: 10px;
   gap: 6px;
-  overflow: hidden;
+  overflow: visible;
 }
 body.browser-open .header-context { display: none; }
 body.browser-open .connection > span:last-child { display: none; }

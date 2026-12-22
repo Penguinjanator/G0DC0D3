@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { runCommand, sandboxProfile, isSandboxSupportedPlatform } from '../src/runner.mjs';
 import { callMcpServerTool, probeMcpServer } from '../src/mcp-registry.mjs';
+import { taskTools } from '../src/broker.mjs';
 import { ProcessDaemonPool } from '../src/process-daemons.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { waitFor } from './helpers/wait-for.mjs';
@@ -136,7 +137,14 @@ test('scoped execution allows approved proxy traffic and blocks direct sockets a
   assert.equal(hits, 1, 'Only the explicitly allowed proxy request reaches the fixture');
 });
 
-test('background jobs share scoped network and filesystem enforcement and stop cleanly', { skip: process.platform !== 'darwin' }, async t => {
+test('background jobs follow platform, Shell and plan-mode availability', () => {
+  const jobs = task => taskTools(task).map(tool => tool.name).filter(name => /^process\.(start|logs|stop)$/.test(name)).sort();
+  assert.deepEqual(jobs({ execution: { enabled: true } }), isSandboxSupportedPlatform() ? ['process.logs', 'process.start', 'process.stop'] : []);
+  assert.deepEqual(jobs({ execution: { enabled: false } }), []);
+  assert.deepEqual(jobs({ planMode: true }), isSandboxSupportedPlatform() ? ['process.logs'] : []);
+});
+
+test('background jobs share scoped network and filesystem enforcement and stop cleanly', { skip: !['linux', 'darwin'].includes(process.platform) }, async t => {
   const { workspace, outside, task } = await fixture(t);
   const pool = new ProcessDaemonPool();
   t.after(() => pool.closeAll());
@@ -151,4 +159,19 @@ test('background jobs share scoped network and filesystem enforcement and stop c
   assert.doesNotMatch(observed.stdout, /LEAK/);
   await pool.stop(task.id, { processId: started.processId });
   assert.equal(pool.logs(task.id, { processId: started.processId }).running, false);
+});
+
+test('concurrent background starts reserve slots and remain visible to task cleanup', { skip: !['linux', 'darwin'].includes(process.platform) }, async t => {
+  const { task } = await fixture(t);
+  task.execution.network = false;
+  const pool = new ProcessDaemonPool();
+  t.after(() => pool.closeAll());
+  const start = () => pool.start(task, { command: 'node -e "setTimeout(() => {}, 30000)"', waitMs: 150 });
+  const started = Promise.all(Array.from({ length: 4 }, start));
+  await assert.rejects(start(), { code: 'DAEMON_LIMIT' });
+  const [jobs] = await Promise.all([started, pool.stopAllForTask(task.id)]);
+  assert.equal(jobs.length, 4);
+  assert.ok(jobs.every(job => job.networkMode === 'offline'));
+  assert.deepEqual(pool.logs(task.id).processes, []);
+  for (const job of jobs) assert.throws(() => process.kill(job.pid, 0), { code: 'ESRCH' });
 });

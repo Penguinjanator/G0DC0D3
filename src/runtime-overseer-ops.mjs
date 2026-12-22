@@ -234,8 +234,10 @@ export class RuntimeOverseerOpsMixin {
     });
   }
   async getConclaveRoster() {
-    const candidates = await this.listRoutableCandidates('conversation');
-    const harnesses = await detectExternalHarnesses({ providers: this.providers, catalog: this.catalog });
+    const [candidates, harnesses] = await Promise.all([
+      this.listRoutableCandidates('conversation'),
+      detectExternalHarnesses({ providers: this.providers, catalog: this.catalog }),
+    ]);
     const routerSettings = this.getRouterSettings();
     const matrix = loadBenchmarkMatrix(routerSettings.customBenchmarks || {});
     const learning = this.getLearning();
@@ -1067,19 +1069,8 @@ export class RuntimeOverseerOpsMixin {
     const resolveCandidate = id => (id ? (this.providers.get(id) || this.catalog?.get?.(id) || null) : null);
     const primary = resolveCandidate(settings.providerId);
     const explicitBackup = resolveCandidate(settings.backupProviderId);
-    const candidateMap = new Map();
-    for (const p of this.providers.values()) if (isUsable(p)) candidateMap.set(p.id, p);
-    for (const p of (this.catalog?.cached?.() || [])) if (isUsable(p) && !candidateMap.has(p.id)) candidateMap.set(p.id, p);
-    // Build resilient failover chain: primary -> explicit backup (e.g. Hermes-4-405B / Venice Uncensored) -> any other high-agency recommended local/ZDR model
-    const autoBackups = [...candidateMap.values()]
-      .filter(p => p.id !== settings.providerId && p.id !== settings.backupProviderId && scoreOverseerSuitability(p).recommended)
-      .sort((a, b) => scoreOverseerSuitability(b).score - scoreOverseerSuitability(a).score)
-      .slice(0, 2);
-    const chain = [
-      ...(isUsable(primary) ? [primary] : []),
-      ...(isUsable(explicitBackup) ? [explicitBackup] : []),
-      ...autoBackups
-    ];
+    // Only an explicitly selected backup may receive the review payload.
+    const chain = [primary, explicitBackup].filter(isUsable);
     if (!chain.length) return null;
     return { settings, provider: chain[0], backupProviders: chain.slice(1) };
   }
@@ -1272,6 +1263,7 @@ export class RuntimeOverseerOpsMixin {
     return this.getPrivacy();
   }
   async burnSession({ includeTasks = false } = {}) {
+    this.store.snapshotWarnings?.clear();
     this._autoPermissionCache?.clear();
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     const failures = [];

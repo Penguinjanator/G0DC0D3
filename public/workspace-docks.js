@@ -229,7 +229,7 @@ function closeArtifactDock({ recordDismiss = true } = {}) {
   if (dock) {
     dock.classList.remove('is-fullscreen');
     dock.classList.add('hidden');
-    dock.innerHTML = '';
+    dock.textContent = '';
   }
   if (splitter) splitter.classList.add('hidden');
   document.body.classList.remove('artifact-open', 'is-resizing-artifact');
@@ -288,6 +288,92 @@ function renderArtifactCodePane(dock) {
       </div>
       <pre><code>${escapeHTML(content)}</code></pre>
     </div>`).join('');
+}
+
+function normalizeLocalPreviewUrl(rawUrl) {
+  let parsed;
+  try { parsed = new URL(String(rawUrl || '').trim()); } catch { return null; }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!['127.0.0.1', 'localhost', '0.0.0.0', '[::1]', '::1'].includes(host)) return null;
+  if (host === '0.0.0.0' || host === '[::1]' || host === '::1') parsed.hostname = '127.0.0.1';
+  if (!parsed.port || parsed.origin === location.origin) return null;
+  return parsed;
+}
+
+function openLocalUrlPreview(rawUrl, title = '') {
+  const parsed = normalizeLocalPreviewUrl(rawUrl);
+  if (!parsed) return;
+  ++artifactOpenSeq;
+  const href = parsed.href;
+  const label = title || `:${parsed.port}${parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : ''}`;
+  initArtifactSplitter();
+  window.closeChatCode?.();
+  if (window.G0DBrowserLive?.isOpen?.()) window.G0DBrowserLive.close();
+  if (window.G0DConclave?.isOpen?.()) window.G0DConclave.close();
+  if (window.G0DVisualizer?.isOpen?.()) window.G0DVisualizer.close();
+  if (typeof setInspector === 'function') setInspector(false);
+  if (window.innerWidth <= 1220 && !document.body.classList.contains('sidebar-collapsed')) setSidebar(false);
+  if (artifactDockState.onMessage) window.removeEventListener('message', artifactDockState.onMessage);
+  if (artifactDockState.onKey) window.removeEventListener('keydown', artifactDockState.onKey);
+
+  artifactDockState.open = true;
+  artifactDockState.liveDraft = false;
+  artifactDockState.key = `local-url:${href}`;
+  artifactDockState.manualOverrideForKey = '__manual__';
+  artifactDockState.taskId = selectedId || null;
+  artifactDockState.session = { url: href, entry: label, mediaKind: 'html' };
+  artifactDockState.title = label;
+  artifactDockState.files = null;
+  artifactDockState.logs = [];
+  artifactDockState.viewMode = 'preview';
+  artifactDockState.consoleOpen = false;
+  artifactDockState.fullscreen = false;
+  artifactDockState.inspectMode = false;
+  artifactDismissedKeys.delete(artifactDockState.key);
+
+  const dock = $('#artifact-dock');
+  const splitter = $('#artifact-splitter');
+  if (!dock) return;
+  dock.classList.remove('hidden', 'is-fullscreen');
+  splitter?.classList.remove('hidden');
+  document.body.classList.add('artifact-open');
+  if (currentTab !== 'timeline') chooseTab('timeline');
+  codingPane.sync();
+
+  const preview = $('#local-preview-template').content.cloneNode(true);
+  const titleEl = preview.querySelector('.artifact-title');
+  titleEl.title = href;
+  titleEl.textContent = label;
+  preview.querySelector('[data-preview-link]').href = href;
+  const frameEl = preview.querySelector('iframe');
+  frameEl.title = 'Local preview of ' + label;
+  frameEl.src = href;
+  dock.replaceChildren(preview);
+
+  dock.querySelector('[data-local-preview-reload]')?.addEventListener('click', () => {
+    const frame = dock.querySelector('.artifact-iframe');
+    if (!frame) return;
+    frame.src = 'about:blank';
+    setTimeout(() => { if (frame.isConnected) frame.src = href; }, 16);
+  });
+  dock.querySelector('[data-local-preview-full]')?.addEventListener('click', () => {
+    artifactDockState.fullscreen = !artifactDockState.fullscreen;
+    dock.classList.toggle('is-fullscreen', artifactDockState.fullscreen);
+  });
+  dock.querySelector('[data-local-preview-close]')?.addEventListener('click', () => closeArtifactDock({ recordDismiss: true }));
+  const onKey = (event) => {
+    if (event.key === 'Escape' && artifactDockState.open && !dock.classList.contains('hidden') && !document.querySelector('dialog[open]') && (Date.now() - lastDialogCloseAt > 120)) {
+      if (artifactDockState.fullscreen) {
+        artifactDockState.fullscreen = false;
+        dock.classList.remove('is-fullscreen');
+      } else {
+        closeArtifactDock({ recordDismiss: true });
+      }
+    }
+  };
+  artifactDockState.onKey = onKey;
+  window.addEventListener('keydown', onKey);
 }
 
 async function openLivePreview({ taskId, entry, html, files, title, artifactKey, auto = false } = {}) {
@@ -907,7 +993,7 @@ function syncArtifactDockForTask(data, taskChanged) {
   }
   if (ACTIVE.has(task.status) || task.draining) return;
   if (artifactDockState.open && artifactDockState.key === artifact.artifactKey) return;
-  if (artifactDockState.open && artifactDockState.taskId === task.id && String(artifactDockState.key || '').startsWith('ui-open:')) return;
+  if (artifactDockState.open && artifactDockState.taskId === task.id && (String(artifactDockState.key || '').startsWith('ui-open:') || String(artifactDockState.key || '').startsWith('local-url:'))) return;
   if (artifactDockState.open && artifactDockState.manualOverrideForKey === artifact.artifactKey) return;
   if (artifactDismissedKeys.has(artifact.artifactKey)) return;
   if (!qolPrefs.autoOpenPreview) return;
@@ -1861,7 +1947,7 @@ function updateLiveStreamSlot() {
   // 1) Update unified integrated reasoning drawer inside .live-work-rail (#live-rail-reasoning)
   if (embedReasoning) {
     if (!streamThinking) {
-      if (reasonHost.innerHTML) reasonHost.innerHTML = '';
+      if (reasonHost.innerHTML) reasonHost.textContent = '';
     } else {
       const existingPre = $('.stream-thinking-body', reasonHost);
       const isActivelyThinking = Boolean(streamThinking && streamThinkingActive && !streamText);
@@ -1925,7 +2011,7 @@ function updateLiveStreamSlot() {
   if (slot) {
     const showThinkingInSlot = !embedReasoning && Boolean(streamThinking);
     if (!streamText && !showThinkingInSlot) {
-      if (slot.innerHTML) slot.innerHTML = '';
+      if (slot.innerHTML) slot.textContent = '';
     } else {
       const existingThinking = $('.stream-thinking-body', slot);
       const existingCode = $('.stream-code-body', slot);
@@ -2058,9 +2144,9 @@ function manageStream(task) {
     streamThinkingPinned = true;
     streamThinkingTall = false;
     const reasonHost = $('#live-rail-reasoning');
-    if (reasonHost) reasonHost.innerHTML = '';
+    if (reasonHost) reasonHost.textContent = '';
     const slot = $('#stream-slot');
-    if (slot) slot.innerHTML = '';
+    if (slot) slot.textContent = '';
   }
   syncEnginePresence(task);
   if (shouldStream && streamTaskId !== task.id) {
@@ -2374,9 +2460,9 @@ function disconnectStream() {
   streamThinkingAutoCollapsed = false;
   syncLiveElapsedTimer(false);
   const slot = $('#stream-slot');
-  if (slot) slot.innerHTML = '';
+  if (slot) slot.textContent = '';
   const reasonHost = $('#live-rail-reasoning');
-  if (reasonHost) reasonHost.innerHTML = '';
+  if (reasonHost) reasonHost.textContent = '';
   $('#panel-commands')?.querySelectorAll('.terminal-live-block').forEach(el => el.remove());
   syncEnginePresence(null);
 }
@@ -2707,7 +2793,7 @@ async function previewImport({ silentError = false } = {}) {
   $('#preview-import').disabled = true;
   setText('#preview-import', 'Scanning…');
   setVisible('#create-error', false);
-  $('#import-preview').innerHTML = '';
+  $('#import-preview').textContent = '';
   updateCreateAvailability();
   try {
     const preview = await api('/api/workspaces/preview', { method: 'POST', body: JSON.stringify({ sourcePath, workspaceMode }) });
@@ -2751,7 +2837,7 @@ function openCreate(fixtureId, options = {}) {
   createProviderSelections = new Map(createComposerOrigin ? composerProviderDrafts.get(createComposerOrigin) ?? [] : []);
   createPreferredSelections = new Map([...createProviderSelections].map(([key,ids])=>[key,[...ids][0]]));
   importPreview = null;
-  $('#import-preview').innerHTML = '';
+  $('#import-preview').textContent = '';
   setVisible('#create-error', false);
   $('#create-fixture').innerHTML = state.fixtures.map((fixture) => `<option value="${escapeHTML(fixture.id)}">${escapeHTML(fixture.title)}</option>`).join('');
   if (fixtureId) $('#create-fixture').value = fixtureId;

@@ -187,11 +187,10 @@ async function checkCommandOnPath(cmd, env = process.env) {
 export async function detectExternalHarnesses({ providers = new Map(), catalog = null, env = process.env } = {}) {
   const liveProviders = [...providers.values()].filter(p => p && p.available !== false && !p.closed && p.kind !== 'scripted');
   const matrix = loadBenchmarkMatrix();
-  const out = [];
   // Providers also depend on this roster. Load discovery after provider initialization.
   const { localHarnessInstalls } = await import('./provider-connections.mjs');
   const installs = await localHarnessInstalls({ environment: env, home: env.HOME || os.homedir() });
-  for (const h of EXTERNAL_HARNESSES) {
+  return Promise.all(EXTERNAL_HARNESSES.map(async h => {
     const matchedProvider = liveProviders.find(p => {
       if (p.id === h.id) return true;
       if (h.providerPrefix && p.id.startsWith(h.providerPrefix)) return true;
@@ -205,7 +204,7 @@ export async function detectExternalHarnesses({ providers = new Map(), catalog =
     const installed = Boolean(runnable || install?.cli || install?.desktop || studio);
     const status = matchedProvider ? 'connected' : installed ? 'installed' : 'external';
     const bench = matchBenchmarkEntry(matchedProvider || h.benchmarkProbe, matrix);
-    out.push({
+    return {
       id: h.id,
       name: h.name,
       shortName: h.shortName,
@@ -223,9 +222,8 @@ export async function detectExternalHarnesses({ providers = new Map(), catalog =
         matrix,
         benchOverride: bench
       })
-    });
-  }
-  return out;
+    };
+  }));
 }
 
 const RESERVED_AGENT_SLUGS = new Set(['__proto__', 'constructor', 'prototype', 'tostring', 'valueof']);

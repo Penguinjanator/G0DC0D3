@@ -178,12 +178,10 @@ test('every registered tool returns valid evidence on a disposable Git project',
     assert.equal((await call('agent.adopt', { workerId: 'w1' })).error.code, 'SUBAGENT_RUNTIME_REQUIRED');
     assert.equal((await call('autopilot.configure', { duration_minutes: 60 })).error.code, 'AUTOPILOT_UNAVAILABLE');
     assert.equal((await call('autopilot.stop', { reason: 'done' })).error.code, 'AUTOPILOT_UNAVAILABLE');
-    if (process.platform === 'darwin' || process.platform === 'win32') {
-      const bgProc = await call('process.start', { command: 'node -e "setTimeout(() => {}, 5000)"', waitMs: 200 });
-      assert.equal(bgProc.ok, true);
-      assert.equal((await call('process.logs', { processId: bgProc.processId })).ok, true);
-      assert.equal((await call('process.stop', { processId: bgProc.processId })).stopped, true);
-    }
+    const bgProc = await call('process.start', { command: 'node -e "setTimeout(() => {}, 5000)"', waitMs: 200 });
+    assert.equal(bgProc.ok, true);
+    assert.equal((await call('process.logs', { processId: bgProc.processId })).ok, true);
+    assert.equal((await call('process.stop', { processId: bgProc.processId })).stopped, true);
     assert.equal((await call('mcp.list', {})).ok, true);
     assert.equal((await call('mcp.call', { server: 'nonexistent', tool: 'ping' })).error.code, 'MCP_NOT_FOUND');
     assert.equal((await call('ui.open', { target: 'link', url: 'https://example.com' })).ok, true);

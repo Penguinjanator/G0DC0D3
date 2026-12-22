@@ -312,9 +312,11 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
 
     // Check Roster lens shows Formations strip, Lv.2 XP pill, and lets user save a custom formation
     await click('[data-conclave-lens="roster"]', 0);
+    await waitForBrowserState(pool, sid, "document.getElementById('conclave-tab-roster')?.getAttribute('aria-selected') === 'true'",
+      'the roster tab to activate');
     await waitForBrowserState(pool, sid,
       "document.querySelectorAll('.roster-formations [data-formation-launch]').length >= 2",
-      'the saved formations to load');
+      'the saved formations to load', 15000);
     const rosterCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
         formations: document.querySelectorAll('.roster-formations [data-formation-launch]').length,
