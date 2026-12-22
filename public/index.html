@@ -819,5 +819,19 @@
     </div>
   </dialog>
   <div class="toast hidden" id="toast" role="status" popover="manual"></div>
+  <template id="local-preview-template">
+    <div class="artifact-toolbar">
+      <div class="artifact-title-wrap"><span class="artifact-live-dot" aria-hidden="true"></span><span class="artifact-title"></span></div>
+      <div class="artifact-actions">
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-reload title="Reload preview" aria-label="Reload preview">↻</button>
+        <a class="icon-button artifact-action-btn" data-preview-link target="_blank" rel="noopener noreferrer" title="Open in external browser" aria-label="Open in external browser">↗</a>
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-full title="Toggle fullscreen" aria-label="Toggle fullscreen">⤢</button>
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-close title="Close preview" aria-label="Close preview">✕</button>
+      </div>
+    </div>
+    <div class="artifact-stage vp-desktop">
+      <iframe class="artifact-iframe" allow="autoplay; clipboard-read; clipboard-write"></iframe>
+    </div>
+  </template>
 </body>
 </html>
