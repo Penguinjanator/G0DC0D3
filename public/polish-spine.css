@@ -1908,7 +1908,7 @@ body.is-home-view #inspector-toggle {
 .app-header .connection.online {
   display: none;
 }
-.conversation-controls.is-idle,
+.conversation-controls.is-idle:not(:has(#composer-commands)),
 .recovery-strip.is-idle {
   display: none;
 }

@@ -3512,7 +3512,7 @@ dialog.modal {
 }
 .commands-popover {
   position: absolute;
-  left: 12px;
+  width: calc(100% - 24px);
   right: 12px;
   bottom: calc(100% + 10px);
   z-index: 45;
@@ -3520,12 +3520,20 @@ dialog.modal {
   flex-direction: column;
   gap: 10px;
   max-width: 540px;
-  max-height: min(380px, 54vh);
+  height: min(380px, 54vh);
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--panel);
   box-shadow: 0 16px 40px rgba(0, 0, 0, .46);
+}
+/* The home composer sits mid-window. Use the space below its controls when possible. */
+.commands-popover.below { top: 52px; bottom: auto; }
+.commands-popover.centered {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(540px, calc(100vw - 24px));
 }
 .commands-popover.hidden { display: none; }
 .commands-popover-head {
@@ -3549,7 +3557,7 @@ dialog.modal {
 }
 .commands-popover-search:focus {
   border-color: var(--line);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--text)) 22%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--violet) 22%, transparent);
 }
 .commands-popover-manage {
   flex-shrink: 0;
@@ -3626,7 +3634,7 @@ dialog.modal {
   font-size: .78rem;
   font-weight: 600;
   letter-spacing: .01em;
-  color: var(--accent, var(--text));
+  color: var(--violet);
 }
 .commands-popover-desc {
   flex: 1 1 0;

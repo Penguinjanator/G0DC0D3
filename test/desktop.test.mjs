@@ -174,7 +174,7 @@ test('Ultra-Plinian shows the selected route and respects the runtime timeout ra
 });
 
 test('prompt shortcuts expand only an exact leading tag, preserve arguments and respect the composer limit', async () => {
-  const editor = vm.createContext({$:()=>({addEventListener(){}})});
+  const editor = vm.createContext({ $: () => ({ addEventListener() {} }), document: { addEventListener() {} } });
   vm.runInContext(await load('prompt-commands.js'),editor);
   vm.runInContext("promptLibrary=[{tag:'!GRADE',prompt:'Score clarity.'},{tag:'!SOCRATIC+',prompt:'Ask one question.'}]",editor);
   const expand=vm.runInContext('expandPromptCommand',editor);

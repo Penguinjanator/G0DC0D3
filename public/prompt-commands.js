@@ -264,7 +264,6 @@ function renderQuickCommandsPopover() {
   const catsEl = $('#commands-popover-cats');
   const listEl = $('#commands-popover-list');
   if (!catsEl || !listEl) return;
-  const installedMap = new Map(promptLibrary.map(c => [c.tag, c]));
   const combined = [];
   const seen = new Set();
   for (const c of promptLibrary) {
@@ -284,7 +283,6 @@ function renderQuickCommandsPopover() {
       summary: item.summary || String(item.prompt || '').slice(0, 110),
       category: item.category || 'general',
       installed: false,
-      catalogItem: item,
     });
   }
   const cats = [
@@ -292,10 +290,17 @@ function renderQuickCommandsPopover() {
     { id: 'mine', label: 'Mine' },
     ...promptCatalogCategories,
   ];
-  catsEl.innerHTML = cats.map(c => {
-    const active = c.id === quickCmdCategory;
-    return '<button type="button" class="commands-cat-pill' + (active ? ' is-active' : '') + '" role="tab" aria-selected="' + active + '" data-quick-cmd-cat="' + escapeHTML(c.id) + '">' + escapeHTML(c.label) + '</button>';
-  }).join('');
+  catsEl.replaceChildren(...cats.map(c => {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'commands-cat-pill';
+    tab.classList.toggle('is-active', c.id === quickCmdCategory);
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(c.id === quickCmdCategory));
+    tab.dataset.quickCmdCat = c.id;
+    tab.textContent = c.label;
+    return tab;
+  }));
   const q = ($('#commands-popover-search')?.value || '').trim().toLowerCase();
   const visible = combined.filter(item => {
     if (quickCmdCategory === 'mine' && !item.installed) return false;
@@ -304,16 +309,41 @@ function renderQuickCommandsPopover() {
     return (item.tag + ' ' + item.summary + ' ' + categoryLabelFor(item.category)).toLowerCase().includes(q);
   });
   if (!visible.length) {
-    listEl.innerHTML = '<p class="commands-popover-empty">No matching !commands.</p>';
+    const empty = document.createElement('p');
+    empty.className = 'commands-popover-empty';
+    empty.textContent = 'No matching !commands.';
+    listEl.replaceChildren(empty);
     return;
   }
-  listEl.innerHTML = visible.map(item =>
-    '<button type="button" class="commands-popover-item" role="option" data-quick-cmd-tag="' + escapeHTML(item.tag) + '" data-quick-cmd-installed="' + (item.installed ? '1' : '0') + '">'
-    + '<span class="commands-popover-tag">' + escapeHTML(item.tag) + '</span>'
-    + '<span class="commands-popover-desc">' + escapeHTML(item.summary) + '</span>'
-    + (item.installed ? '' : '<span class="commands-popover-add">+ Add</span>')
-    + '</button>'
-  ).join('');
+  listEl.replaceChildren(...visible.map(item => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'commands-popover-item';
+    button.setAttribute('role', 'option');
+    button.dataset.quickCmdTag = item.tag;
+    button.dataset.quickCmdInstalled = item.installed ? '1' : '0';
+    const label = (variant, text) => {
+      const span = document.createElement('span');
+      span.className = 'commands-popover-' + variant;
+      span.textContent = text;
+      button.append(span);
+    };
+    label('tag', item.tag);
+    label('desc', item.summary);
+    if (!item.installed) label('add', '+ Add');
+    return button;
+  }));
+}
+
+function positionQuickCommandsPopover() {
+  const pop = $('#commands-popover');
+  if (!pop || pop.classList.contains('hidden')) return;
+  pop.classList.remove('below', 'centered');
+  if (pop.getBoundingClientRect().top >= 12) return;
+  pop.classList.add('below');
+  if (pop.getBoundingClientRect().bottom > window.innerHeight - 12) {
+    pop.classList.replace('below', 'centered');
+  }
 }
 
 async function openQuickCommandsPopover() {
@@ -323,13 +353,17 @@ async function openQuickCommandsPopover() {
   const opening = pop.classList.contains('hidden');
   if (!opening) { closeQuickCommandsPopover(); return; }
   pop.classList.remove('hidden');
+  positionQuickCommandsPopover();
   btn.setAttribute('aria-expanded', 'true');
   if (!promptCatalog.length && !promptLibrary.length) {
     try { await loadPromptLibrary(); } catch {}
   }
-  renderQuickCommandsPopover();
+  if (pop.classList.contains('hidden')) return;
+  quickCmdCategory = 'all';
   const search = $('#commands-popover-search');
-  if (search) { search.value = ''; search.focus({ preventScroll: true }); }
+  if (search) search.value = '';
+  renderQuickCommandsPopover();
+  search?.focus({ preventScroll: true });
 }
 
 $('#composer-commands')?.addEventListener('click', (event) => {
@@ -352,6 +386,10 @@ $('#commands-popover-list')?.addEventListener('click', async (event) => {
   if (!isInstalled) {
     const item = promptCatalog.find(c => c.tag === tag);
     if (item) await addCatalogCommands([item]);
+    if (!promptLibrary.some(c => c.tag === tag)) {
+      toast('Could not add this command. Try again.');
+      return;
+    }
   }
   insertPromptTag(tag);
 });
