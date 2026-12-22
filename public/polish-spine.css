@@ -1177,20 +1177,41 @@ details[open] > .thinking-summary .thinking-hover-hint {
 .conversation-controls:has(#composer-delivery-label:not([hidden])) {
   justify-content: flex-start;
   align-items: center;
-  gap: 8px 12px;
-  padding: 5px 12px;
-  min-height: 34px;
+  gap: 4px;
+  padding: 6px 12px;
+  min-height: 36px;
   border-bottom: 1px solid var(--line-subtle, var(--line));
 }
-.conversation-controls:has(#composer-delivery-label:not([hidden])) select {
+.conversation-controls:has(#composer-delivery-label:not([hidden])) select#composer-delivery {
+  display: none;
+}
+.conversation-controls:has(#composer-delivery-label:not([hidden])) .delivery-segmented {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 2px;
+  gap: 2px;
+  margin-right: 6px;
+  box-sizing: border-box;
+}
+.conversation-controls:has(#composer-delivery-label:not([hidden])) .delivery-pill {
+  height: 20px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.conversation-controls:has(#composer-delivery-label:not([hidden])) :is(#composer-parameters, #composer-commands) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 26px;
   min-height: 26px;
-  padding: 2px 24px 2px 8px;
+  padding: 0 6px;
+  margin: 0;
   font-size: .75rem;
-}
-.conversation-controls:has(#composer-delivery-label:not([hidden])) .button {
-  min-height: 26px;
-  padding: 2px 8px;
+  line-height: 1;
 }
 body:is(.visualizer-open, .conclave-open, .browser-open, .artifact-open) :is(.live-work-rail, .work-group-rail, .hypertuner-receipt) {
   margin-left: 0;
@@ -1887,7 +1908,7 @@ body.is-home-view #inspector-toggle {
 .app-header .connection.online {
   display: none;
 }
-.conversation-controls.is-idle,
+.conversation-controls.is-idle:not(:has(#composer-commands)),
 .recovery-strip.is-idle {
   display: none;
 }

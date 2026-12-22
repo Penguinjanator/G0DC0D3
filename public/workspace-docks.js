@@ -341,19 +341,15 @@ function openLocalUrlPreview(rawUrl, title = '') {
   if (currentTab !== 'timeline') chooseTab('timeline');
   codingPane.sync();
 
-  dock.innerHTML = `
-    <div class="artifact-toolbar">
-      <div class="artifact-title-wrap"><span class="artifact-live-dot" aria-hidden="true"></span><span class="artifact-title" title="${escapeHTML(href)}">${escapeHTML(label)}</span></div>
-      <div class="artifact-actions">
-        <button type="button" class="icon-button artifact-action-btn" data-local-preview-reload title="Reload preview" aria-label="Reload preview">↻</button>
-        <a class="icon-button artifact-action-btn" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" title="Open in external browser" aria-label="Open in external browser">↗</a>
-        <button type="button" class="icon-button artifact-action-btn" data-local-preview-full title="Toggle fullscreen" aria-label="Toggle fullscreen">⤢</button>
-        <button type="button" class="icon-button artifact-action-btn" data-local-preview-close title="Close preview" aria-label="Close preview">✕</button>
-      </div>
-    </div>
-    <div class="artifact-stage vp-desktop">
-      <iframe class="artifact-iframe" title="Local preview of ${escapeHTML(label)}" src="${escapeHTML(href)}" allow="autoplay; clipboard-read; clipboard-write"></iframe>
-    </div>`;
+  const preview = $('#local-preview-template').content.cloneNode(true);
+  const titleEl = preview.querySelector('.artifact-title');
+  titleEl.title = href;
+  titleEl.textContent = label;
+  preview.querySelector('[data-preview-link]').href = href;
+  const frameEl = preview.querySelector('iframe');
+  frameEl.title = 'Local preview of ' + label;
+  frameEl.src = href;
+  dock.replaceChildren(preview);
 
   dock.querySelector('[data-local-preview-reload]')?.addEventListener('click', () => {
     const frame = dock.querySelector('.artifact-iframe');

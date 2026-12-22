@@ -3466,3 +3466,197 @@ dialog.modal {
   #settings-dialog .ultra-metacog-modes { grid-template-columns: minmax(0, 1fr); }
   #settings-dialog .ultra-metacog-btn { overflow-wrap: normal; }
 }
+
+/* ── Quick !Commands Composer Popover & Controls Alignment ──────────────── */
+.conversation-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  min-height: 36px;
+}
+.conversation-controls .delivery-segmented {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 2px;
+  gap: 2px;
+}
+.conversation-controls .delivery-pill {
+  height: 20px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.conversation-controls :is(#composer-parameters, #composer-commands) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  margin: 0;
+  border-radius: 7px;
+  font-size: .75rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.conversation-controls :is(#composer-parameters, #composer-commands):hover,
+#composer-commands[aria-expanded="true"] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--panel-raised) 82%, transparent);
+}
+.commands-popover {
+  position: absolute;
+  width: calc(100% - 24px);
+  right: 12px;
+  bottom: calc(100% + 10px);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 540px;
+  height: min(380px, 54vh);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .46);
+}
+/* The home composer sits mid-window. Use the space below its controls when possible. */
+.commands-popover.below { top: 52px; bottom: auto; }
+.commands-popover.centered {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(540px, calc(100vw - 24px));
+}
+.commands-popover.hidden { display: none; }
+.commands-popover-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.commands-popover-search {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font-size: .8rem;
+  outline: none;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.commands-popover-search:focus {
+  border-color: var(--line);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--violet) 22%, transparent);
+}
+.commands-popover-manage {
+  flex-shrink: 0;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  font-size: .75rem;
+  border-radius: 8px;
+}
+.commands-popover-cats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+  padding: 2px 0 4px;
+}
+.commands-popover-cats::-webkit-scrollbar { display: none; }
+.commands-cat-pill {
+  flex: 0 0 auto;
+  padding: 4px 11px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: .73rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color .12s ease, border-color .12s ease, background .12s ease;
+}
+.commands-cat-pill:hover { color: var(--text); border-color: var(--line); }
+.commands-cat-pill.is-active {
+  color: var(--text);
+  background: var(--panel-raised);
+  border-color: var(--line);
+}
+.commands-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 2px;
+}
+.commands-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.commands-popover-item:hover,
+.commands-popover-item:focus-visible {
+  background: var(--panel-raised);
+  outline: none;
+}
+.commands-popover-tag {
+  flex: 0 0 auto;
+  min-width: 108px;
+  font-family: var(--mono);
+  font-size: .78rem;
+  font-weight: 600;
+  letter-spacing: .01em;
+  color: var(--violet);
+}
+.commands-popover-desc {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .78rem;
+  color: var(--text-secondary);
+}
+.commands-popover-add {
+  flex: 0 0 auto;
+  font-size: .69rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.commands-popover-empty {
+  margin: 10px 4px;
+  font-size: .78rem;
+  color: var(--muted);
+}

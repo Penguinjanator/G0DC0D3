@@ -26,6 +26,9 @@ function showPromptLibrary(data) {
   if (catCount) catCount.textContent = String(promptCatalog.length);
   renderPromptList();
   renderPromptCatalog();
+  if (typeof renderQuickCommandsPopover === 'function' && !$('#commands-popover')?.classList.contains('hidden')) {
+    renderQuickCommandsPopover();
+  }
 }
 function setPromptLibraryTab(tab) {
   promptActiveTab = tab === 'catalog' ? 'catalog' : 'mine';
@@ -247,3 +250,165 @@ $('#prompt-accept').addEventListener('click',()=>{
   $('#prompt-body').focus();
   settingsFeedback('Revision added to the draft. Save to keep it.');
 });
+
+let quickCmdCategory = 'all';
+
+function closeQuickCommandsPopover() {
+  const pop = $('#commands-popover');
+  const btn = $('#composer-commands');
+  if (pop) pop.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function renderQuickCommandsPopover() {
+  const catsEl = $('#commands-popover-cats');
+  const listEl = $('#commands-popover-list');
+  if (!catsEl || !listEl) return;
+  const combined = [];
+  const seen = new Set();
+  for (const c of promptLibrary) {
+    const catMatch = promptCatalog.find(item => item.tag === c.tag);
+    combined.push({
+      tag: c.tag,
+      summary: catMatch?.summary || String(c.prompt || '').slice(0, 110),
+      category: catMatch?.category || 'mine',
+      installed: true,
+    });
+    seen.add(c.tag);
+  }
+  for (const item of promptCatalog) {
+    if (seen.has(item.tag)) continue;
+    combined.push({
+      tag: item.tag,
+      summary: item.summary || String(item.prompt || '').slice(0, 110),
+      category: item.category || 'general',
+      installed: false,
+    });
+  }
+  const cats = [
+    { id: 'all', label: 'All' },
+    { id: 'mine', label: 'Mine' },
+    ...promptCatalogCategories,
+  ];
+  catsEl.replaceChildren(...cats.map(c => {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'commands-cat-pill';
+    tab.classList.toggle('is-active', c.id === quickCmdCategory);
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(c.id === quickCmdCategory));
+    tab.dataset.quickCmdCat = c.id;
+    tab.textContent = c.label;
+    return tab;
+  }));
+  const q = ($('#commands-popover-search')?.value || '').trim().toLowerCase();
+  const visible = combined.filter(item => {
+    if (quickCmdCategory === 'mine' && !item.installed) return false;
+    if (quickCmdCategory !== 'all' && quickCmdCategory !== 'mine' && item.category !== quickCmdCategory) return false;
+    if (!q) return true;
+    return (item.tag + ' ' + item.summary + ' ' + categoryLabelFor(item.category)).toLowerCase().includes(q);
+  });
+  if (!visible.length) {
+    const empty = document.createElement('p');
+    empty.className = 'commands-popover-empty';
+    empty.textContent = 'No matching !commands.';
+    listEl.replaceChildren(empty);
+    return;
+  }
+  listEl.replaceChildren(...visible.map(item => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'commands-popover-item';
+    button.setAttribute('role', 'option');
+    button.dataset.quickCmdTag = item.tag;
+    button.dataset.quickCmdInstalled = item.installed ? '1' : '0';
+    const label = (variant, text) => {
+      const span = document.createElement('span');
+      span.className = 'commands-popover-' + variant;
+      span.textContent = text;
+      button.append(span);
+    };
+    label('tag', item.tag);
+    label('desc', item.summary);
+    if (!item.installed) label('add', '+ Add');
+    return button;
+  }));
+}
+
+function positionQuickCommandsPopover() {
+  const pop = $('#commands-popover');
+  if (!pop || pop.classList.contains('hidden')) return;
+  pop.classList.remove('below', 'centered');
+  if (pop.getBoundingClientRect().top >= 12) return;
+  pop.classList.add('below');
+  if (pop.getBoundingClientRect().bottom > window.innerHeight - 12) {
+    pop.classList.replace('below', 'centered');
+  }
+}
+
+async function openQuickCommandsPopover() {
+  const pop = $('#commands-popover');
+  const btn = $('#composer-commands');
+  if (!pop || !btn) return;
+  const opening = pop.classList.contains('hidden');
+  if (!opening) { closeQuickCommandsPopover(); return; }
+  pop.classList.remove('hidden');
+  positionQuickCommandsPopover();
+  btn.setAttribute('aria-expanded', 'true');
+  if (!promptCatalog.length && !promptLibrary.length) {
+    try { await loadPromptLibrary(); } catch {}
+  }
+  if (pop.classList.contains('hidden')) return;
+  quickCmdCategory = 'all';
+  const search = $('#commands-popover-search');
+  if (search) search.value = '';
+  renderQuickCommandsPopover();
+  search?.focus({ preventScroll: true });
+}
+
+$('#composer-commands')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  void openQuickCommandsPopover();
+});
+$('#commands-popover-search')?.addEventListener('input', renderQuickCommandsPopover);
+$('#commands-popover-cats')?.addEventListener('click', (event) => {
+  const pill = event.target.closest('[data-quick-cmd-cat]');
+  if (!pill) return;
+  quickCmdCategory = pill.dataset.quickCmdCat || 'all';
+  renderQuickCommandsPopover();
+});
+$('#commands-popover-list')?.addEventListener('click', async (event) => {
+  const btn = event.target.closest('[data-quick-cmd-tag]');
+  if (!btn) return;
+  const tag = btn.dataset.quickCmdTag;
+  const isInstalled = btn.dataset.quickCmdInstalled === '1';
+  closeQuickCommandsPopover();
+  if (!isInstalled) {
+    const item = promptCatalog.find(c => c.tag === tag);
+    if (item) await addCatalogCommands([item]);
+    if (!promptLibrary.some(c => c.tag === tag)) {
+      toast('Could not add this command. Try again.');
+      return;
+    }
+  }
+  insertPromptTag(tag);
+});
+$('#commands-popover-manage')?.addEventListener('click', () => {
+  closeQuickCommandsPopover();
+  if (typeof openSettings === 'function') openSettings('prompts');
+});
+document.addEventListener('click', (event) => {
+  const pop = $('#commands-popover');
+  if (!pop || pop.classList.contains('hidden')) return;
+  if (!pop.contains(event.target) && !$('#composer-commands')?.contains(event.target)) {
+    closeQuickCommandsPopover();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !$('#commands-popover')?.classList.contains('hidden')) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeQuickCommandsPopover();
+    $('#composer-input')?.focus();
+  }
+}, true);

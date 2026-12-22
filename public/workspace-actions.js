@@ -629,7 +629,7 @@ document.addEventListener('click', event => {
   const ppop = $('#project-popover');
   if (ppop && !ppop.classList.contains('hidden') && !ppop.contains(event.target) && !event.target.closest('#composer-project')) closeProjectPopover();
 });
-window.addEventListener('resize', () => { positionUltraPopover(); positionEffortPopover(); positionContextPopover(); positionPermissionsPopover(); positionProjectPopover(); });
+window.addEventListener('resize', () => { positionQuickCommandsPopover(); positionUltraPopover(); positionEffortPopover(); positionContextPopover(); positionPermissionsPopover(); positionProjectPopover(); });
 document.addEventListener('keydown', event => {
   if (event.isComposing) return;
   if (event.key === 'Escape' && $('#project-popover') && !$('#project-popover').classList.contains('hidden')) {
