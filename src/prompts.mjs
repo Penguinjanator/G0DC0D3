@@ -642,6 +642,7 @@ export function taskContextData(context) {
         enabled: (context.tools || []).some(t => t.name === 'web.search' || t.name === 'web.fetch' || t.name === 'browser.open'),
         note: 'Advertised web/browser tools are independent of shell execution.network and remain subject to owner destination/privacy rules.',
       },
+      ...(Array.isArray(task.projectConnections) && task.projectConnections.length ? { projectConnections: task.projectConnections } : {}),
       tools: (context.tools || []).map(tool => tool.name)
     },
     ownerChecks: (task.checks || []).filter(c => !isArtifactCheck(c)).map(({ name, command }) => ({ name, command })),
@@ -704,7 +705,10 @@ export function formatCompactTurnContext(context) {
   const execEnabled = shellAvailable(task, context.tools);
   const shellNet = execEnabled && task.execution?.network === true;
   const hasWeb = (context.tools || []).some(t => t.name === 'web.search' || t.name === 'web.fetch' || t.name === 'browser.open');
-  parts.push(`<environment>\nworkspace_kind: ${task.workspaceKind || 'project'}\nplan_mode: ${Boolean(task.planMode)}\nshell_commands: ${execEnabled ? 'enabled' : 'disabled'}\nshell_network: ${shellNet ? 'enabled' : 'disabled'}\nweb_and_browser_tools: ${hasWeb ? 'enabled' : 'disabled'}\n</environment>`);
+  const connLines = Array.isArray(task.projectConnections) && task.projectConnections.length
+    ? '\nproject_api_connections:\n' + task.projectConnections.map(c => `  - ${c.connection} (${c.label}): ${c.usage}`).join('\n')
+    : '';
+  parts.push(`<environment>\nworkspace_kind: ${task.workspaceKind || 'project'}\nplan_mode: ${Boolean(task.planMode)}\nshell_commands: ${execEnabled ? 'enabled' : 'disabled'}\nshell_network: ${shellNet ? 'enabled' : 'disabled'}\nweb_and_browser_tools: ${hasWeb ? 'enabled' : 'disabled'}${connLines}\n</environment>`);
   if (task.workingSummary) parts.push(`<working_summary>\n${JSON.stringify(task.workingSummary)}\n</working_summary>`);
   if (Array.isArray(files) && files.length) {
     const fileLines = files.slice(0, 40).map(f => `- ${f.path} (${f.bytes ?? 0}B${f.omitted ? ', omitted — use repo.read' : ''})`);
