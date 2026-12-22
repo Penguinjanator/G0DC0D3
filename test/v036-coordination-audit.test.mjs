@@ -326,7 +326,7 @@ test('Long-session audit fixes: subagent alias resolution, helpful SUBAGENT_NOT_
   resetOverseerCooldowns();
 });
 
-test('Smoke: inline progress asides (.agent-aside) and task.todo liveFocus work end-to-end in runtime and browser DOM', async (t) => {
+test('Smoke: live progress, folded activity and task.todo liveFocus work end-to-end in runtime and browser DOM', async (t) => {
   const { createApp } = await import('../src/server.mjs');
   const { BrowserPool } = await import('../src/browser-env.mjs');
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-aside-smoke-')));
@@ -369,7 +369,7 @@ test('Smoke: inline progress asides (.agent-aside) and task.todo liveFocus work 
         observedLiveFocusMidRun = app.runtime.getTask(createdTaskId)?.liveFocus || null;
         return {
           type: 'tool',
-          text: 'Wrote batch1.txt cleanly. Marking checklist complete.',
+          text: 'Wrote batch1.txt cleanly. ' + 'x'.repeat(440) + ' <b>Checklist complete</b>',
           calls: [
             {
               id: 'c3',
@@ -421,7 +421,7 @@ test('Smoke: inline progress asides (.agent-aside) and task.todo liveFocus work 
   assert.equal(observedLiveFocusMidRun, 'Authoring batch 1 of 2', 'task.todo focus must set task.liveFocus mid-run');
   assert.equal(finalTask.liveFocus, null, 'completing all todos must clear task.liveFocus');
 
-  // Verify live browser DOM rendering of .agent-aside vs final assistant message & RecoveryUI.harnessStatus
+  // Replay the live prefix, then inspect the completed turn in the same browser.
   const sid = 'aside-smoke';
   await pool.open(sid, { url: `${baseUrl}/`, viewport: { width: 1280, height: 800 } }, { privacy: { localOnly: false } });
   const taskButton = JSON.stringify(`#task-list [data-select-task="${task.id}"]`);
@@ -435,25 +435,46 @@ test('Smoke: inline progress asides (.agent-aside) and task.todo liveFocus work 
 
   const dom = JSON.parse((await pool.evaluate(sid, {
     expression: `JSON.stringify((() => {
-      const asides = [...document.querySelectorAll('.agent-aside')].map(el => ({
-        text: el.textContent.trim(),
-        height: Math.round(el.getBoundingClientRect().height),
+      const { events, task } = selectedData;
+      const first = events.findIndex(e => e.type === 'model.response' && e.data?.response?.type === 'tool');
+      renderTimeline(events.slice(0, first + 1), first + 1, { ...task, status: 'running' });
+      const live = [...document.querySelectorAll('#timeline-history .agent-aside')].map(el => ({
+        text: el.textContent.trim(), height: el.getBoundingClientRect().height,
         overflowX: el.scrollWidth - el.clientWidth,
       }));
-      const finalMsgs = [...document.querySelectorAll('.message.message-assistant')].map(el => el.textContent.trim());
+      renderTimeline(events, events.length, task);
+      const history = document.querySelector('#timeline-history');
+      const inline = history.querySelectorAll('.agent-aside').length;
+      // Verification can add its own receipt after the answer. Inspect the activity leading up to it.
+      const answer = history.querySelector('.message.message-assistant');
+      const drawers = [...history.querySelectorAll('.work-group')].filter(el =>
+        el.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const collapsed = drawers.length === 1 && !drawers[0].open;
+      const finalMsgs = [...history.querySelectorAll('.message.message-assistant')].map(el => el.textContent.trim());
+      drawers[0]?.querySelector('summary').click();
+      const notes = [...history.querySelectorAll('.work-group[open] .work-folded-note')].map(el => ({
+        text: el.textContent.trim(), height: el.getBoundingClientRect().height,
+        overflowX: el.scrollWidth - el.clientWidth,
+      }));
+      const rows = [...drawers[0].querySelectorAll('.work-group-body > *')].map(el => el.classList.contains('work-folded-note') ? 'note' : 'step');
       const focusStatus = typeof RecoveryUI !== 'undefined'
         ? RecoveryUI.harnessStatus({ status: 'running', liveFocus: 'Authoring batch 1 of 2' }, null, {})
         : null;
-      return { asides, finalMsgs, focusStatus };
+      return { live, inline, collapsed, notes, rows, finalMsgs, focusStatus };
     })())`,
   })).result);
 
   assert.equal(dom.focusStatus, 'Authoring batch 1 of 2', 'RecoveryUI.harnessStatus must display task.liveFocus');
-  assert.equal(dom.asides.length, 2, `expected 2 inline .agent-aside blocks, got ${JSON.stringify(dom.asides)}`);
-  assert.match(dom.asides[0].text, /Found 500 baseline records/);
-  assert.match(dom.asides[1].text, /Wrote batch1\.txt cleanly/);
-  assert.ok(dom.asides.every(a => a.height > 16 && a.overflowX <= 1), `asides must render visibly with zero overflow: ${JSON.stringify(dom.asides)}`);
-  assert.ok(dom.finalMsgs.some(m => /All batches authored and verified cleanly/.test(m)), 'final reply must render as a full assistant message');
+  assert.equal(dom.live.length, 1, 'the current tool narration stays inline while running');
+  assert.match(dom.live[0].text, /Found 500 baseline records/);
+  assert.equal(dom.inline, 0, 'completed notes should not also appear inline');
+  assert.ok(dom.collapsed, 'one collapsed activity drawer before the answer');
+  assert.deepEqual(dom.rows, ['note', 'step', 'step', 'note', 'step']);
+  assert.equal(dom.notes[0].text, dom.live[0].text);
+  assert.equal(dom.notes[1].text, 'Wrote batch1.txt cleanly. ' + 'x'.repeat(440) + ' <b>Checklist complete</b>');
+  assert.ok([...dom.live, ...dom.notes].every(a => a.height > 16 && a.overflowX <= 1), 'progress must be visible without horizontal overflow');
+  assert.equal(dom.finalMsgs.length, 1);
+  assert.match(dom.finalMsgs[0], /All batches authored and verified cleanly/);
 
   // Verify scrolling upward within 40px of the bottom stays unpinned and is NOT yanked back down on re-render
   const scrollCheck = JSON.parse((await pool.evaluate(sid, {

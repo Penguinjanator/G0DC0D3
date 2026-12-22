@@ -314,6 +314,7 @@ body[data-app-mode="godmode"] .welcome-mode-sub { display: none !important; }
 .work-group-summary::-webkit-details-marker { display: none; }
 .work-group-summary::before { content: '▸'; font-size: .78rem; line-height: 1; color: var(--muted); flex-shrink: 0; transition: transform .15s ease-out; }
 .work-group[open] .work-group-summary::before { transform: rotate(90deg); }
+.work-folded-note { overflow-wrap: anywhere; min-width: 0; margin: 4px 0 4px 18px; padding: 5px 9px; border-left: 2px solid var(--line); color: var(--muted); font-size: .78rem; line-height: 1.45; white-space: pre-wrap; }
 .work-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-group-outcome { margin-left: auto; color: var(--muted); font-size: .75rem; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 58%; font-variant-numeric: tabular-nums; }
 .work-file-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 12px 8px; border-top: 1px solid var(--line-subtle); }
