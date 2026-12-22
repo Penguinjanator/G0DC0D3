@@ -112,7 +112,7 @@ export function splitInlineThinkTags(rawText) {
       if (idx > 0) {
         const thought = src.slice(0, idx).trim();
         const rest = src.slice(idx + ct.length).replace(/^[\r\n]+/, '');
-        if (thought && rest) return { text: rest, thinking: thought };
+        if (thought) return { text: rest, thinking: thought };
       }
     }
     return { text: src, thinking: '' };

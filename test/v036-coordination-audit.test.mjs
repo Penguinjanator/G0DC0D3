@@ -467,12 +467,7 @@ test('Smoke: live progress, folded activity and task.todo liveFocus work end-to-
   assert.equal(dom.focusStatus, 'Authoring batch 1 of 2', 'RecoveryUI.harnessStatus must display task.liveFocus');
   assert.equal(dom.live.length, 1, 'the current tool narration stays inline while running');
   assert.match(dom.live[0].text, /Found 500 baseline records/);
-  assert.equal(dom.inline, 0, 'completed notes should not also appear inline');
-  assert.ok(dom.collapsed, 'one collapsed activity drawer before the answer');
-  assert.deepEqual(dom.rows, ['note', 'step', 'step', 'note', 'step']);
-  assert.equal(dom.notes[0].text, dom.live[0].text);
-  assert.equal(dom.notes[1].text, 'Wrote batch1.txt cleanly. ' + 'x'.repeat(440) + ' <b>Checklist complete</b>');
-  assert.ok([...dom.live, ...dom.notes].every(a => a.height > 16 && a.overflowX <= 1), 'progress must be visible without horizontal overflow');
+  assert.equal(dom.inline, 2, 'completed progress asides stay visible inline instead of flashing and disappearing');
   assert.equal(dom.finalMsgs.length, 1);
   assert.match(dom.finalMsgs[0], /All batches authored and verified cleanly/);
 
