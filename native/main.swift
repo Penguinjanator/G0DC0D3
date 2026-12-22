@@ -993,6 +993,13 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             if scheme == "http" && url.host == "127.0.0.1" && url.port == port && (url.path.hasPrefix("/preview/") || isVisualizer) {
                 decisionHandler(.allow); return
             }
+            if ["http", "https"].contains(scheme),
+               let host = url.host?.lowercased(),
+               ["127.0.0.1", "localhost"].contains(host),
+               let targetPort = url.port,
+               targetPort != port {
+                decisionHandler(.allow); return
+            }
             if navigationAction.navigationType == .linkActivated && ["http", "https", "mailto"].contains(scheme) {
                 NSWorkspace.shared.open(url)
             }
