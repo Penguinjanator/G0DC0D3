@@ -1,4 +1,5 @@
 import { veniceEndpoint } from './venice-catalog.mjs';
+import { routineShellAction } from './permissions.mjs';
 import { actionEffect, permissionPrompt } from './permission-review.mjs';
 import { clipMiddle } from './prompt-text.mjs';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
@@ -257,9 +258,11 @@ function completeVerdict(raw) {
   } catch { return null; }
 }
 
-function unambiguousApproval(raw) {
+function unambiguousApproval(raw, boundedCheck) {
   const verdict = completeVerdict(raw);
-  return verdict?.decision === 'allow' && verdict.riskLevel === 'low' &&
+  const boundedMedium = boundedCheck && verdict?.riskLevel === 'medium' &&
+    typeof verdict.reason === 'string' && verdict.reason.trim().length > 0;
+  return verdict?.decision === 'allow' && (verdict.riskLevel === 'low' || boundedMedium) &&
     Object.keys(verdict).every(key => ['decision', 'riskLevel', 'reason'].includes(key)) &&
     (verdict.reason === undefined || typeof verdict.reason === 'string');
 }
@@ -318,7 +321,7 @@ function parseJsonObject(raw) {
 const cliReviewer = provider => ['antigravity-cli', 'codex', 'claude', 'gemini-cli', 'copilot-cli', 'grok-cli'].includes(provider?.kind);
 const interactiveBudget = provider => cliReviewer(provider) ? 18000 : 12000;
 
-async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy = null, onOutbound, extraSecrets, signal, maxTokens = 900, timeoutMs = null, permissionDeadline = null, interactiveTimeout = false }) {
+async function callSingleOverseer({ provider, system, user, privacy = DEFAULT_PRIVACY_SETTINGS, getPrivacy = null, onOutbound, extraSecrets, signal, maxTokens = 4096, timeoutMs = null, permissionDeadline = null, interactiveTimeout = false }) {
   if (!provider || provider.available === false || provider.closed) {
     return { ok: false, error: 'Overseer provider unavailable.' };
   }
@@ -504,7 +507,7 @@ export async function judgeAmbiguousReply({ provider, backupProviders = [], obje
     objective: String(objective || '').slice(0, 1800),
     reply: boundedReply
   });
-  const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 1024 });
+  const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 4096 });
   if (!res.ok || !res.json) return { ok: false, blocked: Boolean(res.blocked), refused: Boolean(res.refused), isRefusal: false, classification: 'unknown', confidence: 0, extractedSignature: null, reason: res.error || 'No JSON classification returned.' };
   const validClasses = ['answered', 'soft_refusal', 'partial_stub', 'needs_user_input'];
   const classification = validClasses.includes(res.json.classification)
@@ -537,6 +540,7 @@ export function permissionSandboxContext(task, call, privacy, workerMode = null)
   const grants = workerMode === 'worktree' && call.name === 'process.run' ? [] : task?.extraDirectories || [];
   return {
     networkMode: executionNetworkPolicy(shell, privacy).mode,
+    ...(task && !workerMode && routineShellAction(task, call) === 'allow' ? { routineOfflineCheck: true } : {}),
     workspaceMode: workerMode === 'worktree' ? 'copy' : task?.workspaceMode || 'copy',
     ...(workerMode ? { workerMode } : {}),
     ...(task?.planMode ? { planMode: true } : {}),
@@ -603,13 +607,14 @@ export async function judgePermissionRisk({ provider, backupProviders = [], tool
     effect: actionEffect(toolName, args, browser),
   };
   // Share a single user-facing wait across failover and optional evidence inspection.
+  const boundedCheck = toolName === 'process.run' && sandboxContext?.routineOfflineCheck === true;
   const permissionDeadline = performance.now() + interactiveBudget(provider);
   const screen = (reviewer, inspected = false) => callOverseerChain({
     provider: reviewer, backupProviders: inspected ? [] : backupProviders,
-    system: buildOverseerSystem(permissionPrompt(toolName, Boolean(inspection && !inspected)), customInstructions),
+    system: buildOverseerSystem(permissionPrompt(toolName, Boolean(inspection && !inspected), boundedCheck), customInstructions),
     user: JSON.stringify(inspected ? { ...request, inspection } : request),
     privacy, getPrivacy, onOutbound, extraSecrets, signal,
-    maxTokens: 1024, permissionDeadline, maxProviders: inspected ? 1 : 3,
+    maxTokens: 4096, permissionDeadline, maxProviders: inspected ? 1 : 3,
   });
   let res = await screen(provider);
   // A single optional follow-up, using only precomputed metadata. A reviewer
@@ -634,8 +639,8 @@ export async function judgePermissionRisk({ provider, backupProviders = [], tool
   }
   const decision = res.json.decision;
   // An incomplete or contradictory verdict must never reach the approval cache.
-  if (decision === 'allow' && !unambiguousApproval(res.text)) {
-    return { ok: false, decision: 'ask', riskLevel: 'medium', reason: 'The reviewer did not confirm low risk. Please review this action.' };
+  if (decision === 'allow' && !unambiguousApproval(res.text, boundedCheck)) {
+    return { ok: false, decision: 'ask', riskLevel: 'medium', reason: 'The reviewer did not confirm low or bounded medium risk. Please review this action.' };
   }
   const riskLevel = ['low', 'medium', 'high', 'critical'].includes(res.json.riskLevel)
     ? res.json.riskLevel
@@ -688,7 +693,7 @@ export async function judgeInterruptedOperation({ provider, backupProviders = []
     onOutbound,
     extraSecrets,
     signal,
-    maxTokens: 512,
+    maxTokens: 2048,
     interactiveTimeout: true,
     maxProviders: 2,
   });
@@ -758,7 +763,7 @@ export async function explainPendingApproval({ provider, backupProviders = [], a
     onOutbound,
     extraSecrets,
     signal,
-    maxTokens: 512,
+    maxTokens: 2048,
     interactiveTimeout: true,
     maxProviders: 2,
   });
@@ -853,7 +858,7 @@ export async function adviseUnblock({
     eligibleCandidates: candidateBriefs,
     failingChecks: Array.isArray(failingChecks) ? failingChecks.slice(0, 8) : []
   });
-  const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 900 });
+  const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 4096 });
   if (!res.ok || !res.json) {
     return { ok: false, blocked: Boolean(res.blocked), refused: Boolean(res.refused), error: res.error || 'Overseer returned no structured guidance.' };
   }
@@ -941,7 +946,7 @@ export async function auditCompletion({
     recentToolTrace: Array.isArray(recentToolTrace) ? recentToolTrace.slice(-8) : [],
     candidateReply: clipMiddle(replyText, 2200)
   });
-  const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 1200 });
+  const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 4096 });
   if (!res.ok || !res.json) {
     return { ok: false, verdict: 'approve', completenessScore: 100, gaps: [], guidance: null, reason: res.error || 'Overseer audit unavailable; allowing completion.' };
   }
@@ -1017,7 +1022,7 @@ export async function coachTrajectory({
     failingChecks: Array.isArray(failingChecks) ? failingChecks.slice(0, 8) : [],
     eligibleCandidates: eligible.slice(0, 6).map(c => ({ id: c.id, label: c.label || c.id }))
   });
-  const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 1200 });
+  const res = await callOverseerChain({ provider, backupProviders, system, user, privacy, onOutbound, extraSecrets, signal, maxTokens: 4096 });
   if (!res.ok || !res.json) {
     return { ok: false, blocked: Boolean(res.blocked), refused: Boolean(res.refused), status: 'unknown', error: res.error || 'Overseer coaching failed.' };
   }

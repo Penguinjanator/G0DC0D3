@@ -476,7 +476,7 @@ async function synthesizeLlmProposals({ overseer, signals, settings, customInstr
     onOutbound,
     extraSecrets,
     signal,
-    maxTokens: 900,
+    maxTokens: 4096,
   });
   if (!res.ok || !res.json) return null;
   return {

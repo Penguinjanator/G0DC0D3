@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { BrowserPool, findChromiumBinary } from '../src/browser-env.mjs';
-import { judgePermissionRisk } from '../src/overseer.mjs';
+import { judgePermissionRisk, permissionSandboxContext } from '../src/overseer.mjs';
 import { permissionPrompt, projectEvidence } from '../src/permission-review.mjs';
 
 const inspect = { decision:'inspect', riskLevel:'medium', reason:'Check the package hooks.' };
@@ -109,4 +109,68 @@ test('review distinguishes a one-shot wake from recurring automation and flags c
   const {sent} = await exercise([allow],{toolName:'browser.act',args:{action:'click',ref:'e17'},
     evidence:{browser:{hints:['share'],submitsForm:false}}});
   assert.match(sent[0].user.effect,/consequential/);
+});
+
+test('permission review gives reasoning models full token budget and honors bounded medium-risk allow verdicts', async () => {
+  let capturedMaxTokens = 0;
+  const provider = {
+    id: 'reasoning-overseer',
+    kind: 'http',
+    available: true,
+    async draft(_messages, _signal, maxTokens) {
+      capturedMaxTokens = maxTokens;
+      return {
+        type: 'message',
+        finish: 'stop',
+        text: JSON.stringify({
+          decision: 'allow',
+          riskLevel: 'medium',
+          reason: 'Task-aligned bounded check within existing grants.'
+        })
+      };
+    }
+  };
+  const verdict = await judgePermissionRisk({
+    provider,
+    toolName: 'process.run',
+    args: { command: 'npm run lint' },
+    sandboxContext: permissionSandboxContext(
+      { workspaceMode: 'copy', execution: { enabled: true, network: false } },
+      { name: 'process.run', args: { command: 'npm run lint' } }, {}
+    ),
+    objective: 'Run project linter'
+  });
+  assert.ok(capturedMaxTokens >= 4096, `expected >= 4096 maxTokens, got ${capturedMaxTokens}`);
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.decision, 'allow');
+  assert.equal(verdict.riskLevel, 'medium');
+});
+
+test('medium approvals require a known routine command in an offline disposable copy', async () => {
+  const task = { workspaceMode: 'copy', execution: { enabled: true, network: false } };
+  const medium = { ...allow, riskLevel: 'medium' };
+  for (const [changes, args] of [
+    [{ workspaceMode: 'live_rw' }, call.args],
+    [{ execution: { enabled: true, network: true } }, call.args],
+    [{ extraDirectories: [{ alias: 'docs', access: 'rw' }] }, call.args],
+    [{}, { ...call.args, connection: 'fixture' }],
+    [{}, { command: 'npm test && npm run publish' }],
+    [{}, { command: 'npm install --ignore-scripts' }],
+  ]) {
+    const sandboxContext = permissionSandboxContext({ ...task, ...changes }, { ...call, args }, {});
+    const { verdict } = await exercise([medium], { sandboxContext, args });
+    assert.equal(verdict.decision, 'ask');
+    assert.equal(verdict.ok, false);
+  }
+  const missing = await exercise([medium]);
+  assert.equal(missing.verdict.decision, 'ask');
+  assert.doesNotMatch(missing.sent[0].system, /allow \/ medium/);
+  const sandboxContext = permissionSandboxContext(task, call, {});
+  const bounded = await exercise([medium], { sandboxContext });
+  assert.equal(bounded.verdict.decision, 'allow');
+  assert.match(bounded.sent[0].system, /allow \/ medium/);
+  for (const reply of [{ ...medium, extra: true }, { ...medium, riskLevel: 'high' }, { ...medium, reason: '' }]) {
+    assert.equal((await exercise([reply], { sandboxContext })).verdict.decision, 'ask');
+  }
+  assert.equal((await exercise([{ ...medium, decision: 'deny' }], { sandboxContext })).verdict.decision, 'deny');
 });
