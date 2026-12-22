@@ -414,7 +414,7 @@ test('v0.3.5 Call Budget: generous 600 default, automatic +300 headroom on follo
       title: 'Long chat', objective: 'Start long chat', workspace: realWs, workspaceKind: 'conversation',
       providers: [prov.id], acceptance: { mode: 'owner' }, fixtureId: null,
     });
-    assert.equal(created.policy.maxCalls, 600, 'Default maxCalls should be 600');
+    assert.equal(created.policy.maxCalls, 1000, 'Default maxCalls should be 1000');
 
     // Simulate a chat that used 560/600 calls (40 remaining) -> new follow-up must top up to >= 860 (300 fresh headroom)
     srv.runtime.store.updateTask(created.id, c => { c.status = 'completed'; c.calls = 560; return c; });

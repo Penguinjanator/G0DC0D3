@@ -17,7 +17,7 @@ const fault = (code, message) => Object.assign(new Error(message), { code });
 export const defaultPolicy = {
   mode: 'adaptive',
   maxAttempts: 15,
-  maxCalls: 600,
+  maxCalls: 1000,
   explicitMaxCalls: false,
   strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'],
   requestTimeoutMs: 600000,
