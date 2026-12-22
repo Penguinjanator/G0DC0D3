@@ -6,7 +6,7 @@ import path from 'node:path';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { routineAction, evaluatePermission, isToolUnconditionallyDenied, HARD_DENY_SHELL_RULES } from './permissions.mjs';
 import { runLifecycleHooks } from './hooks.mjs';
-import { judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals } from './overseer.mjs';
+import { judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, scoreOverseerSuitability } from './overseer.mjs';
 import { buildStarterRoster, runExternalHarnessSubagent } from './conclave-roster.mjs';
 import { TOOLS, validateTool } from './tool-schema.mjs';
 import { MAX_TEXT_FILE_BYTES, scopedPath, snapshotWorkspace, sha256, readBoundedFile, applyPatchText } from './broker.mjs';
@@ -192,13 +192,19 @@ function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy) 
     && Number(parentTask.policy?.maxAttempts ?? 1) > 0;
   const allowed = new Set([parentTask.providerId, ...(parentTask.providers || [])].filter(Boolean));
   const hint = String(modelHint || spec?.model || '').trim();
-  const ids = new Set([allowed.has(hint) ? hint : parentTask.providerId]);
-  if (fallbackAllowed) for (const id of allowed) ids.add(id);
+  // An owner-saved roster assignment is scoped to that role. Neither a
+  // generated hint nor a project persona may substitute another destination.
+  const pinned = spec?.source === 'conclave_roster' && spec.model;
+  const ids = new Set([pinned || (allowed.has(hint) ? hint : parentTask.providerId)]);
+  if (!pinned && fallbackAllowed) for (const id of allowed) ids.add(id);
   const ordered = [];
   for (const id of ids) {
     if (!id) continue;
     const model = runtime.selectedProvider(id, parentTask.workspaceKind) || runtime.providers.get(id) || runtime.catalog?.get?.(id);
     if (model?.id === id && model.available !== false && !model.closed && checkProviderPrivacyAllowed(model, privacy).allowed) ordered.push(model);
+  }
+  if (spec?.name === 'uncensored' && !allowed.has(hint)) {
+    ordered.sort((a, b) => scoreOverseerSuitability(b).score - scoreOverseerSuitability(a).score);
   }
   return ordered;
 }
