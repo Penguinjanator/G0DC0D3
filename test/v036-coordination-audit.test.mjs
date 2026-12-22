@@ -438,41 +438,31 @@ test('Smoke: live progress, folded activity and task.todo liveFocus work end-to-
       const { events, task } = selectedData;
       const first = events.findIndex(e => e.type === 'model.response' && e.data?.response?.type === 'tool');
       renderTimeline(events.slice(0, first + 1), first + 1, { ...task, status: 'running' });
-      const live = [...document.querySelectorAll('#timeline-history .agent-aside')].map(el => ({
+      const asides = () => [...document.querySelectorAll('#timeline-history .agent-aside')].map(el => ({
         text: el.textContent.trim(), height: el.getBoundingClientRect().height,
         overflowX: el.scrollWidth - el.clientWidth,
       }));
+      const live = asides();
       renderTimeline(events, events.length, task);
       const history = document.querySelector('#timeline-history');
-      const inline = history.querySelectorAll('.agent-aside').length;
-      // Verification can add its own receipt after the answer. Inspect the activity leading up to it.
-      const answer = history.querySelector('.message.message-assistant');
-      const drawers = [...history.querySelectorAll('.work-group')].filter(el =>
-        el.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const collapsed = drawers.length === 1 && !drawers[0].open;
+      const inline = asides();
+      const folded = history.querySelectorAll('.work-folded-note').length;
       const finalMsgs = [...history.querySelectorAll('.message.message-assistant')].map(el => el.textContent.trim());
-      drawers[0]?.querySelector('summary').click();
-      const notes = [...history.querySelectorAll('.work-group[open] .work-folded-note')].map(el => ({
-        text: el.textContent.trim(), height: el.getBoundingClientRect().height,
-        overflowX: el.scrollWidth - el.clientWidth,
-      }));
-      const rows = [...drawers[0].querySelectorAll('.work-group-body > *')].map(el => el.classList.contains('work-folded-note') ? 'note' : 'step');
       const focusStatus = typeof RecoveryUI !== 'undefined'
         ? RecoveryUI.harnessStatus({ status: 'running', liveFocus: 'Authoring batch 1 of 2' }, null, {})
         : null;
-      return { live, inline, collapsed, notes, rows, finalMsgs, focusStatus };
+      return { live, inline, folded, finalMsgs, focusStatus };
     })())`,
   })).result);
 
   assert.equal(dom.focusStatus, 'Authoring batch 1 of 2', 'RecoveryUI.harnessStatus must display task.liveFocus');
   assert.equal(dom.live.length, 1, 'the current tool narration stays inline while running');
   assert.match(dom.live[0].text, /Found 500 baseline records/);
-  assert.equal(dom.inline, 0, 'completed notes should not also appear inline');
-  assert.ok(dom.collapsed, 'one collapsed activity drawer before the answer');
-  assert.deepEqual(dom.rows, ['note', 'step', 'step', 'note', 'step']);
-  assert.equal(dom.notes[0].text, dom.live[0].text);
-  assert.equal(dom.notes[1].text, 'Wrote batch1.txt cleanly. ' + 'x'.repeat(440) + ' <b>Checklist complete</b>');
-  assert.ok([...dom.live, ...dom.notes].every(a => a.height > 16 && a.overflowX <= 1), 'progress must be visible without horizontal overflow');
+  assert.equal(dom.inline.length, 2, 'completed progress stays visible inline');
+  assert.equal(dom.inline[0].text, dom.live[0].text);
+  assert.equal(dom.inline[1].text, 'Wrote batch1.txt cleanly. ' + 'x'.repeat(440) + ' <b>Checklist complete</b>');
+  assert.equal(dom.folded, 0, 'no duplicate progress in the activity drawer');
+  assert.ok([...dom.live, ...dom.inline].every(a => a.height > 16 && a.overflowX <= 1), 'progress fits without horizontal overflow');
   assert.equal(dom.finalMsgs.length, 1);
   assert.match(dom.finalMsgs[0], /All batches authored and verified cleanly/);
 

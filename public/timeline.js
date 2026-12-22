@@ -745,21 +745,6 @@ function renderTimeline(events, total, task) {
       messages.push('<div class="code-receipt"><span class="brand-mark" aria-hidden="true"></span><strong class="wordmark" role="img" aria-label="GodCode">GODCODƎ</strong><span>' + escapeHTML(summary[event.type] || event.type) + '</span></div>');
     } else if (event.type === 'model.response' && !event.data?.superseded && typeof assistantText === 'string' && assistantText.trim()) {
       const isToolNarration = event.data?.response?.type === 'tool';
-      let hasLaterTurnStep = false;
-      if (isToolNarration) {
-        for (let next = evIdx + 1; next < conversationEvents.length; next++) {
-          const nxt = conversationEvents[next];
-          if (nxt.type === 'user.message' || nxt.type === 'code.intent') break;
-          if (nxt.type === 'tool.completed' || nxt.type === 'tool.failed' || (nxt.type === 'model.response' && !nxt.data?.superseded)) {
-            hasLaterTurnStep = true;
-            break;
-          }
-        }
-      }
-      if (isToolNarration && (!inActiveTurn(evIdx) || hasLaterTurnStep)) {
-        work.push({ ...event, _foldedNarration: true, _narrationText: assistantText.trim() });
-        continue;
-      }
       flush();
       const id = event.data.providerId;
       const provider = providerById(id);
