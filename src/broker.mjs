@@ -34,6 +34,7 @@ import path from 'node:path';
 import { isPathWithin, pathsEqual } from './win-native.mjs';
 
 export const MAX_TEXT_FILE_BYTES = 1024 * 1024;
+export const MAX_EDITABLE_FILE_BYTES = 8 * 1024 * 1024;
 function decodeText(bytes) {
   if (bytes.includes(0)) return null;
   try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
@@ -1148,11 +1149,11 @@ export class Broker {
       if (READ_ONLY_TOOLS.has(call.name)) {
         result = await this._runReadOnly(task, taskId, call, { signal, outbound });
       } else if (call.name === 'repo.write' || call.name === 'repo.patch') {
-        if (call.name === 'repo.write' && (typeof call.args.content !== 'string' || call.args.content.includes('\0') || Buffer.byteLength(call.args.content) > MAX_TEXT_FILE_BYTES)) throw error('INVALID_TOOL', 'Write content must be a UTF-8 text string without NUL bytes up to 1 MiB.');
+        if (call.name === 'repo.write' && (typeof call.args.content !== 'string' || call.args.content.includes('\0') || Buffer.byteLength(call.args.content) > MAX_EDITABLE_FILE_BYTES)) throw error('INVALID_TOOL', 'Write content must be a UTF-8 text string without NUL bytes up to 8 MiB.');
         const targetScope = await resolveTaskTargetRoot(task, call.args.path, { writing: true, dataDir: this.store?.dataDir });
         const inspected = await scopedPath(targetScope.root, targetScope.relPath, { writing: true, withStat: true });
         const target = inspected.target;
-        const previous = await readBoundedFile(target, MAX_TEXT_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat }).catch(cause => { if (cause.code === 'ENOENT') return null; throw cause; });
+        const previous = await readBoundedFile(target, MAX_EDITABLE_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat }).catch(cause => { if (cause.code === 'ENOENT') return null; throw cause; });
         const previousMode = previous === null ? 0o644 : (inspected.stat?.mode ?? 0o644) & 0o777;
         const preHash = previous === null ? null : sha256(previous);
         const effectiveExpectedHash = Object.hasOwn(call.args, 'expectedHash') ? call.args.expectedHash : expectedHash;
@@ -1162,6 +1163,7 @@ export class Broker {
           const text = previous === null ? null : decodeText(previous);
           if (text === null) throw error('PATCH_TARGET_INVALID', 'Patch target must be an existing UTF-8 text file.');
           content = applyPatchText(text, call.args);
+          if (Buffer.byteLength(content) > MAX_EDITABLE_FILE_BYTES) throw error('WRITE_LIMIT', 'Patched file would exceed the 8 MiB text file limit.');
         }
         operation.preHash = preHash;
         operation.postHash = sha256(content);
@@ -1190,7 +1192,7 @@ export class Broker {
       } else if (call.name === 'repo.delete') {
         const targetScope = await resolveTaskTargetRoot(task, call.args.path, { writing: true, dataDir: this.store?.dataDir });
         const inspected = await scopedPath(targetScope.root, targetScope.relPath, { writing: true, withStat: true });
-        const previous = await readBoundedFile(inspected.target, MAX_TEXT_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat });
+        const previous = await readBoundedFile(inspected.target, MAX_EDITABLE_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat });
         const preHash = sha256(previous);
         const effectiveExpectedHash = Object.hasOwn(call.args, 'expectedHash') ? call.args.expectedHash : expectedHash;
         if (effectiveExpectedHash !== undefined && effectiveExpectedHash !== preHash) throw error('PREIMAGE_MISMATCH', 'File changed since the expected snapshot; read it again.');

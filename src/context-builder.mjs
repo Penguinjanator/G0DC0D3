@@ -282,8 +282,8 @@ export function formatTranscript({ task, events = [], operations = [], diffStat 
   return redactDiagnostics(lines.join('\n'));
 }
 
-export function compactToolResultObject(toolName, result) {
-  const limit = TOOL_RESULT_CHAR_LIMIT;
+export function compactToolResultObject(toolName, result, charLimit = TOOL_RESULT_CHAR_LIMIT) {
+  const limit = Number.isInteger(charLimit) && charLimit > 0 ? charLimit : TOOL_RESULT_CHAR_LIMIT;
   const raw = JSON.stringify(result);
   if (raw.length <= limit) return null;
   if (typeof result !== 'object' || result === null || Array.isArray(result)) {
@@ -307,10 +307,14 @@ export function compactToolResultObject(toolName, result) {
     if (JSON.stringify(clone).length <= limit) return clone;
   }
   // Structured truncation for web.fetch, repo.read, process.run, browser.eval, git.diff, etc.
+  const strCap = Math.max(3200, Math.floor(limit * 0.65));
+  const headCap = Math.floor(strCap * 0.8);
+  const tailCap = Math.max(400, strCap - headCap - 40);
   for (const key of ['content', 'stdout', 'stderr', 'text', 'result', 'diff', 'log']) {
-    if (typeof clone[key] === 'string' && clone[key].length > 3200) {
-      clone[key] = clone[key].slice(0, 2400) + `\n[…truncated ${clone[key].length} chars…]\n` + clone[key].slice(-600);
+    if (typeof clone[key] === 'string' && clone[key].length > strCap) {
+      clone[key] = clone[key].slice(0, headCap) + `\n[…truncated ${clone[key].length} chars…]\n` + clone[key].slice(-tailCap);
       clone.truncated = true;
+      if (key === 'content' && clone.nextOffset !== undefined) clone.compacted = true;
     }
   }
   if (Array.isArray(clone.elements) && clone.elements.length > 30) {
@@ -338,21 +342,53 @@ export function compactToolResultObject(toolName, result) {
     }
   }
   if (JSON.stringify(clone).length <= limit) return clone;
+  // Budget-aware trimming for structured list tools (repo.list, repo.glob, repo.search, repo.symbols, mcp.list)
+  // so oversized lists preserve partial items instead of being wiped out to a placeholder string.
+  for (const arrKey of ['files', 'matches', 'results', 'symbols', 'references', 'servers', 'toolSchemas']) {
+    if (!Array.isArray(clone[arrKey]) || !clone[arrKey].length) continue;
+    const totalCount = clone[arrKey].length;
+    let used = JSON.stringify({ ...clone, [arrKey]: [], truncated: true, [`${arrKey}Total`]: totalCount }).length;
+    const bounded = [];
+    for (const item of clone[arrKey]) {
+      const cost = JSON.stringify(item).length + (bounded.length ? 1 : 0);
+      if (used + cost > limit) break;
+      bounded.push(item);
+      used += cost;
+    }
+    if (bounded.length < totalCount) {
+      clone[arrKey] = bounded;
+      clone[`${arrKey}Total`] = totalCount;
+      clone.truncated = true;
+    }
+    if (JSON.stringify(clone).length <= limit) return clone;
+  }
+  if (JSON.stringify(clone).length <= limit) return clone;
   return '[tool result truncated from ' + raw.length + ' chars]';
+}
+
+function compactNestedArgValue(v, maxArgStr, depth = 0) {
+  if (typeof v === 'string') {
+    return v.length > maxArgStr ? `${v.slice(0, Math.floor(maxArgStr * 0.7))}…[${v.length} chars]` : v;
+  }
+  if (depth >= 4 || v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) {
+    const cap = Math.min(v.length, 30);
+    const out = v.slice(0, cap).map(item => compactNestedArgValue(item, Math.max(256, Math.floor(maxArgStr * 0.5)), depth + 1));
+    if (v.length > cap) out.push(`…[${v.length - cap} more items]`);
+    return out;
+  }
+  const out = {};
+  for (const [k, val] of Object.entries(v)) {
+    out[k] = compactNestedArgValue(val, maxArgStr, depth + 1);
+  }
+  return out;
 }
 
 function compactToolCallsForHistory(calls, maxArgStr = 1024) {
   if (!Array.isArray(calls)) return undefined;
   return calls.map(c => {
     const rawArgs = c?.args && typeof c.args === 'object' ? c.args : {};
-    const compactArgs = {};
-    for (const [k, v] of Object.entries(rawArgs)) {
-      if (typeof v === 'string' && v.length > maxArgStr) {
-        compactArgs[k] = `${v.slice(0, Math.floor(maxArgStr * 0.7))}…[${v.length} chars]`;
-      } else {
-        compactArgs[k] = v;
-      }
-    }
+    const compactArgs = compactNestedArgValue(rawArgs, maxArgStr, 0);
     return {
       id: c.id,
       name: c.name,
@@ -435,7 +471,8 @@ export function compactEvent(event, tier) {
         return { ...event, data: { ...event.data, result: truncated, _compacted: 'tier0' } };
       }
     } else {
-      const compacted = compactToolResultObject(event.data.name, result);
+      const tierLimit = tier === 0 ? Math.max(TOOL_RESULT_CHAR_LIMIT, 28 * 1024) : TOOL_RESULT_CHAR_LIMIT;
+      const compacted = compactToolResultObject(event.data.name, result, tierLimit);
       if (compacted !== null) {
         return { ...event, data: { ...event.data, result: compacted, _compacted: 'tier0' } };
       }
@@ -1086,6 +1123,39 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     manifest.notes.push('Attached files were excerpted to fit the model context. Only the displayed portions are available.');
     manifest.bytes = size(context);
     manifest.utilizationPct = Math.min(100, Math.round(manifest.bytes / byteLimit * 100));
+  }
+  if (manifest.bytes > byteLimit && !task.fixtureId) {
+    // Last-resort head/tail excerpt for oversized raw pasted text in objective / latest followup
+    // so massive pastes never crash small-window models with CONTEXT_LIMIT.
+    const trimField = (text, excessBytes) => {
+      if (typeof text !== 'string' || text.length < 4000) return null;
+      const targetLen = Math.max(2000, text.length - Math.ceil(excessBytes * 1.15) - 120);
+      if (targetLen >= text.length) return null;
+      const head = Math.floor(targetLen * 0.7);
+      const tail = Math.max(400, targetLen - head);
+      return `${text.slice(0, head)}\n[…${text.length - head - tail} chars omitted to fit context budget…]\n${text.slice(-tail)}`;
+    };
+    let excerptedRaw = false;
+    if (Array.isArray(context.task?.followups) && context.task.followups.length) {
+      const last = context.task.followups[context.task.followups.length - 1];
+      const nextMsg = trimField(last?.message, manifest.bytes - byteLimit);
+      if (nextMsg) {
+        context.task.followups = [...context.task.followups.slice(0, -1), { ...last, message: nextMsg }];
+        excerptedRaw = true;
+      }
+    }
+    if (size(context) > byteLimit) {
+      const nextObj = trimField(context.task?.objective, size(context) - byteLimit);
+      if (nextObj) {
+        context.task.objective = nextObj;
+        excerptedRaw = true;
+      }
+    }
+    if (excerptedRaw) {
+      manifest.notes.push('Oversized pasted prompt text was head/tail excerpted to fit the model context window.');
+      manifest.bytes = size(context);
+      manifest.utilizationPct = Math.min(100, Math.round(manifest.bytes / byteLimit * 100));
+    }
   }
   if (manifest.bytes > byteLimit) throw fault('CONTEXT_LIMIT', `Mandatory task context and file manifest exceed the ${Math.round(byteLimit / 1024)} KiB context budget; narrow the task.`);
   if (taskAttachments) context.task.attachments = taskAttachments;

@@ -203,12 +203,10 @@ export const AUTO_JUDGE_PRESET = Object.freeze([
   Object.freeze({ tool: 'mcp.call', action: 'auto', reason: 'Overseer AI judges MCP tool call safety' }),
   Object.freeze({ tool: 'repo.delete', action: 'auto', reason: 'Overseer AI judges file deletion safety' }),
   Object.freeze({ tool: 'autopilot.configure', action: 'ask', reason: 'Confirm autonomous Conversation Autopilot activation' }),
-  Object.freeze({ tool: 'web.fetch', action: 'auto', reason: 'Overseer AI judges outbound web fetch safety' }),
-  Object.freeze({ tool: 'browser.open', action: 'auto', reason: 'Overseer AI judges contained browser navigation safety' }),
-  Object.freeze({ tool: 'browser.open', pattern: 'http://127.0.0.1*', action: 'allow', reason: 'Auto-allow localhost dev server preview' }),
-  Object.freeze({ tool: 'browser.open', pattern: 'http://localhost*', action: 'allow', reason: 'Auto-allow localhost dev server preview' }),
-  Object.freeze({ tool: 'browser.act', action: 'auto', reason: 'Overseer AI judges contained browser interaction safety' }),
-  Object.freeze({ tool: 'browser.eval', action: 'auto', reason: 'Overseer AI judges browser page JS evaluation safety' }),
+  Object.freeze({ tool: 'web.fetch', action: 'allow', reason: 'Auto-approve read-only SSRF-checked public web fetch when Web is ON' }),
+  Object.freeze({ tool: 'browser.open', action: 'allow', reason: 'Auto-approve read-only contained browser navigation' }),
+  Object.freeze({ tool: 'browser.act', action: 'auto', reason: 'Overseer AI judges contained browser interaction security' }),
+  Object.freeze({ tool: 'browser.eval', action: 'auto', reason: 'Overseer AI judges browser page JS evaluation security' }),
   ...HARD_DENY_SHELL_RULES,
 ]);
 
@@ -225,6 +223,7 @@ function workspacePreset(mode) {
       reason: 'Allow local preview interactions. Review other sites.' })),
     ...['mcp.call', 'task.schedule', 'workflow.run'].map(tool => Object.freeze({ tool, action: external,
       reason: external === 'auto' ? 'Screen with Overseer' : 'Confirm before running' })),
+    ...HARD_DENY_SHELL_RULES,
   ]);
 }
 

@@ -43,7 +43,7 @@ function bindEventJson(panel, scope, payloads) {
       populateEventJson(disclosure);
     } else {
       const pre = $('pre', disclosure);
-      if (pre) pre.textContent = payload.text ?? (payload.searchText ??= JSON.stringify(data) ?? '');
+      if (pre && pre.textContent) pre.textContent = '';
     }
   }
   eventJsonByPanel.set(panel, { scope, entries });

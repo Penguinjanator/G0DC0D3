@@ -8,7 +8,8 @@ const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'b
 // so keep the normal repeat guard for calls, assignments and other expressions.
 const isLivePoll = call => LIVE_POLLS.has(call.name) || (call.name === 'browser.eval' &&
   typeof call.args?.expression === 'string' &&
-  /^(?:window|document|globalThis)(?:\??\.[$\w]+)+;?$/.test(call.args.expression.trim()));
+  /^(?:window|document|globalThis)(?:\??\.[$\w]+)+;?$/.test(call.args.expression.trim()))
+  || (call.name === 'browser.act' && (call.args?.action === 'scroll' || (call.args?.action === 'press' && !call.args?.submit)));
 // Literal text reads still trip the breaker on an unchanged page. Never infer
 // that a general eval (including click(), submit() or assignments) is a read.
 const isTextRead = call => call.name === 'browser.eval' && typeof call.args?.expression === 'string' &&
@@ -135,13 +136,18 @@ export class ToolLoop {
         if (reversed || (row.occluded && result.dialogChanged && !result.dialogOpen)) this.recent.delete(key);
       }
     }
-    const edited = FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash);
+    const currentSig = this.signature(call);
+    const edited = (FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash))
+      || (call.name === 'agent.adopt' && Boolean(result.appliedPaths?.length || result.deletedPaths?.length));
     const externalChanged = EXTERNAL_STATE_TOOLS.has(call.name) && !isLivePoll(call);
-    if (!edited && !externalChanged && call.name !== 'process.run') return;
+    if (!edited && !externalChanged && call.name !== 'process.run' && call.name !== 'mcp.call') return;
     for (const [key, row] of this.recent) {
-      // A shell command must never invalidate itself. A later, separately
-      // requested command after an edit or browser/server step still goes through normal permissions.
-      if (row.tool === 'check.run' || ((edited || externalChanged) && row.tool === 'process.run')) {
+      // A shell or MCP command must never invalidate itself, but a distinct succeeding
+      // command (e.g. `npm install` between `npm test` runs) invalidates earlier commands.
+      if (row.tool === 'check.run'
+          || ((edited || externalChanged) && (row.tool === 'process.run' || row.tool === 'mcp.call'))
+          || (call.name === 'process.run' && row.tool === 'process.run' && key !== currentSig)
+          || (call.name === 'mcp.call' && row.tool === 'mcp.call' && key !== currentSig)) {
         this.recent.delete(key);
         if (row.tool === 'check.run') this.batch.delete(key);
       }

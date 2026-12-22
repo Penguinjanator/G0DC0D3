@@ -746,7 +746,7 @@ export class RuntimeTurnsMixin {
         let writes = false;
         let deniedInTurn = false;
         let softBatchErrorsOnly = true;
-        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_TARGET_INVALID', 'ENOENT']);
+        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED']);
         const failedPaths = new Set();
         const observedHashes = new Map(snapshot.files.map(file => [file.path, file.sha256]));
         const streamArgsFor = call => call.name === 'repo.read' || call.name === 'repo.write' || call.name === 'repo.patch' || call.name === 'repo.delete' ? { path: call.args?.path }
@@ -955,11 +955,15 @@ export class RuntimeTurnsMixin {
                     trackResult(call, result);
                   }
                 }
-                if (spawnFatal) break;
+                if (spawnFatal) {
+                  closeRemainingBatchCalls(spawnEnd, 'SKIPPED_AFTER_ABORT', 'Skipped trailing call because an earlier agent.spawn in this batch failed.');
+                  break;
+                }
               } catch (cause) {
                 if (!this._current(id, epoch, controller.signal)) break;
                 failure = { code: cause.code || 'TOOL_ERROR', message: cause.message };
                 softBatchErrorsOnly = false;
+                closeRemainingBatchCalls(spawnEnd, 'SKIPPED_AFTER_ABORT', 'Skipped trailing call because an earlier agent.spawn in this batch threw an error.');
                 break;
               }
               idx = spawnEnd;
@@ -1282,6 +1286,7 @@ export class RuntimeTurnsMixin {
               if (owPre.pauseTask) {
                 const owMsg = `Overwatch Active Monitor blocked & paused task before ${call.name}: ${owPre.criticalFinding.title}`;
                 this._recordInterceptedToolError(id, call, epoch, 'OVERWATCH_CRITICAL_BLOCK', owMsg);
+                closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Skipped trailing call because Overwatch paused the task.');
                 this._abortTaskSidecars(id);
                 this._abortTaskSubagents(id);
                 return this._status(id, epoch, 'paused', { code: 'OVERWATCH_CRITICAL_BLOCK', message: owMsg });
@@ -1315,6 +1320,7 @@ export class RuntimeTurnsMixin {
                   argsHash: sha256(stableJson(call.args || {})), epoch,
                   status: 'prepared', createdAt: nowIso, updatedAt: nowIso,
                 });
+                closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Batch paused for user question. Reassess remaining steps after the answer.');
                 const updated = this.store.updateTask(id, current => {
                   current.pendingQuestion = pendingQuestion;
                   current.status = 'waiting_input';
@@ -1370,6 +1376,7 @@ export class RuntimeTurnsMixin {
             if (['web.fetch', 'web.search', 'browser.snapshot', 'browser.open', 'browser.act', 'browser.eval', 'mcp.call', 'process.start'].includes(call.name)) {
               const owPost = this._checkActiveOverwatch(permTask, call.name, call.args, result, result?.ok !== false);
               if (owPost.pauseTask) {
+                closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Skipped trailing call because Overwatch paused the task.');
                 this._abortTaskSidecars(id);
                 this._abortTaskSubagents(id);
                 return this._status(id, epoch, 'paused', { code: 'OVERWATCH_CRITICAL_BLOCK', message: `Overwatch Active Monitor paused task: ${owPost.criticalFinding.title}` });
