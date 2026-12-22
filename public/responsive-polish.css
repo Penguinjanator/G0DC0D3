@@ -1865,6 +1865,9 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
 .todo-strip-wrap {
   position: relative;
 }
+.todo-strip-wrap:has(> .todo-strip-dismiss:not(.hidden)) .todo-strip-summary {
+  padding-right: 54px;
+}
 .todo-strip-wrap > .todo-strip-dismiss {
   position: absolute;
   top: 7px;

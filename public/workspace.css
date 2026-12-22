@@ -1497,6 +1497,8 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
 .approval-banner[data-risk="high"] .approval-badge::before,
 .approval-banner[data-risk="critical"] .approval-badge::before { background: var(--red); }
 .approval-tool {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 2px 7px;
   border-radius: 6px;
   background: var(--panel);
