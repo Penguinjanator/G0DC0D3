@@ -632,6 +632,20 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     projected.metacognitionBrief = String(task.routing.metacognition.compiledBrief).slice(0, 2400);
   }
   projected.execution = normalizeExecution({}, task.execution);
+  if (projectConnections.length) {
+    projected.projectConnections = projectConnections.map(c => {
+      const prefix = c.name.toUpperCase();
+      return {
+        connection: c.name,
+        label: c.label,
+        ready: Boolean(task.execution?.network),
+        granted: Boolean(c.granted),
+        usage: task.execution?.network
+          ? `Pass connection: "${c.name}" to process.run; read ${prefix}_BASE_URL and ${prefix}_API_KEY from env (temporary loopback proxy, POST /chat/completions). Never ask the owner to paste an API key or edit .env.`
+          : `Saved in Godmode, but Shell command network is off in this chat. Ask the owner to enable Shell network in Privacy — NEVER ask them to paste an API key or edit .env.`,
+      };
+    });
+  }
   projected.persona = normalizePersona(task.persona);
   projected.initialSnapshotHash = task.initialSnapshot?.snapshotHash;
   projected.verificationSummary = task.verification ? { status: task.verification.status, snapshotHash: task.verification.snapshotHash } : null;
@@ -659,7 +673,12 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     notes: [
       compactedBeforeSeq
         ? `Events through seq ${compactedBeforeSeq} were folded into task.workingSummary (hybrid structural + semantic memory) and remain searchable via task.history.`
-        : 'Omitted file contents remain available through repo.read with offset/limit. Omitted observable history remains searchable through task.history. The original objective, constraints, and chronological owner follow-ups form the current task contract.'
+        : 'Omitted file contents remain available through repo.read with offset/limit. Omitted observable history remains searchable through task.history. The original objective, constraints, and chronological owner follow-ups form the current task contract.',
+      ...(projectConnections.length
+        ? [task.execution?.network
+          ? `Saved project API connections available (${projectConnections.map(c => c.name).join(', ')}): pass connection to process.run and use <PROVIDER>_BASE_URL + <PROVIDER>_API_KEY from env. Never ask the owner for an API key in chat or .env.`
+          : `Saved project API connections exist in Godmode (${projectConnections.map(c => c.label).join(', ')}), but Shell network is currently off. If API access is needed, ask the owner to enable Shell network in Privacy — never ask for an API key in chat or .env.`]
+        : [])
     ]
   };
   if (task.importManifest) {

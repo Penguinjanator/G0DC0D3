@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { createProviderSettings } from '../src/provider-settings.mjs';
+import { buildContext } from '../src/context-builder.mjs';
+import { compileInstructionBlocks, formatCompactTurnContext, taskContextData } from '../src/prompts.mjs';
 import { bwrapCommandArgs, isSandboxSupportedPlatform, runCommand } from '../src/runner.mjs';
 import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
@@ -203,4 +205,47 @@ test('denial and ordinary shell approval cannot grant project access', {timeout:
   rt.resolveApproval(id,{...binding,decision:'deny'});
   assert.ok(rt.broker.projectConnections.list(rt.getTask(id),privacy).every(c=>!c.granted));
   assert.equal(hits,0);
+});
+
+test('saved projectConnections surface in Environment, compact context, taskContextData, and Venice proxy allows safe venice_parameters only', { skip: !isSandboxSupportedPlatform(), timeout: 90000 }, async t => {
+  const { workspace } = await fixture(t);
+  const calls = [];
+  const settings = await createProviderSettings(new Map(), keychain, {
+    fetchImpl: async (url, options) => {
+      calls.push({ url, body: JSON.parse(options.body) });
+      return Response.json({ choices: [{ message: { content: 'ok' } }] });
+    },
+  });
+  const access = settings.projectConnections;
+  const current = { ...task, workspace, objective: 'Run Venice A/B', constraints: [], checks: [], policy: { maxAttempts: 3 }, calls: 0, recoveries: 0, contractVersion: 1 };
+  const conns = access.list(current, privacy, { includeOffline: true });
+  const ctx = buildContext({ task: current, history: [], files: [], snapshotHash: 'abc', projectConnections: conns });
+  const blocks = compileInstructionBlocks(ctx);
+  assert.match(blocks.dynamicTail, /Saved project API connections:.*venice \(Venice\)/);
+  assert.match(blocks.dynamicTail, /Pass connection: "venice" to process\.run/);
+  const compact = formatCompactTurnContext(ctx);
+  assert.match(compact, /project_api_connections:[\s\S]*venice \(Venice\)/);
+  const data = taskContextData(ctx);
+  assert.ok(data.permissions.projectConnections.some(c => c.connection === 'venice' && c.ready === true));
+
+  approve(access, current, 'venice');
+  await writeFile(join(workspace, 'venice_probe.cjs'), `
+    const token = process.env.VENICE_API_KEY, base = process.env.VENICE_BASE_URL;
+    const post = body => fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    (async () => {
+      const ok = await post({ model: 'claude-opus-5-6', messages: [{ role: 'user', content: 'hi' }], venice_parameters: { include_venice_system_prompt: false } });
+      const bad = await post({ model: 'claude-opus-5-6', messages: [{ role: 'user', content: 'hi' }], venice_parameters: { enable_web_search: 'on' } });
+      console.log(JSON.stringify({ ok: ok.status, bad: bad.status }));
+    })().catch(e => { console.error(e.message); process.exitCode = 1; });
+  `);
+  const res = await access.run(current, { command: 'node venice_probe.cjs', connection: 'venice' }, { outbound: { privacy } });
+  assert.equal(res.exitCode, 0, res.stderr);
+  assert.deepEqual(JSON.parse(res.stdout.trim()), { ok: 200, bad: 400 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.venice.ai/api/v1/chat/completions');
+  assert.deepEqual(calls[0].body.venice_parameters, { include_venice_system_prompt: false });
 });
