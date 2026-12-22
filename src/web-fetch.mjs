@@ -9,10 +9,39 @@ import { decodeMappedIpv4, isPrivateIp } from './network-addresses.mjs';
 export { decodeMappedIpv4, isPrivateIp } from './network-addresses.mjs';
 
 const MAX_REDIRECTS = 6;
-const MAX_RESPONSE_BYTES = 512 * 1024;
+const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024;
 const DEFAULT_MAX_CHARS = 12000;
 const HARD_MAX_CHARS = 24000;
+const SEARCH_MIN_SPACING_MS = 1100;
+
+let searchPaceTail = Promise.resolve();
+let lastSearchStartAt = 0;
+
+function paceSearchRequest(signal) {
+  const wait = searchPaceTail.then(async () => {
+    signal?.throwIfAborted?.();
+    const delay = lastSearchStartAt + SEARCH_MIN_SPACING_MS - Date.now();
+    if (delay > 0) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener?.('abort', onAbort);
+          resolve();
+        }, delay);
+        timer.unref?.();
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+        };
+        signal?.addEventListener?.('abort', onAbort, { once: true });
+      });
+    }
+    signal?.throwIfAborted?.();
+    lastSearchStartAt = Date.now();
+  });
+  searchPaceTail = wait.catch(() => {});
+  return wait;
+}
 
 function fault(code, message) {
   return Object.assign(new Error(message), { code });
@@ -300,9 +329,10 @@ function pinnedHttpGet(targetUrl, { headers, signal, maxBytes = MAX_RESPONSE_BYT
   });
 }
 
-export async function safeWebFetch({ url, maxChars = DEFAULT_MAX_CHARS } = {}, { privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, signal, policySignal, fetchImpl = fetch, lookup = dns.lookup } = {}) {
+export async function safeWebFetch({ url, maxChars = DEFAULT_MAX_CHARS, offset = 0 } = {}, { privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, signal, policySignal, fetchImpl = fetch, lookup = dns.lookup } = {}) {
   signal = withPolicySignal(signal, policySignal);
   const boundedMax = Math.max(256, Math.min(HARD_MAX_CHARS, Number(maxChars) || DEFAULT_MAX_CHARS));
+  const startOffset = Math.max(0, Math.min(2_000_000, Math.floor(Number(offset) || 0)));
   if (networkLocked(privacy)) {
     onOutbound?.({ providerId: 'web.fetch', host: String(url || '').slice(0, 120), protocol: 'http', zdrClass: 'web-fetch', zdrFlags: [], secretsRedacted: 0, blocked: true, reason: privacy?.privateOnly ? 'Blocked by Private mode.' : 'Blocked by Local-Only privacy mode.' });
     throw fault('PRIVACY_LOCAL_ONLY', privacy?.privateOnly ? 'Private mode blocks web.fetch.' : 'Local-only inference is enabled; outbound web.fetch is blocked.');
@@ -406,14 +436,20 @@ export async function safeWebFetch({ url, maxChars = DEFAULT_MAX_CHARS } = {}, {
       title = parsed.title;
       content = parsed.text;
     }
-    const truncated = content.length > boundedMax || exceeded;
+    const totalChars = content.length;
+    const slice = content.slice(startOffset, startOffset + boundedMax);
+    const nextOffset = startOffset + slice.length < totalChars ? startOffset + slice.length : null;
+    const truncated = nextOffset !== null || exceeded;
     return {
       ok: true,
       url: currentUrl.href,
       status,
       contentType: contentType.split(';')[0].trim(),
       ...(title ? { title: title.slice(0, 200) } : {}),
-      content: content.slice(0, boundedMax),
+      content: slice,
+      offset: startOffset,
+      totalChars,
+      ...(nextOffset !== null ? { nextOffset } : {}),
       truncated
     };
   }
@@ -502,6 +538,13 @@ export async function safeWebSearch({ query, limit = 6 } = {}, { privacy = DEFAU
   const endpoint = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(safeQuery)}`;
   const timeout = AbortSignal.timeout(15000);
   const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (fetchImpl === fetch) {
+    try {
+      await paceSearchRequest(combinedSignal);
+    } catch (err) {
+      throw wrapWebTransportError(err, { signal, timeout, code: 'SEARCH_FAILED', targetLabel: 'Web search' });
+    }
+  }
   onOutbound?.({ providerId: 'web.search', host: 'html.duckduckgo.com', protocol: 'https', zdrClass: 'web-search', zdrFlags: ['duckduckgo-html'], secretsRedacted: redactedQ.count, blocked: false });
   let res, htmlBuf, exceeded;
   try {
