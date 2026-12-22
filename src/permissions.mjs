@@ -249,7 +249,7 @@ export function routineAction(task, call, permission, localPreview = false) {
   return routineShellAction(task, call) ?? permission.action;
 }
 
-export function routineShellAction(task, { name, args = {} }) {
+export function routineShellAction(task, { name, args }) {
   if (name !== 'process.run' || !args || task.workspaceMode !== 'copy' || task.planMode || task.crewMember ||
       task.fixtureId || task.extraDirectories?.length || task.execution?.enabled !== true ||
       args.connection !== undefined || (args.cwd !== undefined && args.cwd !== '.') ||
