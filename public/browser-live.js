@@ -621,7 +621,9 @@
 
   function pushAction(act) {
     if (!act || !act.action) return;
-    if (recentActions.some(a => a.time === act.time && a.action === act.action && a.x === act.x && a.y === act.y)) return;
+    const norm = v => (v == null ? '' : String(v));
+    const sameOp = a => a.action === act.action && norm(a.label) === norm(act.label) && norm(a.url) === norm(act.url) && a.x === act.x && a.y === act.y;
+    if (recentActions.some(a => sameOp(a) && (a.time === act.time || Math.abs(Number(a.time || 0) - Number(act.time || 0)) < 3000))) return;
     recentActions.unshift(act);
     if (recentActions.length > 8) recentActions.length = 8;
   }

@@ -631,6 +631,72 @@ function resultSummary(task, events, diff) {
   return `<section class="result-summary" data-review-task="${escapeHTML(task.id)}" aria-label="Result"><strong>${note}</strong>${project ? `<div>${project.note}</div>` : ''}<div>${links.join('')}${decisions.length ? `<div class="review-decisions">${decisions.join('')}</div>` : ''}</div></section>`;
 }
 
+function turnPreviewChips(conversationEvents, activeTurnStartIdx, lastReplyEvent) {
+  const successfulTool = e => e.data && e.type === 'tool.completed' && !e.data?.result?.skipped && e.data?.status !== 'failed' && e.data?.ok !== false && e.data?.result?.ok !== false;
+  const liveUrls = new Map();
+  const previewFiles = new Map();
+  const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;
+  const LOCAL_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+[^\s"'<>)\]`]*/gi;
+  const addLocalUrlCandidate = raw => {
+    const u = normalizeLocalPreviewUrl(raw);
+    if (!u) return;
+    const label = `:${u.port}${u.pathname === '/' ? '' : u.pathname}`;
+    liveUrls.delete(label);
+    liveUrls.set(label, { href: u.href, label });
+  };
+  const scanText = text => {
+    for (const raw of String(text || '').match(LOCAL_URL_RE) || []) {
+      addLocalUrlCandidate(raw.replace(/[.,;:!?]+$/, ''));
+    }
+  };
+  const scanToolForLocalUrls = ev => {
+    const { name, args, result } = ev.data;
+    if (!['process.start', 'process.logs', 'process.run', 'browser.open'].includes(name)) return;
+    if (args?.url) addLocalUrlCandidate(args.url);
+    if (result?.url) addLocalUrlCandidate(result.url);
+    scanText(result?.stdout);
+    scanText(result?.stderr);
+  };
+  let editedWebFile = false;
+  for (const ev of conversationEvents.slice(activeTurnStartIdx)) {
+    if (!successfulTool(ev)) continue;
+    scanToolForLocalUrls(ev);
+    const name = ev.data?.name || '';
+    const args = ev.data?.args || {};
+    const res = ev.data?.result || {};
+    if (name === 'repo.write' || name === 'repo.patch') {
+      const p = String(args.path || res.path || '').trim();
+      if (p && /\.(?:html?|css|mjs|cjs|jsx?|tsx?|svelte|vue)$/i.test(p)) editedWebFile = true;
+      if (p && PREVIEW_EXT_RE.test(p)) {
+        const base = p.split('/').pop() || p;
+        previewFiles.set(p, base);
+      }
+    }
+  }
+  // Only the current turn can contribute a reply link.
+  if (conversationEvents.lastIndexOf(lastReplyEvent) >= activeTurnStartIdx) {
+    scanText(lastReplyEvent.data.response?.text || lastReplyEvent.data.text);
+  }
+  const liveLimit = liveUrls.size ? 2 : 1;
+  // A follow-up edit can reuse the most recent server without restarting it.
+  if (!liveUrls.size && editedWebFile) {
+    let remaining = 40;
+    for (let i = activeTurnStartIdx - 1; i >= 0 && remaining && !liveUrls.size; i--) {
+      if (!successfulTool(conversationEvents[i])) continue;
+      remaining--;
+      scanToolForLocalUrls(conversationEvents[i]);
+    }
+  }
+  // When a live localhost server preview pill is already shown, omit redundant static .html/.htm file preview pills
+  const filteredPreviewFiles = liveUrls.size
+    ? [...previewFiles.entries()].filter(([filePath]) => !/\.html?$/i.test(filePath))
+    : [...previewFiles.entries()];
+  return [
+    ...[...liveUrls.values()].slice(-liveLimit).map(({ href, label }) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-local-preview="${escapeHTML(href)}" data-preview-label="${escapeHTML(label)}" title="Open ${escapeHTML(href)} in right sidebar">↗ Open preview · ${escapeHTML(label)}</button>`),
+    ...filteredPreviewFiles.slice(-2).map(([filePath, base]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-workspace-file="${escapeHTML(filePath)}" title="Preview ${escapeHTML(filePath)} in side panel">↗ Preview ${escapeHTML(base)}</button>`),
+  ].slice(0, 3);
+}
+
 function renderTimeline(events, total, task) {
   const panel = $('#panel-timeline');
   const openDetails = new Set($$('details[open][data-disclosure]', panel).map((element) => element.dataset.disclosure));
@@ -1057,68 +1123,7 @@ function renderTimeline(events, total, task) {
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {
-    const turnToolEvents = conversationEvents.slice(activeTurnStartIdx).filter(e => e.type === 'tool.completed' && !e.data?.result?.skipped && e.data?.status !== 'failed' && e.data?.ok !== false && e.data?.result?.ok !== false);
-    const liveUrls = new Map();
-    const previewFiles = new Map();
-    const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;
-    const LOCAL_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+[^\s"'<>)\]`]*/gi;
-    const addLocalUrlCandidate = (raw) => {
-      const cleaned = String(raw || '').trim().replace(/[.,;:!?)\]`'"]+$/, '');
-      if (!cleaned) return;
-      try {
-        const u = new URL(cleaned);
-        const h = u.hostname.toLowerCase();
-        if (['http:', 'https:'].includes(u.protocol) && ['127.0.0.1', 'localhost', '0.0.0.0', '[::1]', '::1'].includes(h)
-            && u.port && !u.username && !u.password && u.origin !== location.origin) {
-          if (h === '0.0.0.0' || h === '[::1]' || h === '::1') u.hostname = '127.0.0.1';
-          const label = `:${u.port}${u.pathname && u.pathname !== '/' ? u.pathname : ''}`;
-          // Refresh insertion order so the most recently referenced URL wins
-          liveUrls.delete(label);
-          liveUrls.set(label, { href: u.href, label });
-        }
-      } catch {}
-    };
-    const scanToolForLocalUrls = (ev) => {
-      const name = ev.data?.name || '';
-      const args = ev.data?.args || {};
-      const res = ev.data?.result || {};
-      if (name === 'process.start' || name === 'process.logs' || name === 'process.run' || name === 'browser.open') {
-        const textBlob = `${res.stdout || ''}\n${res.stderr || ''}`;
-        const candidates = [res.url, args.url, ...(textBlob.match(LOCAL_URL_RE) || [])].filter(Boolean);
-        for (const raw of candidates) addLocalUrlCandidate(raw);
-      }
-    };
-    let editedWebFile = false;
-    for (const ev of turnToolEvents) {
-      scanToolForLocalUrls(ev);
-      const name = ev.data?.name || '';
-      const args = ev.data?.args || {};
-      const res = ev.data?.result || {};
-      if (name === 'repo.write' || name === 'repo.patch') {
-        const p = String(args.path || res.path || '').trim();
-        if (p && /\.(?:html?|css|mjs|cjs|jsx?|tsx?|svelte|vue)$/i.test(p)) editedWebFile = true;
-        if (p && PREVIEW_EXT_RE.test(p)) {
-          const base = p.split('/').pop() || p;
-          previewFiles.set(p, base);
-        }
-      }
-    }
-    // Also scan the assistant's final reply text so mentioned localhost URLs always get a 1-click preview pill
-    const replyText = String(lastReplyEvent.data?.response?.text || lastReplyEvent.data?.text || '');
-    for (const raw of (replyText.match(LOCAL_URL_RE) || [])) addLocalUrlCandidate(raw);
-    // If this follow-up turn edited web files without restarting the server, carry forward the latest localhost URL from earlier in the chat
-    if (!liveUrls.size && editedWebFile) {
-      const priorEvents = conversationEvents.slice(0, activeTurnStartIdx).filter(e => e.type === 'tool.completed' && !e.data?.result?.skipped && e.data?.result?.ok !== false);
-      for (const ev of priorEvents.slice(-40)) scanToolForLocalUrls(ev);
-    }
-    // When a live localhost server preview pill is already shown, omit redundant static .html/.htm file preview pills
-    const filteredPreviewFiles = liveUrls.size
-      ? [...previewFiles.entries()].filter(([filePath]) => !/\.html?$/i.test(filePath))
-      : [...previewFiles.entries()];
-    const deliverableChips = [
-      ...[...liveUrls.values()].slice(-2).map(({ href, label }) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-local-preview="${escapeHTML(href)}" data-preview-label="${escapeHTML(label)}" title="Open ${escapeHTML(href)} in right sidebar">↗ Open preview · ${escapeHTML(label)}</button>`),
-      ...filteredPreviewFiles.slice(-2).map(([filePath, base]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-workspace-file="${escapeHTML(filePath)}" title="Preview ${escapeHTML(filePath)} in side panel">↗ Preview ${escapeHTML(base)}</button>`),
-    ].slice(0, 3);
+    const deliverableChips = turnPreviewChips(conversationEvents, activeTurnStartIdx, lastReplyEvent);
     if (deliverableChips.length) {
       messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="turn-deliverable-bar" role="group" aria-label="Try what was built">${deliverableChips.join('')}</div>`;
     }
