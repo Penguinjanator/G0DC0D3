@@ -363,6 +363,14 @@ test('short-lived detached/setsid test children that exit cleanly do not trigger
   assert.equal(clean.stdout.trim(), 'clean:0');
   assert.equal(clean.detachedObserved, false, 'Reaped detached child must not false-positive as detachedObserved');
 
+  // 1b. Sandboxed parent CAN kill its own detached child process group (same-sandbox) AND CANNOT signal host PID
+  const killGroup = await runCommand(task, {
+    command: `node -e "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{detached:true,stdio:'ignore'});setTimeout(()=>{process.kill(-c.pid,'SIGKILL');},350);c.on('exit',(_code,sig)=>{let hostErr='';try{process.kill(${process.pid},0);}catch(e){hostErr=e.code;}console.log('killed:'+sig+':host='+hostErr);process.exit(0);});"`,
+  });
+  assert.equal(killGroup.exitCode, 0, killGroup.stderr);
+  assert.match(killGroup.stdout.trim(), /^killed:SIGKILL:host=(?:EPERM|ESRCH)$/);
+  assert.equal(killGroup.detachedObserved, false, 'Parent-killed detached child must not flag detachedObserved');
+
   // 2. Real background orphan daemon that stays alive after parent exits MUST be reaped and flagged (macOS ps sampler)
   if (process.platform === 'darwin') {
     const orphan = await runCommand(task, {
