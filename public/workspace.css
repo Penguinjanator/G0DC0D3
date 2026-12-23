@@ -78,6 +78,7 @@ body { overflow: hidden; }
   content: "";
   position: absolute;
   inset: 0;
+  text-indent: 0;
   background-color: currentColor;
   -webkit-mask-position: center;
   -webkit-mask-size: contain;
