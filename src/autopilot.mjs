@@ -38,9 +38,9 @@ export function normalizeAutopilotConfig(input = {}, existing = null, { hasTwinP
   const durationMinutesRaw = input.durationMinutes ?? input.duration_minutes ?? (input.hours != null ? Number(input.hours) * 60 : undefined) ?? existing?.durationMinutes ?? fallbackMinutes;
   const durationMinutes = Math.max(1, Math.min(maxAllowedMinutes, Math.round(Number(durationMinutesRaw) || fallbackMinutes)));
 
-  const defaultMaxTurns = Math.min(120, Math.max(12, Math.round(durationMinutes / 3)));
+  const defaultMaxTurns = Math.min(400, Math.max(25, Math.round(durationMinutes)));
   const maxTurnsRaw = input.maxTurns ?? input.max_turns ?? existing?.maxTurns ?? defaultMaxTurns;
-  const maxTurns = Math.max(1, Math.min(200, Math.round(Number(maxTurnsRaw) || defaultMaxTurns)));
+  const maxTurns = Math.max(1, Math.min(500, Math.round(Number(maxTurnsRaw) || defaultMaxTurns)));
 
   const milestone = String(input.milestone ?? input.stopCondition ?? input.stop_condition ?? existing?.milestone ?? '').trim().slice(0, 1500);
   // Security: agent tool calls can never register an arbitrary shell stop_command.
@@ -260,6 +260,19 @@ export class ConversationAutopilotManager {
       task.id,
       current => {
         current.autopilot = nextAp;
+        // Scale call budget headroom with Autopilot duration for owner-started runs
+        // (respects explicitMaxCalls caps and never lets agent_tool self-inflate budgets).
+        if (source !== 'agent_tool' && !current.fixtureId && !current.policy?.explicitMaxCalls) {
+          const curMax = Number(current.policy?.maxCalls || 5000);
+          const curCalls = Number(current.calls || 0);
+          if (curMax >= 600) {
+            const neededHeadroom = Math.max(5000, Math.round(cfg.durationMinutes * 60));
+            const targetMax = Math.min(50000, Math.max(curMax, curCalls + neededHeadroom));
+            if (targetMax > curMax) {
+              current.policy = { ...(current.policy || {}), maxCalls: targetMax };
+            }
+          }
+        }
         return current;
       },
       'autopilot.started',

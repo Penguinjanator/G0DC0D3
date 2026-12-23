@@ -2969,7 +2969,7 @@ async function taskAction(action, payload = {}) {
     const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: JSON.stringify(body) });
     if (selectedData && selectedId === taskId && task) renderSelected({ ...selectedData, task }, true);
     await refresh();
-    if (action === 'resume-budget') toast('Added +300 calls and resumed.');
+    if (action === 'resume-budget') toast('Added +1500 calls and resumed.');
     if (action === 'accept') toast(task?.sourcePath && task.workspaceMode === 'copy'
       ? 'Accepted. This step did not apply files or run checks.'
       : 'Owner acceptance recorded. Check outcomes remain unchanged.');

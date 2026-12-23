@@ -1379,7 +1379,7 @@ export async function importNormalizedChat({ runtime, store, dataDir, chat, opti
     policy: {
       mode: 'adaptive',
       maxAttempts: 6,
-      maxCalls: 600,
+      maxCalls: 5000,
       maxNoProgressTurns: 3,
       requestTimeoutMs: 600000,
       strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'],
