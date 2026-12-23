@@ -1547,6 +1547,7 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
   display: block;
 }
 .bl-canvas.hidden { display: none; }
+.bl-takeover-banner:not(.hidden) ~ .bl-stage-wrap .bl-canvas { cursor: pointer; }
 .bl-empty {
   display: flex;
   flex-direction: column;

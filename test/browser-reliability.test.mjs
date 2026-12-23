@@ -161,6 +161,21 @@ test('browser reliability on changing pages and owner handoff', { timeout: 60000
     assert.equal(await evaluate('window.clicked'), 'none');
   });
 
+  await t.test('queued owner input cannot outlive a handoff', async () => {
+    await open();
+    const previous = pool.setTakeover(id, true);
+    const input = { kind: 'type', text: 'synthetic', takeoverId: previous.takeoverId };
+    const queued = pool.interact(id, input);
+    pool.setTakeover(id, false);
+    const next = pool.setTakeover(id, true);
+    try {
+      assert.notEqual(next.takeoverId, previous.takeoverId);
+      await assert.rejects(queued, { code: 'BROWSER_CONTROL_CHANGED' });
+      await assert.rejects(pool.interact(id, input), { code: 'BROWSER_CONTROL_CHANGED' });
+    } finally { pool.setTakeover(id, false); }
+    await assert.rejects(pool.interact(id, input), { code: 'BROWSER_CONTROL_CHANGED' });
+  });
+
   await t.test('owner takeover cancels queued agent input without blocking owner controls', async () => {
     await open();
     let release;

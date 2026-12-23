@@ -7,6 +7,8 @@ import { redactCredentialOutput, runCommand } from './runner.mjs';
 const supported = ['venice', 'openrouter'];
 const denied = () => Object.assign(new Error('Project API access requires an enabled saved connection, Shell network and approval for this chat.'), { code: 'PROJECT_ACCESS_REQUIRED', noEffect: true });
 const fields = new Set(['model', 'messages', 'temperature', 'max_tokens', 'max_completion_tokens', 'top_p', 'stop', 'stream', 'response_format', 'tools', 'tool_choice', 'seed', 'frequency_penalty', 'presence_penalty']);
+const veniceFields = new Set([...fields, 'venice_parameters']);
+const safeVeniceParams = new Set(['include_venice_system_prompt', 'strip_thinking_response']);
 
 async function boundedText(stream, limit) {
   const chunks = [];
@@ -83,8 +85,16 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
       res.once('close', () => client.abort());
       try {
         const body = JSON.parse(await boundedText(req, 4 * 1024 * 1024));
+        const allowedFields = name === 'venice' ? veniceFields : fields;
         if (!body || typeof body.model !== 'string' || !body.model.trim() || !Array.isArray(body.messages)
-          || body.stream || Object.keys(body).some(k => !fields.has(k))) return fail(400, 'Use non-streaming chat completions with model and messages');
+          || body.stream || Object.keys(body).some(k => !allowedFields.has(k))) return fail(400, 'Use non-streaming chat completions with model and messages');
+        if (body.venice_parameters !== undefined) {
+          const vp = body.venice_parameters;
+          if (!vp || typeof vp !== 'object' || Array.isArray(vp)
+            || Object.keys(vp).some(k => !safeVeniceParams.has(k) || typeof vp[k] !== 'boolean')) {
+            return fail(400, 'venice_parameters supports boolean include_venice_system_prompt and strip_thinking_response only');
+          }
+        }
         const policy = privacy();
         if (stop.aborted || !available(task, name, policy) || !checkTargetScope(url, policy).allowed) return fail(403, 'Access revoked');
         const key = savedKeys.get(name);

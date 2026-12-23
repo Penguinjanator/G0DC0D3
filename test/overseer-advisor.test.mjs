@@ -6,6 +6,8 @@ import path from 'node:path';
 import {
   DEFAULT_ADVISOR_SETTINGS,
   normalizeAdvisorSettings,
+  collectAdvisorSignals,
+  runAdvisorAnalysis,
 } from '../src/overseer-advisor.mjs';
 import { createApp } from '../src/server.mjs';
 
@@ -267,4 +269,41 @@ test('Overseer Advisor mines friction signals, runs LLM synthesis, applies 1-cli
     await app.close();
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('Advisor normalizes retry triggers, backfills missing prior-window traces, filters bench/fixture prompts, and semantically deduplicates proposals', async () => {
+  const fakeTasks = [
+    { id: 't1', title: 'Retry normalization', objective: 'Build feature X cleanly', status: 'waiting_input', recoveries: 4, lastIncident: { code: 'content_restriction' }, execution: { enabled: true } },
+    { id: 't2', title: 'Fixture repeat 1', objective: 'this reception app keeps double booking rooms and losing changes', sourcePath: '/tmp/fixtures/reception', status: 'completed', recoveries: 0 },
+    { id: 't3', title: 'Fixture repeat 2', objective: 'this reception app keeps double booking rooms and losing changes', sourcePath: '/tmp/bench/reception', status: 'completed', recoveries: 0 },
+  ];
+  const eventsByTask = {
+    t1: [
+      { type: 'recovery.started', data: { triggerCode: 'content_restriction', attempt: 1 } },
+      { type: 'recovery.started', data: { triggerCode: 'CONTENT_RESTRICTION', attempt: 2 } },
+    ],
+    t2: [],
+    t3: [],
+  };
+  const fakeStore = {
+    listTasks: () => fakeTasks,
+    getRecentEvents: id => eventsByTask[id] || [],
+  };
+  const signals = collectAdvisorSignals({ store: fakeStore });
+  assert.equal(signals.repeatedWorkflows.length, 0, 'Bench/fixture tasks must not produce repeatedWorkflow skill proposals');
+  assert.equal(signals.highFrictionTasks.length, 1);
+  assert.deepEqual(signals.highFrictionTasks[0].retryTriggers, { CONTENT_RESTRICTION: 4 }, 'Mixed-case triggers normalize and backfill missing prior recoveries');
+  assert.ok(signals.highFrictionTasks[0].retryTrace.length >= 2);
+
+  // Semantic dedupe collapses near-duplicate framework_idea proposals
+  const res = await runAdvisorAnalysis({
+    store: fakeStore,
+    settings: { mode: 'digest', useOverseerLlm: false, allowPromptProposals: false, allowSkillProposals: false, allowFrameworkProposals: true },
+    existingProposals: [
+      { id: 'old-1', fingerprint: 'fp-1', status: 'open', kind: 'framework_idea', impact: 'high', title: 'Populate retryTriggers and retryTrace for every retry cycle', rationale: 'Old dup', action: { type: 'log_idea', target: 'harness' } },
+      { id: 'old-2', fingerprint: 'fp-2', status: 'open', kind: 'framework_idea', impact: 'high', title: 'Populate retryTriggers and retryTrace for retry cycles', rationale: 'Near dup', action: { type: 'log_idea', target: 'harness' } },
+    ],
+  });
+  const matching = res.proposals.filter(p => /retryTriggers/i.test(p.title));
+  assert.equal(matching.length, 1, 'Semantically duplicate open proposals must collapse to one');
 });

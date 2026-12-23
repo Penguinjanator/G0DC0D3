@@ -822,3 +822,28 @@ test('navigating browser.open A -> B -> A is stateful and clears prior page eval
   const t3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...t2.recent.values()]);
   assert.equal(t3.take({ ...openA, id: 'open-a-return' }), null);
 });
+
+test('linear unfiltered task.history pagination with advancing afterSeq is intercepted and trips circuit breaker', () => {
+  const h = (id, afterSeq, query) => ({ id, name: 'task.history', args: { limit: 20, afterSeq, ...(query ? { query } : {}) } });
+  const t1 = new ToolLoop(READ_ONLY_TOOLS, 1);
+  assert.equal(t1.take(h('h1', 10442)), null);
+  const t2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  assert.equal(t2.take(h('h2', 10454)), null);
+  // 3rd unfiltered pagination is coached to use a query
+  const t3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...t2.recent.values()]);
+  const coached = t3.take(h('h3', 10466));
+  assert.equal(coached.code, 'HISTORY_PAGINATION_LIMIT');
+  assert.equal(t3.tripped, null);
+  // 4th unfiltered pagination trips circuit breaker
+  const t4 = new ToolLoop(READ_ONLY_TOOLS, 4, [...t3.recent.values()]);
+  const tripped = t4.take(h('h4', 10476));
+  assert.equal(tripped.error.code, 'CIRCUIT_BREAKER_TRIGGERED');
+  assert.ok(t4.tripped);
+  // Targeted query calls remain allowed up to 4 within the window, and reset after a state-changing action
+  const q1 = new ToolLoop(READ_ONLY_TOOLS, 1);
+  assert.equal(q1.take(h('q1', 100, 'ssh')), null);
+  const q2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...q1.recent.values()]);
+  assert.equal(q2.take(h('q2', 200, 'spore')), null);
+  const q3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...q2.recent.values()]);
+  assert.equal(q3.take(h('q3', 300, 'proxy')), null);
+});

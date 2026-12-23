@@ -349,3 +349,33 @@ test('model turns and worktree proposals reject redirects before a second server
   assert.equal(original, 2);
   assert.equal(redirected, 0);
 });
+
+test('short-lived detached/setsid test children that exit cleanly do not trigger detachedObserved, while surviving orphan daemons do', { skip: process.platform === 'win32' || !isSandboxSupportedPlatform() }, async t => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'g0dc0d3-detached-')));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const task = { id: 'detached-test', workspace: dir, execution: { enabled: true, network: false, timeoutMs: 10000 } };
+
+  // 1. Foreground test spawns a detached/new-session child, lets it run across a 250ms sample tick, then waits for it to exit cleanly
+  const clean = await runCommand(task, {
+    command: `node -e "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>process.exit(0),450)'],{detached:true,stdio:'ignore'});c.on('exit',code=>{console.log('clean:'+code);process.exit(code);});"`,
+  });
+  assert.equal(clean.exitCode, 0, clean.stderr);
+  assert.equal(clean.stdout.trim(), 'clean:0');
+  assert.equal(clean.detachedObserved, false, 'Reaped detached child must not false-positive as detachedObserved');
+
+  // 1b. Sandboxed parent CAN kill its own detached child process group (same-sandbox) AND CANNOT signal host PID
+  const killGroup = await runCommand(task, {
+    command: `node -e "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{detached:true,stdio:'ignore'});setTimeout(()=>{process.kill(-c.pid,'SIGKILL');},350);c.on('exit',(_code,sig)=>{let hostErr='';try{process.kill(${process.pid},0);}catch(e){hostErr=e.code;}console.log('killed:'+sig+':host='+hostErr);process.exit(0);});"`,
+  });
+  assert.equal(killGroup.exitCode, 0, killGroup.stderr);
+  assert.match(killGroup.stdout.trim(), /^killed:SIGKILL:host=(?:EPERM|ESRCH)$/);
+  assert.equal(killGroup.detachedObserved, false, 'Parent-killed detached child must not flag detachedObserved');
+
+  // 2. Real background orphan daemon that stays alive after parent exits MUST be reaped and flagged (macOS ps sampler)
+  if (process.platform === 'darwin') {
+    const orphan = await runCommand(task, {
+      command: `node -e "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{detached:true,stdio:'ignore'});c.unref();setTimeout(()=>process.exit(0),450);"`,
+    });
+    assert.equal(orphan.detachedObserved, true, 'Surviving detached orphan must be killed and flagged as detachedObserved');
+  }
+});

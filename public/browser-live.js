@@ -90,7 +90,7 @@
         </div>
       </div>
       <div class="bl-takeover-banner hidden" id="bl-takeover-banner">
-        <span><svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.4L3.3 16a2 2 0 0 1 2.8-2.8L8 15"/></svg> <strong>Human Control Active</strong> — click or type directly on the viewport below (or pop out) for logins &amp; 2FA. Agent waits until resumed.</span>
+        <span><svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.4L3.3 16a2 2 0 0 1 2.8-2.8L8 15"/></svg> <strong>You control this page.</strong> Click, type, paste or scroll. Agent browser actions are paused.</span>
         <button type="button" class="button button-primary" id="bl-resume-agent">▶ Resume Agent</button>
       </div>
       <div class="bl-window-banner hidden" id="bl-window-banner">
@@ -178,16 +178,36 @@
     }
 
     const canvasEl = dock.querySelector('#browser-live-canvas');
-    canvasEl?.addEventListener('click', (e) => {
-      if (!statusData?.active || !statusData?.takeover || !lastDrawBox || !currentTaskId) return;
+    function viewportPoint(e) {
+      if (!statusData?.active || !statusData.takeover || !lastDrawBox || !currentTaskId || takeoverBusy) return null;
       const rect = canvasEl.getBoundingClientRect();
-      const cx = e.clientX - rect.left;
-      const cy = e.clientY - rect.top;
       const { ox, oy, drawW, drawH, vpW, vpH } = lastDrawBox;
-      if (cx < ox || cx > ox + drawW || cy < oy || cy > oy + drawH) return;
-      const vx = Math.round(((cx - ox) / drawW) * vpW);
-      const vy = Math.round(((cy - oy) / drawH) * vpH);
-      sendInteraction({ kind: 'click', x: vx, y: vy });
+      const x = (e.clientX - rect.left - ox) / drawW;
+      const y = (e.clientY - rect.top - oy) / drawH;
+      if (x < 0 || x >= 1 || y < 0 || y >= 1) return null;
+      return { x: Math.floor(x * vpW), y: Math.floor(y * vpH) };
+    }
+    canvasEl?.addEventListener('click', e => {
+      const point = viewportPoint(e);
+      if (!point) return;
+      canvasEl.focus({ preventScroll: true });
+      sendInteraction({ kind: 'click', ...point });
+    });
+    canvasEl?.addEventListener('wheel', e => {
+      const point = viewportPoint(e);
+      if (!point || !e.deltaY || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? lastDrawBox.vpH : 1;
+      sendInteraction({ kind: 'scroll', ...point, deltaY: e.deltaY * unit });
+    }, { passive: false });
+    canvasEl?.addEventListener('paste', e => {
+      if (!statusData?.takeover || document.activeElement !== canvasEl || takeoverBusy) return;
+      const text = e.clipboardData?.getData('text/plain');
+      if (!text) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (text.length > 1000) return window.toast?.('Paste up to 1,000 characters at a time.');
+      sendInteraction({ kind: 'type', text });
     });
     canvasEl?.setAttribute('tabindex', '0');
     canvasEl?.addEventListener('keydown', (e) => {
@@ -291,11 +311,16 @@
     const modeBtn = document.getElementById('bl-mode-toggle');
     if (modeBtn) {
       modeBtn.disabled = modeBusy;
-      modeBtn.innerHTML = modeBusy
-        ? '<span>Switching…</span>'
-        : visibleWin
-          ? '<svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg><span>Dock</span>'
-          : '<svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span>Pop Out</span>';
+      // A frame may arrive between pointerdown and pointerup. Keep the hit target mounted.
+      const mode = modeBusy ? 'switching' : visibleWin ? 'window' : 'dock';
+      if (modeBtn.dataset.mode !== mode) {
+        modeBtn.dataset.mode = mode;
+        modeBtn.innerHTML = modeBusy
+          ? '<span>Switching…</span>'
+          : visibleWin
+            ? '<svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg><span>Dock</span>'
+            : '<svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span>Pop Out</span>';
+      }
       modeBtn.title = visibleWin
         ? 'Dock this session back into the side panel (preserves page & cookies)'
         : 'Pop out into a separate Chromium window (preserves page & cookies)';
@@ -319,10 +344,12 @@
     const isTakeover = Boolean(active && statusData?.takeover);
     if (takeoverBtn) {
       takeoverBtn.classList.toggle('hidden', !active);
-      takeoverBtn.classList.toggle('is-active', isTakeover);
-      takeoverBtn.innerHTML = isTakeover
-        ? '<span aria-hidden="true">▶</span><span>Resume Agent</span>'
-        : '<svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.4L3.3 16a2 2 0 0 1 2.8-2.8L8 15"/></svg><span>Take Over</span>';
+      if (takeoverBtn.classList.contains('is-active') !== isTakeover) {
+        takeoverBtn.classList.toggle('is-active', isTakeover);
+        takeoverBtn.querySelector('span').textContent = isTakeover ? 'Resume Agent' : 'Take Over';
+        takeoverBtn.title = isTakeover ? 'Return browser control to the agent' : 'Pause agent browser actions and interact with this page';
+      }
+      takeoverBtn.setAttribute('aria-pressed', String(isTakeover));
     }
     if (takeoverBanner) takeoverBanner.classList.toggle('hidden', !isTakeover);
 
@@ -621,7 +648,9 @@
 
   function pushAction(act) {
     if (!act || !act.action) return;
-    if (recentActions.some(a => a.time === act.time && a.action === act.action && a.x === act.x && a.y === act.y)) return;
+    const norm = v => (v == null ? '' : String(v));
+    const sameOp = a => a.action === act.action && norm(a.label) === norm(act.label) && norm(a.url) === norm(act.url) && a.x === act.x && a.y === act.y;
+    if (recentActions.some(a => sameOp(a) && (a.time === act.time || Math.abs(Number(a.time || 0) - Number(act.time || 0)) < 3000))) return;
     recentActions.unshift(act);
     if (recentActions.length > 8) recentActions.length = 8;
   }
@@ -728,8 +757,12 @@
     if (!taskId || takeoverBusy) return;
     takeoverBusy = true;
     const btn = document.getElementById('bl-takeover-toggle');
+    const resume = document.getElementById('bl-resume-agent');
     if (btn) btn.disabled = true;
+    if (resume) resume.disabled = true;
     try {
+      if (!active) await inputDrain;
+      if (taskId !== currentTaskId) return;
       const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/browser/takeover`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
@@ -738,25 +771,55 @@
       const nextStatus = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(nextStatus.error || 'Could not toggle browser takeover.');
       if (taskId !== currentTaskId) return;
+      statusSeq++; // Invalidate status reads started before the handoff.
       statusData = nextStatus;
       renderUI();
       if (active) {
         document.getElementById('browser-live-canvas')?.focus?.();
-        if (typeof window.toast === 'function') window.toast('Human takeover active — agent paused until you click Resume Agent.');
       } else {
-        if (typeof window.toast === 'function') window.toast('▶ Agent resumed browser control.');
+        if (typeof window.toast === 'function') window.toast('Browser control returned to the agent.');
       }
     } catch (err) {
       if (typeof window.toast === 'function') window.toast(err?.message || 'Could not toggle browser takeover.');
     } finally {
       takeoverBusy = false;
       if (btn && btn.isConnected) btn.disabled = false;
+      if (resume && resume.isConnected) resume.disabled = false;
     }
   }
 
-  async function sendInteraction(payload) {
-    const taskId = currentTaskId;
-    if (!taskId) return;
+  // Keep clicks and keystrokes ordered, coalescing adjacent typing and trackpad bursts.
+  const inputs = [];
+  let inputDrain = null;
+  function sendInteraction(payload) {
+    if (takeoverBusy || !statusData?.active || !statusData.takeover || !currentTaskId) return;
+    const taskId = currentTaskId, takeoverId = statusData.takeoverId;
+    const last = inputs.at(-1);
+    if (last && last.taskId === taskId && last.takeoverId === takeoverId && last.kind === payload.kind) {
+      if (last.kind === 'type' && last.text.length + payload.text.length <= 1000) {
+        last.text += payload.text;
+        return;
+      }
+      if (last.kind === 'scroll' && Math.sign(last.deltaY) === Math.sign(payload.deltaY)) {
+        last.deltaY += payload.deltaY;
+        return;
+      }
+    }
+    inputs.push({ taskId, takeoverId, ...payload });
+    inputDrain ??= drainInput();
+  }
+
+  async function drainInput() {
+    try {
+      while (inputs.length) {
+        const { taskId, ...payload } = inputs.shift();
+        if (taskId === currentTaskId && statusData?.takeover && payload.takeoverId === statusData.takeoverId)
+          await postInteraction(taskId, payload);
+      }
+    } finally { inputDrain = null; }
+  }
+
+  async function postInteraction(taskId, payload) {
     try {
       const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/browser/interact`, {
         method: 'POST',
@@ -765,13 +828,14 @@
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : json.error?.message || 'Browser input failed.');
-      if (taskId !== currentTaskId) return;
-      if (json.status) statusData = json.status;
+      if (taskId !== currentTaskId || !statusData?.takeover || statusData.takeoverId !== payload.takeoverId) return;
       const seq = Number(json.status?.frameSeq) || 0;
       fetchFrame(`/api/tasks/${encodeURIComponent(taskId)}/browser/frame?v=${seq || Date.now()}`, seq, taskId);
       if (groundingOn) void refreshGrounding();
     } catch (err) {
-      if (taskId === currentTaskId && Date.now() - lastInteractionErrorAt > 2000) {
+      if (taskId !== currentTaskId || payload.takeoverId !== statusData?.takeoverId) return;
+      inputs.length = 0; // A failed click must not send queued text to the previous field.
+      if (Date.now() - lastInteractionErrorAt > 2000) {
         lastInteractionErrorAt = Date.now();
         window.toast?.(err?.message || 'Browser input failed. Check the connection and try again.');
       }
@@ -909,6 +973,7 @@
     const changed = nextId !== currentTaskId;
     if (changed) {
       if (currentTaskId && isOpenState) setScreencast(currentTaskId, false);
+      inputs.length = 0;
       currentTaskId = nextId;
       frameLoadGen++;
       frameInFlight = false;
@@ -939,6 +1004,8 @@
     if (!delta || !currentTaskId) return;
     if (delta.taskId && delta.taskId !== currentTaskId) return;
     if (delta.type === 'browser.closed') {
+      inputs.length = 0;
+      statusSeq++;
       frameLoadGen++;
       frameInFlight = false;
       pendingFrameUrl = null;
@@ -954,8 +1021,10 @@
       return;
     }
     if (delta.type === 'browser.status' || delta.type === 'browser.activity' || delta.type === 'browser.frame') {
+      if (typeof delta.takeover === 'boolean') statusSeq++;
       statusData = {
         ...(statusData || {}),
+        takeoverId: typeof delta.takeover === 'boolean' ? delta.takeoverId : statusData?.takeoverId,
         active: delta.active !== false,
         headless: typeof delta.headless === 'boolean' ? delta.headless : (statusData?.headless ?? true),
         visibleWindow: typeof delta.headless === 'boolean' ? !delta.headless : (statusData?.visibleWindow ?? false),

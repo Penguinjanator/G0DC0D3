@@ -950,6 +950,23 @@ async function resolveCatalogSelection(entry) {
 }
 
 $('#venice-refresh')?.addEventListener('click', () => loadVeniceCatalog(true));
+$('#model-picker-refresh')?.addEventListener('click', async () => {
+  const btn = $('#model-picker-refresh');
+  if (btn) btn.disabled = true;
+  try {
+    await Promise.all([
+      loadVeniceCatalog(true),
+      typeof loadOpenRouterCatalog === 'function' ? loadOpenRouterCatalog(true) : Promise.resolve(),
+      typeof loadDirectProviderCatalog === 'function'
+        ? Promise.all(['openai', 'anthropic', 'xai', 'gemini', 'meta'].map(p => loadDirectProviderCatalog(p, true)))
+        : Promise.resolve(),
+    ]);
+    if ($('#model-picker')?.open) renderModelPicker();
+    if (typeof toast === 'function') toast('Model catalogs refreshed.');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
 $('#venice-list')?.addEventListener('click', async event => {
   const button = event.target.closest('[data-venice-use]');
   if (!button || button.disabled || routeBusy) return;
