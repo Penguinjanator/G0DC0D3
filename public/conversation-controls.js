@@ -111,17 +111,18 @@ document.body.insertAdjacentHTML('beforeend', `
   <dialog id="generation-dialog" class="modal generation-modal" aria-labelledby="generation-title">
     <div class="modal-header"><h2 id="generation-title">Tune</h2><button type="button" class="icon-button" data-close="generation-dialog" aria-label="Close tune dialog">×</button></div>
     <div class="params-modal-tabs" role="tablist" aria-label="Tune sections">
-      <button type="button" class="params-tab-pill is-active" role="tab" aria-selected="true" data-params-tab="sampling">Params</button>
-      <button type="button" class="params-tab-pill" role="tab" aria-selected="false" data-params-tab="system">System Prompts</button>
-      <button type="button" class="params-tab-pill" role="tab" aria-selected="false" data-params-tab="prefill">Prefill</button>
+      <button type="button" class="params-tab-pill is-active" role="tab" id="tune-tab-sampling" aria-controls="generation-form" aria-selected="true" data-params-tab="sampling">Params</button>
+      <button type="button" class="params-tab-pill" role="tab" id="tune-tab-system" aria-controls="params-system" aria-selected="false" data-params-tab="system">System Prompts</button>
+      <button type="button" class="params-tab-pill" role="tab" id="tune-tab-prefill" aria-controls="params-prefill" aria-selected="false" data-params-tab="prefill">Prefill</button>
     </div>
-    <form id="generation-form" class="params-tab-panel" data-params-panel="sampling">
+    <p id="params-scope" class="field-help" hidden>Changes apply to all chats on this device. <button type="button" id="params-retry" class="button button-quiet" hidden>Retry</button></p>
+    <form id="generation-form" class="params-tab-panel" role="tabpanel" aria-labelledby="tune-tab-sampling" data-params-panel="sampling">
       <details class="run-disclosure"><summary>Run details</summary><div id="generation-run"></div></details>
       <p class="field-help" id="generation-help"></p><div class="generation-fields">${generationFields.map(([key,label,min,max,step]) => `<label class="field-label" for="generation-${key}">${label}<input id="generation-${key}" name="${key}" type="number" min="${min}" max="${max}" step="${step}" placeholder="Model default"></label>`).join('')}</div>
       <p class="field-help">Drag a slider or type an exact value. Reset leaves the parameter at its default. Model limits are refreshed automatically. Seed is a repeatability hint; results may still vary.</p>
       <p id="generation-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="button" id="generation-reset" class="button button-secondary">Use model defaults</button><button type="submit" class="button button-primary">Save controls</button></div>
     </form>
-    <div class="params-tab-panel hidden" data-params-panel="system">
+    <div class="params-tab-panel hidden" id="params-system" role="tabpanel" aria-labelledby="tune-tab-system" data-params-panel="system">
       <div class="params-sys-head">
         <label class="visually-hidden" for="params-sys-select">Choose system prompt</label>
         <select id="params-sys-select" class="params-sys-select"></select>
@@ -135,7 +136,7 @@ document.body.insertAdjacentHTML('beforeend', `
         <button type="button" id="params-sys-save" class="button button-primary">Save prompt</button>
       </div>
     </div>
-    <div class="params-tab-panel hidden" data-params-panel="prefill">
+    <div class="params-tab-panel hidden" id="params-prefill" role="tabpanel" aria-labelledby="tune-tab-prefill" data-params-panel="prefill">
       <div class="params-sys-head">
         <label class="params-prefill-toggle"><input type="checkbox" id="params-prefill-enabled" class="toggle" role="switch"><span>Enable message shaping &amp; prefills</span></label>
         <button type="button" class="button button-quiet" id="params-prefill-full" title="Open full Prefill Lab in Settings">Full lab ↗</button>
@@ -148,7 +149,7 @@ document.body.insertAdjacentHTML('beforeend', `
       </div>
       <p class="field-help" id="params-prefill-status" role="status"></p>
       <div class="conversation-dialog-actions">
-        <button type="button" id="params-prefill-reset" class="button button-secondary">Reset prefills</button>
+        <button type="button" id="params-prefill-reset" class="button button-secondary" title="Reset all message shaping, including advanced fields in the full lab">Reset all prefills</button>
         <button type="button" id="params-prefill-save" class="button button-primary">Save prefills</button>
       </div>
     </div>
@@ -344,158 +345,166 @@ let paramsModalTab = (() => {
     return ['sampling', 'system', 'prefill'].includes(saved) ? saved : 'sampling';
   } catch { return 'sampling'; }
 })();
-let paramsTransparencyCache = null;
+const tuneDialog = $('#generation-dialog');
+const tuneSelect = $('#params-sys-select');
+const tuneFields = {
+  systemPrefix: $('#params-prefill-sys-prefix'),
+  systemSuffix: $('#params-prefill-sys-suffix'),
+  reasoningPrefill: $('#params-prefill-reasoning'),
+  assistantPrefill: $('#params-prefill-assistant'),
+};
 
 function setParamsModalTab(tab) {
   paramsModalTab = ['sampling', 'system', 'prefill'].includes(tab) ? tab : 'sampling';
   try { localStorage.setItem(PARAMS_TAB_KEY, paramsModalTab); } catch {}
-  document.querySelectorAll('[data-params-tab]').forEach(btn => {
+  tuneDialog.querySelectorAll('[data-params-tab]').forEach(btn => {
     const active = btn.dataset.paramsTab === paramsModalTab;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
   });
-  document.querySelectorAll('[data-params-panel]').forEach(panel => {
+  tuneDialog.querySelectorAll('[data-params-panel]').forEach(panel => {
     panel.classList.toggle('hidden', panel.dataset.paramsPanel !== paramsModalTab);
   });
+  $('#params-scope').hidden = paramsModalTab === 'sampling';
   if (paramsModalTab !== 'sampling') void loadParamsTransparency();
 }
 
-function renderParamsTransparency() {
-  const data = paramsTransparencyCache;
-  if (!data) return;
-  const prompts = Array.isArray(data.prompts) ? data.prompts : [];
-  const select = $('#params-sys-select');
-  const input = $('#params-sys-input');
-  const desc = $('#params-sys-desc');
-  if (select && prompts.length) {
-    const prevId = select.value;
-    select.replaceChildren(...prompts.map(p => {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.title + (p.overridden ? ' · Customized' : '');
-      return opt;
-    }));
-    const chosenId = prompts.some(p => p.id === prevId) ? prevId : (prompts.find(p => p.id === 'customAppend')?.id || prompts[0].id);
-    select.value = chosenId;
-    const chosen = prompts.find(p => p.id === chosenId) || prompts[0];
-    if (input) input.value = chosen?.value || '';
-    if (desc) desc.textContent = chosen?.description || 'Applies to live system prompts.';
-  }
-  const inj = data.injections || {};
-  if ($('#params-prefill-enabled')) $('#params-prefill-enabled').checked = Boolean(inj.enabled);
-  if ($('#params-prefill-sys-prefix')) $('#params-prefill-sys-prefix').value = inj.systemPrefix || '';
-  if ($('#params-prefill-sys-suffix')) $('#params-prefill-sys-suffix').value = inj.systemSuffix || '';
-  if ($('#params-prefill-reasoning')) $('#params-prefill-reasoning').value = inj.reasoningPrefill || '';
-  if ($('#params-prefill-assistant')) $('#params-prefill-assistant').value = inj.assistantPrefill || '';
-}
-
-async function loadParamsTransparency(force = false) {
-  if (!force && paramsTransparencyCache) { renderParamsTransparency(); return; }
-  const statusEl = paramsModalTab === 'prefill' ? $('#params-prefill-status') : $('#params-sys-status');
-  if (statusEl) statusEl.textContent = 'Loading…';
-  try {
-    const qs = selectedId ? `?taskId=${encodeURIComponent(selectedId)}` : '';
-    paramsTransparencyCache = await api(`/api/transparency${qs}`);
-    renderParamsTransparency();
-    if (statusEl) statusEl.textContent = '';
-  } catch (err) {
-    if (statusEl) statusEl.textContent = err.message || 'Could not load system prompts.';
+function lockTuneEditors(locked) {
+  for (const panel of tuneDialog.querySelectorAll('[data-params-panel]:not([data-params-panel="sampling"])')) {
+    for (const el of panel.querySelectorAll('input, select, textarea, .conversation-dialog-actions button')) el.disabled = locked;
   }
 }
 
-$('#generation-dialog')?.addEventListener('click', event => {
-  const tabBtn = event.target.closest('[data-params-tab]');
-  if (tabBtn) setParamsModalTab(tabBtn.dataset.paramsTab);
-});
-$('#params-sys-select')?.addEventListener('change', () => {
-  const prompts = paramsTransparencyCache?.prompts || [];
-  const chosen = prompts.find(p => p.id === $('#params-sys-select').value);
-  if ($('#params-sys-input')) $('#params-sys-input').value = chosen?.value || '';
-  if ($('#params-sys-desc')) $('#params-sys-desc').textContent = chosen?.description || '';
-  if ($('#params-sys-status')) $('#params-sys-status').textContent = '';
-});
-$('#params-sys-save')?.addEventListener('click', async () => {
-  const id = $('#params-sys-select')?.value;
-  if (!id) return;
-  const val = $('#params-sys-input')?.value ?? '';
-  const btn = $('#params-sys-save');
-  const statusEl = $('#params-sys-status');
-  btn.disabled = true;
+function showTunePrompt() {
+  const prompt = generationContext.prompts?.find(p => p.id === tuneSelect.value);
+  $('#params-sys-input').value = prompt?.value ?? '';
+  $('#params-sys-desc').textContent = prompt?.description ?? '';
+  $('#params-sys-status').textContent = '';
+}
+
+function showTunePrefill(injections) {
+  $('#params-prefill-enabled').checked = injections.enabled;
+  for (const [key, field] of Object.entries(tuneFields)) field.value = injections[key] ?? '';
+}
+
+function clearTuneEditors() {
+  lockTuneEditors(true);
+  tuneSelect.replaceChildren();
+  $('#params-sys-input').value = '';
+  $('#params-sys-desc').textContent = '';
+  showTunePrefill({ enabled: false });
+  $('#params-sys-status').textContent = $('#params-prefill-status').textContent = '';
+  $('#params-retry').hidden = true;
+}
+
+function tunePromptLabel(prompt) {
+  return prompt.title + (prompt.overridden ? ' · Customized' : '');
+}
+
+async function loadParamsTransparency() {
+  const ctx = generationContext;
+  if (!ctx || ctx.prompts || ctx.tuneBusy) return;
+  ctx.tuneBusy = true;
+  $('#params-retry').hidden = true;
+  $('#params-sys-status').textContent = $('#params-prefill-status').textContent = 'Loading…';
   try {
-    const qs = selectedId ? `?taskId=${encodeURIComponent(selectedId)}` : '';
-    paramsTransparencyCache = await api(`/api/transparency${qs}`, { method: 'PATCH', body: JSON.stringify({ prompts: { [id]: val } }) });
-    renderParamsTransparency();
-    if (statusEl) statusEl.textContent = 'Saved — takes effect on the next turn.';
-    if (typeof toast === 'function') toast('System prompt saved.');
+    const { prompts, injections } = await api('/api/transparency');
+    if (ctx !== generationContext || !tuneDialog.open) return;
+    if (!Array.isArray(prompts) || !prompts.length || prompts.some(p => !p?.id || typeof p.value !== 'string')
+        || typeof injections?.enabled !== 'boolean' || Object.keys(tuneFields).some(key => typeof injections[key] !== 'string')) {
+      throw new Error('Could not load Tune settings.');
+    }
+    tuneSelect.replaceChildren(...prompts.map(p => new Option(tunePromptLabel(p), p.id)));
+    tuneSelect.value = prompts.find(p => p.id === 'customAppend')?.id ?? prompts[0].id;
+    ctx.prompts = prompts;
+    showTunePrompt();
+    showTunePrefill(injections);
+    $('#params-prefill-status').textContent = '';
+    lockTuneEditors(false);
   } catch (err) {
-    if (statusEl) statusEl.textContent = err.message;
-  } finally { btn.disabled = false; }
-});
-$('#params-sys-reset')?.addEventListener('click', async () => {
-  const id = $('#params-sys-select')?.value;
-  if (!id) return;
-  const btn = $('#params-sys-reset');
-  const statusEl = $('#params-sys-status');
-  btn.disabled = true;
+    if (ctx !== generationContext || !tuneDialog.open) return;
+    $('#params-sys-status').textContent = $('#params-prefill-status').textContent = err.message;
+    $('#params-retry').hidden = false;
+  } finally { ctx.tuneBusy = false; }
+}
+
+async function saveTuneSettings(section, reset) {
+  const ctx = generationContext;
+  if (!tuneDialog.open || !ctx?.prompts || ctx.tuneBusy) return;
+  const isPrompt = section === 'sys';
+  const id = tuneSelect.value;
+  const status = $(`#params-${section}-status`);
+  let body;
+  if (isPrompt) {
+    body = reset ? { promptId: id } : { prompts: { [id]: $('#params-sys-input').value } };
+  } else {
+    // Leave advanced fields in the full lab untouched on quick saves.
+    const injections = { enabled: $('#params-prefill-enabled').checked };
+    for (const [key, field] of Object.entries(tuneFields)) injections[key] = field.value;
+    body = reset ? { scope: 'injections' } : { injections };
+  }
+  ctx.tuneBusy = true;
+  lockTuneEditors(true);
+  status.textContent = reset ? 'Resetting…' : 'Saving…';
   try {
-    const qs = selectedId ? `?taskId=${encodeURIComponent(selectedId)}` : '';
-    paramsTransparencyCache = await api(`/api/transparency/reset${qs}`, { method: 'POST', body: JSON.stringify({ promptId: id }) });
-    renderParamsTransparency();
-    if (statusEl) statusEl.textContent = 'Restored to default.';
-    if (typeof toast === 'function') toast('System prompt reset.');
-  } catch (err) {
-    if (statusEl) statusEl.textContent = err.message;
-  } finally { btn.disabled = false; }
-});
-$('#params-sys-full')?.addEventListener('click', () => {
-  $('#generation-dialog')?.close();
-  if (typeof openSettings === 'function') openSettings('system', { subtab: 'prompts' });
-});
-$('#params-prefill-save')?.addEventListener('click', async () => {
-  const btn = $('#params-prefill-save');
-  const statusEl = $('#params-prefill-status');
-  btn.disabled = true;
-  try {
-    const qs = selectedId ? `?taskId=${encodeURIComponent(selectedId)}` : '';
-    const existingInj = paramsTransparencyCache?.injections || {};
-    paramsTransparencyCache = await api(`/api/transparency${qs}`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        injections: {
-          ...existingInj,
-          enabled: Boolean($('#params-prefill-enabled')?.checked),
-          systemPrefix: $('#params-prefill-sys-prefix')?.value || '',
-          systemSuffix: $('#params-prefill-sys-suffix')?.value || '',
-          reasoningPrefill: $('#params-prefill-reasoning')?.value || '',
-          assistantPrefill: $('#params-prefill-assistant')?.value || '',
-        },
-      }),
+    const data = await api(reset ? '/api/transparency/reset' : '/api/transparency', {
+      method: reset ? 'POST' : 'PATCH', body: JSON.stringify(body),
     });
-    renderParamsTransparency();
-    if (statusEl) statusEl.textContent = 'Prefills saved — takes effect on the next turn.';
-    if (typeof toast === 'function') toast('Prefills saved.');
+    if (ctx !== generationContext || !tuneDialog.open) return;
+    // Only refresh the field group we wrote. Other prompts and tabs may have drafts.
+    if (isPrompt) {
+      const prompt = data.prompts.find(p => p.id === id);
+      ctx.prompts[tuneSelect.selectedIndex] = prompt;
+      tuneSelect.selectedOptions[0].textContent = tunePromptLabel(prompt);
+      showTunePrompt();
+    } else {
+      showTunePrefill(data.injections);
+    }
+    status.textContent = reset ? 'Restored to defaults.' : 'Saved for all chats. Applies on the next turn.';
   } catch (err) {
-    if (statusEl) statusEl.textContent = err.message;
-  } finally { btn.disabled = false; }
+    if (ctx === generationContext && tuneDialog.open) status.textContent = err.message;
+  } finally {
+    ctx.tuneBusy = false;
+    if (ctx === generationContext && tuneDialog.open) lockTuneEditors(false);
+  }
+}
+
+tuneDialog.addEventListener('close', () => {
+  if (tuneDialog.open) return;
+  if (generationContext) delete generationContext.prompts;
+  clearTuneEditors();
 });
-$('#params-prefill-reset')?.addEventListener('click', async () => {
-  const btn = $('#params-prefill-reset');
-  const statusEl = $('#params-prefill-status');
-  btn.disabled = true;
-  try {
-    const qs = selectedId ? `?taskId=${encodeURIComponent(selectedId)}` : '';
-    paramsTransparencyCache = await api(`/api/transparency/reset${qs}`, { method: 'POST', body: JSON.stringify({ injections: true }) });
-    renderParamsTransparency();
-    if (statusEl) statusEl.textContent = 'Prefills reset.';
-    if (typeof toast === 'function') toast('Prefills reset.');
-  } catch (err) {
-    if (statusEl) statusEl.textContent = err.message;
-  } finally { btn.disabled = false; }
+tuneDialog.addEventListener('click', event => {
+  const tab = event.target.closest('[data-params-tab]');
+  if (tab) setParamsModalTab(tab.dataset.paramsTab);
 });
-$('#params-prefill-full')?.addEventListener('click', () => {
-  $('#generation-dialog')?.close();
-  if (typeof openSettings === 'function') openSettings('system', { subtab: 'lab' });
+tuneDialog.addEventListener('keydown', event => {
+  if (!event.target.matches('[data-params-tab]')) return;
+  const tabs = [...tuneDialog.querySelectorAll('[data-params-tab]')];
+  const i = tabs.indexOf(event.target);
+  const index = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+  if (!Number.isInteger(index)) return;
+  event.preventDefault();
+  tabs[index].click();
+  tabs[index].focus();
 });
+$('#params-retry').addEventListener('click', loadParamsTransparency);
+tuneSelect.addEventListener('change', showTunePrompt);
+$('#params-sys-input').addEventListener('input', event => {
+  const prompt = generationContext?.prompts?.[tuneSelect.selectedIndex];
+  if (prompt) prompt.value = event.target.value;
+  $('#params-sys-status').textContent = '';
+});
+$('[data-params-panel="prefill"]').addEventListener('input', () => { $('#params-prefill-status').textContent = ''; });
+for (const section of ['sys', 'prefill']) {
+  $(`#params-${section}-save`).addEventListener('click', () => saveTuneSettings(section, false));
+  $(`#params-${section}-reset`).addEventListener('click', () => saveTuneSettings(section, true));
+  $(`#params-${section}-full`).addEventListener('click', () => {
+    tuneDialog.close();
+    openSettings('developer', { subtab: section === 'sys' ? 'prompts' : 'lab' });
+  });
+}
 
 $('#composer-parameters').addEventListener('click', () => {
   const task = selectedId ? selectedData?.task : null;
@@ -512,9 +521,7 @@ $('#composer-parameters').addEventListener('click', () => {
         : 'Applies to the next requests in this chat. Your system prompt and model route remain selected.')
     : 'Default controls for new chats on this device. Supported by OpenAI, Anthropic, OpenRouter, Venice, Gemini, and local API models (CLI subscriptions use the Effort control and subscription settings).';
   $('#generation-error').textContent = '';
-  if ($('#params-sys-status')) $('#params-sys-status').textContent = '';
-  if ($('#params-prefill-status')) $('#params-prefill-status').textContent = '';
-  paramsTransparencyCache = null;
+  clearTuneEditors();
   generationControls.sync();
   setParamsModalTab(paramsModalTab);
   $('#generation-dialog').showModal();

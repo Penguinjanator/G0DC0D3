@@ -231,6 +231,19 @@ test('transparency HTTP API persists overrides and injects them into live OpenAI
   const replyEv = finalDetail.data.events.find(e => e.type === 'model.response');
   assert.equal(replyEv?.data?.response?.text, 'Answer: 42.');
 
+  // Missing or misspelled scopes must never default to a full reset.
+  for (const body of [{}, { injections: true }, { scope: 'prefill' }]) {
+    const invalid = await reqJson('POST', '/api/transparency/reset', body);
+    assert.equal(invalid.status, 400);
+  }
+  const unchanged = await reqJson('GET', '/api/transparency');
+  assert.deepEqual(unchanged.data.overrideCount, patched.data.overrideCount);
+  const scoped = await reqJson('POST', '/api/transparency/reset', { scope: 'injections' });
+  assert.equal(scoped.status, 200);
+  assert.equal(scoped.data.overrideCount.injectionsActive, false);
+  assert.deepEqual(scoped.data.prompts, patched.data.prompts);
+  assert.deepEqual(scoped.data.tools, patched.data.tools);
+
   // 4. Reset all back to defaults
   const reset = await reqJson('POST', '/api/transparency/reset', { scope: 'all' });
   assert.equal(reset.status, 200);
