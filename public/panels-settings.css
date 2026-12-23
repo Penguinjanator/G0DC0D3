@@ -3660,3 +3660,86 @@ dialog.modal {
   font-size: .78rem;
   color: var(--muted);
 }
+
+/* Params modal tabbed header (Sampling | System Prompts | Prefill) */
+.params-modal-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  margin: 0 0 12px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 999px;
+  background: var(--panel-soft);
+}
+.params-tab-pill {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: .76rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s ease, color .12s ease;
+}
+.params-tab-pill:hover { color: var(--text); }
+.params-tab-pill.is-active {
+  background: var(--panel-raised);
+  color: var(--text);
+  font-weight: 600;
+}
+.params-tab-panel.hidden { display: none; }
+.params-sys-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.params-sys-select {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font-size: .8rem;
+}
+.params-sys-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 9px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: .78rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+.params-sys-textarea:focus {
+  outline: none;
+  border-color: var(--line);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--violet) 22%, transparent);
+}
+.params-prefill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: .82rem;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+}
+.params-prefill-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 6px;
+}

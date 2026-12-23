@@ -764,6 +764,8 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <h3>Memory &amp; instructions</h3>
         <p>Manage saved notes, personal instructions and reusable commands.</p>
         <div class="settings-shortcuts">
+          <button type="button" class="button button-secondary" id="settings-memory-sys-prompts">System prompts ↗</button>
+          <button type="button" class="button button-secondary" id="settings-memory-prefills">Prefills ↗</button>
           <button type="button" class="button button-secondary" id="settings-memory-controls">Memory controls</button>
           <button type="button" class="button button-secondary" id="settings-import-open">Import workspace</button>
         </div>
