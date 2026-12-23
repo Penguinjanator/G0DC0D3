@@ -46,6 +46,30 @@ function fingerprintProposal(p) {
   return createHash('sha256').update(raw).digest('hex').slice(0, 16);
 }
 
+function normalizeTriggerCode(raw, fallback = 'UNKNOWN') {
+  const cleaned = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+const DEDUPE_STOPWORDS = new Set(['a', 'an', 'the', 'for', 'to', 'of', 'in', 'on', 'and', 'or', 'all', 'every', 'with', 'from', 'add', 'require']);
+function proposalTitleTokens(title) {
+  return new Set(
+    String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      .split(/\s+/).filter(w => w.length >= 3 && !DEDUPE_STOPWORDS.has(w))
+  );
+}
+function isSemanticallyDuplicateProposal(a, b) {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if ((a.action?.target || '') !== (b.action?.target || '')) return false;
+  const ta = proposalTitleTokens(a.title);
+  const tb = proposalTitleTokens(b.title);
+  if (!ta.size || !tb.size) return false;
+  let shared = 0;
+  for (const w of ta) if (tb.has(w)) shared += 1;
+  const union = ta.size + tb.size - shared;
+  return union > 0 && (shared / union) >= 0.5;
+}
+
 export function normalizeAdvisorSettings(input = {}, base = DEFAULT_ADVISOR_SETTINGS) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw Object.assign(new Error('Advisor settings must be an object.'), { code: 'INVALID_ADVISOR', status: 400 });
@@ -129,7 +153,7 @@ export function collectAdvisorSignals({ store, runtime = null, focusTaskId = nul
         const pid = ev.data?.providerId || task.providerId || 'unknown';
         providerRefusalCounts.set(pid, (providerRefusalCounts.get(pid) || 0) + 1);
       } else if (ev.type === 'recovery.started') {
-        const trigger = String(ev.data?.triggerCode || ev.data?.diagnosis || ev.data?.incident?.code || 'unknown');
+        const trigger = normalizeTriggerCode(ev.data?.triggerCode || ev.data?.diagnosis || ev.data?.incident?.code, 'RECOVERY');
         retryTriggers.set(trigger, (retryTriggers.get(trigger) || 0) + 1);
         const changes = [];
         if (ev.data?.prevStrategy && ev.data?.strategy && ev.data.prevStrategy !== ev.data.strategy) {
@@ -145,7 +169,7 @@ export function collectAdvisorSignals({ store, runtime = null, focusTaskId = nul
         };
         retryTrace.push(pendingRetryEntry);
       } else if (ev.type === 'routing.retry_scheduled') {
-        const trigger = String(ev.data?.triggerCode || ev.data?.diagnosis || ev.data?.reason || 'transport_retry');
+        const trigger = normalizeTriggerCode(ev.data?.triggerCode || ev.data?.diagnosis || ev.data?.reason, 'TRANSPORT_RETRY');
         retryTriggers.set(trigger, (retryTriggers.get(trigger) || 0) + 1);
         const ms = ev.data?.backoffMs ?? ev.data?.retryAfterMs;
         const backoffTag = ms ? `backoff:${ms}ms` : 'backoff_retry';
@@ -156,6 +180,12 @@ export function collectAdvisorSignals({ store, runtime = null, focusTaskId = nul
           pendingRetryEntry = { attempt: retryTrace.length + 1, trigger, detail: '', changed: [backoffTag], advanced: false };
           retryTrace.push(pendingRetryEntry);
         }
+      } else if (ev.type === 'routing.reframe_retry' || ev.type === 'owner.refusal_reported') {
+        const trigger = normalizeTriggerCode(ev.data?.triggerCode || ev.data?.reason || (ev.type === 'owner.refusal_reported' ? 'OWNER_REFUSAL_REPORTED' : 'REFRAME_RETRY'));
+        retryTriggers.set(trigger, (retryTriggers.get(trigger) || 0) + 1);
+        retryChanges.add('reframe');
+        pendingRetryEntry = { attempt: retryTrace.length + 1, trigger, detail: String(ev.data?.reason || '').slice(0, 120), changed: ['reframe'], advanced: false };
+        retryTrace.push(pendingRetryEntry);
       } else if (ev.type === 'model.switched') {
         const tag = `model:${ev.data?.from || '?'}->${ev.data?.to || '?'}`;
         retryChanges.add('model_switch');
@@ -188,6 +218,8 @@ export function collectAdvisorSignals({ store, runtime = null, focusTaskId = nul
       task.dreamCycle
       || task.scheduleId
       || task.autopilotGoalId
+      || task.benchmarkId
+      || /(?:^|[\\/])(?:fixtures|bench)[\\/]/i.test(String(task.sourcePath || ''))
       || /^You are running \*?\*?Dream Mode/i.test(rawObjective)
       || /^\[?(?:Dream Mode|Cron|Autopilot|NorthStar)\b/i.test(String(task.title || '').trim())
     );
@@ -213,6 +245,19 @@ export function collectAdvisorSignals({ store, runtime = null, focusTaskId = nul
 
     const windowedRetries = [...retryTriggers.values()].reduce((sum, n) => sum + n, 0);
     const effectiveRetries = events.length >= 100 ? windowedRetries : Math.max(windowedRetries, retries);
+    if (effectiveRetries > windowedRetries) {
+      const missing = effectiveRetries - windowedRetries;
+      const fallbackTrigger = normalizeTriggerCode(task.lastIncident?.code || task.blocker?.code, 'PRIOR_RECOVERY');
+      retryTriggers.set(fallbackTrigger, (retryTriggers.get(fallbackTrigger) || 0) + missing);
+      if (!retryTrace.length) {
+        retryTrace.push({
+          attempt: effectiveRetries,
+          trigger: fallbackTrigger,
+          changed: ['recorded_prior_recovery'],
+          advanced: task.status === 'completed',
+        });
+      }
+    }
     if (effectiveRetries >= 2 || refusals >= 1 || toolErrors >= 3) {
       const recentTrace = retryTrace.slice(-6).map(r => ({
         attempt: r.attempt,
@@ -532,6 +577,7 @@ export async function runAdvisorAnalysis({
   for (const raw of combined) {
     const fp = fingerprintProposal(raw);
     if (seenFp.has(fp) || dismissedSet.has(fp)) continue;
+    if (fresh.some(existing => isSemanticallyDuplicateProposal(existing, raw))) continue;
     const prev = existingByFp.get(fp);
     if (prev && prev.status === 'applied') continue;
     seenFp.add(fp);
@@ -549,6 +595,7 @@ export async function runAdvisorAnalysis({
   for (const old of (Array.isArray(existingProposals) ? existingProposals : [])) {
     if (!old || old.status === 'dismissed' || dismissedSet.has(old.fingerprint)) continue;
     if (seenFp.has(old.fingerprint)) continue;
+    if (merged.some(kept => isSemanticallyDuplicateProposal(kept, old))) continue;
     seenFp.add(old.fingerprint);
     merged.push(old);
   }
