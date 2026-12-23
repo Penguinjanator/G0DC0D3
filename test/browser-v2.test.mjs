@@ -69,6 +69,14 @@ test('Live Browser 2.0 HTTP API: Auto-QA against Live Preview & Grounding in rea
     acceptance: { mode: 'owner' },
   });
 
+  const toggle = active => fetch(`${root}/api/tasks/${task.id}/browser/takeover`, {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: root, 'x-g0d-request': '1' },
+    body: JSON.stringify({ active }),
+  });
+  assert.equal((await toggle('false')).status, 400);
+  assert.equal((await toggle(true)).status, 409);
+  assert.equal(app.runtime.broker.browser.getStatus(task.id).takeover, false);
+
   // 1. Reject external / non-preview URLs on /browser/qa-preview
   const badUrlRes = await fetch(`${root}/api/tasks/${task.id}/browser/qa-preview`, {
     method: 'POST',
@@ -117,17 +125,12 @@ test('Live Browser 2.0 HTTP API: Auto-QA against Live Preview & Grounding in rea
   assert.ok(ground.elements.some(e => e.tag === 'button' && e.label.includes('Launch')), 'Grounding must detect visible Launch button');
 
   // 4. Takeover toggle via HTTP API
-  const tkRes = await fetch(`${root}/api/tasks/${task.id}/browser/takeover`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', origin: root, 'x-g0d-request': '1' },
-    body: JSON.stringify({ active: true }),
-  });
+  const tkRes = await toggle(true);
   assert.equal(tkRes.status, 200);
-  assert.equal((await tkRes.json()).takeover, true);
-  const tkOff = await fetch(`${root}/api/tasks/${task.id}/browser/takeover`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', origin: root, 'x-g0d-request': '1' },
-    body: JSON.stringify({ active: false }),
-  });
+  const control = await tkRes.json();
+  assert.equal(control.takeover, true);
+  assert.ok(control.takeoverId);
+  const tkOff = await toggle(false);
+  assert.equal(tkOff.status, 200);
   assert.equal((await tkOff.json()).takeover, false);
 });
