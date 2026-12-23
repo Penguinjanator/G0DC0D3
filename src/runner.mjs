@@ -417,7 +417,7 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
   const sshAgentRules = validSshSock
     ? `\n(allow file-read* file-write* (literal ${sbQuote(validSshSock)}))\n(allow network-outbound (remote unix-socket (path-literal ${sbQuote(validSshSock)})))`
     : '';
-  return `(version 1)\n(deny default)\n(allow process-exec process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n${machServices}\n(allow file-read-metadata ${[...ancestors].map(root => `(literal ${sbQuote(root)})`).join(' ')})\n(allow file-read* file-map-executable ${[nodeFile, ...runtimeFiles].map(file => `(literal ${sbQuote(file)})`).join(' ')} ${readRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')})\n(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/var/select/sh") (literal "/private/etc/localtime") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf")${extraNetworkRead})\n(allow file-write* ${writeRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')} (literal "/dev/null"))\n(deny file-read* file-write* ${denyReadWriteClauses.join(' ')})\n(deny file-write* ${denyWriteClauses.join(' ')})\n${networkRules}${sshAgentRules}\n`;
+  return `(version 1)\n(deny default)\n(allow process-exec process-fork)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n${machServices}\n(allow file-read-metadata ${[...ancestors].map(root => `(literal ${sbQuote(root)})`).join(' ')})\n(allow file-read* file-map-executable ${[nodeFile, ...runtimeFiles].map(file => `(literal ${sbQuote(file)})`).join(' ')} ${readRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')})\n(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/var/select/sh") (literal "/private/etc/localtime") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf")${extraNetworkRead})\n(allow file-write* ${writeRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')} (literal "/dev/null"))\n(deny file-read* file-write* ${denyReadWriteClauses.join(' ')})\n(deny file-write* ${denyWriteClauses.join(' ')})\n${networkRules}${sshAgentRules}\n`;
 }
 
 /** Grant the exact executable and the verified npm package, never its install
@@ -607,7 +607,8 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
     const stderrBuf = boundedStreamBuffer(Math.max(16384, Math.floor(maxOutputBytes / 2)));
     const streamDecoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
     const observed = new Map(); // pid -> lstart string (prevents killing unrelated processes on PID reuse)
-    const kill = ({ gracefulFirst = false } = {}) => {
+    const detachedPids = new Map(); // pid -> pgid for observed descendants in a separate process group
+    const kill = ({ gracefulFirst = false, checkDetachedSurvivors = false } = {}) => {
       if (process.platform === 'win32') {
         if (gracefulFirst && cancelOnStdinEof && child?.stdin && !child.stdin.destroyed) {
           try { child.stdin.end(); return; } catch {}
@@ -618,11 +619,25 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
         }
         return;
       }
+      if (checkDetachedSurvivors && detachedPids.size) {
+        for (const [pid, pgid] of detachedPids.entries()) {
+          let alive = false;
+          try { process.kill(pid, 0); alive = true; } catch (err) { alive = err?.code === 'EPERM'; }
+          if (alive) {
+            detachedObserved = true;
+            try { process.kill(pid, 'SIGKILL'); } catch {}
+            if (pgid > 1 && pgid !== process.pid && pgid !== child?.pid) {
+              try { process.kill(-pgid, 'SIGKILL'); } catch {}
+            }
+          }
+        }
+        detachedPids.clear();
+      }
       for (const pid of observed.keys()) { try { process.kill(pid, 'SIGKILL'); } catch {} }
       if (child?.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch {} try { child.kill('SIGKILL'); } catch {} }
     };
     const finish = (cause, code = null, sig = null) => {
-      if (settled) return; settled = true; clearTimeout(timer); clearTimeout(grace); clearInterval(monitor); signal?.removeEventListener('abort', abort); kill();
+      if (settled) return; settled = true; clearTimeout(timer); clearTimeout(grace); clearInterval(monitor); signal?.removeEventListener('abort', abort); kill({ checkDetachedSurvivors: true });
       const stdout = redactCredentialOutput(stdoutBuf.toString(), redactSecrets, { truncated: stdoutBuf.truncated || drainUncertain });
       const stderr = redactCredentialOutput(stderrBuf.toString(), redactSecrets, { truncated: stderrBuf.truncated || drainUncertain });
       if (typeof onOutput === 'function' && redactSecrets.length) {
@@ -638,9 +653,9 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
       if (cause) reject(cause); else resolve({ ok: true, exitCode: code, signal: sig, stdout, stderr, timedOut, cancelled, truncated: stdoutBuf.truncated || stderrBuf.truncated, detachedObserved, drainUncertain, durationMs: Date.now() - started });
     };
     const stop = () => {
-      kill({ gracefulFirst: true });
+      kill({ gracefulFirst: true, checkDetachedSurvivors: true });
       grace ||= setTimeout(() => {
-        kill({ gracefulFirst: false });
+        kill({ gracefulFirst: false, checkDetachedSurvivors: true });
         drainUncertain = true;
         finish(null, null, 'SIGKILL');
       }, process.platform === 'win32' && cancelOnStdinEof ? 1800 : 1000);
@@ -671,7 +686,10 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
           // Prune exited PIDs and any PID whose lstart changed (recycled by the OS to an unrelated process).
           for (const [pid, prevStart] of [...observed.entries()]) {
             const curStart = liveByPid.get(pid);
-            if (!curStart || curStart !== prevStart) observed.delete(pid);
+            if (!curStart || curStart !== prevStart) {
+              observed.delete(pid);
+              detachedPids.delete(pid);
+            }
           }
           const family = new Set([child.pid, ...observed.keys()]); let added = true;
           while (added) {
@@ -684,11 +702,13 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
               }
             }
           }
+          // Record descendants that switched process groups (e.g. start_new_session / setsid)
+          // without killing them mid-flight; legitimate test suites spawn and reap their own
+          // process-group children cleanly. Any survivor still alive at parent exit is reaped
+          // and flagged as detachedObserved.
           for (const [pid, , pgid] of rows) {
             if (observed.has(pid) && pgid !== child.pid) {
-              detachedObserved = true;
-              try { process.kill(pid, 'SIGKILL'); } catch {}
-              observed.delete(pid);
+              detachedPids.set(pid, pgid);
             }
           }
         });
@@ -714,8 +734,8 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
     } else if (cancelOnStdinEof && child.stdin) {
       child.stdin.on('error', () => {});
     }
-    // exit fires before close; kill children holding inherited pipe handles.
-    child.on('exit', () => { kill(); grace ||= setTimeout(() => { drainUncertain = true; finish(null, child.exitCode, child.signalCode); }, 1000); });
+    // exit fires before close; kill children holding inherited pipe handles and flag any detached survivors.
+    child.on('exit', () => { kill({ checkDetachedSurvivors: true }); grace ||= setTimeout(() => { drainUncertain = true; finish(null, child.exitCode, child.signalCode); }, 1000); });
     child.on('close', (code, sig) => finish(null, code, sig));
     timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
