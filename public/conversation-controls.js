@@ -109,9 +109,9 @@ document.body.insertAdjacentHTML('beforeend', `
     <p id="chat-edit-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="button" class="button button-secondary" id="chat-rewind">Rewind here</button><button type="submit" class="button button-primary" id="chat-edit-save">Save & regenerate</button></div>
   </form></dialog>
   <dialog id="generation-dialog" class="modal generation-modal" aria-labelledby="generation-title">
-    <div class="modal-header"><h2 id="generation-title">Params</h2><button type="button" class="icon-button" data-close="generation-dialog" aria-label="Close params">×</button></div>
-    <div class="params-modal-tabs" role="tablist" aria-label="Parameter sections">
-      <button type="button" class="params-tab-pill is-active" role="tab" aria-selected="true" data-params-tab="sampling">Sampling</button>
+    <div class="modal-header"><h2 id="generation-title">Tune</h2><button type="button" class="icon-button" data-close="generation-dialog" aria-label="Close tune dialog">×</button></div>
+    <div class="params-modal-tabs" role="tablist" aria-label="Tune sections">
+      <button type="button" class="params-tab-pill is-active" role="tab" aria-selected="true" data-params-tab="sampling">Params</button>
       <button type="button" class="params-tab-pill" role="tab" aria-selected="false" data-params-tab="system">System Prompts</button>
       <button type="button" class="params-tab-pill" role="tab" aria-selected="false" data-params-tab="prefill">Prefill</button>
     </div>
@@ -198,7 +198,7 @@ function renderConversationControls(task) {
   }
   $('#composer-parameters').disabled = isCancelled;
   const count = Object.keys(task?.generation || (!task ? generationDefaults() : {})).length;
-  $('#composer-parameters').textContent = count ? `Params · ${count}` : 'Params';
+  $('#composer-parameters').textContent = count ? `Tune · ${count}` : 'Tune';
   const controlsBar = document.querySelector('.conversation-controls');
   if (controlsBar) controlsBar.classList.toggle('is-idle', !queued && count === 0);
 }
