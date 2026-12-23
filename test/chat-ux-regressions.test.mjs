@@ -137,7 +137,7 @@ test('long queues start compact, preserve explicit expansion, and retain edit/re
   const html = c.renderConversationQueue(task);
   assert.match(html, /<details class="queued-instructions"/);
   assert.doesNotMatch(html, / open[ >]|<img/);
-  assert.match(html, /Queued · 3/);
+  assert.match(html, /queue-title">Queued<\/span><span class="queue-count">3<\/span>/);
   assert.equal((html.match(/data-edit-queued=/g) || []).length, 3);
   assert.equal((html.match(/data-remove-message=/g) || []).length, 3);
   const expanded = c.renderConversationQueue(task, new Set(['queue-chat-deferredMessages']));
@@ -159,7 +159,7 @@ test('queued messages expose one-click sending from the collapsed summary and fr
   const c={escapeHTML};vm.runInNewContext(fn(queueSource,'renderConversationQueue'),c);
   const task={id:'chat',status:'running',deferredMessages:[{id:'a',message:'Later'},{id:'b',message:'Urgent',attachments:[{name:'pixel.png'}]}]};
   const html=c.renderConversationQueue(task);
-  assert.match(html,/<summary[^>]*>[\s\S]*data-send-queued="a"[\s\S]*Send next now[\s\S]*<\/summary>/);
+  assert.match(html,/<summary[^>]*>[\s\S]*data-send-queued="a"[\s\S]*Send now[\s\S]*<\/summary>/);
   assert.match(html,/data-send-queued="b"/);
   assert.equal((html.match(/data-send-queued=/g)||[]).length,3);
   assert.match(html,/1 attachment/);
