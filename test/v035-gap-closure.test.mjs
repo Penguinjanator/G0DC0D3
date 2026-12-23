@@ -1449,7 +1449,15 @@ test('v0.3.6 Wave 6 Behavioral Regressions: draft() sampling clamping, nativeRep
     // Verify right-click quick-start UX & Settings Autonomy toggle exist with zero inline styles
     const svcHubSrc = await fs.readFile(path.resolve('public/services-hub.js'), 'utf8');
     const settingsSrc = await fs.readFile(path.resolve('public/settings.js'), 'utf8');
+    const indexHtmlSrc = await fs.readFile(path.resolve('public/index.html'), 'utf8');
+    const { AUTOPILOT_PRESETS_MIN } = await import('../src/autopilot.mjs');
+    assert.deepEqual([...AUTOPILOT_PRESETS_MIN], [15, 30, 60, 240], 'Default Autopilot presets must be 15m, 30m, 1h, 4h');
     assert.ok(svcHubSrc.includes('Put on Autopilot…') && svcHubSrc.includes('data-autopilot-quick='), 'Right-click menu must prominently show Put on Autopilot + 1-click duration chips');
+    for (const m of ['15', '30', '60', '240']) {
+      assert.ok(svcHubSrc.includes(`data-ap-minutes="${m}"`), `Right-click Autopilot menu must include ${m}m preset`);
+      assert.ok(indexHtmlSrc.includes(`data-ap-preset="${m}"`), `Autopilot dialog must include ${m}m preset`);
+    }
+    assert.ok(!svcHubSrc.includes('data-ap-minutes="5"'), 'Right-click Autopilot menu must replace legacy 5m preset');
     assert.ok(settingsSrc.includes('id="settings-autopilot-default-twin"'), 'Settings -> Autonomy must expose Default Autopilot to Overseer Twin toggle');
 
     // 8. Venice catalog NO_PROGRESS (stall_read_loop) rotates to a different-family fallback model when GODMODƎ is active
