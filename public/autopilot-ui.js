@@ -201,7 +201,7 @@
   async function quickStart(taskId, durationMinutes = 30) {
     if (!taskId || inFlightTasks.has(taskId)) return;
     inFlightTasks.add(taskId);
-    const mins = Math.max(1, Math.min(60, Math.round(Number(durationMinutes) || 30)));
+    const mins = Math.max(1, Math.min(1440, Math.round(Number(durationMinutes) || 30)));
     try {
       const state = window.G0DApp?.getState?.();
       const apSettings = state?.autopilotSettings || {};
