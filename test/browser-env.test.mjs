@@ -849,7 +849,7 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
 
   const targetServer = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end('<!doctype html><html><head><title>Live Mirror Target</title></head><body><h1>Watch Me Click</h1><button id="go" onclick="this.textContent=\'Clicked!\'">Go</button></body></html>');
+    res.end('<!doctype html><html><head><title>Live Mirror Target</title></head><body><h1>Watch Me Click</h1><input id="owner" style="position:absolute;left:25vw;top:40vh;width:50vw;height:20vh"><div style="position:absolute;top:200vh">More</div><button id="go" onclick="this.textContent=\'Clicked!\'">Go</button></body></html>');
   });
   await new Promise(resolve => targetServer.listen(0, '127.0.0.1', resolve));
   const targetUrl = `http://127.0.0.1:${targetServer.address().port}/`;
@@ -964,6 +964,36 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
     width, height: 900, deviceScaleFactor: 1, mobile: false,
   });
   const readUi = async expression => JSON.parse((await uiPool.evaluate(sid, { expression })).result);
+  // Refresh while the owner's pointer is down. Replacing the label here loses the click.
+  const sendInput = (method, params) => uiPool.sessions.get(sid).send('Input.' + method, params);
+  const center = selector => readUi(`(() => {
+    const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x:b.x + b.width / 2, y:b.y + b.height / 2 };
+  })()`);
+  await waitForBrowserState(uiPool, sid, `document.fonts.status === 'loaded' &&
+    document.querySelector('#browser-live-canvas').width > 300 && !document.querySelector('dialog[open]')`, 'live frame ready for owner');
+  const label = await center('#bl-takeover-toggle span');
+  await sendInput('dispatchMouseEvent', { type: 'mousePressed', ...label, button: 'left', clickCount: 1 });
+  await readUi('G0DBrowserLive.loadStatus().then(() => true)');
+  await sendInput('dispatchMouseEvent', { type: 'mouseReleased', ...label, button: 'left', clickCount: 1 });
+  await waitForBrowserState(uiPool, sid, `document.activeElement.id === 'browser-live-canvas' &&
+    document.querySelector('#bl-takeover-toggle').getAttribute('aria-pressed') === 'true'`, 'owner has the browser');
+  assert.equal(app.runtime.broker.browser.getStatus(task.id).takeover, true);
+  await uiPool.act(sid, { action: 'click', selector: '#browser-live-canvas' });
+  for (const key of 'Demo') await sendInput('dispatchKeyEvent', { type: 'keyDown', key, text: key });
+  await readUi(`(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', '-paste');
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    return true;
+  })()`);
+  await sendInput('dispatchMouseEvent', { type: 'mouseWheel', ...await center('#browser-live-canvas'), deltaX: 0, deltaY: 280 });
+  await uiPool.act(sid, { action: 'click', selector: '#bl-resume-agent' });
+  await waitForBrowserState(uiPool, sid, `document.querySelector('#bl-takeover-toggle').getAttribute('aria-pressed') === 'false'`, 'browser handed back');
+  const after = await app.runtime.broker.browser.evaluate(task.id, { expression: "[document.querySelector('#owner').value, scrollY > 0]" });
+  assert.deepEqual(JSON.parse(after.result), ['Demo-paste', true]);
+  assert.deepEqual(await readUi('window.__BL_ERRS'), []);
+
   const fits = `document.querySelector('#bl-close').checkVisibility() &&
     document.querySelector('#bl-close').getBoundingClientRect().right <= innerWidth &&
     document.querySelector('#browser-dock').getBoundingClientRect().right <= innerWidth`;

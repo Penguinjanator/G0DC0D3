@@ -1492,6 +1492,7 @@ export class BrowserPool {
       lastAction: active ? session.lastAction : null,
       consoleErrors: active ? session.consoleLogs.slice(-15) : [],
       takeover: Boolean(this.takeoverGates.get(taskId)?.active),
+      takeoverId: this.takeoverGates.get(taskId)?.id ?? null,
       settings,
     };
   }
@@ -1531,7 +1532,7 @@ export class BrowserPool {
         let reject;
         const promise = new Promise((r, j) => { resolve = r; reject = j; });
         promise.catch(() => {});
-        this.takeoverGates.set(taskId, { active: true, promise, resolve, reject });
+        this.takeoverGates.set(taskId, { id: randomBytes(12).toString('hex'), active: true, promise, resolve, reject });
         const sess = this.sessions.get(taskId);
         if (sess) sess.touch();
       }
@@ -1548,8 +1549,12 @@ export class BrowserPool {
   }
 
   async interact(taskId, action = {}, outboundOpts = {}) {
+    const gate = this.takeoverGates.get(taskId);
+    const session = this.sessions.get(taskId);
     return this._serialize(taskId, async () => {
-      const session = this.sessions.get(taskId);
+      // Never deliver queued human input into another page session or a later handoff.
+      if (!gate?.active || gate !== this.takeoverGates.get(taskId) || gate.id !== action.takeoverId ||
+          session !== this.sessions.get(taskId)) throw fault('BROWSER_CONTROL_CHANGED', 'Take over the live browser before interacting.');
       if (!this._isLive(session)) throw fault('BROWSER_NOT_OPEN', 'No contained browser session is open for this task.');
       if (outboundOpts && Object.keys(outboundOpts).length) session.activeOutboundOpts = outboundOpts;
       session.touch();
@@ -1581,8 +1586,8 @@ export class BrowserPool {
         return { ok: true, kind: 'key', key, status: this.getStatus(taskId) };
       }
       if (kind === 'scroll') {
-        const x = Math.max(0, Math.round(Number(action.x) || 640));
-        const y = Math.max(0, Math.round(Number(action.y) || 400));
+        const x = Math.max(0, Math.round(Number(action.x ?? 640)));
+        const y = Math.max(0, Math.round(Number(action.y ?? 400)));
         const deltaY = Math.max(-1600, Math.min(1600, Math.round(Number(action.deltaY) || 240)));
         await session.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY });
         await new Promise(r => setTimeout(r, 120));

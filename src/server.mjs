@@ -1184,7 +1184,10 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if (req.method === 'POST' && sub === 'takeover') {
           const body = await readBody(req, 4 * 1024 * 1024);
-          const status = runtime.broker.browser.setTakeover(taskId, Boolean(body.active));
+          if (typeof body.active !== 'boolean') return send(res, 400, { error: 'Choose whether to take over the browser.' });
+          if (body.active && !runtime.broker.browser.getStatus(taskId).active)
+            return send(res, 409, { error: 'The browser session ended. Open a page before taking control.' });
+          const status = runtime.broker.browser.setTakeover(taskId, body.active);
           return send(res, 200, status);
         }
         if (req.method === 'POST' && sub === 'interact') {
