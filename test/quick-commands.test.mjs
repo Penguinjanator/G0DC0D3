@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
 import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 import { waitFor } from './helpers/wait-for.mjs';
 
 for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick commands reopen and preserve a draft at ' + width, async t => {
@@ -23,18 +24,32 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   });
   const root = await app.listen(0);
   const read = async expr => JSON.parse((await pool.evaluate(id, { expression: `JSON.stringify(${expr})` })).result);
-  const click = async selector => {
-    if (selector === '#composer-commands' && await read("document.querySelector('#composer-shell').matches('.composer-compact:not(.composer-options-open)')")) {
-      await pool.act(id, { action: 'click', selector: '#composer-options-toggle' });
+  // Fonts and the compact options rail can move the target between pointer events.
+  const clickStable = async selector => {
+    await waitForBrowserState(pool, id, `(async () => {
+      const button = document.querySelector(${JSON.stringify(selector)});
+      if (refreshing || refreshQueued || !button?.checkVisibility() || button.disabled) return false;
+      const before = button.getBoundingClientRect();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const after = button.getBoundingClientRect();
+      return button.isConnected && before.x === after.x && before.y === after.y
+        && button.contains(document.elementFromPoint(after.x + after.width / 2, after.y + after.height / 2));
+    })()`, 'stable ' + selector);
+    await pool.act(id, { action: 'click', selector });
+  };
+  const openCommands = async () => {
+    if (await read("document.querySelector('#composer-shell').matches('.composer-compact:not(.composer-options-open)')")) {
+      await clickStable('#composer-options-toggle');
     }
-    return pool.act(id, { action: 'click', selector });
+    await clickStable('#composer-commands');
+    await waitFor(() => read("document.querySelector('#composer-commands').getAttribute('aria-expanded') === 'true'"), 'open commands popover');
   };
   createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
   await pool.open(id, { url: root, viewport: { width, height } });
-  await waitFor(() => read("!!window.G0DApp && state.setup?.status === 'deferred' && !refreshing && !document.querySelector('dialog[open]')"), 'empty workspace', 20000);
+  await waitFor(() => read("document.readyState === 'complete' && document.fonts.status === 'loaded' && !!window.G0DApp && state.setup?.status === 'deferred' && !refreshing && !document.querySelector('dialog[open]')"), 'empty workspace', 20000);
 
   assert.deepEqual(await read("Array.from(document.querySelectorAll('#composer-delivery-label [data-delivery]'), x => x.dataset.delivery)"), ['steer', 'queue']);
-  await click('#composer-commands');
+  await openCommands();
   const options = "document.querySelectorAll('#commands-popover-list [data-quick-cmd-tag]').length";
   await waitFor(() => read(options), 'command list');
   assert.ok(await read(`(() => {
@@ -46,11 +61,11 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   await pool.act(id, { action: 'press', key: 'Escape' });
   await waitFor(() => read("document.querySelector('#composer-commands').getAttribute('aria-expanded') === 'false'"), 'closed');
   await pool.act(id, { action: 'type', selector: '#composer-input', text: 'Keep this draft' });
-  await click('#composer-commands');
+  await openCommands();
   await waitFor(() => read(options), 'reopened command list');
   const first = '#commands-popover-list [data-quick-cmd-tag]:first-child';
   const tag = await read("document.querySelector('" + first + "').dataset.quickCmdTag");
-  await click(first);
+  await clickStable(first);
   await waitFor(async () => (await read("document.querySelector('#composer-input').value")) === tag + ' Keep this draft', 'command inserted without sending');
   assert.ok(await read('promptLibrary.some(item => item.tag === ' + JSON.stringify(tag) + ')'));
 });

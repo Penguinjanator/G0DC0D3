@@ -208,3 +208,53 @@ test('duplicate receipts stay visible without claiming a successful click or edi
   assert.doesNotMatch(html, /✓|browser step|file edited|data-view-change/);
   assert.equal(c.stepIndicator({})[1], '✓');
 });
+
+function previewButtons(events, start = 0) {
+  const context = { URL, location: { origin: 'http://127.0.0.1:4100' }, escapeHTML };
+  vm.runInNewContext(fn(docks, 'normalizeLocalPreviewUrl') + '\n' + fn(timelineSource, 'turnPreviewChips'), context);
+  return context.turnPreviewChips(events, start, events.findLast(e => e.type === 'model.response')).join('');
+}
+const previewTool = (name, result, args = {}) => ({ type: 'tool.completed', data: { name, result, args } });
+const previewReply = text => ({ type: 'model.response', data: { response: { text } } });
+
+test('preview combines process stderr and final reply, dropping redundant HTML only', () => {
+  const html = previewButtons([
+    previewTool('process.run', { stderr: 'Serving http://0.0.0.0:4101/demo' }),
+    previewTool('repo.write', { path: 'index.html' }),
+    previewTool('repo.write', { path: 'diagram.svg' }),
+    previewReply('See [demo](http://127.0.0.1:4101/demo) and http://localhost:4102/docs.'),
+  ]);
+  assert.equal(html.match(/data-open-local-preview=/g)?.length, 2);
+  assert.ok(html.includes('data-open-local-preview="http://127.0.0.1:4101/demo"'));
+  assert.ok(html.includes('data-open-local-preview="http://localhost:4102/docs"'));
+  assert.ok(html.includes('diagram.svg'));
+  assert.ok(!html.includes('index.html'));
+});
+
+test('only follow-up web edits reuse the most recent successful local server', () => {
+  const prior = [
+    previewTool('process.start', { stdout: 'http://localhost:4101' }),
+    previewTool('process.logs', { stdout: 'http://localhost:4102 http://localhost:4103' }),
+    previewTool('process.run', { stdout: 'http://localhost:4104', ok: false }),
+    previewReply('http://localhost:4105'),
+  ];
+  const edit = previewTool('repo.patch', {}, { path: 'src/app.tsx' });
+  const html = previewButtons([...prior, edit, previewReply('Updated')], prior.length);
+  assert.ok(html.includes('data-open-local-preview="http://localhost:4103/"'));
+  assert.doesNotMatch(html, /410[1245]/);
+  assert.equal(previewButtons([...prior, previewTool('repo.write', { path: 'notes.txt' })], prior.length), '');
+  assert.equal(previewButtons([...prior, ...Array(40).fill(previewTool('repo.read', {})), edit], prior.length + 40), '');
+});
+
+test('invalid, credentialed, internal and failed preview candidates keep the static fallback', () => {
+  const failed = previewTool('browser.open', { url: 'http://localhost:4107' });
+  failed.data.status = 'failed';
+  const html = previewButtons([
+    failed, previewTool('process.start', { skipped: true, url: 'http://localhost:4108' }),
+    previewTool('browser.open', {}, { url: 'http://user:pw@localhost:4109/' }),
+    previewTool('repo.write', { path: 'index.htm' }),
+    previewReply('http://localhost:99999 http://0.0.0.0:4100 http://localhost:4102@example.org https://example.org:4102'),
+  ]);
+  assert.doesNotMatch(html, /data-open-local-preview/);
+  assert.ok(html.includes('data-open-workspace-file="index.htm"'));
+});
