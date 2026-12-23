@@ -57,9 +57,9 @@ body { overflow: hidden; }
 .wordmark[aria-label="GodCode"] {
   position: relative;
   display: inline-block;
-  height: 0.78em;
+  height: 0.8em;
   line-height: 1;
-  vertical-align: -0.05em;
+  vertical-align: -0.06em;
   overflow: hidden;
   text-indent: -9999px;
   white-space: nowrap;
@@ -67,10 +67,10 @@ body { overflow: hidden; }
 }
 .wordmark[aria-label="GodMode"],
 #composer-ultra-label.wordmark {
-  width: 4.5em;
+  width: 4.35em;
 }
 .wordmark[aria-label="GodCode"] {
-  width: 4.34em;
+  width: 4.22em;
 }
 .wordmark[aria-label="GodMode"]::before,
 #composer-ultra-label.wordmark::before,
