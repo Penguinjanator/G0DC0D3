@@ -1771,7 +1771,9 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
   border: 1px solid color-mix(in srgb, var(--control-line, var(--line)) 85%, transparent);
   background: color-mix(in srgb, var(--panel-soft) 85%, transparent);
   color: var(--text-secondary, var(--text));
-  font: 600 .71rem/1 var(--mono);
+  font: 540 .74rem/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
   cursor: pointer;
   transition: background .12s ease, border-color .12s ease, color .12s ease;
 }

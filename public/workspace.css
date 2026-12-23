@@ -52,6 +52,49 @@ body { overflow: hidden; }
   text-transform: uppercase;
   letter-spacing: normal;
 }
+.wordmark[aria-label="GodMode"],
+#composer-ultra-label.wordmark,
+.wordmark[aria-label="GodCode"] {
+  position: relative;
+  display: inline-block;
+  height: 0.78em;
+  line-height: 1;
+  vertical-align: -0.05em;
+  overflow: hidden;
+  text-indent: -9999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.wordmark[aria-label="GodMode"],
+#composer-ultra-label.wordmark {
+  width: 4.25em;
+}
+.wordmark[aria-label="GodCode"] {
+  width: 4.12em;
+}
+.wordmark[aria-label="GodMode"]::before,
+#composer-ultra-label.wordmark::before,
+.wordmark[aria-label="GodCode"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: currentColor;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+}
+.wordmark[aria-label="GodMode"]::before,
+#composer-ultra-label.wordmark::before {
+  -webkit-mask-image: url("/wordmark-godmode.svg");
+  mask-image: url("/wordmark-godmode.svg");
+}
+.wordmark[aria-label="GodCode"]::before {
+  -webkit-mask-image: url("/wordmark-godcode.svg");
+  mask-image: url("/wordmark-godcode.svg");
+}
 .brand-name.wordmark { letter-spacing: .045em; }
 #composer-ultra-label.wordmark { font-size: .8125rem; line-height: 1; }
 #composer-race { min-height: 32px; font-size: .75rem; font-weight: 600; letter-spacing: .035em; white-space: nowrap; }
