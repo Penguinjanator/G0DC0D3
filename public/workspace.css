@@ -68,7 +68,7 @@ body { overflow: hidden; }
 .wordmark[aria-label="GodMode"],
 #composer-ultra-label.wordmark,
 .wordmark[aria-label="GodCode"] {
-  width: 4.03em;
+  width: 4.48em;
 }
 .wordmark[aria-label="GodMode"]::before,
 #composer-ultra-label.wordmark::before,
