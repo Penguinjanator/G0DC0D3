@@ -2958,18 +2958,18 @@ async function taskAction(action, payload = {}) {
   actionBusy = true;
   if (selectedData?.task) renderControls(selectedData.task);
   try {
-    let endpointAction = action;
-    if (action === 'resume-budget') {
-      const current = selectedData?.task;
-      const nextMaxCalls = Math.min(10000, Math.max(Number(current?.policy?.maxCalls || 0), Number(current?.calls || 0)) + 300);
-      await api(`/api/tasks/${encodeURIComponent(taskId)}/policy`, { method: 'PATCH', body: JSON.stringify({ maxCalls: nextMaxCalls }) });
-      endpointAction = 'resume';
-    }
-    const body = action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : payload;
+    const extending = action === 'resume-budget';
+    const previousLimit = Number(selectedData?.task?.policy?.maxCalls || 0);
+    const endpointAction = extending ? 'resume' : action;
+    const body = extending ? { increaseBudget: true }
+      : action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : payload;
     const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: JSON.stringify(body) });
     if (selectedData && selectedId === taskId && task) renderSelected({ ...selectedData, task }, true);
     await refresh();
-    if (action === 'resume-budget') toast('Added +1500 calls and resumed.');
+    if (extending) {
+      const added = Number(task?.policy?.maxCalls) - previousLimit;
+      toast(added > 0 ? `Added ${added} calls and resumed.` : 'Resumed.');
+    }
     if (action === 'accept') toast(task?.sourcePath && task.workspaceMode === 'copy'
       ? 'Accepted. This step did not apply files or run checks.'
       : 'Owner acceptance recorded. Check outcomes remain unchanged.');

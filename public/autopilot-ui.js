@@ -178,7 +178,7 @@
       useTwinEl.checked = ap ? Boolean(ap.useTwin) : defaultTwin;
     }
     const maxTurnsEl = $('#autopilot-max-turns');
-    if (maxTurnsEl) maxTurnsEl.value = String(ap?.maxTurns || Math.min(400, Math.max(25, Math.round(durationMinutes))));
+    if (maxTurnsEl) maxTurnsEl.value = String(ap?.maxTurns || defaultTurns(durationMinutes));
     const cooldownEl = $('#autopilot-cooldown');
     if (cooldownEl) cooldownEl.value = String(ap?.cooldownSec ?? 4);
     const stopCmdEl = $('#autopilot-stop-cmd');
@@ -198,6 +198,10 @@
 
   const inFlightTasks = new Set();
 
+  function defaultTurns(minutes) {
+    return Math.min(400, Math.max(25, Math.round(minutes)));
+  }
+
   async function quickStart(taskId, durationMinutes = 30) {
     if (!taskId || inFlightTasks.has(taskId)) return;
     inFlightTasks.add(taskId);
@@ -207,6 +211,7 @@
       const apSettings = state?.autopilotSettings || {};
       const payload = {
         durationMinutes: mins,
+        maxTurns: defaultTurns(mins),
         ...(apSettings.explicitDefaultUseTwin && typeof apSettings.defaultUseTwin === 'boolean' ? { useTwin: apSettings.defaultUseTwin } : {}),
       };
       const res = await window.G0DApp.api(`/api/tasks/${encodeURIComponent(taskId)}/autopilot`, {
@@ -259,7 +264,7 @@
       const minEl = $('#autopilot-minutes');
       if (minEl) minEl.value = String(mins);
       const maxEl = $('#autopilot-max-turns');
-      if (maxEl) maxEl.value = String(Math.min(400, Math.max(25, Math.round(mins))));
+      if (maxEl) maxEl.value = String(defaultTurns(mins));
       syncPresetChips(mins);
       return;
     }
@@ -311,7 +316,7 @@
         durationMinutes,
         milestone: ($('#autopilot-milestone')?.value || '').trim(),
         useTwin: Boolean($('#autopilot-use-twin')?.checked),
-        maxTurns: Math.max(1, Math.min(500, Math.round(Number($('#autopilot-max-turns')?.value) || 60))),
+        maxTurns: Math.max(1, Math.min(500, Math.round(Number($('#autopilot-max-turns')?.value) || defaultTurns(durationMinutes)))),
         cooldownSec: Math.max(0, Math.min(300, Math.round(Number.isFinite(rawCd) ? rawCd : 4))),
         stopCommand: ($('#autopilot-stop-cmd')?.value || '').trim(),
         pauseOnUserMessage: Boolean($('#autopilot-pause-human')?.checked),
@@ -346,6 +351,7 @@
     renderBanner,
     open,
     quickStart,
+    defaultTurns,
     stop,
     syncTwinState,
     ensureCountdownTicker,

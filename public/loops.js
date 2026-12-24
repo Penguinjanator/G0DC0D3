@@ -328,7 +328,7 @@
       </div><span class="loops-hw-sub">${running ? 'Already running — use the controls below.' : 'Click a duration to start.'}</span></div>`}
       <details id="loops-launch-advanced" class="loops-disclosure"><summary>Custom duration &amp; turn cap</summary>
         <div class="loops-controls-row"><label class="loops-inline-num"><span>Minutes</span><input id="loops-launch-minutes" type="number" min="1" max="1440" value="${esc(launchMinutes)}"></label>
-        <label class="loops-inline-num"><span>Max turns</span><input id="loops-launch-turns" type="number" min="1" max="200" value="${esc(launchMaxTurns)}"></label>
+        <label class="loops-inline-num"><span>Max turns</span><input id="loops-launch-turns" type="number" min="1" max="500" value="${esc(launchMaxTurns)}"></label>
         <button type="button" class="button button-primary" data-loops-action="start-custom" ${needsModel || launching || running ? 'disabled' : ''}>Start custom window</button></div>
         <p class="loops-hw-sub">Time and turn limits apply alongside the chat’s existing call budget. For a dollar budget, use Explore a goal (Dream).</p>
       </details>
@@ -339,10 +339,10 @@
   async function startAutopilot(minutes, custom = false) {
     if (launching) return;
     const durationMinutes = Number(minutes);
-    const maxTurns = custom ? Number(launchMaxTurns) : Math.min(120, Math.max(12, Math.round(durationMinutes / 3)));
+    const maxTurns = custom ? Number(launchMaxTurns) : window.G0DAutopilot.defaultTurns(durationMinutes);
     launchError = '';
-    if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440 || !Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 200) {
-      launchError = 'Choose 1–1440 minutes and 1–200 turns.'; render(); return;
+    if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440 || !Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 500) {
+      launchError = 'Choose 1–1440 minutes and 1–500 turns.'; render(); return;
     }
     if (launchTaskId === 'new' && !launchGoal.trim()) {
       launchError = 'Enter a goal for the new chat.';

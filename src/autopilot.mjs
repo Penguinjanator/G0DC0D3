@@ -40,7 +40,7 @@ export function normalizeAutopilotConfig(input = {}, existing = null, { hasTwinP
 
   const defaultMaxTurns = Math.min(400, Math.max(25, Math.round(durationMinutes)));
   const maxTurnsRaw = input.maxTurns ?? input.max_turns ?? existing?.maxTurns ?? defaultMaxTurns;
-  const maxTurns = Math.max(1, Math.min(500, Math.round(Number(maxTurnsRaw) || defaultMaxTurns)));
+  const maxTurns = Math.max(1, Math.min(source === 'agent_tool' ? 200 : 500, Math.round(Number(maxTurnsRaw) || defaultMaxTurns)));
 
   const milestone = String(input.milestone ?? input.stopCondition ?? input.stop_condition ?? existing?.milestone ?? '').trim().slice(0, 1500);
   // Security: agent tool calls can never register an arbitrary shell stop_command.

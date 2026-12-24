@@ -431,6 +431,29 @@ test('v0.3.5 Call Budget: generous 5000 default, automatic +1500 headroom on fol
     const withAp = srv.autopilot.configure(created.id, { durationMinutes: 240 });
     assert.equal(withAp.autopilot.maxTurns, 240, '4h Autopilot should default to 240 maxTurns');
     assert.ok(withAp.policy.maxCalls >= 15400, `Expected 4h Autopilot to scale maxCalls >= 15400, got ${withAp.policy.maxCalls}`);
+
+    // Starting a longer run must never override a fixed call limit or give an agent more calls.
+    srv.runtime.store.updateTask(created.id, c => { c.policy.maxCalls = 5000; c.policy.explicitMaxCalls = true; return c; });
+    const fixed = srv.autopilot.configure(created.id, { durationMinutes: 240, maxTurns: 500 });
+    assert.equal(fixed.policy.maxCalls, 5000);
+    assert.equal(fixed.autopilot.maxTurns, 500);
+    srv.runtime.store.updateTask(created.id, c => { c.policy.explicitMaxCalls = false; return c; });
+    const agent = srv.autopilot.configure(created.id, { durationMinutes: 360 }, { source: 'agent_tool' });
+    assert.equal(agent.policy.maxCalls, 5000);
+    assert.equal(agent.autopilot.maxTurns, 200, 'Agent runs stay within the tool schema even after an owner window');
+    srv.autopilot.stop(created.id);
+
+    for (const [status, limit, expected] of [['paused_budget', 12000, 13500], ['paused', 49500, 50000]]) {
+      srv.runtime.store.updateTask(created.id, c => {
+        c.status = status;
+        c.calls = c.policy.maxCalls = limit;
+        c.policy.explicitMaxCalls = true;
+        return c;
+      });
+      const extended = srv.runtime.resume(created.id, { increaseBudget: true });
+      assert.equal(extended.policy.maxCalls, expected);
+      assert.equal(extended.policy.explicitMaxCalls, true);
+    }
   } finally {
     if (srv) await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

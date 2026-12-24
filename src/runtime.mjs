@@ -1386,7 +1386,7 @@ export class Runtime {
       const ensured = this._ensureLiveProviderTask(current);
       const curMax = Number(current.policy?.maxCalls || defaultPolicy.maxCalls);
       let nextPolicy = ensured.policy;
-      if (current.status === 'paused_budget' && current.calls >= curMax) {
+      if ((current.status === 'paused_budget' || explicitBudgetIncrease) && current.calls >= curMax) {
         if (explicitBudgetIncrease) {
           const requestedMax = Number.isInteger(options?.maxCalls)
             ? Math.min(50000, Math.max(curMax, options.maxCalls))
