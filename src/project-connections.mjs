@@ -29,7 +29,7 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
   function available(task, name, privacy, includeOffline = false) {
     return Boolean(task?.id && supported.includes(name) && resolveKey(name) && !disabledProfiles.has(name)
       && !task.fixtureId && !task.crewMember && !task.parentTaskId && !task.planMode && task.status !== 'cancelled'
-      && task.execution?.enabled && (includeOffline || task.execution.network) && privacy && !networkLocked(privacy)
+      && task.execution?.enabled && (includeOffline || (task.execution.network && task.execution.projectApi === true)) && privacy && !networkLocked(privacy)
       && !privacy.strictZdr && !privacy.scopeAllow?.length && !privacy.scopeDeny?.length);
   }
   function revoke(taskId = null, provider = null) {

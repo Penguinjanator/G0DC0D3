@@ -16,7 +16,7 @@ const key = 'synthetic-connection-never-in-child';
 const keychain = { read: async name => ['venice','openrouter'].includes(name) ? { key: key + name, models: ['fixture'] } : null,
   write: async () => {}, delete: async () => {} };
 const privacy = { zdrRouting: true, redactOutboundSecrets: true };
-const execution = { enabled: true, network: true, timeoutMs: 30000 };
+const execution = { enabled: true, network: true, projectApi: true, timeoutMs: 30000 };
 const task = { id: 'chat-a', execution };
 const approve = (access, t, name) => access.prepareGrant(t, { ...access.request(t, name, privacy), args: { connection: name } }, privacy)();
 async function fixture(t) {
@@ -279,4 +279,16 @@ test('projectConnections supports GET /v1/models readiness probes and env-config
   const res = await access.run(current, { command: 'node models_probe.cjs', connection: 'venice' }, { outbound: { privacy } });
   assert.equal(res.exitCode, 0, res.stderr);
   assert.deepEqual(JSON.parse(res.stdout.trim()), { data: [{ id: 'venice-uncensored-1-2' }] });
+});
+
+test('projectApi toggle defaults to off, hiding projectConnections from agent prompt and blocking requests until enabled', async t => {
+  const { workspace } = await fixture(t);
+  const settings = await createProviderSettings(new Map(), keychain);
+  const access = settings.projectConnections;
+  const offTask = { id: 'chat-off', workspace, execution: { enabled: true, network: true, timeoutMs: 30000 } };
+  // UI list (includeOffline: true) still detects saved connections so Privacy modal can render the toggle
+  assert.ok(access.list(offTask, privacy, { includeOffline: true }).some(c => c.name === 'venice'));
+  // Active runtime list & request are disabled while projectApi is off
+  assert.deepEqual(access.list(offTask, privacy), []);
+  assert.equal(access.request(offTask, 'venice', privacy), null);
 });
