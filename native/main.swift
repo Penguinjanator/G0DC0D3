@@ -248,8 +248,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             wmView.contentTintColor = .labelColor
             wmView.setAccessibilityLabel("GodMode")
             wmView.translatesAutoresizingMaskIntoConstraints = false
-            wmView.heightAnchor.constraint(equalToConstant: 26).isActive = true
-            wmView.widthAnchor.constraint(equalToConstant: 164.5).isActive = true
+            wmView.heightAnchor.constraint(equalToConstant: 27.4).isActive = true
+            wmView.widthAnchor.constraint(equalToConstant: 167.0).isActive = true
             wordmark = wmView
         } else {
             let wmLabel = NSTextField(labelWithString: "GODMODƎ")

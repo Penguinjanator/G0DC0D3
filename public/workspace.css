@@ -48,8 +48,8 @@ body { overflow: hidden; }
 .wordmark {
   position: relative;
   display: inline-block;
-  height: 0.78em;
-  width: 4.93em;
+  height: 0.82em;
+  width: 5em;
   font-family: "GodMode Display", var(--display);
   font-weight: 700;
   font-kerning: normal;
