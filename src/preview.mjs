@@ -10,6 +10,7 @@ const MAX_SESSIONS = 32;
 const MAX_BUNDLE_FILES = 256;
 const SESSION_TTL_MS = 60 * 60 * 1000;
 const MAX_PREVIEW_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_PREVIEW_PDF_BYTES = 50 * 1024 * 1024;
 const MAX_SNIPPET_BYTES = 2 * 1024 * 1024;
 // JSON escaping can take six bytes per input byte. Enforce decoded sizes below.
 export const MAX_PREVIEW_REQUEST_BYTES = MAX_PREVIEW_FILE_BYTES * 6 + 64 * 1024;
@@ -58,15 +59,18 @@ export function classifyPreviewMediaKind(entryName = '') {
 // Let local JS handle form events, but forbid native submissions, downloads and dialogs.
 export const PREVIEW_CSP = "sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'";
 
-export function buildPreviewCsp(token, host = null) {
+export function buildPreviewCsp(token, host = null, { localOnly = false } = {}) {
   const cleanHost = typeof host === 'string' && /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/i.test(host.trim()) ? host.trim() : '';
   const cleanToken = typeof token === 'string' && /^[a-f0-9]{16,64}$/i.test(token) ? token : '';
   if (!cleanHost || !cleanToken) return PREVIEW_CSP;
   // Sandboxed preview iframes intentionally omit allow-same-origin, giving an opaque (null) origin where
   // CSP 'self' never matches sibling assets. Scoping explicitly to this preview session path lets
-  // multi-file HTML/CSS/JS/JSON/image bundles load while keeping APIs, other tokens, and external hosts blocked.
+  // multi-file HTML/CSS/JS/JSON/image bundles load while keeping APIs, other tokens, and fetch/XHR blocked.
+  // When Local-Only airgap is off, allow https: static assets/CDNs (Tailwind, Chart.js, KaTeX, fonts)
+  // so generated HTML artifacts render reliably instead of blank white.
   const scope = `http://${cleanHost}/preview/${cleanToken}/`;
-  return `sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src ${scope} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src ${scope} 'unsafe-inline' data:; img-src ${scope} data: blob:; font-src ${scope} data:; media-src ${scope} data: blob:; connect-src ${scope} data: blob:; frame-ancestors 'self'`;
+  const ext = localOnly ? '' : ' https:';
+  return `sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src ${scope}${ext} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src ${scope}${ext} 'unsafe-inline' data:; img-src ${scope}${ext} data: blob:; font-src ${scope}${ext} data:; media-src ${scope}${ext} data: blob:; connect-src ${scope} data: blob:; frame-ancestors 'self'`;
 }
 
 function buildConsoleBridge(token) {
@@ -125,6 +129,13 @@ export function createPreviewRegistry(runtime) {
       const snap = await runtime.snapshotTask(task.id);
       const htmlFiles = snap.files.map(f => f.path).filter(p => /\.(?:html?|svg)$/i.test(p));
       let rawEntry = typeof entry === 'string' && entry.trim() ? entry.trim() : '';
+      let entryFragment = '';
+      const hashIdx = rawEntry.indexOf('#');
+      if (hashIdx > 0) {
+        const frag = rawEntry.slice(hashIdx + 1).replace(/[^A-Za-z0-9=&._-]/g, '');
+        if (frag) entryFragment = `#${frag}`;
+        rawEntry = rawEntry.slice(0, hashIdx);
+      }
       let chosen = rawEntry;
       if (!chosen) {
         chosen = htmlFiles.find(p => /^index\.html?$/i.test(p))
@@ -167,7 +178,7 @@ export function createPreviewRegistry(runtime) {
       remember(token, { kind: 'workspace', mediaKind, taskId: task.id, workspace: targetScope.root, extraAlias, isArtifacts, entry: cleanRel, createdAt: Date.now() });
       const encodedPath = cleanRel.split('/').map(encodeURIComponent).join('/');
       const entryLabel = isArtifacts ? `@artifacts/${cleanRel}` : (extraAlias ? `@extra/${extraAlias}/${cleanRel}` : cleanRel);
-      return { token, url: `/preview/${token}/${encodedPath}`, entry: entryLabel, kind: 'workspace', mediaKind };
+      return { token, url: `/preview/${token}/${encodedPath}${entryFragment}`, entry: entryLabel, kind: 'workspace', mediaKind };
     }
     if (files && typeof files === 'object' && !Array.isArray(files)) {
       const map = new Map();
@@ -249,8 +260,9 @@ export function createPreviewRegistry(runtime) {
     sessions.delete(token);
     record.lastAccessAt = now;
     sessions.set(token, record);
+    const localOnly = Boolean(runtime?.getPrivacy?.()?.settings?.localOnly);
     const commonHeaders = {
-      'content-security-policy': buildPreviewCsp(token, host),
+      'content-security-policy': buildPreviewCsp(token, host, { localOnly }),
       'x-frame-options': 'SAMEORIGIN',
       'cross-origin-resource-policy': 'cross-origin',
       'x-content-type-options': 'nosniff',
@@ -349,7 +361,8 @@ export function createPreviewRegistry(runtime) {
         }
         const resolved = await scopedPath(targetScope.root, targetScope.relPath, { withStat: true });
         target = resolved.target;
-        return readBoundedFile(target, MAX_PREVIEW_FILE_BYTES, 'PREVIEW_SIZE', { expectedIdentity: resolved.stat });
+        const sizeCap = ext === '.pdf' ? MAX_PREVIEW_PDF_BYTES : MAX_PREVIEW_FILE_BYTES;
+        return readBoundedFile(target, sizeCap, 'PREVIEW_SIZE', { expectedIdentity: resolved.stat });
       };
       const bytes = typeof runtime.broker?.serialize === 'function'
         ? await runtime.broker.serialize(record.taskId, readFileSafe)
@@ -385,12 +398,17 @@ export function createPreviewRegistry(runtime) {
         return;
       }
       if (ext === '.pdf') {
+        // Avoid `default-src 'none'` on application/pdf: macOS WKWebView's built-in PDFPlugin
+        // needs internal styles/blobs to paint PDF pages instead of rendering a blank white frame.
         const pdfHeaders = {
-          'content-security-policy': "default-src 'none'; object-src 'self'; frame-ancestors 'self'",
+          'content-security-policy': "frame-ancestors 'self'",
           'x-frame-options': 'SAMEORIGIN',
+          'cross-origin-resource-policy': 'same-origin',
           'x-content-type-options': 'nosniff',
           'referrer-policy': 'no-referrer',
           'cache-control': 'no-store',
+          'accept-ranges': 'bytes',
+          'content-length': String(bytes.length),
           'content-type': 'application/pdf',
           'content-disposition': `${wantDownload ? 'attachment' : 'inline'}; filename="${safeFileName}"`,
         };
