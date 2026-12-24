@@ -100,6 +100,44 @@ export function injectPreviewBridge(html, token) {
   return injectIntoHtmlHead(html, buildConsoleBridge(token));
 }
 
+/**
+ * Rewrite root-relative asset URLs (`href="/static/styles.css"`, `src="/app.js"`)
+ * inside static HTML previews so they resolve under `/preview/<token>/...` instead
+ * of 404ing against G0DM0D3's own server root.
+ */
+async function rewriteRootRelativePreviewAssets(html, token, entryRelPath, existsFn) {
+  const raw = String(html || '');
+  if (!raw || !token) return raw;
+  const dirParts = path.posix.dirname(String(entryRelPath || '').replace(/\\/g, '/')).split('/').filter(p => p && p !== '.');
+  // Candidate base prefixes from deepest directory up to workspace root
+  const prefixes = [];
+  for (let i = dirParts.length; i >= 0; i--) {
+    prefixes.push(dirParts.slice(0, i).join('/'));
+  }
+  const attrRe = /(\b(?:href|src|poster)\s*=\s*)(["'])(\/(?!\/|preview\/|api\/)[^"'#\s>]+)(\2)/gi;
+  const matches = [...raw.matchAll(attrRe)];
+  if (!matches.length) return raw;
+  const resolvedMap = new Map();
+  for (const m of matches) {
+    const origUrl = m[3];
+    if (resolvedMap.has(origUrl)) continue;
+    const qIdx = origUrl.indexOf('?');
+    const cleanPath = (qIdx >= 0 ? origUrl.slice(0, qIdx) : origUrl).replace(/^\/+/, '');
+    const suffix = qIdx >= 0 ? origUrl.slice(qIdx) : '';
+    if (!cleanPath || cleanPath.includes('..')) { resolvedMap.set(origUrl, null); continue; }
+    let hit = null;
+    for (const pref of prefixes) {
+      const candidate = pref ? `${pref}/${cleanPath}` : cleanPath;
+      if (await existsFn(candidate)) { hit = candidate; break; }
+    }
+    resolvedMap.set(origUrl, hit ? `/preview/${token}/${hit.split('/').map(encodeURIComponent).join('/')}${suffix}` : null);
+  }
+  return raw.replace(attrRe, (full, head, quote, origUrl, tail) => {
+    const mapped = resolvedMap.get(origUrl);
+    return mapped ? `${head}${quote}${mapped}${tail}` : full;
+  });
+}
+
 export function createPreviewRegistry(runtime) {
   const sessions = new Map();
 
@@ -295,8 +333,9 @@ export function createPreviewRegistry(runtime) {
       }
       const ext = path.extname(relPath).toLowerCase();
       if (ext === '.html' || ext === '.htm') {
+        const rewritten = await rewriteRootRelativePreviewAssets(content, token, relPath, async cand => record.files.has(cand));
         res.writeHead(200, { ...commonHeaders, 'content-type': 'text/html; charset=utf-8' });
-        res.end(injectPreviewBridge(content, token));
+        res.end(injectPreviewBridge(rewritten, token));
         return;
       }
       if (ext === '.svg' && relPath === record.entry) {
@@ -371,7 +410,15 @@ export function createPreviewRegistry(runtime) {
       const wantDownload = searchParams?.get?.('download') === '1';
       const safeFileName = path.basename(relPath).replace(/[^A-Za-z0-9._-]+/g, '_') || 'artifact';
       if ((ext === '.html' || ext === '.htm') && !wantRaw && !wantDownload) {
-        const injected = injectPreviewBridge(bytes.toString('utf8'), token);
+        const lookupRoot = record.isArtifacts ? '@artifacts/' : (record.extraAlias ? `@extra/${record.extraAlias}/` : '');
+        const rewritten = await rewriteRootRelativePreviewAssets(bytes.toString('utf8'), token, relPath, async cand => {
+          try {
+            const sc = await resolveTaskTargetRoot(liveTask, `${lookupRoot}${cand}`, { writing: false, dataDir: runtime.store?.dataDir });
+            const resolvedCand = await scopedPath(sc.root, sc.relPath);
+            return (await fs.stat(resolvedCand)).isFile();
+          } catch { return false; }
+        });
+        const injected = injectPreviewBridge(rewritten, token);
         res.writeHead(200, { ...commonHeaders, 'content-type': 'text/html; charset=utf-8' });
         res.end(injected);
         return;
