@@ -187,7 +187,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
   const savedModels = new Map();
   const savedKeys = new Map();
   const disabledProfiles = new Set();
-  const projectConnections = createProjectConnections({ profiles, savedKeys, disabledProfiles, fetchImpl });
+  const projectConnections = createProjectConnections({ profiles, savedKeys, disabledProfiles, providers, fetchImpl });
   const catalogCache = new Map();
   const togglesFile = dataDir ? path.join(dataDir, 'provider-toggles.json') : null;
   let pending = Promise.resolve();

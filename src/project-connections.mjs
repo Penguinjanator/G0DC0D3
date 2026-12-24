@@ -2,6 +2,7 @@ import http from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { networkLocked, prepareOutboundRequest, checkTargetScope } from './privacy.mjs';
 import { redactCredentialOutput, runCommand } from './runner.mjs';
+import { getHttpProviderCredential } from './providers-http.mjs';
 
 // Only these built-in profiles. Neither the client nor the workspace chooses an upstream URL.
 const supported = ['venice', 'openrouter'];
@@ -21,11 +22,27 @@ async function boundedText(stream, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createProjectConnections({ profiles, savedKeys, disabledProfiles, fetchImpl = globalThis.fetch }) {
+export function createProjectConnections({ profiles, savedKeys, disabledProfiles, providers = null, fetchImpl = globalThis.fetch }) {
   // Grants and approval bindings never survive a restart, provider change or privacy tightening.
   const grants = new Map();
   const revisions = new Map(supported.map(name => [name, randomUUID()]));
-  const resolveKey = name => savedKeys.get(name) || (profiles[name]?.apiKeyEnv ? String(process.env[profiles[name].apiKeyEnv] || '').trim() : '');
+  const resolveKey = name => {
+    const saved = savedKeys.get(name);
+    if (saved) return saved;
+    const envKey = profiles[name]?.apiKeyEnv ? String(process.env[profiles[name].apiKeyEnv] || '').trim() : '';
+    if (envKey) return envKey;
+    const targetEndpoint = profiles[name]?.endpoint?.replace(/\/$/, '');
+    if (providers && targetEndpoint) {
+      for (const item of providers.values()) {
+        if (!item || item.available === false || item.closed) continue;
+        if (String(item.baseUrl || '').replace(/\/$/, '') === targetEndpoint) {
+          const cred = getHttpProviderCredential(item);
+          if (cred) return cred;
+        }
+      }
+    }
+    return '';
+  };
   function available(task, name, privacy, includeOffline = false) {
     return Boolean(task?.id && supported.includes(name) && resolveKey(name) && !disabledProfiles.has(name)
       && !task.fixtureId && !task.crewMember && !task.parentTaskId && !task.planMode && task.status !== 'cancelled'

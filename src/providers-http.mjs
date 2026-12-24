@@ -877,6 +877,10 @@ export function stitchContinuation(prev, next) {
   return a + b;
 }
 
+export function getHttpProviderCredential(provider) {
+  return (provider && httpCredentials.get(provider)) || '';
+}
+
 export class HttpProvider {
   constructor({id,label,protocol='openai-chat',baseUrl,model,apiKeyEnv,credential,headers={},timeoutMs=60000,maxOutputTokens=5000,maxOutputTokensCeiling,contextWindow=null,tier,allowPrivateHttp=false,defaultParameters=null,inferenceStack=null,remoteInference=false}) {
     if(!['openai-chat','openai-responses','anthropic'].includes(protocol))throw new Error('Unsupported provider protocol');
