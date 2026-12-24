@@ -664,12 +664,12 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
 }
 /* Theme & Overseer popovers never clip bottom controls at 900px viewport */
 .theme-popover {
-  max-height: min(78vh, 660px);
+  max-height: min(78vh, 660px, calc(100dvh - 108px));
   overflow-y: auto;
 }
 .overseer-popover {
   width: min(520px, calc(100vw - 28px));
-  max-height: min(84vh, 740px);
+  max-height: min(84vh, 740px, calc(100dvh - 108px));
   overflow-y: auto;
 }
 /* Eliminate 3+1 orphan 4th cards in Conclave Workflow Mode */
@@ -1688,7 +1688,7 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
     --browser-default: 44vw;
   }
   body.sidebar-collapsed.artifact-open .app-shell {
-    grid-template-columns: minmax(0, 1fr) 6px minmax(320px, 44vw);
+    grid-template-columns: minmax(280px, 1fr) 8px clamp(320px, var(--artifact-width, 44vw), calc(100vw - 280px - 8px));
   }
   body.sidebar-collapsed.conclave-open .conclave-dock:not(.is-expanded),
   body.sidebar-collapsed.browser-open .browser-dock:not(.is-expanded),
