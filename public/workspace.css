@@ -46,11 +46,40 @@ body { overflow: hidden; }
   font-display: swap;
 }
 .wordmark {
+  position: relative;
+  display: inline-block;
+  height: 0.82em;
+  width: 5em;
   font-family: "GodMode Display", var(--display);
   font-weight: 700;
   font-kerning: normal;
   text-transform: uppercase;
   letter-spacing: normal;
+  line-height: 1;
+  vertical-align: -0.05em;
+  overflow: hidden;
+  text-indent: -9999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.wordmark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  text-indent: 0;
+  background-color: currentColor;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  -webkit-mask-image: url("/wordmark-godmode.svg");
+  mask-image: url("/wordmark-godmode.svg");
+}
+.wordmark[aria-label="GodCode"]::before {
+  -webkit-mask-image: url("/wordmark-godcode.svg");
+  mask-image: url("/wordmark-godcode.svg");
 }
 .brand-name.wordmark { letter-spacing: .045em; }
 #composer-ultra-label.wordmark { font-size: .8125rem; line-height: 1; }

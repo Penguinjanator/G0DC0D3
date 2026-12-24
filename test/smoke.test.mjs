@@ -66,6 +66,12 @@ test('launch page and health are public, task reads and writes require a session
       assert.match(mark.headers.get('content-type'), /image\/svg\+xml/);
       assert.match(await mark.text(), /LYSIOS pointed mark v2\.0/);
     }
+    for (const asset of ['wordmark-godmode.svg', 'wordmark-godcode.svg']) {
+      const wm = await client.request('/' + asset);
+      assert.equal(wm.status, 200);
+      assert.match(wm.headers.get('content-type'), /image\/svg\+xml/);
+      assert.match(await wm.text(), /<svg[^>]+viewBox=/);
+    }
     assert.equal((await client.json('/api/health')).authRequired, true);
     assert.equal((await client.request('/api/state')).status, 401);
     assert.equal((await client.request('/api/tasks', {})).status, 401);

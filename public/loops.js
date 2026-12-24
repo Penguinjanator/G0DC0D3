@@ -812,7 +812,7 @@
           ${!localOnly ? `<label class="loops-inline-num"><span class="loops-control-label">Max USD</span><input type="number" id="loops-dream-budget" min="0.1" max="50" step="0.5" value="${esc(maxBudgetDraft)}" aria-label="Max Dream budget in USD"></label>` : ''}
           <label class="loops-toggle-pill ${dreamGodmode ? 'is-on' : ''}" title="Adaptive recovery &amp; automatic model failover if a cycle hits rate limits, errors, or refusals">
             <input type="checkbox" id="loops-dream-godmode" ${dreamGodmode ? 'checked' : ''}>
-            <span class="wordmark">GODMODƎ</span>
+            <span class="wordmark" role="img" aria-label="GodMode">GODMODƎ</span>
           </label>
           ${!localOnly ? `<label class="loops-toggle-pill ${dreamUltraPlinian ? 'is-on' : ''}" title="Let Smart Router pick a model for each cycle">
             <input type="checkbox" id="loops-dream-ultraplinian" ${dreamUltraPlinian ? 'checked' : ''}>

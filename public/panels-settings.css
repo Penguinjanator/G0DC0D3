@@ -1685,12 +1685,12 @@
 .md-callout.callout-note { border-left-color: #3b82f6; }
 .md-callout.callout-note .md-callout-title { color: #93c5fd; }
 .md-math-inline {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
   font-style: italic;
   padding: 0 3px;
 }
 .md-math-block {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
   font-style: italic;
   font-size: 1.02rem;
   text-align: center;
