@@ -636,7 +636,7 @@ function turnPreviewChips(conversationEvents, activeTurnStartIdx, lastReplyEvent
   const liveUrls = new Map();
   const previewFiles = new Map();
   const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;
-  const LOCAL_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+[^\s"'<>)\]`]*/gi;
+  const LOCAL_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+[^\s"'<>)\]`*{}|]*/gi;
   const addLocalUrlCandidate = raw => {
     const u = normalizeLocalPreviewUrl(raw);
     if (!u) return;
@@ -646,7 +646,7 @@ function turnPreviewChips(conversationEvents, activeTurnStartIdx, lastReplyEvent
   };
   const scanText = text => {
     for (const raw of String(text || '').match(LOCAL_URL_RE) || []) {
-      addLocalUrlCandidate(raw.replace(/[.,;:!?]+$/, ''));
+      addLocalUrlCandidate(raw.replace(/[.,;:!?*_~]+$/, ''));
     }
   };
   const scanToolForLocalUrls = ev => {

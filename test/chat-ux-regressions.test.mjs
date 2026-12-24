@@ -258,3 +258,13 @@ test('invalid, credentialed, internal and failed preview candidates keep the sta
   assert.doesNotMatch(html, /data-open-local-preview/);
   assert.ok(html.includes('data-open-workspace-file="index.htm"'));
 });
+
+test('markdown bold/italic/strikethrough around localhost URLs strips cleanly and deduplicates', () => {
+  const html = previewButtons([
+    previewTool('process.start', { stdout: 'Listening on http://127.0.0.1:8791/' }),
+    previewReply('Live now at **http://127.0.0.1:8791/**, *http://localhost:8791/*, __http://127.0.0.1:8791/__, and ~~http://127.0.0.1:8791/~~.'),
+  ]);
+  assert.equal(html.match(/data-open-local-preview=/g)?.length, 1);
+  assert.ok(html.includes('data-open-local-preview="http://127.0.0.1:8791/"'));
+  assert.doesNotMatch(html, /8791\/\*/);
+});
