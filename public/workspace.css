@@ -46,18 +46,15 @@ body { overflow: hidden; }
   font-display: swap;
 }
 .wordmark {
+  position: relative;
+  display: inline-block;
+  height: 0.78em;
+  width: 4.48em;
   font-family: "GodMode Display", var(--display);
   font-weight: 700;
   font-kerning: normal;
   text-transform: uppercase;
   letter-spacing: normal;
-}
-.wordmark[aria-label="GodMode"],
-#composer-ultra-label.wordmark,
-.wordmark[aria-label="GodCode"] {
-  position: relative;
-  display: inline-block;
-  height: 0.78em;
   line-height: 1;
   vertical-align: -0.05em;
   overflow: hidden;
@@ -65,14 +62,7 @@ body { overflow: hidden; }
   white-space: nowrap;
   flex-shrink: 0;
 }
-.wordmark[aria-label="GodMode"],
-#composer-ultra-label.wordmark,
-.wordmark[aria-label="GodCode"] {
-  width: 4.48em;
-}
-.wordmark[aria-label="GodMode"]::before,
-#composer-ultra-label.wordmark::before,
-.wordmark[aria-label="GodCode"]::before {
+.wordmark::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -84,9 +74,6 @@ body { overflow: hidden; }
   mask-position: center;
   mask-size: contain;
   mask-repeat: no-repeat;
-}
-.wordmark[aria-label="GodMode"]::before,
-#composer-ultra-label.wordmark::before {
   -webkit-mask-image: url("/wordmark-godmode.svg");
   mask-image: url("/wordmark-godmode.svg");
 }
