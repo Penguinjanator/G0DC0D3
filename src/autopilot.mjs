@@ -4,7 +4,7 @@ import { evaluatePermission, HARD_DENY_SHELL_RULES } from './permissions.mjs';
 import { toolSucceeded } from './tool-outcome.mjs';
 import { parameterLimits } from './conversation-controls.mjs';
 
-export const AUTOPILOT_PRESETS_MIN = Object.freeze([5, 15, 30, 60]);
+export const AUTOPILOT_PRESETS_MIN = Object.freeze([15, 30, 60, 240]);
 
 export const DEFAULT_AUTOPILOT_SETTINGS = Object.freeze({
   defaultUseTwin: false,
