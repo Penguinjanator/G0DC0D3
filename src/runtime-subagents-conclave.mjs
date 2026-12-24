@@ -1542,7 +1542,7 @@ export class RuntimeSubagentsConclaveMixin {
         modelLabel: providerLabel(task.providerId) || 'Orchestrator',
         status: task.status,
         calls: task.calls || 0,
-        maxCalls: task.policy?.maxCalls || 600,
+        maxCalls: task.policy?.maxCalls || 5000,
         recoveries: task.recoveries || 0
       },
       workers,

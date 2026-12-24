@@ -2524,8 +2524,11 @@ function renderControls(task) {
   const decisionPending = task.pendingApproval || task.pendingQuestion || hasUnresolvedStep || needsOwnerReview(task) || (task.planMode && task.blocker?.code === 'PLAN_READY');
   if (RESUMABLE.has(task.status) && !decisionPending) {
     const budgetExhausted = task.status === 'paused_budget' || (Number(task.policy?.maxCalls || 0) > 0 && Number(task.calls || 0) >= Number(task.policy.maxCalls));
-    if (budgetExhausted && Number(task.policy?.maxCalls || 0) < 10000) {
-      controls += `<button type="button" class="button button-primary" data-action="resume-budget" title="Add 300 calls to this chat’s call budget and resume">${playSvg}<span>Continue (+300 calls)</span></button>`;
+    if (budgetExhausted && Number(task.policy?.maxCalls || 0) >= 50000) {
+      controls += '<span class="field-help">Call limit reached. Start a new chat to continue.</span>';
+    } else if (budgetExhausted) {
+      const extra = Math.min(1500, 50000 - Number(task.policy?.maxCalls || 0));
+      controls += `<button type="button" class="button button-primary" data-action="resume-budget" title="Add ${extra} calls to this chat’s call budget and resume">${playSvg}<span>Continue (+${extra} calls)</span></button>`;
     } else {
       controls += `<button type="button" class="button button-primary" data-action="resume">${playSvg}<span>Resume</span></button>`;
     }
