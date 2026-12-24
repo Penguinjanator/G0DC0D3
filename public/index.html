@@ -366,7 +366,7 @@
         <form id="composer-form" class="composer-form">
           <div id="composer-splitter" class="panel-splitter-h composer-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize message input" aria-controls="composer-shell" aria-valuemin="44" aria-valuemax="420" aria-valuenow="96" title="Drag to resize input · Arrow keys to resize · Enter to auto-size · Double-click to auto-size" tabindex="0"></div>
           <button type="button" id="ultra-mode-strip" class="ultra-mode-strip hidden" aria-controls="ultra-popover" aria-expanded="false" aria-haspopup="dialog" aria-label="Configure Smart Router"></button>
-          <div class="conversation-controls"><div id="composer-delivery-label" class="delivery-segmented" role="group" aria-label="Message delivery while running" hidden><button type="button" class="delivery-pill is-active" data-delivery="steer" aria-pressed="true" title="Redirect this run at the next safe step">Steer</button><button type="button" class="delivery-pill" data-delivery="queue" aria-pressed="false" title="Wait and run right after this turn finishes">Queue</button><select id="composer-delivery" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="steer">Steer</option><option value="queue">Queue</option></select></div><button type="button" class="button button-quiet" id="composer-parameters" aria-haspopup="dialog" aria-expanded="false">Params</button><button type="button" class="button button-quiet" id="composer-commands" aria-haspopup="dialog" aria-expanded="false" aria-controls="commands-popover" title="Quick-insert !Commands & Meta-Prompts">!Commands</button><span id="composer-delivery-help"></span></div>
+          <div class="conversation-controls"><div id="composer-delivery-label" class="delivery-segmented" role="group" aria-label="Message delivery while running" hidden><button type="button" class="delivery-pill is-active" data-delivery="steer" aria-pressed="true" title="Redirect this run at the next safe step">Steer</button><button type="button" class="delivery-pill" data-delivery="queue" aria-pressed="false" title="Wait and run right after this turn finishes">Queue</button><select id="composer-delivery" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="steer">Steer</option><option value="queue">Queue</option></select></div><button type="button" class="button button-quiet" id="composer-parameters" aria-haspopup="dialog" aria-expanded="false" title="Tune params, system prompts &amp; prefills">Tune</button><button type="button" class="button button-quiet" id="composer-commands" aria-haspopup="dialog" aria-expanded="false" aria-controls="commands-popover" title="Quick-insert !Commands & Meta-Prompts">!Commands</button><span id="composer-delivery-help"></span></div>
           <div id="review-notes" aria-label="Attached review notes"></div>
           <div class="composer-mentions hidden" id="composer-mentions" role="list" aria-label="Referenced files"></div>
           <div class="hidden" id="composer-attachment-notice" role="status"></div>
@@ -725,10 +725,10 @@
       <div class="autopilot-field">
         <span class="autopilot-field-label" id="autopilot-duration-label">Duration</span>
         <div class="autopilot-preset-row" role="group" aria-labelledby="autopilot-duration-label">
-          <button type="button" class="autopilot-preset-chip" data-ap-preset="5" aria-pressed="false">5m</button>
           <button type="button" class="autopilot-preset-chip" data-ap-preset="15" aria-pressed="false">15m</button>
           <button type="button" class="autopilot-preset-chip is-active" data-ap-preset="30" aria-pressed="true">30m</button>
           <button type="button" class="autopilot-preset-chip" data-ap-preset="60" aria-pressed="false">1h</button>
+          <button type="button" class="autopilot-preset-chip" data-ap-preset="240" aria-pressed="false">4h</button>
           <label class="autopilot-custom-min">
             <input id="autopilot-minutes" class="input" type="number" min="1" max="1440" value="30" aria-label="Custom minutes">
             <span>min</span>

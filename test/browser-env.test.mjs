@@ -8,6 +8,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { assertBrowserUrlAllowed, buildChromiumLaunchArgs, BrowserPool, findChromiumBinary } from '../src/browser-env.mjs';
 import { createApp } from '../src/server.mjs';
+import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
 import { Store } from '../src/store.mjs';
 import { Broker, taskTools } from '../src/broker.mjs';
 import { compileInstructions } from '../src/prompts.mjs';
@@ -928,18 +929,17 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
   assert.equal(badMode.status, 400);
 
   // 4) Headless Chromium UI E2E: Live Browser dock renders frame cleanly with 0 inline style= and Settings → Tools shows switches
+  // Defer onboarding before navigation. On slow hosts setup can appear after the dock opens.
+  createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
   const sid = 'live-browser-ui';
   await uiPool.open(sid, { url: `${root}/`, viewport: { width: 1440, height: 900 }, waitMs: 800 }, { privacy: { localOnly: false } });
   await uiPool.evaluate(sid, {
     expression: `(() => { window.__BL_ERRS = []; window.addEventListener('error', e => { if (!/ResizeObserver loop/i.test(e.message || '')) window.__BL_ERRS.push(e.message); }); window.addEventListener('unhandledrejection', e => window.__BL_ERRS.push(String(e.reason))); return true; })()`
   });
-  const dlgs = JSON.parse((await uiPool.evaluate(sid, { expression: `[...document.querySelectorAll('dialog[open]')].map(d => d.id)` })).result);
-  if (dlgs.length) await uiPool.act(sid, { action: 'press', key: 'Escape', waitMs: 150 }, { privacy: { localOnly: false } });
-
   // Select the task in the app so a late workspace refresh cannot reset the
   // dock to about:blank. Wait for the actual page and frame before inspecting it.
   await waitForBrowserState(uiPool, sid, `Boolean(window.G0DBrowserLive && window.G0DApp &&
-    !refreshing && document.querySelector('#connection.online'))`, 'Live Browser app ready');
+    !refreshing && state.setup?.status === 'deferred' && document.querySelector('#connection.online'))`, 'Live Browser app ready');
   await uiPool.evaluate(sid, { expression: `selectTask(${JSON.stringify(task.id)}).then(() => { window.G0DBrowserLive.open(); return true; })` });
   await waitForBrowserState(uiPool, sid, `Boolean(document.getElementById('bl-url-text')?.textContent === ${JSON.stringify(targetUrl)} &&
     document.querySelector('#browser-live-canvas:not(.hidden)'))`, 'Live Browser target URL and visible canvas');
