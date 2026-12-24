@@ -22,6 +22,7 @@ import { environmentProviders } from './providers.mjs';
 import { createProviderSettings, linuxSecretToolKeychain, nativeKeychain, windowsDpapiKeychain } from './provider-settings.mjs';
 import { createLocalProviderManager } from './local-providers.mjs';
 import { createLocalWhisperService } from './local-whisper.mjs';
+import { getCliInstallStatus, installCliToPath, uninstallCliFromPath } from './cli-daemon.mjs';
 import { isSandboxSupportedPlatform } from './runner.mjs';
 import { pathsEqual } from './win-native.mjs';
 import { createCliConnections } from './provider-connections.mjs';
@@ -857,6 +858,18 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           });
         }
         return send(res,201,{task:publicTask(runtime.getTask(task.id),runtime)});
+      }
+      if(req.method==='GET' && url.pathname==='/api/cli/status') {
+        return send(res,200,await getCliInstallStatus());
+      }
+      if(req.method==='POST' && url.pathname==='/api/cli/install') {
+        const body=await readBody(req, 16384);
+        const result=await installCliToPath({ aliasGm: Boolean(body?.aliasGm) });
+        return send(res,200,{ ...result, status: await getCliInstallStatus() });
+      }
+      if(req.method==='POST' && url.pathname==='/api/cli/uninstall') {
+        const result=await uninstallCliFromPath();
+        return send(res,200,{ ...result, status: await getCliInstallStatus() });
       }
       if(req.method==='POST' && url.pathname==='/api/tasks') {
         const body=await readBody(req, messageBytes);

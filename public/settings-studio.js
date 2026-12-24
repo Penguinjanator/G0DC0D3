@@ -2054,6 +2054,65 @@ async function checkForUpdates({ openSettings: shouldOpenSettings = false, annou
 }
 window.checkForUpdates = checkForUpdates;
 $('#settings-check-updates')?.addEventListener('click', () => void checkForUpdates({ openSettings: false }));
+
+function renderCliInstallStatus(st) {
+  const statusEl = $('#settings-cli-status');
+  const installBtn = $('#settings-cli-install');
+  const uninstallBtn = $('#settings-cli-uninstall');
+  const gmToggle = $('#settings-cli-alias-gm');
+  if (!statusEl || !installBtn) return;
+  if (st?.installed) {
+    const aliasText = st.gmInstalled ? ` · alias \`gm\` active` : '';
+    statusEl.textContent = `Installed at ${st.commandPath}${aliasText}${st.inPath ? '' : ` (add ${st.targetDir} to PATH)`}`;
+    installBtn.textContent = 'Reinstall CLI';
+    uninstallBtn?.classList.remove('hidden');
+  } else {
+    statusEl.textContent = 'Run godmode in any terminal — shares your desktop keys, Memory 3.0, and live chats.';
+    installBtn.textContent = 'Install CLI';
+    uninstallBtn?.classList.add('hidden');
+  }
+  if (gmToggle && typeof st?.gmInstalled === 'boolean') gmToggle.checked = st.gmInstalled;
+}
+
+async function refreshCliInstallStatus() {
+  try {
+    const st = await api('/api/cli/status');
+    renderCliInstallStatus(st);
+  } catch {}
+}
+window.refreshCliInstallStatus = refreshCliInstallStatus;
+
+$('#settings-cli-install')?.addEventListener('click', async () => {
+  const btn = $('#settings-cli-install');
+  const fb = $('#settings-cli-feedback');
+  const aliasGm = Boolean($('#settings-cli-alias-gm')?.checked);
+  if (btn) btn.disabled = true;
+  if (fb) { fb.textContent = 'Installing…'; fb.classList.remove('is-error'); }
+  try {
+    const res = await api('/api/cli/install', { method: 'POST', body: JSON.stringify({ aliasGm }) });
+    renderCliInstallStatus(res?.status || res);
+    const note = [res?.gmSkippedReason, res?.pathHint].filter(Boolean).join(' ');
+    if (fb) fb.textContent = note || `Installed at ${res.commandPath}.`;
+    toast(`Installed godmode CLI${res?.gmPath ? ' + gm' : ''}`);
+  } catch (err) {
+    if (fb) { fb.textContent = err.message; fb.classList.add('is-error'); }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+$('#settings-cli-uninstall')?.addEventListener('click', async () => {
+  const fb = $('#settings-cli-feedback');
+  try {
+    await api('/api/cli/uninstall', { method: 'POST', body: '{}' });
+    await refreshCliInstallStatus();
+    if (fb) { fb.textContent = 'Removed godmode CLI wrappers.'; fb.classList.remove('is-error'); }
+    toast('Removed godmode CLI');
+  } catch (err) {
+    if (fb) { fb.textContent = err.message; fb.classList.add('is-error'); }
+  }
+});
+void refreshCliInstallStatus();
 $('#updates-auto-check')?.addEventListener('change', async (e) => {
   try {
     const status = await api('/api/updates/prefs', { method: 'PATCH', body: JSON.stringify({ autoCheck: Boolean(e.target.checked) }) });
