@@ -77,10 +77,11 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
     };
   }
 
-  // One short-lived authenticated loopback listener per opted-in foreground command.
-  // No streaming command output while the bearer is live. Never forward arbitrary headers or upstream errors.
-  async function run(task, args, { signal, outbound }) {
-    const name = args.connection;
+  // One short-lived authenticated loopback listener per opted-in command or background daemon.
+  // Never forward arbitrary headers or upstream errors; real API keys never enter child env.
+  /** @param {{ signal?: AbortSignal | null, outbound?: import('./web-fetch.mjs').WebOptions & { getPrivacy?: Function } }} [options] */
+  async function acquire(task, name, options = {}) {
+    const { signal = null, outbound } = options;
     const grant = grants.get(`${task.id}:${name}`);
     const privacy = () => outbound?.getPrivacy?.() || outbound?.privacy;
     if (!grant || !available(task, name, privacy())) throw denied();
@@ -88,7 +89,7 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
     const url = profile.endpoint + '/chat/completions';
     const token = randomBytes(32).toString('hex');
     const lifetime = new AbortController();
-    const stop = AbortSignal.any([lifetime.signal, grant.controller.signal, signal, outbound.policySignal].filter(Boolean));
+    const stop = AbortSignal.any([lifetime.signal, grant.controller.signal, signal, outbound?.policySignal].filter(Boolean));
     let active = 0;
     const server = http.createServer(async (req, res) => {
       const fail = (status, message) => {
@@ -133,7 +134,7 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
         }
         if (stop.aborted || !key || !available(task, name, policy) || !checkTargetScope(url, policy).allowed) return fail(403, 'Access revoked');
         const payload = prepareOutboundRequest({ id: 'project:' + name, kind: 'http', protocol: profile.protocol, baseUrl: profile.endpoint }, body,
-          { ...outbound, privacy: policy, extraSecrets: [...(outbound.extraSecrets || []), key, token] });
+          { ...outbound, privacy: policy, extraSecrets: [...(outbound?.extraSecrets || []), key, token] });
         const json = JSON.stringify(payload);
         if (json.includes(token) || json.includes(key)) return fail(400, 'Remove credentials from the request body');
         const response = await fetchImpl(url, { method: 'POST', redirect: 'error',
@@ -152,21 +153,42 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
     server.maxConnections = 12;
     server.requestTimeout = 15000;
     server.headersTimeout = 10000;
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      lifetime.abort();
+      try { server.close(); } catch {}
+      try { server.closeAllConnections(); } catch {}
+    };
     try {
       await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(0, '127.0.0.1', () => resolve(undefined));
       });
-      if (stop.aborted) throw denied();
+      if (stop.aborted) {
+        close();
+        throw denied();
+      }
+      stop.addEventListener('abort', close, { once: true });
       const processEnv = { [profile.apiKeyEnv]: token, [name.toUpperCase() + '_BASE_URL']: `http://127.0.0.1:${server.address().port}/v1` };
-      const result = await runCommand(task, args, { signal: stop, processEnv, privacy: privacy(), authenticateGh: false });
-      for (const field of ['stdout', 'stderr']) result[field] = redactCredentialOutput(result[field], [token], { truncated: result.truncated });
-      return result;
-    } finally {
-      lifetime.abort();
-      server.close();
-      server.closeAllConnections();
+      return { processEnv, token, signal: stop, close };
+    } catch (err) {
+      close();
+      throw err;
     }
   }
-  return { list, request, prepareGrant, revoke, run };
+
+  async function run(task, args, { signal, outbound }) {
+    const privacy = () => outbound?.getPrivacy?.() || outbound?.privacy;
+    const proxy = await acquire(task, args.connection, { signal, outbound });
+    try {
+      const result = await runCommand(task, args, { signal: proxy.signal, processEnv: proxy.processEnv, privacy: privacy(), authenticateGh: false });
+      for (const field of ['stdout', 'stderr']) result[field] = redactCredentialOutput(result[field], [proxy.token], { truncated: result.truncated });
+      return result;
+    } finally {
+      proxy.close();
+    }
+  }
+  return { list, request, prepareGrant, revoke, acquire, run };
 }
