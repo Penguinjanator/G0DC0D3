@@ -49,7 +49,7 @@ Put hooks in `~/.g0dc0d3/hooks.json`. The format follows Claude Code.
 
 ## Editors
 
-`g0d acp` lets any editor that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Zed or a JetBrains IDE, use G0DC0D3 as its agent. In Zed, add this to `settings.json`:
+`godmode acp` lets any editor that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Zed or a JetBrains IDE, use G0DC0D3 as its agent. In Zed, add this to `settings.json`:
 
 ```json
 {
@@ -57,7 +57,7 @@ Put hooks in `~/.g0dc0d3/hooks.json`. The format follows Claude Code.
     "G0DC0D3": {
       "type": "custom",
       "command": "node",
-      "args": ["/path/to/G0DC0D3/bin/g0d.mjs", "acp"],
+      "args": ["/path/to/G0DC0D3/bin/godmode.mjs", "acp"],
       "env": { "VENICE_API_KEY": "...", "G0D_VENICE_MODELS": "MODEL" }
     }
   }
@@ -81,8 +81,8 @@ Some limits:
 ## Scripts and CI
 
 ```sh
-g0d exec "fix the failing test"
-git diff | g0d exec --json --max-cost 0.50 --patch fix.patch -
+godmode exec "fix the failing test"
+git diff | godmode exec --json --max-cost 0.50 --patch fix.patch -
 ```
 
 It works on a copy of the repository you're in, so your files don't change. Use `--patch FILE` to save the changes. The answer goes to stdout and progress to stderr. With `--json`, stdout has one event per line, ending in `result`.

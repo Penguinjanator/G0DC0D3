@@ -2523,7 +2523,8 @@ function renderControls(task) {
     && Boolean(selectedData?.task?.id === task.id && selectedData?.operations?.some(op => !['succeeded', 'failed'].includes(op.status)));
   const decisionPending = task.pendingApproval || task.pendingQuestion || hasUnresolvedStep || needsOwnerReview(task) || (task.planMode && task.blocker?.code === 'PLAN_READY');
   if (RESUMABLE.has(task.status) && !decisionPending) {
-    const budgetExhausted = task.status === 'paused_budget' || (Number(task.policy?.maxCalls || 0) > 0 && Number(task.calls || 0) >= Number(task.policy.maxCalls));
+    const budgetExhausted = !['COST_LIMIT', 'COST_UNKNOWN'].includes(task.blocker?.code)
+      && (task.status === 'paused_budget' || (Number(task.policy?.maxCalls || 0) > 0 && Number(task.calls || 0) >= Number(task.policy.maxCalls)));
     if (budgetExhausted && Number(task.policy?.maxCalls || 0) >= 50000) {
       controls += '<span class="field-help">Call limit reached. Start a new chat to continue.</span>';
     } else if (budgetExhausted) {

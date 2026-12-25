@@ -236,7 +236,7 @@ async function selectSettingsPane(pane, options = {}) {
     await Promise.all([loadModelConnections(), refreshAcpStatus({ force: true }), loadVeniceCatalog(), typeof loadOpenRouterCatalog === 'function' ? loadOpenRouterCatalog() : Promise.resolve(), ...(typeof loadDirectProviderCatalog === 'function' ? ['openai', 'anthropic', 'xai', 'gemini', 'meta'].map(p => loadDirectProviderCatalog(p)) : []), typeof loadServices === 'function' ? loadServices() : Promise.resolve()]);
     selectModelsSubtab(modelsSubtab);
   }
-  if (pane === 'tools') { await Promise.all([loadPermissionsSettings(), loadHooksSettings(), loadBrowserSettings(), loadPrivacySettings(), typeof loadMcpRegistry === 'function' ? loadMcpRegistry() : Promise.resolve(), typeof hydrateG0dCliStatus === 'function' ? hydrateG0dCliStatus() : Promise.resolve()]); }
+  if (pane === 'tools') { await Promise.all([loadPermissionsSettings(), loadHooksSettings(), loadBrowserSettings(), loadPrivacySettings(), typeof loadMcpRegistry === 'function' ? loadMcpRegistry() : Promise.resolve(), refreshCliInstallStatus()]); }
   if (pane === 'memory') { await Promise.all([loadMemorySettings(options.query), loadSkillsSettings(), loadPromptLibrary().catch(() => {}), loadTransparencySettings().then(renderPersonalInstructionsFromTransparency)]); }
   if (pane === 'import') {
     const workspaceOnly = options.migrate !== false;
@@ -2060,6 +2060,65 @@ async function checkForUpdates({ openSettings: shouldOpenSettings = false, annou
 }
 window.checkForUpdates = checkForUpdates;
 $('#settings-check-updates')?.addEventListener('click', () => void checkForUpdates({ openSettings: false }));
+
+function renderCliInstallStatus(st) {
+  const statusEl = $('#settings-cli-status');
+  const installBtn = $('#settings-cli-install');
+  const uninstallBtn = $('#settings-cli-uninstall');
+  const gmToggle = $('#settings-cli-alias-gm');
+  if (!statusEl || !installBtn) return;
+  if (st?.installed) {
+    const aliasText = st.gmInstalled ? ` · alias \`gm\` active` : '';
+    statusEl.textContent = `Installed at ${st.commandPath}${aliasText}${st.inPath ? '' : ` (add ${st.targetDir} to PATH)`}`;
+    installBtn.textContent = 'Reinstall CLI';
+    uninstallBtn?.classList.remove('hidden');
+  } else {
+    statusEl.textContent = 'Run godmode in any terminal — shares your desktop keys, Memory 3.0, and live chats.';
+    installBtn.textContent = 'Install CLI';
+    uninstallBtn?.classList.add('hidden');
+  }
+  if (gmToggle && typeof st?.gmInstalled === 'boolean') gmToggle.checked = st.gmInstalled;
+}
+
+async function refreshCliInstallStatus() {
+  try {
+    const st = await api('/api/cli/status');
+    renderCliInstallStatus(st);
+  } catch {}
+}
+window.refreshCliInstallStatus = refreshCliInstallStatus;
+
+$('#settings-cli-install')?.addEventListener('click', async () => {
+  const btn = $('#settings-cli-install');
+  const fb = $('#settings-cli-feedback');
+  const aliasGm = Boolean($('#settings-cli-alias-gm')?.checked);
+  if (btn) btn.disabled = true;
+  if (fb) { fb.textContent = 'Installing…'; fb.classList.remove('is-error'); }
+  try {
+    const res = await api('/api/cli/install', { method: 'POST', body: JSON.stringify({ aliasGm }) });
+    renderCliInstallStatus(res?.status || res);
+    const note = [res?.gmSkippedReason, res?.pathHint].filter(Boolean).join(' ');
+    if (fb) fb.textContent = note || `Installed at ${res.commandPath}.`;
+    toast(`Installed godmode CLI${res?.gmPath ? ' + gm' : ''}`);
+  } catch (err) {
+    if (fb) { fb.textContent = err.message; fb.classList.add('is-error'); }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+$('#settings-cli-uninstall')?.addEventListener('click', async () => {
+  const fb = $('#settings-cli-feedback');
+  try {
+    await api('/api/cli/uninstall', { method: 'POST', body: '{}' });
+    await refreshCliInstallStatus();
+    if (fb) { fb.textContent = 'Removed godmode CLI wrappers.'; fb.classList.remove('is-error'); }
+    toast('Removed godmode CLI');
+  } catch (err) {
+    if (fb) { fb.textContent = err.message; fb.classList.add('is-error'); }
+  }
+});
+void refreshCliInstallStatus();
 $('#updates-auto-check')?.addEventListener('change', async (e) => {
   try {
     const status = await api('/api/updates/prefs', { method: 'PATCH', body: JSON.stringify({ autoCheck: Boolean(e.target.checked) }) });
@@ -2559,20 +2618,6 @@ function renderMcpRegistry() {
   }).join('');
 }
 
-async function hydrateG0dCliStatus() {
-  const btn = $('#cli-install-g0d-btn');
-  if (!btn) return;
-  try {
-    const res = await api('/api/cli/g0d-status');
-    if (res?.installed) {
-      btn.textContent = 'g0d Installed ✓';
-      btn.title = res.onPath ? `Installed at ${res.linkPath} (on PATH)` : `Installed at ${res.linkPath} — add ~/.local/bin to PATH`;
-    } else {
-      btn.textContent = 'Install g0d CLI';
-    }
-  } catch {}
-}
-
 let mcpSignIn = { status: 'idle' }, mcpSignInTimer = 0;
 function mcpSignInButtons(server) {
   const mine = mcpSignIn.name === server.name;
@@ -2625,8 +2670,7 @@ $('#mcp-registry-section')?.addEventListener('click', async (event) => {
   const toggleBtn = event.target.closest('[data-mcp-toggle]');
   const delName = event.target.closest('[data-mcp-delete]')?.dataset.mcpDelete;
   const discoverBtn = event.target.closest('#mcp-discover-btn');
-  const installCliBtn = event.target.closest('#cli-install-g0d-btn');
-  if (!installId && !probeName && !reconnectName && !toggleBtn && !delName && !discoverBtn && !installCliBtn) return;
+  if (!installId && !probeName && !reconnectName && !toggleBtn && !delName && !discoverBtn) return;
   if (mcpBusy) return;
   const fb = $('#mcp-feedback');
   let customPayload = null;
@@ -2664,13 +2708,7 @@ $('#mcp-registry-section')?.addEventListener('click', async (event) => {
   mcpBusy = true;
   renderMcpRegistry();
   try {
-    if (installCliBtn) {
-      const res = await api('/api/cli/install-g0d', { method: 'POST', body: '{}' });
-      const msg = res?.hint || `Installed g0d CLI at ${res?.linkPath || '~/.local/bin/g0d'}.`;
-      if (fb) fb.textContent = msg;
-      installCliBtn.textContent = 'g0d Installed ✓';
-      toast(msg);
-    } else if (installId) {
+    if (installId) {
       const res = await api('/api/mcp/servers', { method: 'POST', body: JSON.stringify(customPayload || { id: installId }) });
       if (mcpRegistryData && Array.isArray(res.servers)) mcpRegistryData.servers = res.servers;
       if (fb) fb.textContent = `Connected MCP server "${installId}".`;

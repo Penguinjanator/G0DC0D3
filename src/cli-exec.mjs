@@ -1,4 +1,4 @@
-// `g0d exec`: one task without a terminal, for scripts and CI.
+// `godmode exec`: one task without a terminal, for scripts and CI.
 // stdout carries only the answer (or one JSON event per line); progress goes to stderr.
 import { promises as fs } from 'node:fs';
 import { createConversationTask, createImportedTask, fileDiff } from './workspaces.mjs';
@@ -25,7 +25,7 @@ export function execOutcome(task) {
  * the request is refused and the agent carries on without it.
  */
 export async function runExec({ runtime, providers, dataDir, prompt, sourcePath, providerIds, policy, workflow, planMode = false, json = false, onApproval = 'stop', patchFile = '', stdout = process.stdout, stderr = process.stderr }) {
-  const usage = message => { stderr.write(`g0d exec: ${message}\n`); return EXEC_EXIT.usage; };
+  const usage = message => { stderr.write(`godmode exec: ${message}\n`); return EXEC_EXIT.usage; };
   const objective = String(prompt || '').trim();
   if (!objective) return usage('give a prompt, or pipe one in.');
   if (!['stop', 'deny'].includes(onApproval)) return usage('--on-approval must be stop or deny.');
@@ -88,7 +88,7 @@ export async function runExec({ runtime, providers, dataDir, prompt, sourcePath,
   });
   else {
     if (reply) stdout.write(reply + '\n');
-    if (reason) stderr.write(`g0d exec: ${reason}\n`);
+    if (reason) stderr.write(`godmode exec: ${reason}\n`);
   }
   return exitCode;
 }

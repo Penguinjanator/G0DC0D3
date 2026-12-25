@@ -1,4 +1,4 @@
-// `g0d acp`: lets an editor (Zed, JetBrains and other Agent Client Protocol
+// `godmode acp`: lets an editor (Zed, JetBrains and other Agent Client Protocol
 // clients) use G0DC0D3 as its agent. JSON-RPC, one message per line, on stdio.
 import { randomUUID } from 'node:crypto';
 import { promises as fs, readFileSync, realpathSync, statSync } from 'node:fs';

@@ -15,7 +15,7 @@
   },
   "engines": { "node": ">=22.13.0" },
   "bin": {
-    "g0d": "./bin/g0d.mjs"
+    "godmode": "./bin/godmode.mjs"
   },
   "scripts": {
     "desktop:build": "sh scripts/build-macos.sh",

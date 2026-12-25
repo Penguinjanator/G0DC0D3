@@ -92,7 +92,7 @@ test('exec prints only the answer, streams JSON events, and reports why it stopp
   assert.equal((await start([done], { providerIds: ['nope'] })).code, 2);
 });
 
-test('the g0d command works end to end against a model server, and its patch applies', { timeout: 60000 }, async t => {
+test('the godmode command works end to end against a model server, and its patch applies', { timeout: 60000 }, async t => {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-bin-'))), source = path.join(dir, 'src');
   await fs.mkdir(source); await fs.writeFile(path.join(source, 'a.txt'), 'a\n');
   const git = (...args) => promisify(execFile)('git', args, { cwd: source });
@@ -114,7 +114,7 @@ test('the g0d command works end to end against a model server, and its patch app
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); server.close(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
-  const bin = fileURLToPath(new URL('../bin/g0d.mjs', import.meta.url)), patch = path.join(dir, 'out.patch');
+  const bin = fileURLToPath(new URL('../bin/godmode.mjs', import.meta.url)), patch = path.join(dir, 'out.patch');
   const run = (args, input) => new Promise(resolve => {
     const child = execFile(process.execPath, ['--no-warnings', bin, 'exec', '--data', path.join(dir, 'data'), ...args], {
       cwd: source, env: { ...process.env, G0D_LOCAL_URL: `http://127.0.0.1:${server.address().port}/v1`, G0D_LOCAL_MODEL: 'tiny' },

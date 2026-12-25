@@ -23,6 +23,7 @@ import { environmentProviders } from './providers.mjs';
 import { createProviderSettings, linuxSecretToolKeychain, nativeKeychain, windowsDpapiKeychain } from './provider-settings.mjs';
 import { createLocalProviderManager } from './local-providers.mjs';
 import { createLocalWhisperService } from './local-whisper.mjs';
+import { getCliInstallStatus, installCliToPath, uninstallCliFromPath } from './cli-daemon.mjs';
 import { isSandboxSupportedPlatform } from './runner.mjs';
 import { pathsEqual } from './win-native.mjs';
 import { createCliConnections } from './provider-connections.mjs';
@@ -526,102 +527,6 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         const body = await readOptionalBody(req);
         return send(res, 200, await importEcosystem({ dataDir, homeDir: importHomeDir, skillNames: body.skillNames || null, includeMcp: body.includeMcp !== false, mcpRegistry }));
       }
-      if (url.pathname === '/api/cli/g0d-status' && req.method === 'GET') {
-        const binDirSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
-        const bundledWrapper = path.join(binDirSrc, process.platform === 'win32' ? 'g0d.cmd' : 'g0d');
-        const scriptTarget = path.join(binDirSrc, 'g0d.mjs');
-        const checkMode = process.platform === 'win32' ? fsConstants.R_OK : fsConstants.X_OK;
-        const binTarget = await fs.access(bundledWrapper, checkMode).then(() => bundledWrapper).catch(() => scriptTarget);
-        const available = await fs.access(binTarget, fsConstants.R_OK).then(() => true).catch(() => false);
-        const binDir = path.join(os.homedir(), '.local', 'bin');
-        const linkPath = path.join(binDir, process.platform === 'win32' ? 'g0d.cmd' : 'g0d');
-        let installed = false;
-        if (process.platform === 'win32') {
-          try {
-            const rawShim = await fs.readFile(linkPath, 'utf8');
-            const rawPs = await fs.readFile(path.join(binDir, 'g0d.ps1'), 'utf8');
-            const psTarget = path.resolve(scriptTarget).replaceAll("'", "''").toLowerCase();
-            const cmdTarget = path.resolve(scriptTarget).replaceAll('%', '%%').toLowerCase();
-            const cmdNode = path.resolve(process.execPath).replaceAll('%', '%%').toLowerCase();
-            installed = available && rawShim.includes('g0dc0d3-managed-shim') &&
-              rawShim.toLowerCase().includes(`"${cmdNode}" "${cmdTarget}"`) &&
-              rawPs.includes('g0dc0d3-managed-shim') && rawPs.toLowerCase().includes(psTarget);
-          } catch {}
-        } else {
-          try { installed = available && (await fs.realpath(linkPath)) === (await fs.realpath(binTarget)); } catch {}
-        }
-        const pathEntries = String(process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
-        const onPath = process.platform === 'win32'
-          ? pathEntries.some(p => p.replace(/[\\/]+$/, '').toLowerCase() === binDir.toLowerCase())
-          : pathEntries.includes(path.dirname(linkPath));
-        return send(res, 200, { available, installed, linkPath, binTarget, onPath });
-      }
-      if (url.pathname === '/api/cli/install-g0d' && req.method === 'POST') {
-        const binDirSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
-        const bundledWrapper = path.join(binDirSrc, process.platform === 'win32' ? 'g0d.cmd' : 'g0d');
-        const scriptTarget = path.join(binDirSrc, 'g0d.mjs');
-        const checkMode = process.platform === 'win32' ? fsConstants.R_OK : fsConstants.X_OK;
-        const binTarget = await fs.access(bundledWrapper, checkMode).then(() => bundledWrapper).catch(() => scriptTarget);
-        try {
-          await fs.access(binTarget, process.platform === 'win32' ? fsConstants.R_OK : (fsConstants.R_OK | fsConstants.X_OK));
-        } catch {
-          return send(res, 404, { error: `CLI executable not found or not executable at ${binTarget}.` });
-        }
-        const binDir = path.join(os.homedir(), '.local', 'bin');
-        await fs.mkdir(binDir, { recursive: true });
-        if (process.platform === 'win32') {
-          const linkPath = path.join(binDir, 'g0d.cmd');
-          const ps1Path = path.join(binDir, 'g0d.ps1');
-          const existingShims = new Set();
-          for (const dest of [linkPath, ps1Path]) {
-            try {
-              const stat = await fs.lstat(dest);
-              if (!stat.isFile() || stat.size > 16384 || !(await fs.readFile(dest, 'utf8')).split(/\r?\n/).some(line => /^(?:::|#) g0dc0d3-managed-shim$/.test(line))) {
-                return send(res, 409, { error: `Refusing to overwrite existing unmanaged file at ${dest}.` });
-              }
-              existingShims.add(dest);
-            } catch (err) {
-              if (err?.code !== 'ENOENT') return send(res, 500, { error: 'Could not inspect target CLI path.' });
-            }
-          }
-          const resolvedScript = path.resolve(scriptTarget);
-          const resolvedNode = path.resolve(process.execPath);
-          const psLiteral = value => `'${value.replaceAll("'", "''")}'`;
-          const cmdLiteral = value => `"${value.replaceAll('%', '%%')}"`;
-          const utf8 = /[^\x00-\x7f]/.test(resolvedNode + resolvedScript)
-            ? '"%SystemRoot%\\System32\\chcp.com" 65001 >nul || exit /b 1\r\n' : '';
-          const cmdBody = `@echo off\r\n:: g0dc0d3-managed-shim\r\nsetlocal DisableDelayedExpansion\r\n${utf8}${cmdLiteral(resolvedNode)} ${cmdLiteral(resolvedScript)} %*\r\n`;
-          const ps1Body = `# g0dc0d3-managed-shim\r\n& ${psLiteral(resolvedNode)} ${psLiteral(resolvedScript)} @args\r\nexit $LASTEXITCODE\r\n`;
-          for (const [dest, content] of [[linkPath, cmdBody], [ps1Path, ps1Body]]) {
-            if (!existingShims.has(dest)) {
-              await fs.writeFile(dest, content, { encoding: 'utf8', flag: 'wx' });
-              continue;
-            }
-            // Replace the managed directory entry; never reopen it with truncation.
-            const staged = path.join(binDir, `.g0d-shim-${randomUUID()}`);
-            try {
-              await fs.writeFile(staged, content, { encoding: 'utf8', flag: 'wx' });
-              await fs.rename(staged, dest);
-            } finally { await fs.rm(staged, { force: true }).catch(() => {}); }
-          }
-          const pathEntries = String(process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
-          const onPath = pathEntries.some(p => p.replace(/[\\/]+$/, '').toLowerCase() === binDir.toLowerCase());
-          return send(res, 200, { ok: true, installed: true, linkPath, binTarget: resolvedScript, onPath, hint: onPath ? 'Ready — run "g0d" in PowerShell, Windows Terminal, or Command Prompt.' : `Add ${binDir} to your User PATH, then run "g0d" in any terminal.` });
-        }
-        const linkPath = path.join(binDir, 'g0d');
-        try {
-          const st = await fs.lstat(linkPath);
-          if (!st.isSymbolicLink()) {
-            return send(res, 409, { error: `Refusing to overwrite existing non-symlink file at ${linkPath}.` });
-          }
-          await fs.unlink(linkPath);
-        } catch (err) {
-          if (err?.code !== 'ENOENT') return send(res, 500, { error: err?.message || 'Could not inspect target CLI path.' });
-        }
-        await fs.symlink(binTarget, linkPath);
-        const onPath = String(process.env.PATH || '').split(path.delimiter).includes(binDir);
-        return send(res, 200, { ok: true, installed: true, linkPath, binTarget, onPath, hint: onPath ? 'Ready — run "g0d" in any terminal.' : 'Add ~/.local/bin to your PATH, then run "g0d" in any repo.' });
-      }
       if (url.pathname === '/api/mcp/registry' && req.method === 'GET') {
         const [servers, disc] = await Promise.all([
           mcpRegistry.load(),
@@ -897,6 +802,18 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           });
         }
         return send(res,201,{task:publicTask(runtime.getTask(task.id),runtime)});
+      }
+      if(req.method==='GET' && url.pathname==='/api/cli/status') {
+        return send(res,200,await getCliInstallStatus());
+      }
+      if(req.method==='POST' && url.pathname==='/api/cli/install') {
+        const body=await readBody(req, 16384);
+        const result=await installCliToPath({ aliasGm: Boolean(body?.aliasGm) });
+        return send(res,200,{ ...result, status: await getCliInstallStatus() });
+      }
+      if(req.method==='POST' && url.pathname==='/api/cli/uninstall') {
+        const result=await uninstallCliFromPath();
+        return send(res,200,{ ...result, status: await getCliInstallStatus() });
       }
       if(req.method==='POST' && url.pathname==='/api/tasks') {
         const body=await readBody(req, messageBytes);
