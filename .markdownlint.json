@@ -1,5 +1,5 @@
 {
   "MD033": {
-    "allowed_elements": ["details", "summary", "p", "img", "em", "strong"]
+    "allowed_elements": ["details", "summary", "p", "a", "br", "sub", "img", "em", "strong"]
   }
 }
