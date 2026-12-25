@@ -779,7 +779,7 @@ export class RuntimeTurnsMixin {
         let writes = false;
         let deniedInTurn = false;
         let softBatchErrorsOnly = true;
-        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED']);
+        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED', 'PROCESS_NOT_FOUND', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_TIMEOUT']);
         const failedPaths = new Set();
         const observedHashes = new Map(snapshot.files.map(file => [file.path, file.sha256]));
         const streamArgsFor = call => call.name === 'repo.read' || call.name === 'repo.write' || call.name === 'repo.patch' || call.name === 'repo.delete' ? { path: call.args?.path }

@@ -892,7 +892,7 @@ export class RuntimeLifecycleMixin {
         historyExclusions: [...(ensured.historyExclusions || []), [start, ensured.eventSeq]], conversationRevision: revision + 1,
         status: 'paused', epoch: ensured.epoch + 1, contractVersion, verification: null, workingSummary: null, completionKind: null, replyOutcome: null, completedAt: null,
         pendingApproval: null, approvedOnceCall: null, recentToolCalls: [],
-        blocker: null, strategy: 'continue', stallTurns: 0, stallSignature: null, lastIncident: null,
+        blocker: null, strategy: 'continue', recoveries: 0, totalRecoveries: (ensured.totalRecoveries || 0) + (ensured.recoveries || 0), stallTurns: 0, stallSignature: null, lastIncident: null,
         providerId: ensured.providers[0], providerIndex: 0, routing: { primaryId: ensured.providers[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
         codeIntent: null, acceptance: { mode: 'owner', contractVersion }
       };

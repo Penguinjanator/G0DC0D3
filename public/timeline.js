@@ -656,12 +656,18 @@ function turnPreviewChips(conversationEvents, activeTurnStartIdx, lastReplyEvent
   const previewFiles = new Map();
   const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;
   const LOCAL_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+[^\s"'<>)\]`*{}|]*/gi;
+  const NON_UI_PREVIEW_PATH_RE = /^\/(?:api|v\d+|healthz?|readyz?|livez?|metrics|graphql)(?:\/|$)|\.json$/i;
   const addLocalUrlCandidate = raw => {
     const u = normalizeLocalPreviewUrl(raw);
-    if (!u) return;
-    const label = `:${u.port}${u.pathname === '/' ? '' : u.pathname}`;
-    liveUrls.delete(label);
-    liveUrls.set(label, { href: u.href, label });
+    if (!u || NON_UI_PREVIEW_PATH_RE.test(u.pathname)) return;
+    const key = u.port;
+    const isRoot = u.pathname === '/';
+    const existing = liveUrls.get(key);
+    // Keep one preview pill per local server port; prefer the root page ("/") over deep subpaths on the same port.
+    if (existing && existing.isRoot && !isRoot) return;
+    const label = `:${u.port}${isRoot ? '' : u.pathname}`;
+    liveUrls.delete(key);
+    liveUrls.set(key, { href: u.href, label, isRoot });
   };
   const scanText = text => {
     for (const raw of String(text || '').match(LOCAL_URL_RE) || []) {

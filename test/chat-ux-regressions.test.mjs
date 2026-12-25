@@ -254,6 +254,22 @@ function previewButtons(events, start = 0, origin = 'http://127.0.0.1:4100') {
 const previewTool = (name, result, args = {}) => ({ type: 'tool.completed', data: { name, result, args } });
 const previewReply = text => ({ type: 'model.response', data: { response: { text } } });
 
+test('preview pills skip API/health JSON endpoints and deduplicate same-port subpaths to one pill', () => {
+  const html = previewButtons([
+    previewTool('process.start', { stdout: 'Serving on http://127.0.0.1:8666/' }),
+    previewReply('Checked GET http://127.0.0.1:8666/api/status, http://127.0.0.1:8666/v1/models, http://127.0.0.1:8666/live, and http://127.0.0.1:8666.'),
+  ], 0, 'http://localhost:4100');
+  assert.equal(html.match(/data-open-local-preview=/g)?.length, 1);
+  assert.ok(html.includes('data-open-local-preview="http://127.0.0.1:8666/"'));
+  assert.doesNotMatch(html, /\/api\/status|\/v1\/models|\/live/);
+
+  // API-only URLs without a UI page produce no preview button at all
+  const apiOnly = previewButtons([
+    previewReply('Probed http://127.0.0.1:54321/v1/chat/completions and http://127.0.0.1:8666/healthz.'),
+  ]);
+  assert.equal(apiOnly, '');
+});
+
 test('markdown bold/italic/strikethrough around localhost URLs strips cleanly and deduplicates', () => {
   const html = previewButtons([
     previewTool('process.start', { stdout: 'Listening on http://127.0.0.1:8791/' }),
