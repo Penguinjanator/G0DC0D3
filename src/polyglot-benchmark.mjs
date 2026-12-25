@@ -66,17 +66,34 @@ async function windowsGrader() {
       const root = (await validateCandidateDirectory(dir)).path;
       const names = (await fs.readdir(root, { withFileTypes: true })).filter(entry => entry.isFile()).map(entry => entry.name);
       if (!names.includes('python.exe') || !names.some(name => /^python3\d+t?\.dll$/i.test(name))) continue;
-      const libs = await Promise.all(['Lib', 'DLLs'].map(name => validateCandidateDirectory(path.join(root, name))));
       await fs.access(path.join(root, 'Lib', 'unittest', '__init__.py'));
-      const directExe = path.join(root, 'python.exe');
-      const dlls = names.filter(name => /^(python3[\dt]*|vcruntime140(?:_1)?)\.dll$/i.test(name));
-      return {
-        extraDirectories: libs.map(lib => ({ ...lib, access: 'ro' })),
-        directExe, readFiles: [directExe, ...dlls.map(name => path.join(root, name))],
-      };
+      await fs.access(path.join(root, 'DLLs'));
+      return root;
     } catch { /* Not a complete local CPython installation. */ }
   }
   throw new Error('The offline grader needs a Python 3 installation on PATH with Lib and DLLs.');
+}
+
+// Granting AppContainer access to a host Lib tree also walks every installed
+// package. Stage just the standard library once per run, outside all solutions.
+/** @template T @param {(python: null | {directExe: string, extraDirectories: any[]}) => Promise<T>} run */
+async function withGrader(run) {
+  if (process.platform !== 'win32') return run(null);
+  const root = await windowsGrader();
+  const stage = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-python-')));
+  try {
+    await fs.cp(root, stage, { recursive: true, filter: async source => {
+      if (source === root) return true;
+      const relative = path.relative(root, source);
+      const stat = await fs.lstat(source);
+      if (stat.isSymbolicLink()) return false;
+      if (!relative.includes(path.sep)) return /^(Lib|DLLs|python\.exe|python3[\dt]*\.dll|vcruntime140(?:_1)?\.dll)$/i.test(relative);
+      if (stat.isDirectory()) return !/^(site-packages|__pycache__|test|tests|idlelib|ensurepip)$/i.test(path.basename(source));
+      return stat.isFile() && /\.(py|pyd|dll)$/i.test(source);
+    } });
+    const grant = await validateCandidateDirectory(stage);
+    return await run({ directExe: path.join(stage, 'python.exe'), extraDirectories: [{ ...grant, access: 'ro' }] });
+  } finally { await fs.rm(stage, { recursive: true, force: true, maxRetries: 3 }); }
 }
 
 /**
@@ -84,17 +101,21 @@ async function windowsGrader() {
  * not proof: a solution could end the process early, so the full test count must be reported.
  * @param {any} exercise @param {Array<{ name: string, content: string }>} solution @param {{ expected?: number, signal?: AbortSignal }} [options]
  */
-export async function gradeExercise(exercise, solution, { expected = 0, signal } = {}) {
+export async function gradeExercise(exercise, solution, options = {}) {
+  return withGrader(python => gradeSolution(python, exercise, solution, options));
+}
+
+/** @param {any} python @param {any} exercise @param {Array<{name: string, content: string}>} solution @param {{expected?: number, signal?: AbortSignal}} [options] */
+async function gradeSolution(python, exercise, solution, { expected = 0, signal } = {}) {
   const workspace = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-grade-')));
   try {
     for (const file of [...solution, ...exercise.test]) await fs.writeFile(path.join(workspace, path.basename(file.name)), file.content);
     const modules = exercise.test.map((/** @type {any} */ file) => path.basename(file.name)).filter((/** @type {string} */ name) => name.endsWith('_test.py')).map((/** @type {string} */ name) => name.slice(0, -3));
-    const python = process.platform === 'win32' ? await windowsGrader() : null;
     const result = await runCommand({
       workspace, extraDirectories: python?.extraDirectories, execution: { enabled: true, network: false, timeoutMs: 60000 },
     }, { command: `python3 -B -m unittest ${modules.join(' ')}`, timeoutMs: 60000 }, {
       readOnly: true, authenticateGh: false, signal,
-      ...(python && { directExe: python.directExe, readFiles: python.readFiles, directArgs: ['-E', '-S', '-B', '-m', 'unittest', ...modules] }),
+      ...(python && { directExe: python.directExe, readFiles: [python.directExe], directArgs: ['-E', '-S', '-B', '-X', 'utf8', '-m', 'unittest', ...modules] }),
     });
     const output = String(result.stderr || '') + String(result.stdout || '');
     const ran = Number(/^Ran (\d+) tests? in /m.exec(output)?.[1] || 0);
@@ -152,7 +173,12 @@ ${report.results.map((/** @type {any} */ row) => `| ${cell(row.id)} | ${row.erro
  * @param {{ dir: string, provider: any, exercises?: any[], limit?: number, maxCostUsd: number, modelCatalog?: any, privacy?: any, outboundSecrets?: any,
  *   signal?: AbortSignal, onProgress?: (report: any) => void, onOutbound?: ((entry: any) => void) | null, exerciseTimeoutMs?: number }} options `dir` keeps the report; a stopped run in it continues.
  */
-export async function runPolyglot({ dir, provider, exercises, limit = Infinity, maxCostUsd, modelCatalog = null, privacy = null, outboundSecrets = () => [], signal, onProgress = () => {}, onOutbound = null, exerciseTimeoutMs = EXERCISE_TIMEOUT_MS }) {
+export async function runPolyglot(options) {
+  return withGrader(python => runWithGrader(python, options));
+}
+
+/** @param {any} python @param {Parameters<typeof runPolyglot>[0]} options */
+async function runWithGrader(python, { dir, provider, exercises, limit = Infinity, maxCostUsd, modelCatalog = null, privacy = null, outboundSecrets = () => [], signal, onProgress = () => {}, onOutbound = null, exerciseTimeoutMs = EXERCISE_TIMEOUT_MS }) {
   if (!Number.isFinite(maxCostUsd) || maxCostUsd < 0.01) throw new Error('Choose a spending limit of at least $0.01.');
   if (!provider || provider.available === false) throw new Error('This model is not connected.');
   if (provider.directChat || provider.capabilities?.tools === false) throw new Error(`${provider.label || provider.id} cannot use tools, so it cannot edit files. Choose a coding model.`);
@@ -183,8 +209,8 @@ export async function runPolyglot({ dir, provider, exercises, limit = Infinity, 
   const expected = new Map();
   for (const item of chosen) {
     if (signal?.aborted) { await save('stopped', { stoppedBecause: 'Stopped by you.' }); return report; }
-    const good = item.example.length ? await gradeExercise(item, item.example, { signal }) : { passed: false, ran: 0, output: 'no reference answer' };
-    const empty = await gradeExercise(item, item.solution, { signal, expected: good.ran });
+    const good = item.example.length ? await gradeSolution(python, item, item.example, { signal }) : { passed: false, ran: 0, output: 'no reference answer' };
+    const empty = await gradeSolution(python, item, item.solution, { signal, expected: good.ran });
     if (!good.passed || empty.passed) throw new Error(`The grader does not work on this computer (${item.id}), so nothing was run or charged. Python 3 is required. ${good.output.trim().split('\n').at(-1) || ''}`.trim());
     expected.set(item.id, good.ran);
   }
@@ -260,7 +286,7 @@ export async function runPolyglot({ dir, provider, exercises, limit = Infinity, 
         if (['COST_LIMIT', 'COST_UNKNOWN'].includes(code)) return done({ blocked: code, error: task.blocker.message });
         // Out of time or calls is the agent's failure. A model that never answered is not.
         if (!turnFinished(task) && !timedOut && task.status !== 'paused_budget') return done({ error: task.blocker?.message || `The run ended as ${task.status}.` });
-        const grade = await gradeExercise(item, await solution(), { expected: expected.get(item.id), signal });
+        const grade = await gradeSolution(python, item, await solution(), { expected: expected.get(item.id), signal });
         if (grade.passed) return done({ passedAt: attempt });
         if (attempt === 2 || !turnFinished(task)) return done(timedOut ? { note: 'Ran out of time.' } : {});
         await runtime.submitMessage(id, `The hidden tests failed. Fix ${names}. Do not change or guess at the test files.\n\n${grade.output}`);

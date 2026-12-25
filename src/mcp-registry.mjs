@@ -558,7 +558,7 @@ export function assertMcpAllowed(server, privacy) {
  * Open and initialize one connection. The caller owns it and must close it.
  * @param {McpServerConfig} server @param {McpOptions} [options]
  */
-async function openMcpSession(server, options = {}) {
+async function openMcpSession(server, options = {}, onLocalStart = () => {}) {
   const { privacy = null, getPrivacy = () => privacy, policySignal = null, signal = null, timeoutMs = 15000 } = options;
   assertMcpAllowed(server, privacy);
   if (server.needsCredentials) throw mcpError('MCP_CREDENTIALS_UNAVAILABLE', 'Reconnect this MCP server in Settings to restore its credentials.');
@@ -584,6 +584,7 @@ async function openMcpSession(server, options = {}) {
       }));
       finished.catch(reject);
     });
+    onLocalStart();
     policySignal?.addEventListener('abort', () => { void session.close(); }, { once: true });
     if (policySignal?.aborted) await session.close();
   }
@@ -614,10 +615,12 @@ const failureOf = cause => ({ ok: false, error: {
  */
 export async function probeMcpServer(server, timeoutMs = 15000, opts = {}) {
   let session = null, serverInfo = null;
-  const deadline = Date.now() + Math.max(500, Math.min(15000, timeoutMs));
+  const budget = Math.max(500, Math.min(15000, timeoutMs));
+  let deadline = Date.now() + budget;
   const left = () => ({ timeoutMs: Math.max(1, deadline - Date.now()), signal: opts.signal || null });
   try {
-    session = await openMcpSession(server, { ...opts, ...left(), discovery: true });
+    // Local sandbox setup has its own timeout. Start the shared RPC budget at launch.
+    session = await openMcpSession(server, { ...opts, ...left(), discovery: true }, () => { deadline = Date.now() + budget; });
     serverInfo = session.serverInfo;
     const list = await session.listTools(left());
     const optional = async (/** @type {string} */ capability, /** @type {string} */ method) => {
