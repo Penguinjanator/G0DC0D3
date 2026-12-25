@@ -305,3 +305,44 @@ test('invalid, credentialed, internal and failed preview candidates keep the sta
   assert.doesNotMatch(html, /data-open-local-preview/);
   assert.ok(html.includes('data-open-workspace-file="index.htm"'));
 });
+
+test('live rail resolves process.run command and tool targets from operations when tool.completed omits args', async () => {
+  const timelineSrc = await readFile(new URL('../public/timeline.js', import.meta.url), 'utf8');
+  const toolPhaseLabel = new Function(`${fn(app, 'toolPhaseLabel')}; return toolPhaseLabel;`)();
+  assert.equal(toolPhaseLabel('process.run', { command: 'python3 -m libertarium.cli serve' }), 'Running python3 -m libertarium.cli serve…');
+  assert.equal(toolPhaseLabel('web.fetch', { url: 'https://docs.venice.ai/v1/models' }), 'Reading docs.venice.ai/v1/models…');
+
+  const helperStart = timelineSrc.indexOf('const _opArgsMapCache = new WeakMap();');
+  const helperEnd = timelineSrc.indexOf('function stepIndicator(');
+  assert.ok(helperStart > 0 && helperEnd > helperStart, 'lookupOperationArgs + humanizeToolStep should exist in public/timeline.js');
+  const makeHumanizer = new Function('selectedData', 'providerById', 'shortUrlLabel', 'formatCompactBytes', `${timelineSrc.slice(helperStart, helperEnd)}; return humanizeToolStep;`);
+  const humanizeToolStep = makeHumanizer(
+    {
+      operations: [
+        { id: 'op-cmd-1', name: 'process.run', args: { command: 'python3 -m libertarium.cli serve --port 8791' } },
+        { id: 'op-read-2', name: 'repo.read', args: { path: 'src/mycelium/router.py' } },
+      ],
+    },
+    () => null,
+    (u) => String(u || ''),
+    () => '',
+  );
+
+  const cmdStep = humanizeToolStep({
+    type: 'tool.completed',
+    data: { operationId: 'op-cmd-1', name: 'process.run', result: { ok: true, exitCode: 0 } },
+  });
+  assert.equal(cmdStep.verb, 'Ran');
+  assert.equal(cmdStep.target, 'python3 -m libertarium.cli serve --port 8791');
+
+  const readStep = humanizeToolStep({
+    type: 'tool.completed',
+    data: { operationId: 'op-read-2', name: 'repo.read', result: { ok: true, totalLines: 140 } },
+  });
+  assert.equal(readStep.verb, 'Read');
+  assert.equal(readStep.target, 'src/mycelium/router.py');
+
+  assert.match(docks, /streamToolArgs\s*=\s*delta\.args/);
+  assert.match(timelineSrc, /toolPhaseLabel\(streamToolName,\s*streamToolArgs\)/);
+  assert.match(timelineSrc, /toolPhaseLabel\(recent\.data\?\.name \|\| 'tool',\s*lookupOperationArgs\(recent\.data\)\)/);
+});
