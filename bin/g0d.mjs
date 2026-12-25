@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SUBCOMMANDS = new Set([
-  'chat', 'tui', 'run', 'fixtures', 'list', 'inspect', 'resume',
+  'chat', 'tui', 'exec', 'acp', 'run', 'fixtures', 'list', 'inspect', 'resume',
   'verify', 'migrate', 'cron', 'bench', 'help', '--help', '-h', '--version', '-v', 'version'
 ]);
 
@@ -62,6 +62,10 @@ if (!first || first.startsWith('-')) {
     }
     process.argv = [process.argv[0], process.argv[1], ...injected];
   }
+} else if (first === 'exec') {
+  // Like the interactive form, work on the repository you are standing in.
+  const repoRoot = hasExplicitSource ? null : detectGitRoot(process.cwd());
+  if (repoRoot) process.argv.splice(3, 0, `--source=${repoRoot}`); // Before any "--".
 } else if (!SUBCOMMANDS.has(first)) {
   // One-shot prompt: `g0d "fix the failing tests"`
   const { flags, prompt } = splitFlagsAndPrompt(args);

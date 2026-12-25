@@ -463,6 +463,8 @@ button.live-rail-thought:hover {
 .md-align-left { text-align: left; }
 .md-align-center { text-align: center; }
 .md-align-right { text-align: right; }
+.message-markdown th.md-align-center { text-align: center; }
+.message-markdown th.md-align-right { text-align: right; }
 /* Task progress bar */
 .task-progress { height: 2px; overflow: hidden; background: transparent; flex-shrink: 0; }
 @keyframes progress-slide {

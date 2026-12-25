@@ -280,6 +280,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <div class="settings-limits">
             <label>Retry limit<span class="settings-field-hint">Max recovery attempts before asking you</span><input id="settings-attempts" data-policy="maxAttempts" type="number" min="0" max="100" required></label>
             <label>Model call limit<span class="settings-field-hint">Defaults to 1000 calls with up to 300 more on follow-ups. Set a fixed limit here.</span><input id="settings-calls" data-policy="maxCalls" type="number" min="1" max="10000" required></label>
+            <label>Spending limit per chat (US$)<span class="settings-field-hint">Pauses at this estimated cost. Leave empty for no limit. Counts replies, chat summaries, Smart Router drafts and sub-agents; not AI reviews or Conclave.</span><input id="settings-cost" data-policy="maxCostUsd" type="number" min="0.01" max="10000" step="0.01" placeholder="No limit"></label>
           </div>
           <fieldset class="plain-fieldset"><legend>Recovery behavior</legend><div class="recovery-choices">${[['adaptive','GODMODƎ enabled (Recommended — adapts strategy & model)'],['ask','Ask me before switching or retrying'],['switch_model','Switch models only'],['prompt_strategies','Change prompt approach only'],['hybrid','Change approach first, then switch model']].map(([value,label])=>choice('settings-mode',value,label)).join('')}</div></fieldset>
           <div class="setting-row"><label for="settings-auto-continue">Auto-continue truncated replies<small>Automatically stitch follow-up continuations when a model hits its single-turn output token limit.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-auto-continue" data-policy="autoContinue"></div>
@@ -384,7 +385,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <div class="permission-gate-header">
           <div>
             <h4>MCP servers</h4>
-            <p class="field-help">Connect local stdio MCP servers (Filesystem, Git, GitHub, SQLite, Postgres, Playwright, Context7) or auto-import existing configs from Claude Code &amp; Cursor.</p>
+            <p class="field-help">Connect local MCP servers (Filesystem, Git, GitHub, SQLite, Postgres, Playwright, Context7), add a remote one by URL, or import existing configs from Claude Code &amp; Cursor.</p>
           </div>
           <div class="mcp-header-actions">
             <span class="meta-chip" id="mcp-count-badge">0 connected</span>
@@ -393,6 +394,13 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           </div>
         </div>
         <div id="mcp-connected-list" class="mcp-connected-list"></div>
+        <form id="mcp-remote-form" class="mcp-remote-form" autocomplete="off">
+          <label>Remote server name<input id="mcp-remote-name" type="text" maxlength="64" placeholder="linear" required></label>
+          <label>URL<input id="mcp-remote-url" type="url" maxlength="2000" placeholder="https://mcp.example.com/mcp" required></label>
+          <label>Access token (optional)<input id="mcp-remote-token" type="password" maxlength="4000" autocomplete="new-password"></label>
+          <button type="submit" class="button button-secondary" id="mcp-remote-add">Add server</button>
+          <p class="field-help">The token is sent only to this URL. It's kept in your system credential store, or until you close the app if there isn't one. If the server uses a sign-in page instead, add it without a token, then select <strong>Sign in</strong>.</p>
+        </form>
         <div id="mcp-catalog-grid" class="mcp-catalog-grid"></div>
         <p id="mcp-feedback" class="field-help" role="status" aria-live="polite"></p>
       </section>
@@ -729,7 +737,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <div class="setting-row settings-row-bare">
             <div>
               <h3>Harness Diagnostics</h3>
-              <p>Run offline scripted fault-injection self-tests against the local controller and fixture suite. Live models are not called.</p>
+              <p>Benchmark your model on real coding exercises, or run offline self-tests that call no model.</p>
             </div>
             <button type="button" class="button button-secondary" id="benchmark-open">Open diagnostics</button>
           </div>
@@ -2248,7 +2256,7 @@ function renderSettingsValues() {
   $('#settings-ultra').setAttribute('aria-checked', String(view.enabled));
   setText('#settings-ultra span', view.state);
   setText('#settings-recovery-state', task ? `${view.detail} · ${task.recoveries}/${view.policy.maxAttempts} recovery attempts · ${task.calls}/${view.policy.maxCalls} calls` : view.detail);
-  const values = { 'settings-attempts': view.policy.maxAttempts, 'settings-calls': view.policy.maxCalls, 'settings-timeout': view.policy.requestTimeoutMs / 1000, 'settings-stalls': view.policy.maxNoProgressTurns, 'settings-max-continuations': view.policy.maxContinuations ?? 10, 'settings-strategies': view.policy.strategies.join(', ') };
+  const values = { 'settings-attempts': view.policy.maxAttempts, 'settings-calls': view.policy.maxCalls, 'settings-cost': view.policy.maxCostUsd ?? '', 'settings-timeout': view.policy.requestTimeoutMs / 1000, 'settings-stalls': view.policy.maxNoProgressTurns, 'settings-max-continuations': view.policy.maxContinuations ?? 10, 'settings-strategies': view.policy.strategies.join(', ') };
   for (const [id, value] of Object.entries(values)) { const el = $('#' + id); if (el) el.value = value; }
   const direct = catalogId(task?.providers?.[0] || (!task && newConversationProviders()[0]));
   $('label[for="settings-return"] small').textContent = direct ? 'Start the next message on the preferred model.' : 'After a fallback makes progress.';

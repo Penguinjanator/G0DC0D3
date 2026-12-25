@@ -22,6 +22,7 @@ import { normalizeEffort } from './context-builder.mjs';
 import { buildModelGroups } from './model-groups.mjs';
 import { TELEMETRY_POLICY, DEFAULT_PRIVACY_SETTINGS, SECURITY_PROFILES, checkProviderPrivacyAllowed, classifyProviderZdr, normalizePrivacySettings, privacyPolicyTightened } from './privacy.mjs';
 import { active, terminal, fault } from './runtime-helpers.mjs';
+import { ownerRequest } from './permission-review.mjs';
 
 export class RuntimeOverseerOpsMixin {
   _privacyFilteredProviders() {
@@ -1246,6 +1247,7 @@ export class RuntimeOverseerOpsMixin {
         Promise.allSettled(runs),
         this.broker.browser.closeAllSessions(),
         this.broker.daemons.closeAll(),
+        this.broker.mcpPool.closeAll(),
         this.dreams?.pauseAll?.(reason),
         ...(this.northStar?.listRuns?.() || []).filter(run => run.status === 'running').map(run => this.northStar.pauseRun(run.id, reason)),
         ...[...subagentIds].map(id => this._cleanupTaskSubagents(id)),
@@ -1456,6 +1458,7 @@ export class RuntimeOverseerOpsMixin {
       if (pendingSidecars.length) await Promise.allSettled(pendingSidecars);
       if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
       await this.nativeSessions.clear(id);
+      await Promise.all([id, ...childTasks.map(child => child.id)].map(taskId => this.broker.mcpPool.closeTask(taskId)));
       const result = this.store.purgeTask(id);
       const purgeIds = [id, ...childTasks.map(c => c.id)];
       for (const pid of purgeIds) {
@@ -1722,7 +1725,7 @@ export class RuntimeOverseerOpsMixin {
       provider: overseer.provider,
       backupProviders: overseer.backupProviders || [],
       approval,
-      objective: task.objective || '',
+      objective: ownerRequest(task).objective,
       customInstructions: overseer.settings?.customInstructions || '',
       ...outbound,
       signal: signal ? AbortSignal.any([policySignal, signal]) : policySignal,
@@ -1800,7 +1803,7 @@ export class RuntimeOverseerOpsMixin {
       provider: overseer.provider,
       backupProviders: overseer.backupProviders || [],
       operation: targetOp,
-      objective: task.objective || '',
+      objective: ownerRequest(task).objective,
       customInstructions: overseer.settings?.customInstructions || '',
       privacy,
       onOutbound,

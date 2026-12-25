@@ -74,7 +74,10 @@ export function createVeniceCatalog(providers, fetchCatalog = fetch, privacySett
         }
         const supportsReasoning = Boolean(spec.capabilities?.supportsReasoning);
         const supportsFunctionCalling = Boolean(spec.capabilities?.supportsFunctionCalling);
-        const modelMetadata = { constraints, fetchedAt:new Date().toISOString(),
+        // USD per million tokens, as Venice bills it. The spending limit uses this over any list price.
+        const usd = name => { const value = spec.pricing?.[name]?.usd; return Number.isFinite(value) && value >= 0 ? value : null; };
+        const livePrice = usd('input') !== null && usd('output') !== null ? { inputPer1M: usd('input'), outputPer1M: usd('output'), cachedInputPer1M: usd('cache_input') } : null;
+        const modelMetadata = { ...(livePrice ? { livePrice } : {}), constraints, fetchedAt:new Date().toISOString(),
           supportsVideoInput: spec.capabilities?.supportsVideoInput === true,
           supportsAudioInput: spec.capabilities?.supportsAudioInput === true,
           supportsReasoning: Boolean(supportsReasoning),

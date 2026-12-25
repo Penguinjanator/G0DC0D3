@@ -1347,6 +1347,7 @@ window.submitConclaveMission = function submitConclaveMission(promptText) {
 };
 
 function closeAllPopovers(exceptId = null) {
+  if (exceptId !== 'commands-popover') closeQuickCommandsPopover();
   if (exceptId !== 'theme-popover') {
     $('#theme-popover')?.classList.add('hidden');
     $('#theme-toggle')?.setAttribute('aria-expanded', 'false');

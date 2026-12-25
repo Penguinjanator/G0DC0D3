@@ -352,6 +352,7 @@ async function openQuickCommandsPopover() {
   if (!pop || !btn) return;
   const opening = pop.classList.contains('hidden');
   if (!opening) { closeQuickCommandsPopover(); return; }
+  closeAllPopovers('commands-popover');
   pop.classList.remove('hidden');
   positionQuickCommandsPopover();
   btn.setAttribute('aria-expanded', 'true');

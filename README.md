@@ -34,6 +34,7 @@ Hover above the message box in a new chat and choose **✦ Customize** to pick y
 
 - **GODMODƎ** is the switch beside your message. When a coding task stalls, supported models can retry or hand off to a fallback you’ve configured. Connecting a provider doesn’t add its models to a chat’s recovery route. [Repeated tool calls](#repeated-tool-calls) trigger a warning, then a forced break.
 - **[Conclave](docs/conclave-workflows.md)** pairs a writer with a reviewer or puts a lead in charge of specialists. Mix models, follow each conversation, and pause or redirect individual workers.
+- **[Extend it](docs/extending.md)** with local or remote MCP servers, hooks that check the agent's work, `g0d acp` for editors such as Zed, and `g0d exec` for scripts and CI.
 - Open **[Conclave → Harnesses](docs/conclave-workflows.md#use-installed-apps)** to work with Codex, Claude Code and Antigravity. Type `/harness` to draft a message, check available plan limits or ask another app for a second opinion.
 - **Smart Router** picks one model for a new chat with **Auto**. For a comparison, open `/router` and choose **Conclave Race** to send the same context to 2–4 writers and a judge. Each gets a separate call.
 - **Loops** gives Autopilot a time limit and an optional Overseer Twin. Schedule recurring jobs, run overnight experiments in DreamLab or use North Star to improve a project against a measurable goal.

@@ -2989,10 +2989,14 @@ body.is-resizing-panel-h iframe { pointer-events: none; }
 /* ── 1-Click MCP Server Registry ── */
 .mcp-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .mcp-connected-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 12px; }
-.mcp-server-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-soft); }
-.mcp-server-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mcp-server-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-soft); }
+.mcp-remote-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; align-items: end; margin-block: 10px; }
+.mcp-remote-form label { display: grid; gap: 4px; min-width: 0; }
+.mcp-remote-form input { width: 100%; min-width: 0; }
+.mcp-remote-form .field-help { grid-column: 1 / -1; margin: 0; }
+.mcp-server-info { display: flex; flex: 1 1 220px; flex-direction: column; gap: 2px; min-width: 0; }
 .mcp-server-info code { font-size: .72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcp-server-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.mcp-server-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .mcp-catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .mcp-catalog-card { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-subtle); background: var(--panel-soft); }
 .mcp-catalog-card.is-installed { border-color: var(--signal-line, var(--control-line)); }
@@ -3474,7 +3478,7 @@ dialog.modal {
   padding: 6px 12px;
   min-height: 36px;
 }
-.conversation-controls .delivery-segmented {
+.conversation-controls .delivery-segmented:not([hidden]) {
   display: inline-flex;
   align-items: center;
   height: 26px;

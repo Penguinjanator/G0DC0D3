@@ -287,6 +287,9 @@ export function buildNativeReplay({
     } else if (event.type === 'user.message') {
       const msg = typeof event.data?.message === 'string' ? event.data.message.trim() : '';
       if (msg) turns.push({ kind: 'user_text', text: msg });
+    } else if (event.type === 'hook.context' && typeof event.data?.text === 'string' && event.data.text.trim()) {
+      // Labelled so the model does not mistake a script's output for the owner.
+      turns.push({ kind: 'user_text', text: `[Automatic ${event.data.hook} hook output${event.data.tool ? ` for ${event.data.tool}` : ''}, not a message from the owner]\n${event.data.text}` });
     }
   }
 

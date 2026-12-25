@@ -962,7 +962,11 @@ $('#model-picker-refresh')?.addEventListener('click', async () => {
         : Promise.resolve(),
     ]);
     if ($('#model-picker')?.open) renderModelPicker();
-    if (typeof toast === 'function') toast('Model catalogs refreshed.');
+    const failed = [
+      ['Venice', veniceCatalog], ['OpenRouter', openrouterCatalog],
+      ...DIRECT_CATALOG_KEYS.map(key => [PICKER_BUCKET_LABELS[key] || key, directCatalogs[key]]),
+    ].filter(([, list]) => list?.warning).map(([name]) => name);
+    if (typeof toast === 'function') toast(failed.length ? `Could not refresh ${failed.join(', ')}. Showing the last list.` : 'Model catalogs refreshed.');
   } finally {
     if (btn) btn.disabled = false;
   }

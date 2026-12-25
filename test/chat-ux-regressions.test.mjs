@@ -225,7 +225,8 @@ test('preview combines process stderr and final reply, dropping redundant HTML o
     previewReply('See [demo](http://127.0.0.1:4101/demo) and http://localhost:4102/docs.'),
   ]);
   assert.equal(html.match(/data-open-local-preview=/g)?.length, 2);
-  assert.ok(html.includes('data-open-local-preview="http://127.0.0.1:4101/demo"'));
+  // Never the app's own hostname: cookies ignore ports, so its session cookie would be sent too.
+  assert.ok(html.includes('data-open-local-preview="http://localhost:4101/demo"'));
   assert.ok(html.includes('data-open-local-preview="http://localhost:4102/docs"'));
   assert.ok(html.includes('diagram.svg'));
   assert.ok(!html.includes('index.html'));

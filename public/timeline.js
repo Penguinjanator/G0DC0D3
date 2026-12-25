@@ -1088,7 +1088,7 @@ function renderTimeline(events, total, task) {
   } else if (task.draining) {
     messages.__liveRailHtml = '<div class="conversation-state">Stopping the previous request…</div>';
   }
-  if (task.status === 'paused_budget' && !ACTIVE.has(task.status) && !task.draining && Number(task.policy?.maxCalls || 0) < 10000) {
+  if (task.status === 'paused_budget' && !ACTIVE.has(task.status) && !task.draining && Number(task.policy?.maxCalls || 0) < 10000 && !['COST_LIMIT', 'COST_UNKNOWN'].includes(task.blocker?.code)) {
     messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-action="resume-budget" title="Add 300 more calls and keep going">▶ Continue (+300 calls)</button></div>`;
   }
   if (['configuration', 'authentication'].includes(task.outcome?.kind) && RESUMABLE.has(task.status)

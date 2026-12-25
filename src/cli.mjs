@@ -27,7 +27,7 @@ if (command === '--version' || command === '-v' || command === 'version') {
   process.stdout.write(`G0DM0D3 ${APP_VERSION}\n`);
   process.exit(0);
 }
-const BOOLEAN_FLAGS = new Set(['desktop', 'preview', 'review', 'all', 'plan', 'help', 'h', 'respect-enabled', 'due-only', 'no-source', 'godmode-off', 'confirm-live-edit']);
+const BOOLEAN_FLAGS = new Set(['json', 'desktop', 'preview', 'review', 'all', 'plan', 'help', 'h', 'respect-enabled', 'due-only', 'no-source', 'godmode-off', 'confirm-live-edit']);
 const parsedOptions = new Map();
 const parsedFlags = new Set();
 const positionals = [];
@@ -86,6 +86,7 @@ function buildCliPolicy(workflow) {
   if (option('calls') !== undefined) base.maxCalls = Number(option('calls'));
   if (option('recoveries') !== undefined) base.maxAttempts = Number(option('recoveries'));
   if (option('timeout') !== undefined) base.requestTimeoutMs = Number(option('timeout'));
+  if (option('max-cost') !== undefined) base.maxCostUsd = Number(option('max-cost'));
   return base;
 }
 
@@ -402,7 +403,7 @@ async function runChat(runtime, providers) {
 }
 
 if (command === 'help' || command === '--help' || command === '-h' || hasFlag('help') || hasFlag('h') || positionals.includes('-h')) {
-  process.stdout.write(`G0DC0D3 — controlled coding harness\n\n  node src/cli.mjs fixtures\n  node src/cli.mjs run --fixture task-board [--providers scripted-primary,scripted-fallback] [--workflow standard] [--scenario refusal] [--plan]\n  node src/cli.mjs run --source /path/to/repo --objective "..." --providers ... [--workflow high] [--plan]\n  node src/cli.mjs chat [--source DIR] [--providers ...] [--workflow ...] [--calls N] [--timeout MS] [--plan]\n  node src/cli.mjs list\n  node src/cli.mjs inspect TASK_ID\n  node src/cli.mjs resume TASK_ID [--calls 30]\n  node src/cli.mjs verify TASK_ID\n  node src/cli.mjs migrate <codex|claude|antigravity|gemini|pi> [--desktop] --preview | --apply REVISION [--all] | --sync REVISION | --undo BATCH\n  node src/cli.mjs cron list|add|run|pause|resume|rm|plist ...\n  node src/cli.mjs bench [--output DIRECTORY]\n\nWorkflows: ${WORKFLOW_NAMES.join(', ')}\nAll task commands accept --data DIRECTORY. G0D_ENABLE_CODEX=1 opts in to the authenticated experimental CLI bridge.\nServer and CLI must use different data directories while running simultaneously.\n`);
+  process.stdout.write(`G0DC0D3 — controlled coding harness\n\n  node src/cli.mjs fixtures\n  node src/cli.mjs run --fixture task-board [--providers scripted-primary,scripted-fallback] [--workflow standard] [--scenario refusal] [--plan]\n  node src/cli.mjs run --source /path/to/repo --objective "..." --providers ... [--workflow high] [--plan]\n  node src/cli.mjs chat [--source DIR] [--providers ...] [--workflow ...] [--calls N] [--timeout MS] [--plan]\n  node src/cli.mjs acp [--max-cost 5]   (agent for editors that speak ACP; see docs/extending.md)\n  node src/cli.mjs exec [--source DIR] [--json] [--plan] [--max-cost USD] [--calls N] [--on-approval stop|deny] [--patch FILE] PROMPT|-\n    One task for scripts and CI. Exit codes: 0 finished, 1 failed, 2 usage, 3 needs you, 4 budget reached.\n  node src/cli.mjs list\n  node src/cli.mjs inspect TASK_ID\n  node src/cli.mjs resume TASK_ID [--calls 30]\n  node src/cli.mjs verify TASK_ID\n  node src/cli.mjs migrate <codex|claude|antigravity|gemini|pi> [--desktop] --preview | --apply REVISION [--all] | --sync REVISION | --undo BATCH\n  node src/cli.mjs cron list|add|run|pause|resume|rm|plist ...\n  node src/cli.mjs bench [--output DIRECTORY]\n\nWorkflows: ${WORKFLOW_NAMES.join(', ')}\nAll task commands accept --data DIRECTORY. G0D_ENABLE_CODEX=1 opts in to the authenticated experimental CLI bridge.\nServer and CLI must use different data directories while running simultaneously.\n`);
 } else if (command === 'migrate') {
   const source = positionals[0];
   const { previewWorkspace, migrateWorkspace, supportedSource } = await import('./workspace-import.mjs');
@@ -449,12 +450,25 @@ else if (command === 'bench') {
   ];
   let runtime = null;
   const catalog = createVeniceCatalog(providers, undefined, () => runtime?.getPrivacy?.().settings || {});
-  runtime = new Runtime({ dataDir, providers, evaluator: evaluateTask, catalog, outboundSecrets: allSecrets });
+  // stdout belongs to the editor protocol. Anything else printed there would break it.
+  if (command === 'acp') console.log = console.info = console.debug = console.error;
+  // Each editor window runs its own agent, and a data folder has one owner at a time.
+  const folders = command === 'acp' ? Array.from({ length: 8 }, (_, index) => path.join(dataDir, index ? `editor-${index + 1}` : 'editor')) : [dataDir];
+  for (const folder of folders) {
+    try { runtime = new Runtime({ dataDir: folder, providers, evaluator: evaluateTask, catalog, outboundSecrets: allSecrets, ...(command === 'acp' ? { startScheduler: false } : {}) }); break; }
+    catch (cause) { if (cause.code !== 'STORE_LOCKED' || folder === folders.at(-1)) throw cause; }
+  }
+  if (command === 'exec' || command === 'acp') {
+    // Prices for the spending limit: Venice's own when connected, list prices otherwise.
+    const { createModelCatalog } = await import('./model-catalog.mjs');
+    runtime.modelCatalog = await createModelCatalog({ dataDir }).catch(() => null);
+    if ([...providers.values()].some(provider => /^https:\/\/api\.venice\.ai\//.test(provider.baseUrl || ''))) await catalog.list().catch(() => {});
+  }
   let shuttingDown = false;
   const handleSignal = (sig) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    const exitCode = sig === 'SIGINT' ? 130 : 143;
+    const exitCode = ({ SIGINT: 130, SIGPIPE: 141 })[sig] || 143;
     Promise.resolve(runtime?.close?.()).catch(() => {}).finally(() => process.exit(exitCode));
   };
   const onSigInt = () => handleSignal('SIGINT');
@@ -464,6 +478,27 @@ else if (command === 'bench') {
   try {
     if (command === 'chat' || command === 'tui') {
       await runChat(runtime, providers);
+    } else if (command === 'exec') {
+      const { runExec, readPrompt } = await import('./cli-exec.mjs');
+      // The reader left, as in `g0d exec --json | head`. Stop the run and clean up.
+      process.stdout.on('error', cause => { if (cause.code !== 'EPIPE') throw cause; handleSignal('SIGPIPE'); });
+      const typed = option('prompt') || positionals.join(' ');
+      const workflow = resolveCliWorkflow();
+      process.exitCode = await runExec({
+        runtime, providers, dataDir, workflow,
+        prompt: typed && typed !== '-' ? typed : process.stdin.isTTY ? '' : await readPrompt(),
+        sourcePath: !hasFlag('no-source') && option('source') ? path.resolve(option('source')) : undefined,
+        providerIds: option('providers')?.split(',').map(s => s.trim()).filter(Boolean),
+        policy: { ...buildCliPolicy(workflow), ...(option('calls') === undefined && !workflow ? { maxCalls: 200 } : {}) },
+        planMode: hasFlag('plan'), json: hasFlag('json'),
+        onApproval: option('on-approval') || 'stop', patchFile: option('patch') ? path.resolve(option('patch')) : '',
+      });
+    } else if (command === 'acp') {
+      const { serveAcp } = await import('./acp-server.mjs');
+      process.stdout.on('error', () => handleSignal('SIGPIPE'));
+      const maxCostUsd = option('max-cost') === undefined ? undefined : Number(option('max-cost'));
+      if (maxCostUsd !== undefined && !(maxCostUsd >= 0.01)) throw new Error('--max-cost must be at least 0.01.');
+      await serveAcp({ runtime, providers, dataDir: runtime.store.dataDir, input: process.stdin, output: process.stdout, log: text => process.stderr.write(text + '\n'), policy: maxCostUsd === undefined ? {} : { maxCostUsd } });
     } else if (command === 'run') {
       const workflow = resolveCliWorkflow();
       const policy = buildCliPolicy(workflow);

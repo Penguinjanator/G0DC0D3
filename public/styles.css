@@ -333,6 +333,16 @@ input[type="checkbox"] { appearance: auto; width: 18px; height: 18px; min-height
 .learning-notes { padding-left: 18px; font-size: .8125rem; line-height: 1.7; }
 .benchmark-modal { max-width: 740px; width: min(740px,calc(100vw - 40px)); }
 .bench-label { display: inline-flex; margin-bottom: 16px; padding: 4px 7px; border: 1px solid #6b593b; border-radius: 5px; color: var(--amber); background: #393126; font-size: .75rem; }
+.live-bench { margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.live-bench-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-block: 12px; }
+.live-bench-fields label:first-child { grid-column: 1 / -1; }
+.live-bench-fields :is(select, input) { width: 100%; min-width: 0; }
+.live-bench [hidden] { display: none; }
+.live-bench-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.live-bench-results { margin: 10px 0 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; }
+.live-bench-results li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: .8125rem; overflow-wrap: anywhere; }
+.live-bench-results .is-pass { color: var(--lime); }
+.live-bench-results .is-fail { color: var(--red); }
 .benchmark-stats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-bottom: 20px; }
 .benchmark-stat { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-soft); }
 .benchmark-stat strong { display: block; font-size: 1.75rem; line-height: 1.25; font-weight: 500; font-variant-numeric: tabular-nums; }

@@ -651,6 +651,34 @@ export function evaluatePermission(rules, toolName, args = {}) {
   return permission;
 }
 
+// Commands that only read until an option makes them write a file or start a program.
+// Git accepts any unambiguous start of a long option, so compare from both sides.
+const EFFECT_OPTIONS = {
+  git: ['--output', '--ext-diff', '--textconv', '--open-files-in-pager', '--exec', '--exec-path', '--upload-pack', '--receive-pack', '--config-env', '--paginate', '-c', '-p'],
+  tree: ['-o', '--output'],
+};
+const SHORTEST = { '--output': 5, '--ext-diff': 5, '--textconv': 7, '--open-files-in-pager': 5, '--paginate': 5 };
+/** @param {string} command */
+export function hasEffectOption(command) {
+  // Quotes and backslashes can hide an option from a text match but not from the shell.
+  const words = String(command).replace(/["'\\]/g, '').trim().split(/\s+/), options = EFFECT_OPTIONS[words[0]];
+  if (!options) return false;
+  if (/\{[^}]*(?:,|\.\.)[^}]*\}/.test(command)) return true; // {--output=x,} expands to an option.
+  const subcommand = words[0] === 'git' ? words.findIndex((word, index) => index > 0 && !word.startsWith('-')) : 0;
+  for (const [index, word] of words.entries()) {
+    if (!index) continue;
+    if (word === '--') return false; // Only names follow.
+    if (/^[*?[]/.test(word)) return true; // A file can be named like an option.
+    const name = word.split('=', 1)[0];
+    for (const option of options) {
+      // "git -c" and "git -p" set up the run. After the subcommand they are ordinary flags.
+      if (/^-[cp]$/.test(option) && words[0] === 'git') { if (index < subcommand || subcommand < 0) { if (name === option) return true; } continue; }
+      if (option.startsWith('--') ? option.startsWith(name) && name.length >= (SHORTEST[option] || 6) : /^-[A-Za-z]*o/.test(word) && !word.startsWith('--')) return true;
+    }
+  }
+  return false;
+}
+
 function matchPermission(rules, toolName, args) {
   const target = toolTarget(toolName, args);
   const riskClass = toolRiskClass(toolName);
@@ -681,7 +709,7 @@ function matchPermission(rules, toolName, args) {
       const isWildcardShellAllow = isShellTool && rule.action === 'allow' && /[*?]/.test(rule.pattern);
       const caseInsensitive = isShellTool && rule.action === 'deny';
       const matches = targets.map(value => {
-        if (isWildcardShellAllow && /[;&|`$<>()\r\n]/.test(value)) return false;
+        if (isWildcardShellAllow && (/[;&|`$<>()\r\n]/.test(value) || hasEffectOption(value))) return false;
         if (isWildcardShellAllow && rule.pattern.endsWith('*') && !rule.pattern.endsWith(' *')) {
           const base = rule.pattern.slice(0, -1);
           if (base && !/[*?]/.test(base) && value !== base && !value.startsWith(base + ' ')) return false;
