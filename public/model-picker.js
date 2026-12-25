@@ -237,7 +237,9 @@
   function updateCompletions() {
     if (suppressNextInput) { suppressNextInput = false; return; }
     const text = input.value;
-    if (!text.trim()) { hidePopup(); return; }
+    if (!text.trim()) { if (acVisible) hidePopup(); return; }
+    // Zero-cost fast path: skip scanning commands/skills/files on ordinary prose keystrokes.
+    if (!acVisible && !text.includes('@') && !/^\s*[!/]/.test(text)) return;
     const cursorPos = typeof input.selectionStart === 'number' ? input.selectionStart : text.length;
     acItems = getCompletions(text, cursorPos);
     acIndex = acItems.length ? 0 : -1;

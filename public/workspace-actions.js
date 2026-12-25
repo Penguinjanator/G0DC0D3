@@ -2272,7 +2272,11 @@ $('#godcode-open-worktrees')?.addEventListener('click', () => {
 $('#godcode-open-fixtures')?.addEventListener('click', () => openCreate());
 $('#task-search').title = 'Find a task (⌘K / Ctrl+K)';
 $('#task-search').setAttribute('aria-keyshortcuts', 'Meta+K Control+K');
-$('#task-search').addEventListener('input', () => renderTasks(true));
+let taskSearchTimer = null;
+$('#task-search').addEventListener('input', () => {
+  if (taskSearchTimer) clearTimeout(taskSearchTimer);
+  taskSearchTimer = setTimeout(() => { taskSearchTimer = null; renderTasks(true); }, 80);
+});
 $('#panel-timeline')?.addEventListener('toggle', event => {
   const det = event.target;
   if (det?.matches?.('details[data-disclosure]')) {
