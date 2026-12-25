@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import os from 'node:os';
+import { fixtureDir } from './helpers/fixture-dir.mjs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { PassThrough } from 'node:stream';
@@ -15,8 +15,7 @@ const text = value => ({ type: 'message', text: value, finish: 'done' });
 
 async function editor(t, script, { dir, onPermission = () => 'once' } = {}) {
   if (!dir) {
-    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-acp-')));
-    t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+    dir = await fixtureDir('g0d-acp-');
     await fs.mkdir(path.join(dir, 'project'));
     await fs.writeFile(path.join(dir, 'project', 'app.js'), 'let a = 1;\n');
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import os from 'node:os';
+import { fixtureDir } from './helpers/fixture-dir.mjs';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -33,7 +33,7 @@ const model = (answers, extra = {}) => {
       return { type: 'tool', calls: [{ id: 'w' + seen.length, name: 'repo.write', args: { path: 'add.py', content: answer } }], usage };
     }, ...extra };
 };
-const folder = async t => { const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-poly-')); t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 })); return dir; };
+const folder = () => fixtureDir('g0d-poly-');
 
 test('grading needs every hidden test to run and pass', { skip, timeout: 60000 }, async () => {
   const item = exercise('a'), grade = content => gradeExercise(item, [{ name: 'add.py', content }], { expected: 2 });
@@ -43,7 +43,7 @@ test('grading needs every hidden test to run and pass', { skip, timeout: 60000 }
 });
 
 test('a run scores both tries, hides the tests, stops at its limit and continues', { skip, timeout: 120000 }, async t => {
-  const dir = path.join(await folder(t), 'run'), provider = model([GOOD, BAD, GOOD, BAD, BAD]);
+  const dir = path.join(await folder(), 'run'), provider = model([GOOD, BAD, GOOD, BAD, BAD]);
   const exercises = ['a', 'b', 'c'].map(exercise);
   const first = await runPolyglot({ dir, provider, exercises, maxCostUsd: 10 });
   assert.equal(first.status, 'completed', JSON.stringify(first));
@@ -63,7 +63,7 @@ test('a run scores both tries, hides the tests, stops at its limit and continues
 });
 
 test('problems with the model or the computer are not scored as failures', { skip, timeout: 120000 }, async t => {
-  const root = await folder(t), exercises = ['a', 'b', 'c', 'd'].map(exercise);
+  const root = await folder(), exercises = ['a', 'b', 'c', 'd'].map(exercise);
   await assert.rejects(runPolyglot({ dir: path.join(root, '1'), provider: model([GOOD], { pricing: undefined, model: 'nobody-knows' }), exercises, maxCostUsd: 1 }), /No price is known/);
   const broken = model([GOOD]), wrong = { ...exercise('a'), example: [{ name: 'add.py', content: BAD }] };
   await assert.rejects(runPolyglot({ dir: path.join(root, '2'), provider: broken, exercises: [wrong], maxCostUsd: 1 }), /nothing was run or charged/);
@@ -81,7 +81,7 @@ test('Venice prices drive the spending limit', async () => {
 });
 
 test('the app runs it with a saved connection, reports progress and stops on request', { skip, timeout: 120000 }, async t => {
-  const dataDir = await folder(t), provider = model([GOOD]);
+  const dataDir = await folder(), provider = model([GOOD]);
   const app = await createApp({ dataDir, auth: false, startScheduler: false, providers: new Map([[provider.id, provider]]), fetchLiveExercises: async () => ['a', 'b'].map(exercise) });
   t.after(() => app.close());
   const base = await app.listen(0);
@@ -107,7 +107,7 @@ test('the app runs it with a saved connection, reports progress and stops on req
 });
 
 test('Local-Only mode refuses a live run', async t => {
-  const provider = model([GOOD]), app = await createApp({ dataDir: await folder(t), auth: false, startScheduler: false, providers: new Map([[provider.id, provider]]) });
+  const provider = model([GOOD]), app = await createApp({ dataDir: await folder(), auth: false, startScheduler: false, providers: new Map([[provider.id, provider]]) });
   t.after(() => app.close());
   const base = await app.listen(0);
   const api = async (method, body) => ({ status: (await fetch(`${base}/api/bench/live`, { method, headers: { origin: base, 'x-g0d-request': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })).status });

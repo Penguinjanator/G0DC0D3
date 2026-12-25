@@ -735,11 +735,13 @@ export class McpPool {
       entry.stale = false;
       this.entries.delete(key); this.entries.set(key, entry); // Most recently used goes last.
     } else {
-      if (entry) this.entries.delete(key);
+      // A policy abort marks the session closed before its sandbox releases the workspace.
+      if (entry) { await this.drop(entry); return this.acquire(server, options); }
       if (this.entries.size >= this.maxSessions) {
         const idle = [...this.entries.values()].find(item => !item.busy);
         if (!idle) throw mcpError('MCP_BUSY', 'Too many MCP servers are in use. Try again when one finishes.');
-        void this.drop(idle);
+        await this.drop(idle);
+        return this.acquire(server, options);
       }
       // Opening belongs to the pool, not to whichever call came first: cancelling one call must not fail the others.
       const opening = new AbortController();

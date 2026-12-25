@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
+import { fixtureDir } from './helpers/fixture-dir.mjs';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { Runtime } from '../src/runtime.mjs';
@@ -13,9 +14,9 @@ const file = path.join(os.homedir(), '.g0dc0d3', 'hooks.json');
 async function setup(t, hooks) {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await fs.writeFile(file, JSON.stringify({ hooks }), { mode: 0o600 });
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-hooks-'))), workspace = path.join(dir, 'w');
+  const dir = await fixtureDir('g0d-hooks-'), workspace = path.join(dir, 'w');
   await fs.mkdir(workspace);
-  t.after(async () => { await fs.rm(file, { force: true }); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(() => fs.rm(file, { force: true }));
   return { dir, workspace, task: { id: 'task', workspace, workspaceMode: 'copy' } };
 }
 const node = source => `node -e ${JSON.stringify(`let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const i=JSON.parse(s);${source}})`)}`;
@@ -37,7 +38,7 @@ test('hooks receive the full call as JSON and can answer with a decision', optio
 test('a hook answer can restrict but never grant, and unreadable answers fail closed', options, async t => {
   const answers = [['{"decision":"approve"}', false], ['{"hookSpecificOutput":{"permissionDecision":"allow"}}', false], ['{"hookSpecificOutput":{"permissionDecision":"ask"}}', true], ['{"hookSpecificOutput":{"updatedInput":{"path":"/etc"}}}', true], ['{"continue":false}', true], ['{broken', true]];
   for (const [answer, blocked] of answers) {
-    const { task } = await setup(t, { PreToolUse: [{ matcher: '*', command: `printf '%s' '${answer}'` }] });
+    const { task } = await setup(t, { PreToolUse: [{ matcher: '*', command: node("process.stdout.write(Buffer.from('" + Buffer.from(answer).toString('base64') + "', 'base64'))") }] });
     assert.equal((await runLifecycleHooks('PreToolUse', task, 'repo.read', { path: 'a' })).blocked, blocked, answer);
   }
 });
@@ -56,7 +57,7 @@ const write = { type: 'tool', calls: [{ id: 'c1', name: 'repo.write', args: { pa
 const done = { type: 'message', text: 'All done.', finish: 'done' };
 
 test('PostToolUse feedback reaches the model, including through native tool replay', options, async t => {
-  const { seen, contexts } = await run(t, { PostToolUse: [{ matcher: 'repo.write', command: 'echo "lint: missing newline" >&2; exit 2' }] }, [write, done]);
+  const { seen, contexts } = await run(t, { PostToolUse: [{ matcher: 'repo.write', command: node("console.error('lint: missing newline');process.exit(2)") }] }, [write, done]);
   assert.deepEqual(contexts, [{ hook: 'PostToolUse', tool: 'repo.write', text: 'lint: missing newline' }]);
   assert.match(JSON.stringify(seen[1].history), /lint: missing newline/);
   for (const protocol of ['anthropic', 'openai-chat', 'openai-responses']) {
@@ -67,7 +68,7 @@ test('PostToolUse feedback reaches the model, including through native tool repl
 });
 
 test('a Stop hook sends the agent back with a reason, but cannot trap it', options, async t => {
-  const again = await run(t, { Stop: [{ command: '[ -f a.txt ] || { echo "a.txt is missing" >&2; exit 2; }' }] }, [done, write, done]);
+  const again = await run(t, { Stop: [{ command: node("if(!require('fs').existsSync('a.txt')){console.error('a.txt is missing');process.exit(2)}") }] }, [done, write, done]);
   assert.equal(await fs.readFile(path.join(again.runtime.getTask(again.id).workspace, 'a.txt'), 'utf8'), 'x');
   assert.deepEqual(again.contexts.map(row => row.text), ['a.txt is missing']);
   const stuck = await run(t, { Stop: [{ command: 'exit 2' }] }, [done]);
@@ -75,7 +76,7 @@ test('a Stop hook sends the agent back with a reason, but cannot trap it', optio
 });
 
 test('prompt hooks add context once per message and can refuse one', options, async t => {
-  const hooks = { SessionStart: [{ command: 'echo "branch: main"' }], UserPromptSubmit: [{ command: node("if(/password/.test(i.prompt)){console.error('remove the password');process.exit(2)}console.log('seen: '+i.prompt)") }] };
+  const hooks = { SessionStart: [{ command: node("console.log('branch: main')") }], UserPromptSubmit: [{ command: node("if(/password/.test(i.prompt)){console.error('remove the password');process.exit(2)}console.log('seen: '+i.prompt)") }] };
   const { runtime, id, contexts, seen } = await run(t, hooks, [write, done]);
   assert.deepEqual(contexts.map(row => [row.hook, row.text]), [['SessionStart', 'branch: main'], ['UserPromptSubmit', 'seen: write a file']]);
   assert.equal(seen.length, 2);

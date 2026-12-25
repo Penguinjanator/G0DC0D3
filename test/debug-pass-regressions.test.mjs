@@ -132,7 +132,7 @@ test('UI: idle chats hide Steer and Queue, and !Commands closes other popovers',
   t.after(async () => { await pool.closeAll(); await app.close(); await fs.rm(dataDir, { recursive: true, force: true }); });
   await pool.open('ui', { url: await app.listen(0), viewport: { width: 1280, height: 820 } }, { privacy: { localOnly: false } });
   const read = async expression => JSON.parse((await pool.evaluate('ui', { expression: `JSON.stringify(${expression})` })).result);
-  for (let i = 0; i < 200 && !await read('Boolean(window.G0DApp?.getState?.()?.version)'); i++) await new Promise(r => setTimeout(r, 50));
+  for (let i = 0; i < 200 && !await read('document.readyState === "complete" && Boolean(window.G0DApp?.getState?.()?.version)'); i++) await new Promise(r => setTimeout(r, 50));
   assert.equal(await read(`getComputedStyle(document.querySelector('#composer-delivery-label')).display`), 'none');
   const open = `['commands-popover', 'permissions-popover'].filter(id => !document.getElementById(id).classList.contains('hidden'))`;
   await pool.evaluate('ui', { expression: `document.querySelector('#composer-permissions').click()` });

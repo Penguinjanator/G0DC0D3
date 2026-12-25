@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 
-const source = await fs.readFile(new URL('../public/browser-live.js', import.meta.url), 'utf8');
+const source = (await fs.readFile(new URL('../public/browser-live.js', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 const server = await fs.readFile(new URL('../src/browser-env.mjs', import.meta.url), 'utf8');
 
 test('one browser action is one log entry, and repeated clicks each get their own', () => {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import os from 'node:os';
+import { fixtureDir } from './helpers/fixture-dir.mjs';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { McpPool, callMcpServerTool, probeMcpServer, loadMcpServers, upsertMcpServer, redactMcpServerForApi, hasEnabledMcpServersSync } from '../src/mcp-registry.mjs';
@@ -10,11 +10,6 @@ import { formatMcpResult, parseMcpUrl } from '../src/mcp-session.mjs';
 import { isSandboxSupportedPlatform } from '../src/runner.mjs';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-const temporary = async t => {
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-mcp-')));
-  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
-  return dir;
-};
 // A stateful stdio server: a counter that only survives inside one process.
 const STDIO = `
 let n = 0, buf = '';
@@ -34,14 +29,15 @@ process.stdin.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\\n'))
 } });`;
 
 test('a task keeps one stdio server, and any change of access gets a new one', { skip: !isSandboxSupportedPlatform(), timeout: 60000 }, async t => {
-  const workspace = await temporary(t), script = path.join(workspace, 'server.mjs');
+  const workspace = await fixtureDir('g0d-mcp-'), script = path.join(workspace, 'server.mjs');
   await fs.writeFile(script, STDIO);
   const server = { name: 'counter', command: process.execPath, args: [script], env: {} };
   const pool = new McpPool({ maxSessions: 2 });
   t.after(() => pool.closeAll());
   const task = { id: 'a', workspace, workspaceMode: 'copy', execution: { enabled: true, network: false } };
   const call = (tool = 'add', overrides = {}, options = {}) => pool.call(server, tool, {}, { task: { ...task, ...overrides }, ...options });
-  assert.match((await call()).content, /^n=1/);
+  const first = await call();
+  assert.match(first.content, /^n=1/, JSON.stringify(first.error));
   assert.match((await call()).content, /^n=2/, 'state survives between calls');
   assert.match((await call('add', { id: 'b' })).content, /^n=1/, 'tasks never share a server');
   assert.match((await call('add', { execution: { enabled: true, network: true } })).content, /^n=1/, 'a network change starts over');
@@ -63,7 +59,7 @@ test('a task keeps one stdio server, and any change of access gets a new one', {
 });
 
 test('idle servers stop, and a privacy change stops them at once', { skip: !isSandboxSupportedPlatform(), timeout: 60000 }, async t => {
-  const workspace = await temporary(t), script = path.join(workspace, 'server.mjs');
+  const workspace = await fixtureDir('g0d-mcp-'), script = path.join(workspace, 'server.mjs');
   await fs.writeFile(script, STDIO);
   const server = { name: 'counter', command: process.execPath, args: [script], env: {} };
   const task = { id: 'a', workspace, workspaceMode: 'copy', execution: { enabled: true, network: false } };
@@ -77,7 +73,8 @@ test('idle servers stop, and a privacy change stops them at once', { skip: !isSa
   const [{ session }] = pool.entries.values();
   policy.abort();
   assert.equal(session.closed, true);
-  assert.match((await pool.call(server, 'add', {}, { task })).content, /^n=1/);
+  const restarted = await pool.call(server, 'add', {}, { task });
+  assert.match(restarted.content, /^n=1/, JSON.stringify(restarted.error));
 });
 
 async function remote(t, handler) {
@@ -163,7 +160,7 @@ test('Local-Only and scope rules apply to remote servers, including open session
 
 test('URLs, headers and credentials are validated and stay out of config and API records', async t => {
   for (const bad of ['http://example.com/mcp', 'https://user:pw@example.com', 'ftp://x', 'nope', 'https://169.254.169.254/']) assert.throws(() => parseMcpUrl(bad), { code: 'INVALID_MCP_URL' }, bad);
-  const dir = await temporary(t), vault = new Map();
+  const dir = await fixtureDir('g0d-mcp-'), vault = new Map();
   const registry = createMcpRegistry(dir, { read: async key => vault.get(key) || null, write: async (key, value) => { vault.set(key, value); }, delete: async key => vault.delete(key) });
   await assert.rejects(registry.upsert({ name: 'r', url: 'https://mcp.example.com/', headers: { Authorization: 'Bearer plain-secret' } }), { code: 'INVALID_MCP_HEADERS' });
   await assert.rejects(registry.upsert({ name: 'r', url: 'https://mcp.example.com/', headers: { Cookie: '${A}' } }), { code: 'INVALID_MCP_HEADERS' });

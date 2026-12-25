@@ -253,13 +253,6 @@ $('#prompt-accept').addEventListener('click',()=>{
 
 let quickCmdCategory = 'all';
 
-function closeQuickCommandsPopover() {
-  const pop = $('#commands-popover');
-  const btn = $('#composer-commands');
-  if (pop) pop.classList.add('hidden');
-  if (btn) btn.setAttribute('aria-expanded', 'false');
-}
-
 function renderQuickCommandsPopover() {
   const catsEl = $('#commands-popover-cats');
   const listEl = $('#commands-popover-list');
