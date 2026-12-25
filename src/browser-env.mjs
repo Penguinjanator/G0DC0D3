@@ -389,6 +389,7 @@ class CdpSession {
     this.screencastActive = false;
     this.screencastDesired = false;
     this.lastAction = null;
+    this.actionSeq = 0;
     this.lastUrl = 'about:blank';
     this.lastTitle = '';
     this.lastUsedAt = Date.now();
@@ -407,6 +408,14 @@ class CdpSession {
 
   touch() { this.lastUsedAt = Date.now(); }
 
+  // An action is reported when it starts and again when the page settles.
+  // Both reports share one id, so two real clicks stay two entries.
+  _reportAction(details, finished = false) {
+    const continues = finished && this.lastAction?.pending && this.lastAction.action === details.action;
+    const id = continues ? this.lastAction.id : ++this.actionSeq;
+    this.lastAction = { ...details, id, pending: !finished, time: Date.now() };
+    this._emit({ type: 'browser.activity', active: true, ...this.lastAction, actionId: id });
+  }
   _emit(evt) {
     if (!this.onEvent) return;
     try { this.onEvent({ taskId: this.taskId, headless: this.headless, viewport: this.viewport, ...evt }); } catch {}
@@ -966,8 +975,7 @@ class CdpSession {
       }
     }
     this.activeOutboundOpts = outboundOpts || {};
-    this.lastAction = { action: 'navigate', label: safeUrl, x: null, y: null, url: safeUrl, time: Date.now() };
-    this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+    this._reportAction({ action: 'navigate', label: safeUrl, x: null, y: null, url: safeUrl });
     this.lastBlockedNavError = null;
     const targetIsLoopback = isLoopbackHost(new URL(safeUrl).hostname);
     this.explicitLoopbackNavPending = targetIsLoopback;
@@ -1012,8 +1020,7 @@ class CdpSession {
       throw blocked;
     }
     const snap = await this.observeAfterAction(outboundOpts, assertActive);
-    this.lastAction = { action: 'navigate', label: snap.title || snap.url, x: null, y: null, url: snap.url, title: snap.title, time: Date.now() };
-    this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+    this._reportAction({ action: 'navigate', label: snap.title || snap.url, x: null, y: null, url: snap.url, title: snap.title }, true);
     return { ok: true, ...snap };
   }
 
@@ -1117,8 +1124,7 @@ class CdpSession {
       if (action === 'click' && pt.nonSubmitButton) dialogBeforeClick = this.dialogOpen;
       assertActive();
       actPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
-      this.lastAction = { action, label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle, time: Date.now() };
-      this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+      this._reportAction({ action, label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle });
       await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
       assertActive();
       if (action === 'click' || action === 'double_click') {
@@ -1135,8 +1141,7 @@ class CdpSession {
         const pt = await this.resolveTargetPoint({ ...args, focus: true });
         assertActive();
         actPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
-        this.lastAction = { action: 'type', label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle, time: Date.now() };
-        this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+        this._reportAction({ action: 'type', label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle });
         await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
         assertActive();
         await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
@@ -1205,8 +1210,7 @@ class CdpSession {
       throw blocked;
     }
     const snap = await this.observeAfterAction(outboundOpts, assertActive);
-    this.lastAction = { action, label: actLabel, x: actPt?.x ?? null, y: actPt?.y ?? null, url: snap.url, title: snap.title, time: Date.now() };
-    this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+    this._reportAction({ action, label: actLabel, x: actPt?.x ?? null, y: actPt?.y ?? null, url: snap.url, title: snap.title }, true);
     const dialogChanged = typeof dialogBeforeClick === 'boolean' && typeof snap.dialogOpen === 'boolean' && snap.dialogOpen !== dialogBeforeClick;
     return { ok: true, action, ...snap, ...(dialogChanged ? { dialogChanged: true } : {}) };
   }

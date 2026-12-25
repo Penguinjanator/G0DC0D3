@@ -8,7 +8,7 @@ import { applyToolOverrides } from './prompt-transparency.mjs';
 import { validateExecution, validateChecks } from './runner.mjs';
 import { maskToolObservation, resolveContextByteLimit, TOOL_RESULT_CHAR_LIMIT } from './compaction.mjs';
 import { redactDiagnostics } from './privacy.mjs';
-import { detectWorkspaceStack, extractProjectGuidance, scrubPortableEvent } from './prompts.mjs';
+import { detectWorkspaceStack, extractProjectGuidance, reachedPaths, scrubPortableEvent } from './prompts.mjs';
 export { scrubPortableEvent };
 
 const modes = new Set(['adaptive', 'hybrid', 'switch_model', 'prompt_strategies', 'ask']);
@@ -66,6 +66,10 @@ export function normalizePolicy(patch = {}, previous = defaultPolicy) {
     if (!Number.isInteger(policy[key]) || policy[key] < min || policy[key] > max) {
       throw fault('INVALID_POLICY', `${key} must be an integer from ${min} to ${max}.`);
     }
+  }
+  if (policy.maxCostUsd === undefined || policy.maxCostUsd === '') policy.maxCostUsd = null;
+  if (policy.maxCostUsd !== null && !(typeof policy.maxCostUsd === 'number' && policy.maxCostUsd >= 0.01 && policy.maxCostUsd <= 10000)) {
+    throw fault('INVALID_POLICY', 'maxCostUsd must be from 0.01 to 10000, or null for no limit.');
   }
   if (!Array.isArray(policy.strategies) || policy.strategies.length > 20 || policy.strategies.some(value => typeof value !== 'string' || !value || value.length > 1000)) {
     throw fault('INVALID_POLICY', 'Strategies must be a bounded array of strings.');
@@ -344,7 +348,7 @@ export function compactToolResultObject(toolName, result, charLimit = TOOL_RESUL
   if (JSON.stringify(clone).length <= limit) return clone;
   // Budget-aware trimming for structured list tools (repo.list, repo.glob, repo.search, repo.symbols, mcp.list)
   // so oversized lists preserve partial items instead of being wiped out to a placeholder string.
-  for (const arrKey of ['files', 'matches', 'results', 'symbols', 'references', 'servers', 'toolSchemas']) {
+  for (const arrKey of ['overview', 'files', 'matches', 'results', 'symbols', 'references', 'servers', 'toolSchemas']) {
     if (!Array.isArray(clone[arrKey]) || !clone[arrKey].length) continue;
     const totalCount = clone[arrKey].length;
     let used = JSON.stringify({ ...clone, [arrKey]: [], truncated: true, [`${arrKey}Total`]: totalCount }).length;
@@ -766,7 +770,8 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   if (!task.fixtureId && Array.isArray(files) && files.length) {
     const detectedStack = detectWorkspaceStack(files);
     if (detectedStack.length) context.detectedStack = detectedStack;
-    const projectGuidance = extractProjectGuidance(files);
+    // Long instructions help a large model and drown a small one.
+    const projectGuidance = extractProjectGuidance(files, { reached: reachedPaths(task, history, files), limit: Math.max(2000, Math.min(24000, Math.floor(byteLimit * 0.12))) });
     if (projectGuidance) context.projectGuidance = projectGuidance;
   }
   const hotHistory = compactedBeforeSeq

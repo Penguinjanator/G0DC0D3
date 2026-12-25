@@ -847,3 +847,39 @@ test('linear unfiltered task.history pagination with advancing afterSeq is inter
   const q3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...q2.recent.values()]);
   assert.equal(q3.take(h('q3', 300, 'proxy')), null);
 });
+
+test('targeted history searches are never treated as paging, including after coaching', () => {
+  const h = (id, query, afterSeq) => ({ id, name: 'task.history', args: { ...(query ? { query } : {}), ...(afterSeq === undefined ? {} : { afterSeq }) } });
+  const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
+  assert.equal(loop.take(h('p1', '', 0)), null);
+  assert.equal(loop.take(h('p2', '', 5)), null);
+  assert.equal(loop.take(h('p3', '', 9)).code, 'HISTORY_PAGINATION_LIMIT');
+  for (const query of ['auth', 'login', 'token', 'cookie', 'port', 'proxy']) assert.equal(loop.take(h(query, query)), null, query);
+  assert.equal(loop.tripped, null);
+  // The same search with only a new cursor is paging, with room for real multi-page results.
+  for (const cursor of [1, 2, 3]) assert.equal(loop.take(h('a' + cursor, 'Auth ', cursor)), null);
+  assert.equal(loop.take(h('a4', 'auth', 4)).code, 'HISTORY_PAGINATION_LIMIT');
+  assert.equal(loop.take(h('a5', 'auth', 5)).error.code, 'CIRCUIT_BREAKER_TRIGGERED');
+});
+
+test('a parallel batch stops before the page over the limit, so finished reads cannot trip the breaker', () => {
+  const page = i => ({ id: 'p' + i, name: 'task.history', args: { afterSeq: i } });
+  const search = i => ({ id: 's' + i, name: 'task.history', args: { query: 'topic ' + i } });
+  const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
+  const searches = [0, 1, 2, 3, 4, 5].map(search);
+  assert.equal(loop.freshEnd(searches, 0, 6), 6);
+  for (const call of searches) loop.take(call);
+  assert.equal(loop.tripped, null);
+  assert.equal(loop.freshEnd([page(0), page(1), page(2), page(3)], 0, 4), 2);
+});
+
+test('status commands may be repeated while they wait, other commands may not', () => {
+  const again = command => {
+    const call = id => ({ id, name: 'process.run', args: { command } });
+    const first = new ToolLoop(new Set(), 1, []);
+    first.take(call('a'), () => null);
+    return new ToolLoop(new Set(), 2, [...first.recent.values()]).take(call('b'), () => ({ ok: true })) === null;
+  };
+  for (const command of ['gh run view 123', 'sleep 10 && gh pr checks 5', 'docker ps', 'tail -n 20 build.log', 'kubectl get pods -A', 'curl -s http://localhost:3000/health', 'date']) assert.equal(again(command), true, command);
+  for (const command of ['npm test', 'tail a > b', 'date; rm x', 'docker rm x', 'gh pr merge 5', 'gh run view 1 && git push', 'curl -s https://example.com', 'curl -X POST http://localhost:3000/x', 'kubectl delete pod x', 'psql -c x', 'tail $(rm x)']) assert.equal(again(command), false, command);
+});

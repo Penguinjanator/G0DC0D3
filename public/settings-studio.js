@@ -526,7 +526,7 @@ $('#settings-dialog').addEventListener('change', event => {
   if (input.matches('[data-policy]')) {
     if (!input.checkValidity()) { input.reportValidity(); return; }
     const key = input.dataset.policy;
-    const value = input.type === 'checkbox' ? input.checked : key === 'strategies' ? input.value.split(',').map(x => x.trim()).filter(Boolean) : key === 'requestTimeoutMs' ? RecoveryUI.milliseconds(input.value) : Number(input.value);
+    const value = input.type === 'checkbox' ? input.checked : key === 'strategies' ? input.value.split(',').map(x => x.trim()).filter(Boolean) : key === 'requestTimeoutMs' ? RecoveryUI.milliseconds(input.value) : key === 'maxCostUsd' && !input.value ? null : Number(input.value);
     saveSetting('policy', { [key]: value });
   } else if (input.name === 'settings-mode') saveSetting('policy', { mode: input.value });
   else if (input.name === 'settings-persona') saveSetting('persona', { persona: input.value });
@@ -2588,12 +2588,13 @@ function renderMcpRegistry() {
       <div class="mcp-server-row">
         <div class="mcp-server-info">
           <strong>${escapeHTML(s.name)}</strong>
-          <code>${escapeHTML([s.command, ...(s.args || [])].join(' '))}</code>
+          <code>${escapeHTML(s.url || [s.command, ...(s.args || [])].join(' '))}</code>
           <small>${escapeHTML(s.needsCredentials ? 'Credentials unavailable — reconnect this server.' : s.credentialStorage === 'session' ? 'Credentials last until app close or Burn Bag. Reconnect after restart.' : s.credentialStorage === 'legacy-file' ? 'Legacy credentials remain in the config file. Enable OS credential storage to migrate them.' : s.credentialStorage === 'keychain' ? 'Credentials stored in the OS credential store.' : 'No saved credentials.')}</small>
         </div>
         <div class="mcp-server-actions">
           <button type="button" class="button button-quiet" data-mcp-probe="${escapeHTML(s.name)}" ${mcpBusy ? 'disabled' : ''}>Test</button>
-          ${s.envKeys?.length ? `<button type="button" class="button button-quiet" data-mcp-reconnect="${escapeHTML(s.name)}" ${mcpBusy ? 'disabled' : ''}>Reconnect</button>` : ''}
+          ${s.url ? mcpSignInButtons(s) : ''}
+          ${s.envKeys?.length && !s.envKeys.includes('MCP_OAUTH_ACCESS') ? `<button type="button" class="button button-quiet" data-mcp-reconnect="${escapeHTML(s.name)}" ${mcpBusy ? 'disabled' : ''}>Reconnect</button>` : ''}
           <button type="button" class="button button-quiet" data-mcp-toggle="${escapeHTML(s.name)}" data-mcp-enabled="${s.enabled !== false ? '1' : '0'}" ${mcpBusy ? 'disabled' : ''}>${s.enabled !== false ? 'Disable' : 'Enable'}</button>
           <button type="button" class="button button-quiet" data-mcp-delete="${escapeHTML(s.name)}" ${mcpBusy ? 'disabled' : ''}>Remove</button>
         </div>
@@ -2617,7 +2618,52 @@ function renderMcpRegistry() {
   }).join('');
 }
 
+let mcpSignIn = { status: 'idle' }, mcpSignInTimer = 0;
+function mcpSignInButtons(server) {
+  const mine = mcpSignIn.name === server.name;
+  if (mine && mcpSignIn.status === 'waiting') return `<a class="button button-primary" data-sign-in-link href="${escapeHTML(mcpSignIn.authorizationUrl)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a><button type="button" class="button button-quiet" data-mcp-signin-cancel>Cancel</button>`;
+  const signedIn = server.envKeys?.includes('MCP_OAUTH_ACCESS') && !server.needsCredentials;
+  return `<button type="button" class="button button-quiet" data-mcp-signin="${escapeHTML(server.name)}" ${mcpBusy ? 'disabled' : ''}>${signedIn ? 'Sign in again' : 'Sign in'}</button>`;
+}
+async function startMcpSignIn(name, clientId = '') {
+  const fb = $('#mcp-feedback');
+  mcpSignIn = { status: 'idle' };
+  fb.textContent = `Finding the sign-in page for "${name}"…`;
+  try {
+    mcpSignIn = await api(`/api/mcp/servers/${encodeURIComponent(name)}/sign-in`, { method: 'POST', body: JSON.stringify({ clientId }) });
+    fb.textContent = `Open the sign-in page for "${name}" and approve access. It opens in your browser.`;
+    clearTimeout(mcpSignInTimer);
+    mcpSignInTimer = setTimeout(checkMcpSignIn, 1500);
+  } catch (err) {
+    if (err?.code === 'MCP_OAUTH_CLIENT_ID' && !clientId) {
+      const id = window.prompt(`${err.message}\n\nClient ID:`, '');
+      if (id?.trim()) return startMcpSignIn(name, id.trim());
+    }
+    fb.textContent = err?.message || 'Could not start the sign-in.';
+  }
+  renderMcpRegistry();
+}
+async function checkMcpSignIn() {
+  const before = mcpSignIn, fb = $('#mcp-feedback');
+  try { mcpSignIn = await api('/api/mcp/sign-in'); } catch { mcpSignInTimer = setTimeout(checkMcpSignIn, 3000); return; }
+  if (['waiting', 'finishing'].includes(mcpSignIn.status)) { mcpSignInTimer = setTimeout(checkMcpSignIn, 1500); return; }
+  if (mcpSignIn.status === 'signed_in') {
+    const check = await api(`/api/mcp/servers/${encodeURIComponent(before.name)}/probe`, { method: 'POST', body: '{}' }).catch(err => ({ ok: false, error: err.message }));
+    fb.textContent = check.ok ? `Signed in to "${before.name}": ${check.toolCount} tool${check.toolCount === 1 ? '' : 's'}.` : `Signed in to "${before.name}", but it didn't answer: ${check.error || 'no response'}`;
+    await loadMcpRegistry();
+  } else fb.textContent = mcpSignIn.error || 'Sign-in cancelled.';
+  renderMcpRegistry();
+}
 $('#mcp-registry-section')?.addEventListener('click', async (event) => {
+  const signInName = event.target.closest('[data-mcp-signin]')?.dataset.mcpSignin;
+  if (signInName && !mcpBusy) { await startMcpSignIn(signInName); return; }
+  if (event.target.closest('[data-mcp-signin-cancel]')) {
+    clearTimeout(mcpSignInTimer);
+    mcpSignIn = await api('/api/mcp/sign-in', { method: 'DELETE', body: '{}' }).catch(() => ({ status: 'idle' }));
+    $('#mcp-feedback').textContent = 'Sign-in cancelled.';
+    renderMcpRegistry();
+    return;
+  }
   const installId = event.target.closest('[data-mcp-install]')?.dataset.mcpInstall;
   const probeName = event.target.closest('[data-mcp-probe]')?.dataset.mcpProbe;
   const reconnectName = event.target.closest('[data-mcp-reconnect]')?.dataset.mcpReconnect;
@@ -2673,7 +2719,7 @@ $('#mcp-registry-section')?.addEventListener('click', async (event) => {
       if (fb) fb.textContent = `Reconnected MCP server "${reconnectName}".`;
       toast(`Reconnected ${reconnectName} MCP server.`);
     } else if (probeName) {
-      if (fb) fb.textContent = `Probing "${probeName}" via stdio JSON-RPC…`;
+      if (fb) fb.textContent = `Testing "${probeName}"…`;
       const res = await api(`/api/mcp/servers/${encodeURIComponent(probeName)}/probe`, { method: 'POST', body: '{}' });
       const msg = res.ok
         ? `"${probeName}" healthy — ${res.toolCount} tool${res.toolCount === 1 ? '' : 's'} discovered.`
@@ -2703,6 +2749,34 @@ $('#mcp-registry-section')?.addEventListener('click', async (event) => {
     toast(err?.message || 'MCP action failed.');
   } finally {
     mcpBusy = false;
+    renderMcpRegistry();
+  }
+});
+$('#mcp-remote-form')?.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (mcpBusy) return;
+  const fb = $('#mcp-feedback'), button = $('#mcp-remote-add'), tokenField = $('#mcp-remote-token');
+  const name = $('#mcp-remote-name').value.trim(), url = $('#mcp-remote-url').value.trim(), token = tokenField.value.trim();
+  mcpBusy = true;
+  button.disabled = true;
+  renderMcpRegistry();
+  try {
+    const res = await api('/api/mcp/servers', { method: 'POST', body: JSON.stringify({
+      name, url, ...(token ? { headers: { Authorization: 'Bearer ${MCP_TOKEN}' }, env: { MCP_TOKEN: token } } : {}),
+    }) });
+    if (mcpRegistryData && Array.isArray(res.servers)) mcpRegistryData.servers = res.servers;
+    // Saving is not proof it works, so check the connection before saying so.
+    const check = await api(`/api/mcp/servers/${encodeURIComponent(res.server.name)}/probe`, { method: 'POST', body: '{}' });
+    if (check.ok) event.target.reset();
+    fb.textContent = check.ok
+      ? `Connected "${res.server.name}": ${check.toolCount} tool${check.toolCount === 1 ? '' : 's'}.`
+      : `Saved "${res.server.name}", but it didn't answer: ${check.error || 'no response'}`;
+  } catch (err) {
+    fb.textContent = err?.message || 'Could not add this server.';
+  } finally {
+    tokenField.value = '';
+    mcpBusy = false;
+    button.disabled = false;
     renderMcpRegistry();
   }
 });

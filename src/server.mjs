@@ -4,7 +4,8 @@ import { VISUALIZER_CSP } from './visualizer.mjs';
 import http from 'node:http';
 import { createPromptCommands, revisePromptCommand, generateHomeWidget, fetchWidgetData, PROMPT_COMMAND_CATALOG, PROMPT_COMMAND_CATEGORIES } from './prompt-commands.mjs';
 import { discoverEcosystem, importEcosystem } from './import-ecosystem.mjs';
-import { MCP_CATALOG, probeMcpServer, redactMcpServerForApi } from './mcp-registry.mjs';
+import { MCP_CATALOG, assertMcpAllowed, probeMcpServer, redactMcpServerForApi } from './mcp-registry.mjs';
+import { createMcpSignIn, withFreshToken } from './mcp-oauth.mjs';
 import { createMcpRegistry } from './mcp-credentials.mjs';
 import { WorktreeProjects } from './worktree-projects.mjs';
 import { workerThread } from './conclave-threads.mjs';
@@ -33,7 +34,7 @@ import { createGitPatch } from './patch-export.mjs';
 import { MAX_TEXT_FILE_BYTES, TOOLS, readBoundedFile, scopedPath } from './broker.mjs';
 import { resolvePdfOptions } from './artifact-render.mjs';
 import { createSession } from './session.mjs';
-import { redactDiagnostics, environmentSecrets, classifyProviderZdr } from './privacy.mjs';
+import { redactDiagnostics, environmentSecrets, classifyProviderZdr, checkProviderPrivacyAllowed, networkLocked } from './privacy.mjs';
 import { classifyModel, MODEL_SORT_MODES } from './model-groups.mjs';
 import { createModelCatalog, MODEL_BRANDS } from './model-catalog.mjs';
 import { createServiceStatus } from './services.mjs';
@@ -298,7 +299,7 @@ async function readOptionalBody(req, maxBytes = 65536) {
   return readBody(req, maxBytes);
 }
 
-export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(projectDir,'.g0dc0d3'),providers,evaluator=evaluateTask,auth=true,keychain,fetchCatalog,fetchOpenRouterCatalog,fetchProviderCatalog,fetchLocal,cliDiscovery={},importHomeDir,overwatchHomeDir,startScheduler=true,schedulerTickMs=15000}={}) {
+export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(projectDir,'.g0dc0d3'),providers,evaluator=evaluateTask,auth=true,keychain,fetchCatalog,fetchOpenRouterCatalog,fetchProviderCatalog,fetchLocal,fetchLiveExercises,cliDiscovery={},importHomeDir,overwatchHomeDir,startScheduler=true,schedulerTickMs=15000}={}) {
   let extractingPdf = false, compressingVideo = false;
   dataDir=path.resolve(dataDir);
   const configuredProviders = !providers;
@@ -368,12 +369,34 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
   let benchmark = {status:'idle',report:null}, benchmarkPromise = null;
   const benchmarkFile=path.join(dataDir,'latest-benchmark.json');
   try {benchmark={status:'completed',report:JSON.parse(await fs.readFile(benchmarkFile,'utf8'))};}catch{}
+  // One live run at a time. Reports sit beside the scripted ones, so Burn Bag removes both.
+  const liveBench = { status: 'idle', report: null, error: '', dir: '', controller: null, promise: null };
+  try {
+    // Results cost money, so the last run is still there after a restart.
+    const last = (await fs.readdir(path.join(dataDir, 'benchmarks'))).filter(name => name.startsWith('live-')).sort().at(-1);
+    if (last) {
+      const dir = path.join(dataDir, 'benchmarks', last), report = JSON.parse(await fs.readFile(path.join(dir, 'report.json'), 'utf8'));
+      if (report.summary) Object.assign(liveBench, { dir, report, status: report.status === 'completed' ? 'completed' : 'stopped' });
+    }
+  } catch {}
+  const liveBenchView = () => ({ status: liveBench.status, error: liveBench.error, report: liveBench.report, canContinue: Boolean(liveBench.dir && liveBench.status !== 'running' && liveBench.report?.status !== 'completed') });
   runtime._onBurnSession = async ({ includeTasks } = {}) => {
     if (includeTasks) benchmark = { status: 'idle', report: null };
+    liveBench.controller?.abort();
+    await liveBench.promise;
+    if (includeTasks) {
+      Object.assign(liveBench, { status: 'idle', report: null, error: '', dir: '' });
+      await fs.rm(path.join(dataDir, 'benchmarks'), { recursive: true, force: true });
+    }
     await localEngine.clearSession();
     await mcpRegistry.clearTransient();
   };
   runtime.broker.mcpRegistry = mcpRegistry;
+  const mcpSignIn = createMcpSignIn({
+    registry: mcpRegistry, onSignedIn: name => runtime.broker.mcpPool.closeServer(name),
+    outbound: () => ({ ...runtime.outboundOptions(), assertAllowed: () => { if (networkLocked(runtime.getPrivacy().settings)) throw Object.assign(new Error('Local-Only mode is on, so sign-in pages are blocked.'), { code: 'LOCAL_ONLY_BLOCKED', status: 403 }); } }),
+  });
+  runtime.modelCatalog = modelCatalog;
   let closing=false, closePromise, sessionReady = !auth;
   const sseClients = new Set();
   const sseQueueLimit = Math.max(16 * 1024, Number(process.env.G0D_SSE_MAX_QUEUED_BYTES || 256 * 1024) || 256 * 1024);
@@ -387,7 +410,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
     res.setHeader('Cross-Origin-Resource-Policy','same-origin');
     res.setHeader('X-Permitted-Cross-Domain-Policies','none');
     res.setHeader('Permissions-Policy','camera=(), geolocation=(), payment=(), usb=(), bluetooth=(), display-capture=(), microphone=(self)');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self' blob: http://127.0.0.1:* http://localhost:*; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    // Cookies ignore ports, so frames may use only the loopback name this page is not on.
+    const previewHost=/^localhost(?::|$)/i.test(req.headers.host||'')?'127.0.0.1':'localhost';
+    res.setHeader('Content-Security-Policy',`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self' blob: http://${previewHost}:*; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
     try {
       if(closing)return send(res,503,{error:'Application is stopping'});
       const address=server.address();
@@ -422,6 +447,10 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         res.end(html);
         return;
       }
+      // Cookies ignore ports, so pages of other local servers send ours too. Such requests carry
+      // no Origin when they are plain reads; the browser still reports who started them.
+      const site = req.headers['sec-fetch-site'];
+      if (url.pathname.startsWith('/api/') && site && site !== 'same-origin' && site !== 'none') return send(res, 403, { error: 'Cross-origin access denied' });
       if(req.method==='GET' && url.pathname==='/api/health') {
         if (!sessionReady) return send(res, 503, { error: 'Local session initializing' });
         return send(res,200,{app:'g0dc0d3',version:APP_VERSION,commit:APP_COMMIT,authRequired:auth,acp:true,desktopWorktrees:true,chatWorktrees:true,patchRequestPreview:true,veniceCatalog:true});
@@ -514,25 +543,34 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         const imported = await importEcosystem({ dataDir, homeDir: importHomeDir, skillNames: [], includeMcp: true, mcpRegistry });
         return send(res, 200, { ...imported, servers: Object.values(await mcpRegistry.load()).map(redactMcpServerForApi) });
       }
-      const mcpMatch = url.pathname.match(/^\/api\/mcp\/servers\/([^/]+?)(?:\/(probe))?$/);
+      if (url.pathname === '/api/mcp/sign-in' && req.method === 'GET') return send(res, 200, mcpSignIn.view());
+      if (url.pathname === '/api/mcp/sign-in' && req.method === 'DELETE') { await readBody(req); return send(res, 200, mcpSignIn.cancel()); }
+      const mcpMatch = url.pathname.match(/^\/api\/mcp\/servers\/([^/]+?)(?:\/(probe|sign-in))?$/);
       if (mcpMatch) {
         let mcpName;
         try { mcpName = decodeURIComponent(mcpMatch[1]); }
         catch { return send(res, 400, { error: 'Malformed MCP server name.' }); }
         const mcpAction = mcpMatch[2] || '';
+        if (mcpAction === 'sign-in' && req.method === 'POST') {
+          const body = await readBody(req);
+          return send(res, 200, await mcpSignIn.start({ name: mcpName, clientId: typeof body.clientId === 'string' ? body.clientId.trim() : '' }));
+        }
         if (mcpAction === 'probe' && req.method === 'POST') {
           const servers = await mcpRegistry.load();
           const target = servers[mcpName];
           if (!target) return send(res, 404, { error: `MCP server "${mcpName}" not found.` });
-          return send(res, 200, { name: mcpName, ...(await probeMcpServer(target, undefined, { privacy: runtime.outboundOptions().privacy })) });
+          const fresh = await withFreshToken(mcpRegistry, target, { assertAllowed: () => assertMcpAllowed(target, runtime.getPrivacy().settings) });
+          return send(res, 200, { name: mcpName, ...(await probeMcpServer(fresh, undefined, runtime.outboundOptions())) });
         }
         if (!mcpAction && req.method === 'PATCH') {
           const body = await readBody(req, 4 * 1024 * 1024);
           const server = await mcpRegistry.update(mcpName, body);
+          await runtime.broker.mcpPool.closeServer(mcpName);
           return send(res, 200, { server: redactMcpServerForApi(server), servers: Object.values(await mcpRegistry.load()).map(redactMcpServerForApi) });
         }
         if (!mcpAction && req.method === 'DELETE') {
           const del = await mcpRegistry.delete(mcpName);
+          await runtime.broker.mcpPool.closeServer(mcpName);
           return send(res, 200, { ...del, servers: Object.values(await mcpRegistry.load()).map(redactMcpServerForApi) });
         }
       }
@@ -1630,6 +1668,45 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         const taskId = url.searchParams.get('taskId') || null;
         return send(res,200,redact({version:APP_VERSION,commit:APP_COMMIT,...(taskId?{taskId}:{}),request:runtime.getLastOutboundRequest(taskId)}));
       }
+      if (url.pathname === '/api/bench/live' && req.method === 'GET') {
+        const { polyglotMarkdown } = await import('./polyglot-benchmark.mjs');
+        return send(res, 200, redact({ ...liveBenchView(), ...(url.searchParams.get('format') === 'markdown' && liveBench.report?.summary ? { markdown: polyglotMarkdown(liveBench.report) } : {}) }));
+      }
+      if (url.pathname === '/api/bench/live' && req.method === 'DELETE') {
+        await readBody(req);
+        liveBench.controller?.abort();
+        return send(res, 202, { stopping: liveBench.status === 'running' });
+      }
+      if (url.pathname === '/api/bench/live' && req.method === 'POST') {
+        const input = await readBody(req);
+        const privacy = runtime.getPrivacy().settings;
+        if (privacy.ephemeralSession === true) return send(res, 403, { error: 'Burn Bag mode is on, so results could not be kept.', code: 'EPHEMERAL_SESSION' });
+        if (liveBench.status === 'running') return send(res, 409, { error: 'A benchmark is already running.' });
+        const limit = Number(input.limit), maxCostUsd = Number(input.maxCostUsd);
+        if (typeof input.providerId !== 'string' || !Number.isInteger(limit) || limit < 1 || limit > 34) return send(res, 400, { error: 'Choose a model and 1 to 34 exercises.' });
+        if (!Number.isFinite(maxCostUsd) || maxCostUsd < 0.01 || maxCostUsd > 1000) return send(res, 400, { error: 'Choose a spending limit from $0.01 to $1,000.' });
+        const { runPolyglot, fetchPolyglot, loadExercises } = await import('./polyglot-benchmark.mjs');
+        await loadSelected([input.providerId]); // Venice's current prices.
+        const provider = providers.get(input.providerId);
+        const gate = provider && checkProviderPrivacyAllowed(provider, privacy);
+        if (!gate?.allowed) return send(res, 400, { error: gate?.reason || 'This model is not connected.' });
+        if (networkLocked(privacy)) return send(res, 403, { error: 'The exercises come from GitHub, and your privacy settings block that.' });
+        if (liveBench.status === 'running') return send(res, 409, { error: 'A benchmark is already running.' });
+        const root = path.join(dataDir, 'benchmarks');
+        const dir = input.resume === true && liveBench.dir ? liveBench.dir : path.join(root, 'live-' + new Date().toISOString().replaceAll(':', '-'));
+        const controller = new AbortController();
+        // Any privacy change ends the run, as it does for every other outbound request.
+        const signal = AbortSignal.any([controller.signal, runtime._privacyController.signal]);
+        Object.assign(liveBench, { status: 'running', error: '', dir, controller, ...(input.resume === true ? {} : { report: null }) });
+        liveBench.promise = (async () => {
+          const { onOutbound } = runtime.outboundOptions();
+          onOutbound?.({ providerId: 'benchmark-download', host: 'github.com', protocol: 'git', zdrClass: 'public', zdrFlags: [], secretsRedacted: 0, blocked: false });
+          const exercises = fetchLiveExercises ? await fetchLiveExercises() : await loadExercises(await fetchPolyglot(path.join(root, 'polyglot-set'), signal));
+          const report = await runPolyglot({ dir, provider, exercises, limit, maxCostUsd, modelCatalog, privacy, outboundSecrets: allSecrets, signal, onOutbound, onProgress: current => { liveBench.report = current; } });
+          Object.assign(liveBench, { status: report.status, report });
+        })().catch(error => { Object.assign(liveBench, { status: 'failed', error: signal.aborted ? 'Stopped.' : error.message }); });
+        return send(res, 202, liveBenchView());
+      }
       if(req.method==='GET'&&url.pathname==='/api/bench')return send(res,200,benchmark);
       if(req.method==='POST'&&url.pathname==='/api/bench') {
         if (runtime.getPrivacy().settings.ephemeralSession === true) {
@@ -1695,6 +1772,8 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
     close(){
       if(closePromise)return closePromise;
       closing=true;
+      mcpSignIn.cancel();
+      liveBench.controller?.abort();
       for (const t of activeRaceTimers) clearTimeout(t);
       activeRaceTimers.clear();
       for (const client of [...sseClients]) client.close();
@@ -1710,7 +1789,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           Promise.resolve().then(() => northStar.close()),
           Promise.resolve().then(() => worktrees.close()),
         ]);
-        const outcomes=await Promise.allSettled([new Promise(resolve=>server.close(()=>resolve())),runtime.close(),benchmarkPromise]);
+        const outcomes=await Promise.allSettled([new Promise(resolve=>server.close(()=>resolve())),runtime.close(),benchmarkPromise,liveBench.promise]);
         await session.close();
         const failure=outcomes.find(value=>value.status==='rejected');if(failure)throw failure.reason;
       })();

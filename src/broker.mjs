@@ -9,7 +9,8 @@ import { MemoryStore } from './memory.mjs';
 import { safeWebFetch, safeWebSearch } from './web-fetch.mjs';
 import { BrowserPool } from './browser-env.mjs';
 import { ProcessDaemonPool } from './process-daemons.mjs';
-import { probeMcpServer, callMcpServerTool } from './mcp-registry.mjs';
+import { assertMcpAllowed, probeMcpServer, McpPool } from './mcp-registry.mjs';
+import { usesOAuth, withFreshToken } from './mcp-oauth.mjs';
 import { createMcpRegistry } from './mcp-credentials.mjs';
 import {
   resolveTaskTargetRoot,
@@ -439,7 +440,9 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         if (strictSymlinks) throw error('SNAPSHOT_UNSUPPORTED', `Cannot certify special file: ${name}`);
         continue;
       }
-      if (files.length >= maxFiles) {
+      // A huge project still gets its own top-level instructions.
+      const instructions = !relative && !strictLimits && ['AGENTS.md', 'CLAUDE.md', '.g0dc0d3.md'].includes(entry.name);
+      if (files.length >= maxFiles && !instructions) {
         if (strictLimits) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
         truncatedFileCount += 1;
         continue;
@@ -480,7 +483,7 @@ export async function snapshotWorkspace(workspace, limits = {}) {
           continue;
         }
         totalBytes += cached.bytes;
-        if (cached.bytes > maxFileBytes || totalBytes > maxTotalBytes || files.length >= maxFiles) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
+        if (cached.bytes > maxFileBytes || totalBytes > maxTotalBytes || (files.length >= maxFiles && !instructions)) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
         files.push({ path: name, content: cached.content, sha256: cached.sha256, bytes: cached.bytes });
         continue;
       }
@@ -498,7 +501,7 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         continue;
       }
       totalBytes += content.length;
-      if (content.length > maxFileBytes || totalBytes > maxTotalBytes || files.length >= maxFiles) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
+      if (content.length > maxFileBytes || totalBytes > maxTotalBytes || (files.length >= maxFiles && !instructions)) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
       const decoded = decodeText(content);
       const digest = sha256(content);
       setSnapshotCacheEntry(filename, {
@@ -707,12 +710,19 @@ export class Broker {
     this.readImageObs = new Map();
     this.locks = new Map();
     this.mcpRegistry = mcpRegistry || createMcpRegistry(store?.dataDir);
+    this.mcpPool = new McpPool();
   }
   async close() {
     this.projectConnections?.revoke();
     this.readImageObs.clear();
     await this.mcpRegistry.clearTransient();
-    await Promise.all([this.browser.closeAll(), this.daemons.closeAll()]);
+    await Promise.all([this.browser.closeAll(), this.daemons.closeAll(), this.mcpPool.closeAll()]);
+  }
+  addReadImage(taskId, image) {
+    const list = this.readImageObs.get(taskId) || [];
+    list.push(image);
+    if (list.length > 2) list.shift();
+    this.readImageObs.set(taskId, list);
   }
   peekReadImages(taskId) {
     const imgs = this.readImageObs.get(taskId);
@@ -898,6 +908,7 @@ export class Broker {
       if ((targetScope.isExtra || targetScope.isArtifacts) && symRes?.ok) {
         const prefix = targetScope.isArtifacts ? '@artifacts/' : `@extra/${targetScope.grant.alias}/`;
         if (Array.isArray(symRes.symbols)) symRes.symbols = symRes.symbols.map(s => ({ ...s, path: prefix + s.path }));
+        if (Array.isArray(symRes.overview)) symRes.overview = symRes.overview.map(f => ({ ...f, path: prefix + f.path }));
         if (Array.isArray(symRes.references)) symRes.references = symRes.references.map(r => ({ ...r, path: prefix + r.path }));
       }
       return symRes;
@@ -954,23 +965,26 @@ export class Broker {
     if (call.name === 'mcp.list') {
       const dataDir = this.store?.dataDir;
       if (!dataDir) return { ok: true, servers: [] };
-      const map = await this.mcpRegistry.load();
+      const map = await this.mcpRegistry.load({ taskId });
       const enabled = Object.values(map).filter(s => s && s.enabled !== false && (!call.args?.server || s.name === call.args.server));
       const servers = [];
       for (const srv of enabled) {
         if (call.args?.probe && !task.planMode) {
-          const res = await probeMcpServer(srv, undefined, { privacy: outbound?.privacy || null, task, signal });
+          const res = await probeMcpServer(await withFreshToken(this.mcpRegistry, srv, { signal }).catch(() => srv), undefined, { ...(outbound || {}), privacy: outbound?.privacy || null, task, taskId, signal });
           servers.push({
             name: srv.name,
             description: srv.description || '',
             command: srv.command,
+            transport: srv.url ? 'http' : 'stdio',
+            ...(res.resources ? { resources: res.resources } : {}),
+            ...(res.prompts ? { prompts: res.prompts } : {}),
             tools: res.tools || [],
             toolSchemas: res.toolSchemas || [],
             ok: Boolean(res.ok),
             ...(res.error ? { error: String(res.error).slice(0, 300) } : {}),
           });
         } else {
-          servers.push({ name: srv.name, description: srv.description || '', command: srv.command });
+          servers.push({ name: srv.name, description: srv.description || '', command: srv.command, transport: srv.url ? 'http' : 'stdio' });
         }
       }
       return { ok: true, servers };
@@ -1349,7 +1363,7 @@ export class Broker {
       } else if (call.name === 'mcp.call') {
         this.assertCurrent(taskId, epoch, signal);
         const dataDir = this.store?.dataDir;
-        const map = dataDir ? await this.mcpRegistry.load() : Object.create(null);
+        const map = dataDir ? await this.mcpRegistry.load({ taskId }) : Object.create(null);
         const srv = map[call.args.server];
         if (!srv || srv.enabled === false) {
           throw error('MCP_NOT_FOUND', `No enabled MCP server named "${call.args.server}" is configured in Settings -> Tools.`);
@@ -1358,20 +1372,30 @@ export class Broker {
         operation.status = 'dispatching';
         this.store.putOperation(operation);
 
-        const callRes = await callMcpServerTool(srv, call.args.tool, call.args.arguments || {}, {
+        const access = { signal, assertAllowed: outbound?.getPrivacy ? () => assertMcpAllowed(srv, outbound.getPrivacy()) : undefined };
+        const callMcp = target => this.mcpPool.call(target, call.args.tool, call.args.arguments || {}, {
+          ...(outbound || {}),
+          taskId,
           timeoutMs: call.args.timeoutMs || 15000,
           signal,
           privacy: outbound?.privacy || null,
           task,
         });
+        const current = await withFreshToken(this.mcpRegistry, srv, access);
+        let callRes = await callMcp(current);
+        // Refused credentials mean the tool never ran, so one try with a renewed sign-in is safe.
+        if (callRes.error?.code === 'MCP_UNAUTHORIZED' && usesOAuth(current)) callRes = await callMcp(await withFreshToken(this.mcpRegistry, current, { ...access, force: true }));
         if (!callRes.ok) {
           throw error(callRes.error?.code || 'MCP_TOOL_ERROR', callRes.error?.message || 'MCP tool call failed.');
         }
+        const canSee = callRes.images?.length && (typeof this.providerSupportsVision !== 'function' || this.providerSupportsVision(task.providerId));
+        if (canSee) for (const image of callRes.images) this.addReadImage(taskId, image);
         result = {
           ok: true,
           server: srv.name,
           tool: call.args.tool,
           content: callRes.content || '',
+          ...(callRes.images?.length ? { visualAttached: Boolean(canSee) } : {}),
           isError: Boolean(callRes.isError),
           truncated: Boolean(callRes.truncated),
           untrustedExternalContent: true,

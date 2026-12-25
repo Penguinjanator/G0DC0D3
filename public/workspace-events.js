@@ -401,7 +401,7 @@ document.addEventListener('click', (event) => {
   // (Cmd/Ctrl/Shift/middle-click still opens externally).
   const anchorEl = event.target.closest('a[href]');
   if (anchorEl && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0
-      && !anchorEl.closest('#artifact-dock') && typeof normalizeLocalPreviewUrl === 'function' && typeof openLocalUrlPreview === 'function') {
+      && !anchorEl.closest('#artifact-dock') && !anchorEl.hasAttribute('data-sign-in-link') && typeof normalizeLocalPreviewUrl === 'function' && typeof openLocalUrlPreview === 'function') {
     const localUrl = normalizeLocalPreviewUrl(anchorEl.getAttribute('href') || anchorEl.href);
     if (localUrl) {
       event.preventDefault();

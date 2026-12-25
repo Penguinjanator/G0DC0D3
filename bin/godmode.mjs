@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const SUBCOMMANDS = new Set([
-  'chat', 'tui', 'run', 'fixtures', 'list', 'inspect', 'resume',
+  'chat', 'tui', 'exec', 'acp', 'run', 'fixtures', 'list', 'inspect', 'resume',
   'verify', 'migrate', 'cron', 'bench', 'status', 'auto', 'open',
   'install', 'uninstall', 'help', '--help', '-h', '--version', '-v', 'version'
 ]);
@@ -113,6 +113,10 @@ if (!first || first.startsWith('-')) {
   process.argv = [process.argv[0], process.argv[1], ...injected];
 } else {
   const injected = [...args];
+  if (first === 'exec' && !hasExplicitSource) {
+    const repoRoot = detectGitRoot(process.cwd());
+    if (repoRoot) injected.splice(1, 0, '--source=' + repoRoot);
+  }
   if ((first === 'chat' || first === 'tui' || first === 'auto') && !hasExplicitSource) {
     const repoRoot = detectGitRoot(process.cwd());
     if (repoRoot) injected.push('--source', repoRoot);

@@ -1,29 +1,13 @@
 // Intent and capability checks shared by the model and offline widget builder.
 // A valid JSON card is not evidence that the requested feature is implemented.
+import { cryptoSymbolsIn, stockSymbolsIn, currencyPairIn, isCurrency, zonesIn, countdownDateIn, exactConversion } from './widget-truth.mjs';
+
 const ready = (kind, config = {}, extra = {}) => ({ status: 'ready', kind, config, ...extra });
 const ask = (message, field = null) => ({ status: 'needs_input', message, field });
 const unsupported = message => ({ status: 'unsupported', message });
 const cities = ['San Francisco','New York','Boston','Tokyo','London','Paris','Berlin','Sydney','Dubai','Toronto','Vancouver','São Paulo','Reykjavík','Austin','Chicago','Los Angeles','Seattle','Singapore','Mumbai','Hong Kong','Melbourne'];
 const normalize = s => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 const cityHits = text => cities.filter(city => new RegExp(`\\b${normalize(city)}\\b`).test(normalize(text)));
-const unitAliases = new Map();
-/** @type {[string, string, number, string[]][]} */
-const units = [
-  ['km','length',1000,['km','kilometer','kilometers','kilometre','kilometres']],
-  ['mi','length',1609.344,['mi','mile','miles']],
-  ['m','length',1,['m','meter','meters','metre','metres']],
-  ['cm','length',0.01,['cm','centimeter','centimeters','centimetre','centimetres']],
-  ['in','length',0.0254,['in','inch','inches']],
-  ['ft','length',0.3048,['ft','foot','feet']],
-  ['kg','mass',1,['kg','kilogram','kilograms','kilo','kilos']],
-  ['lb','mass',0.45359237,['lb','lbs','pound','pounds']],
-  ['g','mass',0.001,['g','gram','grams']],
-  ['L','volume',1,['l','liter','liters','litre','litres']],
-  ['mL','volume',0.001,['ml','milliliter','milliliters','millilitre','millilitres']],
-  ['px','css',1,['px']], ['rem','css',16,['rem']],
-];
-for (const [unit, dimension, scale, aliases] of units) for (const alias of aliases) unitAliases.set(alias,{unit,dimension,scale});
-
 const NUM_TOKEN = '(-?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|-?\\.\\d+)';
 const DURATION_PART_RE = new RegExp(`(?<![\\d.,])${NUM_TOKEN}\\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\\b`, 'gi');
 const FX_AMOUNT_RE = new RegExp(`(?<![\\d.,])${NUM_TOKEN}\\s*(?:[A-Z]{3})\\b`, 'i');
@@ -60,9 +44,9 @@ function conversion(prompt) {
   const from = match[2].toLowerCase(), to = match[3].toLowerCase();
   const temps = { c: '°C', '°c': '°C', celsius: '°C', f: '°F', '°f': '°F', fahrenheit: '°F' };
   if (temps[from] && temps[to] && temps[from] !== temps[to]) return ready('converter', { preset: 'temp', fromUnit: temps[from], toUnit: temps[to], input }, { fast: true });
-  const a = unitAliases.get(from), b = unitAliases.get(to);
-  if (!a || !b || a.dimension !== b.dimension) return unsupported('This conversion is not supported. Choose compatible length, weight, volume, temperature, or px/rem units.');
-  return ready('converter', { fromUnit: a.unit, toUnit: b.unit, factor: a.scale / b.scale, input }, { fast: true });
+  const exact = exactConversion(from, to);
+  if (!exact) return unsupported('This conversion is not supported. Choose compatible length, weight, volume, temperature, or px/rem units.');
+  return ready('converter', { ...exact, input }, { fast: true });
 }
 
 export function planWidgetRequest(prompt, heuristic, answers = {}) {
@@ -108,21 +92,30 @@ export function planWidgetRequest(prompt, heuristic, answers = {}) {
   if (/\b(?:github|repo|pull requests?|PR)\b/i.test(s)&&/\b(?:PR|pull requests?|review queue|CI|build status|releases?)\b/i.test(s)) return unsupported('The GitHub widget shows repository stars, forks and open-issue count. Release feeds, pull-request queues and CI status need a different integration.');
   if (/\b(?:BBC|Reuters|RSS|news feed|live feed)\b/i.test(s)&&!/^.*\b(?:Hacker News|HN)\b/i.test(s)||/https?:\/\/(?:127\.|localhost|10\.|192\.168\.)/i.test(s)) return unsupported('The news widget currently supports Hacker News only. It does not fetch arbitrary feed URLs.');
   if (heuristic.kind==='stock'&&/\b(?:EUR|GBP|JPY|CAD|AUD)\b/.test(s)) return unsupported('Stock widgets show the exchange-reported quote currency. Currency-converted stock prices are not supported.');
-  if (heuristic.kind==='stock'&&!/\$[A-Z]{1,6}\b|\b[A-Z]{2,6}\b|\b(?:apple|nvidia|tesla|microsoft|amazon|google|meta)\b/.test(s)) return ask('Which stock or ETF symbols should this widget track?');
+  // Subjects the user named are fixed here, so a model can style the card but cannot swap what it tracks.
+  if (heuristic.kind==='stock') {
+    const symbols=stockSymbolsIn(s);
+    if (!symbols.length) return ask('Which stock or ETF symbols should this widget track?');
+    if (symbols.length>3) return ask('Choose up to three stock symbols for this widget; additional symbols would be dropped.');
+    return ready('stock',{symbols});
+  }
+  if (heuristic.kind==='github_repo') return ready('github_repo',{repo:heuristic.config.repo});
   if (heuristic.kind==='crypto') {
-    const symbols=[...new Set((s.match(/\b(?:BTC|ETH|SOL|DOGE|ADA|XRP|AVAX|SUI|TAO|XMR|ZEC|BNB|LTC|LINK|DOT|ATOM)\b/gi)||[]).map(x=>x.toUpperCase()))];
-    if (!symbols.length&&!/\b(?:bitcoin|ethereum|solana|dogecoin|cardano|monero|zcash)\b/i.test(s)) return ask('Which crypto symbols should this widget track?');
+    const symbols=cryptoSymbolsIn(s);
+    if (!symbols.length) return ask('Which crypto symbols should this widget track? Use the ticker in capitals, for example BTC.');
     if (symbols.length>3) return ask('Choose up to three crypto symbols for this widget; additional symbols would be dropped.');
     if (/\b(?:history|historical|chart|buy|sell)\b/i.test(s)) return unsupported('Crypto widgets show current USD prices and available 24-hour changes. Historical charts and trading are not supported.');
+    return ready('crypto',{symbols});
   }
-  const fx=s.match(/\b([A-Z]{3})\s*(?:to|\/|→)\s*([A-Z]{3})\b/i);
-  if (fx&&heuristic.kind==='fx') {
+  if (heuristic.kind==='fx') {
+    const fx=currencyPairIn(s);
+    if (!fx||!isCurrency(fx.base)||!isCurrency(fx.target)) return ask('Which two currencies should this widget compare? Use three-letter codes, for example USD to EUR.');
     const amountMatch=s.match(FX_AMOUNT_RE);
     const amount=amountMatch?parseWidgetNumber(amountMatch[1]):1;
     if (!Number.isFinite(amount)||amount<0||amount>1e9) return ask('Choose an exchange amount between 0 and 1,000,000,000.');
-    return ready('fx',{base:fx[1].toUpperCase(),target:fx[2].toUpperCase(),amount},{fast:true});
+    return ready('fx',{...fx,amount},{fast:true});
   }
-  if (/\bconvert(?:er)?\b/i.test(s)) return conversion(s);
+  if (/\bconvert(?:er)?\b/i.test(s)||heuristic.kind==='converter') return conversion(s);
   if (heuristic.kind==='pomodoro') {
     const parsedDur = parseDurationSeconds(s);
     if (parsedDur.matched) {
@@ -152,12 +145,18 @@ export function planWidgetRequest(prompt, heuristic, answers = {}) {
       if (!Number.isFinite(ts)||time&&(Number(time[1])>23||Number(time[2])>59)) return ask('Enter a valid 24-hour time and timezone.');
       return ready('countdown',{targetIso:new Date(ts).toISOString()},{fast:true});
     }
-    if (!/\bin\s+\d+\s+days?\b|\b(?:christmas|xmas|new year|20\d\d)\b/i.test(s)) return ask('What is the target date for this countdown? Include a timezone if you specify a time.');
+    const stated=countdownDateIn(s);
+    if (stated) return ready('countdown',{targetIso:stated.toISOString()});
+    return ask('What is the target date for this countdown? Include a timezone if you specify a time.');
   }
   if (heuristic.kind==='world_clock') {
-    const hits=cityHits(s);
-    if (hits.length+(/\bNYC\b/i.test(s)&&!hits.includes('New York')?1:0)>3) return ask('Choose up to three cities for this clock widget.');
-    if (!hits.length&&!/\b(?:NYC|UTC|GMT)\b/i.test(s)) return ask('Which city or IANA timezone should the clock use?');
+    const zones=zonesIn(s);
+    if (zones.length>3) return ask('Choose up to three cities for this clock widget.');
+    if (!zones.length) return ask('Which city or IANA timezone should the clock use?');
+    // A city this app knows but has no zone for must not be dropped or shown as UTC.
+    const unplaced=cityHits(s).filter(city=>!zonesIn(city+' clock').length);
+    if (unplaced.length) return ask(`Which IANA timezone should the clock use for ${unplaced[0]}?`);
+    return ready('world_clock',{zones,timeZone:zones[0].timeZone});
   }
   if (heuristic.kind==='note'&&!/\b(?:remember|note|pin)\b/i.test(s)) return unsupported('I could not match this request to a working home-widget capability. Supported widgets include weather, market quotes, Hacker News, clocks, timers, counters, habits, checklists, notes and unit conversion.');
   if (heuristic.kind==='counter'&&!/\b(?:counter|tally|count|reps|water|hydrated|hydration|coffee|glasses|cups|pushups|commits)\b/i.test(s)) return unsupported('This tracker needs a data source or behavior beyond a manual counter. No placeholder tracker has been created.');

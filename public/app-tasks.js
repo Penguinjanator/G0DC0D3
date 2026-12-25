@@ -1346,7 +1346,15 @@ window.submitConclaveMission = function submitConclaveMission(promptText) {
   return false;
 };
 
+function closeQuickCommandsPopover() {
+  const pop = $('#commands-popover');
+  const btn = $('#composer-commands');
+  if (pop) pop.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
 function closeAllPopovers(exceptId = null) {
+  if (exceptId !== 'commands-popover') closeQuickCommandsPopover();
   if (exceptId !== 'theme-popover') {
     $('#theme-popover')?.classList.add('hidden');
     $('#theme-toggle')?.setAttribute('aria-expanded', 'false');

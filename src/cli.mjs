@@ -102,6 +102,7 @@ function buildCliPolicy(workflow) {
   if (option('calls') !== undefined) base.maxCalls = Number(option('calls'));
   if (option('recoveries') !== undefined) base.maxAttempts = Number(option('recoveries'));
   if (option('timeout') !== undefined) base.requestTimeoutMs = Number(option('timeout'));
+  if (option('max-cost') !== undefined) base.maxCostUsd = Number(option('max-cost'));
   return base;
 }
 
@@ -632,7 +633,7 @@ async function runChat(runtime, providers, pipedInput = '') {
 }
 
 if (command === 'help' || command === '--help' || command === '-h' || hasFlag('help') || hasFlag('h') || positionals.includes('-h')) {
-  process.stdout.write(`GODMODƎ v${APP_VERSION} — streamlined local AI & coding CLI\n\nUsage:\n  godmode                              Interactive !zen TUI in current repo\n  godmode "fix failing tests"          One-shot run (stderr progress, stdout answer)\n  git diff | godmode "review this"     Pipe stdin directly as context\n  godmode -m <model> -p "plan auth"    Fuzzy model match + Plan Mode\n  godmode auto "polish tests" [1h]     Headless Autopilot loop (default 30m)\n  godmode resume [task-id]             Resume latest or specific task\n  godmode status                       Show Desktop daemon, models & CLI PATH status\n  godmode open                         Focus or launch G0DM0D3.app\n  godmode install [--gm]               Install \`godmode\` (and optional \`gm\`) into PATH\n  godmode uninstall                    Remove installed CLI wrappers\n\nFlags:\n  -m, --model <query>    Fuzzy match model (e.g. opus, deepseek, kimi, local)\n  -p, --plan             Read-only Plan Mode\n  -y, --yolo             Auto-approve tool calls\n  -a, --auto [dur]       Run in Autopilot mode (e.g. 15m, 30m, 1h, 4h)\n      --json             Emit NDJSON event stream\n      --standalone       Use embedded runtime instead of live Desktop daemon\n      --data <dir>       Override state directory\n\nAdvanced:\n  godmode list | inspect <id> | verify <id> | run | cron | migrate | bench | fixtures\n`);
+  process.stdout.write(`GODMODƎ v${APP_VERSION} — streamlined local AI & coding CLI\n\nUsage:\n  godmode                              Interactive !zen TUI in current repo\n  godmode "fix failing tests"          One-shot run (stderr progress, stdout answer)\n  git diff | godmode "review this"     Pipe stdin directly as context\n  godmode -m <model> -p "plan auth"    Fuzzy model match + Plan Mode\n  godmode auto "polish tests" [1h]     Headless Autopilot loop (default 30m)\n  godmode resume [task-id]             Resume latest or specific task\n  godmode acp [--max-cost USD]         Agent Client Protocol for editors\n  godmode exec [--source DIR] [--json] [--plan] [--max-cost USD] [--calls N] [--on-approval stop|deny] [--patch FILE] PROMPT|-\n  godmode status                       Show Desktop daemon, models & CLI PATH status\n  godmode open                         Focus or launch G0DM0D3.app\n  godmode install [--gm]               Install \`godmode\` (and optional \`gm\`) into PATH\n  godmode uninstall                    Remove installed CLI wrappers\n\nFlags:\n  -m, --model <query>    Fuzzy match model (e.g. opus, deepseek, kimi, local)\n  -p, --plan             Read-only Plan Mode\n  -y, --yolo             Auto-approve tool calls\n  -a, --auto [dur]       Run in Autopilot mode (e.g. 15m, 30m, 1h, 4h)\n      --json             Emit NDJSON event stream\n      --standalone       Use embedded runtime instead of live Desktop daemon\n      --data <dir>       Override state directory\n\nAdvanced:\n  godmode list | inspect <id> | verify <id> | run | cron | migrate | bench | fixtures\n`);
 } else if (command === 'install') {
   const result = await installCliToPath({ aliasGm: hasFlag('gm'), binDir: option('dir') });
   if (hasFlag('json')) print(result);
@@ -795,12 +796,25 @@ else if (command === 'bench') {
   ];
   let runtime = null;
   const catalog = createVeniceCatalog(providers, undefined, () => runtime?.getPrivacy?.().settings || {});
-  runtime = new Runtime({ dataDir, providers, evaluator: evaluateTask, catalog, outboundSecrets: allSecrets });
+  // stdout belongs to the editor protocol. Anything else printed there would break it.
+  if (command === 'acp') console.log = console.info = console.debug = console.error;
+  // Each editor window runs its own agent, and a data folder has one owner at a time.
+  const folders = command === 'acp' ? Array.from({ length: 8 }, (_, index) => path.join(dataDir, index ? `editor-${index + 1}` : 'editor')) : [dataDir];
+  for (const folder of folders) {
+    try { runtime = new Runtime({ dataDir: folder, providers, evaluator: evaluateTask, catalog, outboundSecrets: allSecrets, ...(command === 'acp' ? { startScheduler: false } : {}) }); break; }
+    catch (cause) { if (cause.code !== 'STORE_LOCKED' || folder === folders.at(-1)) throw cause; }
+  }
+  if (command === 'exec' || command === 'acp') {
+    // Prices for the spending limit: Venice's own when connected, list prices otherwise.
+    const { createModelCatalog } = await import('./model-catalog.mjs');
+    runtime.modelCatalog = await createModelCatalog({ dataDir }).catch(() => null);
+    if ([...providers.values()].some(provider => /^https:\/\/api\.venice\.ai\//.test(provider.baseUrl || ''))) await catalog.list().catch(() => {});
+  }
   let shuttingDown = false;
   const handleSignal = (sig) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    const exitCode = sig === 'SIGINT' ? 130 : 143;
+    const exitCode = ({ SIGINT: 130, SIGPIPE: 141 })[sig] || 143;
     Promise.resolve(runtime?.close?.()).catch(() => {}).finally(() => process.exit(exitCode));
   };
   const onSigInt = () => handleSignal('SIGINT');
@@ -810,6 +824,27 @@ else if (command === 'bench') {
   try {
     if (command === 'chat' || command === 'tui') {
       await runChat(runtime, providers, command === 'chat' && !option('prompt') ? '' : await readPipedStdin());
+    } else if (command === 'exec') {
+      const { runExec, readPrompt } = await import('./cli-exec.mjs');
+      // The reader left, as in `godmode exec --json | head`. Stop the run and clean up.
+      process.stdout.on('error', cause => { if (cause.code !== 'EPIPE') throw cause; handleSignal('SIGPIPE'); });
+      const typed = option('prompt') || positionals.join(' ');
+      const workflow = resolveCliWorkflow();
+      process.exitCode = await runExec({
+        runtime, providers, dataDir, workflow,
+        prompt: typed && typed !== '-' ? typed : process.stdin.isTTY ? '' : await readPrompt(),
+        sourcePath: !hasFlag('no-source') && option('source') ? path.resolve(option('source')) : undefined,
+        providerIds: option('providers')?.split(',').map(s => s.trim()).filter(Boolean),
+        policy: { ...buildCliPolicy(workflow), ...(option('calls') === undefined && !workflow ? { maxCalls: 200 } : {}) },
+        planMode: hasFlag('plan'), json: hasFlag('json'),
+        onApproval: option('on-approval') || 'stop', patchFile: option('patch') ? path.resolve(option('patch')) : '',
+      });
+    } else if (command === 'acp') {
+      const { serveAcp } = await import('./acp-server.mjs');
+      process.stdout.on('error', () => handleSignal('SIGPIPE'));
+      const maxCostUsd = option('max-cost') === undefined ? undefined : Number(option('max-cost'));
+      if (maxCostUsd !== undefined && !(maxCostUsd >= 0.01)) throw new Error('--max-cost must be at least 0.01.');
+      await serveAcp({ runtime, providers, dataDir: runtime.store.dataDir, input: process.stdin, output: process.stdout, log: text => process.stderr.write(text + '\n'), policy: maxCostUsd === undefined ? {} : { maxCostUsd } });
     } else if (command === 'run') {
       const workflow = resolveCliWorkflow();
       const policy = buildCliPolicy(workflow);

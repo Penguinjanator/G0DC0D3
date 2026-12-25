@@ -21,6 +21,10 @@ const safeParse = row => {
   try { return JSON.parse(row.data); } catch { return undefined; }
 };
 
+// Chats opened in an editor share its folder. One that is waiting for its owner
+// does not hold the folder against the others; a working one does.
+export const editorChatAtRest = (status, approval = null) => !approval && ['waiting_input', 'paused', 'paused_budget', 'blocked', 'failed'].includes(status);
+
 export class Store {
   constructor(dataDir) {
     mkdirSync(resolve(dataDir), { recursive: true, mode: 0o700 });
@@ -338,14 +342,15 @@ export class Store {
   createTask(task) {
     return this.transaction(() => {
       // Lightweight indexed/columnar workspace-overlap check (never parses full task snapshots under BEGIN IMMEDIATE)
-      const existingRows = this._stmt("SELECT id, json_extract(data,'$.workspace') AS workspace, json_extract(data,'$.status') AS status FROM tasks").all();
+      const existingRows = this._stmt("SELECT id, json_extract(data,'$.workspace') AS workspace, json_extract(data,'$.status') AS status, json_extract(data,'$.editorSession.id') AS editor, json_extract(data,'$.pendingApproval.id') AS approval FROM tasks").all();
       for (const existing of existingRows) {
         if (!existing.workspace || !task.workspace) continue;
         const overlaps = existing.workspace === task.workspace || existing.workspace.startsWith(task.workspace + sep) || task.workspace.startsWith(existing.workspace + sep);
         if (!overlaps) continue;
         const unresolved = this.getOperations(existing.id).some(operation => !['succeeded', 'failed'].includes(operation.status));
         const crewOwns = ['preparing','running','verifying','applying','ready','paused'].includes(this.latestCrew(existing.id)?.status);
-        if (!['completed', 'cancelled'].includes(existing.status) || unresolved || crewOwns) throw Object.assign(new Error('Another unfinished task owns this workspace or an overlapping directory.'), { code: 'WORKSPACE_BUSY' });
+        const steppedAside = task.editorSession && existing.editor && editorChatAtRest(existing.status, existing.approval);
+        if ((!['completed', 'cancelled'].includes(existing.status) && !steppedAside) || unresolved || crewOwns) throw Object.assign(new Error('Another unfinished task owns this workspace or an overlapping directory.'), { code: 'WORKSPACE_BUSY' });
       }
       if (task.crewMember) {
         const crew = this.getCrew(task.crewMember.runId), parent = crew && this.requireTask(crew.parentId);
