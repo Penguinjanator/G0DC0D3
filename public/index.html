@@ -124,8 +124,12 @@
       <span><strong>SSH agent (this chat)</strong><small id="net-pop-ssh-note">Let sandboxed ssh sign logins via your host ssh-agent without exposing ~/.ssh private keys.</small></span>
       <input type="checkbox" role="switch" class="toggle" id="net-pop-ssh-agent" aria-describedby="net-pop-ssh-note" disabled>
     </label>
-    <div class="net-pop-row hidden" id="net-pop-project">
-      <span><strong>Project API access</strong><small id="net-pop-project-note"></small></span>
+    <label class="net-pop-row hidden" id="net-pop-project" for="net-pop-project-api">
+      <span><strong>Project API access (this chat)</strong><small id="net-pop-project-note"></small></span>
+      <input type="checkbox" role="switch" class="toggle" id="net-pop-project-api" aria-describedby="net-pop-project-note" disabled>
+    </label>
+    <div class="net-pop-row hidden" id="net-pop-revoke-row">
+      <span><small>Active project API grants for this chat</small></span>
       <button type="button" class="button button-quiet hidden" id="net-pop-revoke" aria-label="Revoke all project API access for this chat">Revoke</button>
     </div>
     <small id="net-pop-rules" class="field-help"></small>

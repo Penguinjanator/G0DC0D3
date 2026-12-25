@@ -1254,7 +1254,7 @@ export class RuntimeTurnsMixin {
             }
           }
           // Connection consent never substitutes for command approval, including in auto mode.
-          const connectionRequest = call.name === 'process.run' && call.args?.connection && effectiveAction !== 'deny'
+          const connectionRequest = ['process.run', 'process.start'].includes(call.name) && call.args?.connection && effectiveAction !== 'deny'
             ? this.broker.projectConnections?.request(permTask, call.args.connection, this.getPrivacy().settings) : null;
           // A duplicate cannot execute. Avoid prompting for it, and withhold
           // the cached output when a fresh call would require permission.

@@ -974,20 +974,20 @@ body[data-app-mode="godcode"] #composer-ultra-state {
   background: var(--panel-soft);
 }
 .header-shell-pill.is-shell-on {
-  color: var(--green, #34d399);
-  background: color-mix(in srgb, var(--green, #34d399) 10%, transparent);
-  border-color: color-mix(in srgb, var(--green, #34d399) 28%, transparent);
-  box-shadow: 0 0 11px color-mix(in srgb, var(--green, #34d399) 26%, transparent);
+  color: var(--lime, #34d399);
+  background: color-mix(in srgb, var(--lime, #34d399) 10%, transparent);
+  border-color: color-mix(in srgb, var(--lime, #34d399) 28%, transparent);
+  box-shadow: 0 0 11px color-mix(in srgb, var(--lime, #34d399) 26%, transparent);
 }
 .header-shell-pill.is-shell-on:hover {
-  background: color-mix(in srgb, var(--green, #34d399) 16%, transparent);
-  border-color: color-mix(in srgb, var(--green, #34d399) 45%, transparent);
-  box-shadow: 0 0 15px color-mix(in srgb, var(--green, #34d399) 38%, transparent);
+  background: color-mix(in srgb, var(--lime, #34d399) 16%, transparent);
+  border-color: color-mix(in srgb, var(--lime, #34d399) 45%, transparent);
+  box-shadow: 0 0 15px color-mix(in srgb, var(--lime, #34d399) 38%, transparent);
 }
 .header-shell-pill.is-shell-on .header-cap-dot {
-  background: var(--green, #34d399);
+  background: var(--lime, #34d399);
   opacity: 1;
-  box-shadow: 0 0 6px var(--green, #34d399);
+  box-shadow: 0 0 6px var(--lime, #34d399);
 }
 .header-shell-pill.is-shell-net {
   color: var(--violet);

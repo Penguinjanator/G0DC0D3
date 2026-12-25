@@ -840,9 +840,12 @@ html[data-theme-animated="true"] .welcome:not(:has(.welcome-dash-grid:not(.hidde
 }
 .theme-popover.overseer-popover {
   width: min(500px, calc(100vw - 28px));
-  max-height: min(84dvh, 740px);
+  max-height: min(84dvh, 740px, calc(100dvh - 108px));
   padding: 0;
   border-radius: 14px;
+}
+:root[data-theme="light"] :is(.theme-popover, .ultra-popover, .network-popover, .commands-popover) {
+  box-shadow: 0 14px 36px rgba(25, 23, 34, 0.14), 0 1px 3px rgba(25, 23, 34, 0.08);
 }
 .theme-popover.overseer-popover > .theme-popover-head {
   padding: 14px 18px 12px;
@@ -928,7 +931,7 @@ html[data-theme-animated="true"] .welcome:not(:has(.welcome-dash-grid:not(.hidde
 .theme-swatch {
   height: 34px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
   position: relative;
   overflow: hidden;
   display: flex;

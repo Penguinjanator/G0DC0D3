@@ -139,6 +139,7 @@
 }
 @container (max-width: 480px) {
   .header-actions { gap: 4px; }
+  .header-split-btn,
   .header-viz-btn,
   .header-browser-btn,
   .header-conclave-btn,
@@ -147,6 +148,7 @@
     padding: 0 7px;
     gap: 4px;
   }
+  .header-split-btn > span,
   .header-viz-btn > span:not(.viz-btn-sigil),
   .header-browser-btn > span:not(.browser-btn-dot):not(.browser-btn-tag),
   .header-conclave-btn > span:not(.conclave-btn-sigil):not(.conclave-btn-count),

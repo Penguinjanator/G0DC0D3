@@ -2173,6 +2173,7 @@ function manageStream(task) {
     streamThinkingSegments = 0;
     streamThinkingActive = false;
     streamToolName = '';
+    streamToolArgs = null;
     streamTextStartedAt = 0;
     streamThinkingStartedAt = 0;
     streamThinkingEndedAt = 0;
@@ -2223,6 +2224,7 @@ function manageStream(task) {
         streamThinkingActive = false;
         streamThinkingSegments = 0;
         streamToolName = '';
+        streamToolArgs = null;
         streamTextStartedAt = 0;
         streamThinkingPinned = true;
         streamThinkingTall = false;
@@ -2242,6 +2244,7 @@ function manageStream(task) {
             streamText = '';
             streamThinkingActive = false;
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             streamTextStartedAt = 0;
             updateLiveStreamSlot();
@@ -2262,6 +2265,7 @@ function manageStream(task) {
               streamThinking = '…[earlier reasoning trimmed]…\n' + streamThinking.slice(-120000);
             }
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             const liveHead = $('#live-rail-core > .live-work-head');
             if (liveHead && liveHead.dataset.phase !== 'thinking') liveHead.dataset.phase = 'thinking';
@@ -2324,6 +2328,7 @@ function manageStream(task) {
             streamThinkingActive = false;
             streamText += delta.text;
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             const liveHead = $('#live-rail-core > .live-work-head');
             if (liveHead && liveHead.dataset.phase !== 'responding') liveHead.dataset.phase = 'responding';
@@ -2359,6 +2364,7 @@ function manageStream(task) {
             }
             if (streamThinkingStartedAt && !streamThinkingEndedAt) streamThinkingEndedAt = Date.now();
             streamToolName = delta.name || '';
+            streamToolArgs = delta.args && typeof delta.args === 'object' ? delta.args : null;
             streamDraftTool = null;
             streamText = '';
             streamThinkingActive = false;
@@ -2405,6 +2411,7 @@ function manageStream(task) {
               updateLiveDraftDock(artifactDockState.lastDraft, delta.ok === false ? 'Failed' : 'Saved');
             }
             streamToolName = '';
+            streamToolArgs = null;
             $('#panel-commands')?.querySelectorAll('.terminal-live-block').forEach(el => el.remove());
             syncEnginePresence(selectedData?.task || task);
             window.G0DVisualizer?.scheduleTelemetryPush(task.id);
@@ -2489,6 +2496,7 @@ function disconnectStream() {
   streamThinkingTall = false;
   streamThinkingPinned = true;
   streamToolName = '';
+  streamToolArgs = null;
   streamTurnStartedAt = 0;
   streamTextStartedAt = 0;
   streamThinkingStartedAt = 0;

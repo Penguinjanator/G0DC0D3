@@ -315,6 +315,23 @@ export class Runtime {
     if (!task) throw fault('TASK_NOT_FOUND', `Unknown task ${id}`);
     return task.historyExclusions?.length ? activeHistory(task, this.getEvents(id)).slice(-limit) : this.store.getRecentEvents(id, limit);
   }
+  getTimelineEvents(id, recentLimit = 200, messageLimit = 120) {
+    const task = this.store._getTaskSlim ? this.store._getTaskSlim(id) : this.getTask(id);
+    if (!task) throw fault('TASK_NOT_FOUND', `Unknown task ${id}`);
+    if (task.historyExclusions?.length) {
+      const active = activeHistory(task, this.getEvents(id));
+      const recent = active.slice(-recentLimit);
+      const convo = active.filter(e =>
+        ['user.message', 'user.messages.applied', 'model.interrupted', 'conclave.completed', 'advisor.interjection', 'task.created'].includes(e.type)
+        || (e.type === 'model.response' && !e.data?.superseded && String(e.data?.response?.text || e.data?.text || '').trim())
+      ).slice(-messageLimit);
+      const bySeq = new Map();
+      for (const e of convo) bySeq.set(e.seq ?? e.id, e);
+      for (const e of recent) bySeq.set(e.seq ?? e.id, e);
+      return [...bySeq.values()].sort((a, b) => (a.seq ?? a.id) - (b.seq ?? b.id));
+    }
+    return this.store.getTimelineEvents(id, recentLimit, messageLimit);
+  }
   getOperations(id) { return this.store.getOperations(id); }
   async snapshotTask(id) { return taskSnapshot(this.getTask(id).workspace); }
   _allowsTaskLearning(task) { return allowsTaskLearning(task, this.getPrivacy().settings); }
@@ -557,7 +574,9 @@ export class Runtime {
   _buildDispatchContext(id, { task, snapshot, provider, trackMemoryAccess = false } = {}) {
     const privacy = this.getPrivacy().settings;
     let context = buildContext({
-      projectConnections: this.broker.projectConnections?.list(task, privacy, { includeOffline: true }) || [],
+      projectConnections: task.execution?.projectApi === true
+        ? (this.broker.projectConnections?.list(task, privacy, { includeOffline: true }) || [])
+        : [],
       allowChatRecall: allowsCrossChatRecall(task, privacy),
       permissionRules: this._effectivePermissionRules(task),
       task: { ...task, calls: task.calls + 1, ...(privacy.ephemeralSession ? { contextMode: 'clean' } : {}) },
@@ -1482,7 +1501,7 @@ export class Runtime {
   }
   updateExecution(id, patch) {
     const task = this._assertOwnerSettingsIdle(id), execution = normalizeExecution(patch, task.execution);
-    if (!execution.enabled || !execution.network) this.broker.projectConnections?.revoke(id);
+    if (!execution.enabled || !execution.network || !execution.projectApi) this.broker.projectConnections?.revoke(id);
     this._autoPermissionCache?.delete(id);
     return this.store.updateTask(id, current => {
       current.execution = execution; current.executionSource = 'session'; current.epoch += 1; current.verification = null;
