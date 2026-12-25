@@ -62,7 +62,9 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
 
   // One short-lived authenticated loopback listener per opted-in command or background daemon.
   // Never forward arbitrary headers or upstream errors; real API keys never enter child env.
-  async function acquire(task, name, { signal = null, outbound } = {}) {
+  /** @param {{ signal?: AbortSignal | null, outbound?: import('./web-fetch.mjs').WebOptions & { getPrivacy?: Function } }} [options] */
+  async function acquire(task, name, options = {}) {
+    const { signal = null, outbound } = options;
     const grant = grants.get(`${task.id}:${name}`);
     const privacy = () => outbound?.getPrivacy?.() || outbound?.privacy;
     if (!grant || !available(task, name, privacy())) throw denied();
