@@ -12,6 +12,7 @@ version="$(node -p "require('./package.json').version")"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist" >/dev/null 2>&1 || true
 cp native/G0DC0D3.icns "$app/Contents/Resources/GodModeIcon.icns"
+cp native/wordmark-godmode.png "$app/Contents/Resources/wordmark-godmode.png"
 rm -f "$app/Contents/Resources/Assets.car"
 cp LICENSE THIRD_PARTY_LICENSES.md "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist"

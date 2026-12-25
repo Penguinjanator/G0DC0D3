@@ -742,8 +742,8 @@ export class RuntimeLifecycleMixin {
       if (!task.crewMember && !task.fixtureId && !task.policy?.explicitMaxCalls) {
         const curMax = Number(task.policy?.maxCalls || 0);
         const curCalls = Number(task.calls || 0);
-        if (curMax < 10000 && (curMax - curCalls) < 300) {
-          proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(10000, Math.max(curMax, curCalls + 300)) };
+        if (curMax < 50000 && (curMax - curCalls) < 1500) {
+          proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(50000, Math.max(curMax, curCalls + 1500)) };
         }
       }
       if (shouldStart) {
@@ -807,8 +807,8 @@ export class RuntimeLifecycleMixin {
       proposed.completionKind = null;
       delete proposed.completedAt;
       const maxCalls = Number(task.policy?.maxCalls || 0), calls = Number(task.calls || 0);
-      if (!task.fixtureId && !task.policy?.explicitMaxCalls && maxCalls < 10000 && maxCalls - calls < 300) {
-        proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(10000, Math.max(maxCalls, calls + 300)) };
+      if (!task.fixtureId && !task.policy?.explicitMaxCalls && maxCalls < 50000 && maxCalls - calls < 1500) {
+        proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(50000, Math.max(maxCalls, calls + 1500)) };
       }
     }
     // Move the existing record atomically: retain its ID, attachments and the order of all other messages.
@@ -883,7 +883,7 @@ export class RuntimeLifecycleMixin {
         historyExclusions: [...(ensured.historyExclusions || []), [start, ensured.eventSeq]], conversationRevision: revision + 1,
         status: 'paused', epoch: ensured.epoch + 1, contractVersion, verification: null, workingSummary: null, completionKind: null, replyOutcome: null, completedAt: null,
         pendingApproval: null, approvedOnceCall: null, recentToolCalls: [],
-        blocker: null, strategy: 'continue', stallTurns: 0, stallSignature: null, lastIncident: null,
+        blocker: null, strategy: 'continue', recoveries: 0, totalRecoveries: (ensured.totalRecoveries || 0) + (ensured.recoveries || 0), stallTurns: 0, stallSignature: null, lastIncident: null,
         providerId: ensured.providers[0], providerIndex: 0, routing: { primaryId: ensured.providers[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
         codeIntent: null, acceptance: { mode: 'owner', contractVersion }
       };
@@ -968,10 +968,10 @@ export class RuntimeLifecycleMixin {
     const baseTask = this._ensureLiveProviderTask(this._withProviderRoute(task, pendingRoute));
     const curMaxCalls = Number(baseTask.policy?.maxCalls || 0);
     const curCallsUsed = Number(task.calls || 0);
-    // Only grant automatic +300 continuation headroom on default-budget manual follow-ups;
+    // Only grant automatic +1500 continuation headroom on default-budget manual follow-ups;
     // preserve owner-selected hard limits (explicitMaxCalls) unless explicitly increased.
-    const bumpedPolicy = !fromAutopilot && !task.fixtureId && !baseTask.policy?.explicitMaxCalls && curMaxCalls < 10000 && (curMaxCalls - curCallsUsed) < 300
-      ? { ...(baseTask.policy || defaultPolicy), maxCalls: Math.min(10000, Math.max(curMaxCalls, curCallsUsed + 300)) }
+    const bumpedPolicy = !fromAutopilot && !task.fixtureId && !baseTask.policy?.explicitMaxCalls && curMaxCalls < 50000 && (curMaxCalls - curCallsUsed) < 1500
+      ? { ...(baseTask.policy || defaultPolicy), maxCalls: Math.min(50000, Math.max(curMaxCalls, curCallsUsed + 1500)) }
       : baseTask.policy;
     let proposed = {
       ...withFollowups(baseTask, followups),

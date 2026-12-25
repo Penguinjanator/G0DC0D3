@@ -602,6 +602,39 @@ export function applyPatchText(text, args = {}) {
     }
     return { notFound: true };
   };
+  const findClosestSnippetHint = (source, target) => {
+    const srcLines = source.split(/\r?\n/);
+    const needles = target.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!srcLines.length || !needles.length) return '';
+    const anchor = needles.reduce((best, cur) => (cur.length > best.length ? cur : best), needles[0]);
+    const tokens = anchor.toLowerCase().split(/[^a-z0-9_]+/).filter(t => t.length >= 3);
+    let bestIdx = -1;
+    let bestScore = 0;
+    for (let idx = 0; idx < srcLines.length; idx++) {
+      const lineTrim = srcLines[idx].trim();
+      if (!lineTrim) continue;
+      let score = 0;
+      if (lineTrim.includes(anchor) || anchor.includes(lineTrim)) {
+        score = 1;
+      } else if (tokens.length) {
+        const lower = lineTrim.toLowerCase();
+        let hits = 0;
+        for (const tok of tokens) if (lower.includes(tok)) hits++;
+        score = hits / tokens.length;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = idx;
+      }
+    }
+    if (bestIdx < 0 || bestScore < 0.45) return '';
+    const start = Math.max(0, bestIdx - 2);
+    const end = Math.min(srcLines.length - 1, bestIdx + 2);
+    const snippet = srcLines.slice(start, end + 1)
+      .map((l, off) => `L${start + off + 1}: ${l.slice(0, 120)}`)
+      .join('\n');
+    return ` Closest lines near L${bestIdx + 1}:\n${snippet}\nUse the exact text from the current file.`;
+  };
   const spans = [];
   for (let i = 0; i < hunks.length; i++) {
     const hunk = hunks[i];
@@ -613,7 +646,8 @@ export function applyPatchText(text, args = {}) {
       throw error('PATCH_AMBIGUOUS', hasEdits ? `edits[${i}].oldText matched multiple locations in the current file; include more surrounding context.` : 'oldText matched multiple locations in the current file; include more surrounding context.');
     }
     if (found.notFound) {
-      throw error('PATCH_NOT_FOUND', hasEdits ? `edits[${i}].oldText was not found in the current file.` : 'oldText was not found in the current file.');
+      const hint = findClosestSnippetHint(text, hunk.oldText);
+      throw error('PATCH_NOT_FOUND', `${hasEdits ? `edits[${i}].oldText` : 'oldText'} was not found in the current file.${hint}`);
     }
     let replacement = hunk.newText;
     const matchedOriginal = text.slice(found.start, found.end);
@@ -1133,7 +1167,7 @@ export class Broker {
         : 'Tool is not permitted in the current task mode.');
     }
     validateTool(call.name, call.args);
-    if (call.name === 'process.run' && call.args.connection &&
+    if (['process.run', 'process.start'].includes(call.name) && call.args.connection &&
       !this.projectConnections?.list(task, outbound?.privacy).some(c => c.name === call.args.connection && c.granted)) {
       throw error('PROJECT_ACCESS_REQUIRED', 'This command needs Shell network and an approved saved connection for this chat.');
     }
@@ -1294,7 +1328,21 @@ export class Broker {
         if (this.store.requireTask(taskId).verification) {
           this.store.updateTask(taskId, current => { current.verification = null; return current; });
         }
-        result = await this.daemons.start(task, call.args || {}, { signal, privacy: outbound?.privacy || null });
+        const proxy = call.args?.connection
+          ? await this.projectConnections.acquire(task, call.args.connection, { outbound })
+          : null;
+        try {
+          result = await this.daemons.start(task, call.args || {}, {
+            signal,
+            privacy: outbound?.privacy || null,
+            processEnv: proxy?.processEnv || null,
+            redactTokens: proxy ? [proxy.token] : [],
+            onCleanup: proxy?.close || null,
+          });
+        } catch (startErr) {
+          proxy?.close?.();
+          throw startErr;
+        }
       } else if (call.name === 'process.stop') {
         this.assertCurrent(taskId, epoch, signal);
         result = await this.daemons.stop(taskId, call.args || {});

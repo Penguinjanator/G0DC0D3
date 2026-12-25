@@ -86,7 +86,7 @@ export function withFollowups(task, followups) {
   const carryGuidance = task.routing?.overseerGuidanceStickyOnce && task.routing?.overseerGuidance
     ? { overseerGuidance: task.routing.overseerGuidance }
     : {};
-  const proposed = { ...task, objective: cleanObjective, followups: cleanFollowups, acceptance: { mode: 'owner', reason: 'followup', contractVersion }, verification: null, completionKind: null, contractVersion, blocker: null, pendingApproval: null, approvedOnceCall: null, strategy: 'continue', stallSignature: null, stallTurns: 0, progressState: null, noWriteTurns: 0, repeatedReadTurns: 0, recentToolCalls: [], lastIncident: null, routing: { primaryId: task.providers[0], cooldowns: {}, primaryReturnUsed: primaryDeclined, contributions: {}, ...(primaryDeclined ? { declinedProviders } : {}), ...carryGuidance } };
+  const proposed = { ...task, objective: cleanObjective, followups: cleanFollowups, acceptance: { mode: 'owner', reason: 'followup', contractVersion }, verification: null, completionKind: null, contractVersion, blocker: null, pendingApproval: null, approvedOnceCall: null, strategy: 'continue', recoveries: 0, totalRecoveries: (task.totalRecoveries || 0) + (task.recoveries || 0), stallSignature: null, stallTurns: 0, progressState: null, noWriteTurns: 0, repeatedReadTurns: 0, recentToolCalls: [], lastIncident: null, routing: { primaryId: task.providers[0], cooldowns: {}, primaryReturnUsed: primaryDeclined, contributions: {}, ...(primaryDeclined ? { declinedProviders } : {}), ...carryGuidance } };
   if (isCatalogModel(task.providers[0]) && task.policy.returnToPrimary && !primaryDeclined) {
     proposed.providerId = task.providers[0];
     proposed.providerIndex = 0;

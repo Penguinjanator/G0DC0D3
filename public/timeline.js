@@ -207,12 +207,31 @@ function formatCompactBytes(bytes) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const _opArgsMapCache = new WeakMap();
+function lookupOperationArgs(data) {
+  if (data?.args && typeof data.args === 'object' && Object.keys(data.args).length > 0) return data.args;
+  const opId = data?.operationId;
+  const ops = typeof selectedData !== 'undefined' && Array.isArray(selectedData?.operations) ? selectedData.operations : null;
+  if (!opId || !ops) return data?.args && typeof data.args === 'object' ? data.args : {};
+  let map = _opArgsMapCache.get(ops);
+  if (!map) {
+    map = new Map();
+    for (const op of ops) {
+      if (op?.id && op.args && typeof op.args === 'object') map.set(op.id, op.args);
+    }
+    _opArgsMapCache.set(ops, map);
+  }
+  return map.get(opId) || {};
+}
+
 function humanizeToolStep(event) {
   const data = event?.data || {};
   const isErr = event?.type === 'tool.failed' || event?.type === 'model.error' || data?.ok === false || data?.status === 'failed' || data?.result?.ok === false;
   const isRun = event?.type?.endsWith('.started');
   const name = String(data.name || '');
-  const args = data.args && typeof data.args === 'object' ? data.args : {};
+  const args = typeof lookupOperationArgs === 'function'
+    ? lookupOperationArgs(data)
+    : (data.args && typeof data.args === 'object' ? data.args : {});
   const res = data.result && typeof data.result === 'object' ? data.result : {};
   const durMs = Number(data.durationMs || res.durationMs || 0);
   const durBadge = durMs >= 1000 ? `${(durMs / 1000).toFixed(1)}s` : '';
@@ -638,17 +657,23 @@ function turnPreviewChips(conversationEvents, activeTurnStartIdx, lastReplyEvent
   const liveUrls = new Map();
   const previewFiles = new Map();
   const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;
-  const LOCAL_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+[^\s"'<>)\]`]*/gi;
+  const LOCAL_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+[^\s"'<>)\]`*{}|]*/gi;
+  const NON_UI_PREVIEW_PATH_RE = /^\/(?:api|v\d+|healthz?|readyz?|livez?|metrics|graphql)(?:\/|$)|\.json$/i;
   const addLocalUrlCandidate = raw => {
     const u = normalizeLocalPreviewUrl(raw);
-    if (!u) return;
-    const label = `:${u.port}${u.pathname === '/' ? '' : u.pathname}`;
-    liveUrls.delete(label);
-    liveUrls.set(label, { href: u.href, label });
+    if (!u || NON_UI_PREVIEW_PATH_RE.test(u.pathname)) return;
+    const key = u.port;
+    const isRoot = u.pathname === '/';
+    const existing = liveUrls.get(key);
+    // Keep one preview pill per local server port; prefer the root page ("/") over deep subpaths on the same port.
+    if (existing && existing.isRoot && !isRoot) return;
+    const label = `:${u.port}${isRoot ? '' : u.pathname}`;
+    liveUrls.delete(key);
+    liveUrls.set(key, { href: u.href, label, isRoot });
   };
   const scanText = text => {
     for (const raw of String(text || '').match(LOCAL_URL_RE) || []) {
-      addLocalUrlCandidate(raw.replace(/[.,;:!?]+$/, ''));
+      addLocalUrlCandidate(raw.replace(/[.,;:!?*_~]+$/, ''));
     }
   };
   const scanToolForLocalUrls = ev => {
@@ -934,7 +959,7 @@ function renderTimeline(events, total, task) {
       : task.status === 'verifying'
         ? 'Verifying changes & tests'
         : streamToolName
-          ? toolPhaseLabel(streamToolName).replace(/…$/, '')
+          ? toolPhaseLabel(streamToolName, streamToolArgs).replace(/…$/, '')
           : streamTaskId === task.id && typeof streamDraftTool === 'object' && streamDraftTool?.name
             ? (typeof formatDraftToolPhase === 'function' ? formatDraftToolPhase(streamDraftTool) : `Preparing ${streamDraftTool.name}`)
             : streamTaskId === task.id && streamText
@@ -944,7 +969,7 @@ function renderTimeline(events, total, task) {
               : recent?.type === 'routing.auto_continued'
                 ? 'Continuing output'
                 : recent?.type === 'tool.started'
-                  ? toolPhaseLabel(recent.data?.name || 'tool').replace(/…$/, '')
+                  ? toolPhaseLabel(recent.data?.name || 'tool', lookupOperationArgs(recent.data)).replace(/…$/, '')
                   : task.status === 'recovering'
                     ? `Recovering${activeProvLabel ? ` · ${activeProvLabel}` : ''}`
                     : 'Thinking';
@@ -1090,8 +1115,9 @@ function renderTimeline(events, total, task) {
   } else if (task.draining) {
     messages.__liveRailHtml = '<div class="conversation-state">Stopping the previous request…</div>';
   }
-  if (task.status === 'paused_budget' && !ACTIVE.has(task.status) && !task.draining && Number(task.policy?.maxCalls || 0) < 10000) {
-    messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-action="resume-budget" title="Add 300 more calls and keep going">▶ Continue (+300 calls)</button></div>`;
+  if (task.status === 'paused_budget' && !ACTIVE.has(task.status) && !task.draining && Number(task.policy?.maxCalls || 0) < 50000) {
+    const extra = Math.min(1500, 50000 - Number(task.policy?.maxCalls || 0));
+    messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-action="resume-budget" title="Add ${extra} more calls and keep going">▶ Continue (+${extra} calls)</button></div>`;
   }
   if (['configuration', 'authentication'].includes(task.outcome?.kind) && RESUMABLE.has(task.status)
       && !task.draining && !inlineDecision && task.status !== 'paused_budget') {

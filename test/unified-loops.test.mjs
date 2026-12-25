@@ -37,7 +37,8 @@ function autopilotFixture() {
   return { runtime, manager, task: () => task, dispatched: () => dispatched };
 }
 
-test('Autopilot pause aborts active work; resume preserves time and turn budgets', () => {
+test('Autopilot pause aborts active work; resume preserves time and turn budgets', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const f = autopilotFixture();
   const ctrl = new AbortController();
   f.task().status = 'running';
@@ -51,11 +52,12 @@ test('Autopilot pause aborts active work; resume preserves time and turn budgets
   assert.ok(remaining > 290000 && remaining <= 300000);
   assert.throws(() => f.manager.resume('ap-test'), /settling/);
   f.runtime.runs.clear();
+  t.mock.timers.tick(15000);
   f.manager.resume('ap-test');
   assert.equal(f.task().autopilot.turnsCompleted, 3);
   assert.equal(f.task().autopilot.maxTurns, 8);
   assert.equal(f.task().autopilot.startedAt, startedAt);
-  assert.ok(Math.abs(Date.parse(f.task().autopilot.expiresAt) - Date.now() - remaining) < 100);
+  assert.equal(Date.parse(f.task().autopilot.expiresAt) - Date.now(), remaining);
   f.manager.pause('ap-test');
   f.task().calls = 20;
   assert.throws(() => f.manager.resume('ap-test'), /budget/);

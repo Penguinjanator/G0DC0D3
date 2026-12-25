@@ -17,7 +17,7 @@ const fault = (code, message) => Object.assign(new Error(message), { code });
 export const defaultPolicy = {
   mode: 'adaptive',
   maxAttempts: 15,
-  maxCalls: 1000,
+  maxCalls: 5000,
   explicitMaxCalls: false,
   strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'],
   requestTimeoutMs: 600000,
@@ -62,7 +62,7 @@ export function normalizePolicy(patch = {}, previous = defaultPolicy) {
     policy.explicitRequestTimeout = previous?.explicitRequestTimeout ?? Number.isInteger(previous?.requestTimeoutMs);
   }
   if (!modes.has(policy.mode)) throw fault('INVALID_POLICY', 'Unknown recovery mode.');
-  for (const [key, min, max] of [['maxAttempts', 0, 100], ['maxCalls', 1, 10000], ['requestTimeoutMs', 10, 900000], ['maxNoProgressTurns', 2, 30], ['maxContinuations', 0, 12]]) {
+  for (const [key, min, max] of [['maxAttempts', 0, 100], ['maxCalls', 1, 50000], ['requestTimeoutMs', 10, 900000], ['maxNoProgressTurns', 2, 30], ['maxContinuations', 0, 12]]) {
     if (!Number.isInteger(policy[key]) || policy[key] < min || policy[key] > max) {
       throw fault('INVALID_POLICY', `${key} must be an integer from ${min} to ${max}.`);
     }
@@ -78,8 +78,8 @@ export function normalizePolicy(patch = {}, previous = defaultPolicy) {
 }
 
 export function normalizeExecution(patch = {}, previous = { enabled: false, network: false, timeoutMs: 30000 }) {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['enabled', 'network', 'sshAgent', 'timeoutMs'].includes(key))) {
-    throw fault('INVALID_EXECUTION', 'Execution accepts enabled, network, sshAgent and timeoutMs only.');
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['enabled', 'network', 'sshAgent', 'projectApi', 'timeoutMs'].includes(key))) {
+    throw fault('INVALID_EXECUTION', 'Execution accepts enabled, network, sshAgent, projectApi and timeoutMs only.');
   }
   return validateExecution({ enabled: false, network: false, timeoutMs: 30000, ...previous, ...patch });
 }
@@ -641,7 +641,7 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
         ready: Boolean(task.execution?.network),
         granted: Boolean(c.granted),
         usage: task.execution?.network
-          ? `Pass connection: "${c.name}" to process.run; read ${prefix}_BASE_URL and ${prefix}_API_KEY from env (temporary loopback proxy, POST /chat/completions). Never ask the owner to paste an API key or edit .env.`
+          ? `Pass connection: "${c.name}" to process.run or process.start; read ${prefix}_BASE_URL and ${prefix}_API_KEY from env (temporary loopback proxy, POST /chat/completions). Never ask the owner to paste an API key or edit .env.`
           : `Saved in Godmode, but Shell command network is off in this chat. Ask the owner to enable Shell network in Privacy — NEVER ask them to paste an API key or edit .env.`,
       };
     });
@@ -676,7 +676,7 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
         : 'Omitted file contents remain available through repo.read with offset/limit. Omitted observable history remains searchable through task.history. The original objective, constraints, and chronological owner follow-ups form the current task contract.',
       ...(projectConnections.length
         ? [task.execution?.network
-          ? `Saved project API connections available (${projectConnections.map(c => c.name).join(', ')}): pass connection to process.run and use <PROVIDER>_BASE_URL + <PROVIDER>_API_KEY from env. Never ask the owner for an API key in chat or .env.`
+          ? `Saved project API connections available (${projectConnections.map(c => c.name).join(', ')}): pass connection to process.run or process.start and use <PROVIDER>_BASE_URL + <PROVIDER>_API_KEY from env. Never ask the owner for an API key in chat or .env.`
           : `Saved project API connections exist in Godmode (${projectConnections.map(c => c.label).join(', ')}), but Shell network is currently off. If API access is needed, ask the owner to enable Shell network in Privacy — never ask for an API key in chat or .env.`]
         : [])
     ]
@@ -711,17 +711,17 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
       isToolUnconditionallyDenied(permissionRules.filter(rule => !rule?.pattern && rule?.argsHash === undefined), shell.name)) {
     shell.description = 'Restricted shell in the copied project. Run each requested check verbatim in its own call. Do not add extra commands without permission. Use inspection for other checks. Omit cwd for root or use a repo-relative directory. No absolute paths, traversal or links. Owner execution and network grants and OS isolation apply to descendants. Inspect exitCode.';
   }
-  if (shell) {
-    const properties = { ...shell.parameters.properties };
+  for (const shellTool of rawAdvertisedTools.filter(tool => tool.name === 'process.run' || tool.name === 'process.start')) {
+    const properties = { ...shellTool.parameters.properties };
     if (projectConnections.length && task.execution?.network) {
       properties.connection = { type: 'string', enum: projectConnections.map(c => c.name) };
       const names = projectConnections.map(c => `${c.name} (${c.granted ? 'approved' : 'ask owner'})`).join(', ');
-      shell.description += ` For project API requests only, set connection to ${names}. First use asks permission for this chat. Use the chosen provider's uppercase prefix (VENICE or OPENROUTER) with _BASE_URL and _API_KEY from the command environment for non-streaming POST /chat/completions. Both values are temporary. Never print, save or forward credentials.`;
+      shellTool.description += ` For project API requests only, set connection to ${names}. First use asks permission for this chat. Use the chosen provider's uppercase prefix (VENICE or OPENROUTER) with _BASE_URL and _API_KEY from the command environment for non-streaming POST /chat/completions. Both values are temporary. Never print, save or forward credentials.`;
     } else {
       delete properties.connection;
-      if (projectConnections.length) shell.description += ` Saved project connections: ${projectConnections.map(c => c.label).join(', ')}. If the owner requests one, ask them to enable Shell command network in Privacy first. Never ask for an API key in chat.`;
+      if (projectConnections.length) shellTool.description += ` Saved project connections: ${projectConnections.map(c => c.label).join(', ')}. If the owner requests one, ask them to enable Shell command network in Privacy first. Never ask for an API key in chat.`;
     }
-    shell.parameters = { ...shell.parameters, properties };
+    shellTool.parameters = { ...shellTool.parameters, properties };
   }
   const effectiveTransparency = !task.fixtureId ? transparency : null;
   const advertisedTools = applyToolOverrides(rawAdvertisedTools, effectiveTransparency);
