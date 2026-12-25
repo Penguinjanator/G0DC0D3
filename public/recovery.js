@@ -172,7 +172,7 @@ const RecoveryUI = (() => {
   }
   function validate(value) {
     if(!['adaptive','hybrid','switch_model','prompt_strategies','ask'].includes(value.mode))throw new Error('Choose a recovery behavior.');
-    for(const [key,min,max] of [['maxAttempts',0,100],['maxCalls',1,50000],['requestTimeoutMs',10,900000],['maxNoProgressTurns',2,30]])if(!Number.isInteger(value[key]) || value[key]<min || value[key]>max)throw new Error(`${key} must be an integer from ${min} to ${max}.`);
+    for(const [key,min,max] of [['maxAttempts',0,100],['maxCalls',1,100000],['requestTimeoutMs',10,900000],['maxNoProgressTurns',2,30]])if(!Number.isInteger(value[key]) || value[key]<min || value[key]>max)throw new Error(`${key} must be an integer from ${min} to ${max}.`);
     if(value.maxContinuations!==undefined && (!Number.isInteger(value.maxContinuations) || value.maxContinuations<0 || value.maxContinuations>12))throw new Error('maxContinuations must be an integer from 0 to 12.');
     if(value.maxCostUsd!=null && !(typeof value.maxCostUsd==='number' && value.maxCostUsd>=0.01 && value.maxCostUsd<=10000))throw new Error('Spending limit must be from $0.01 to $10,000, or empty for none.');
     if(!Array.isArray(value.strategies) || value.strategies.length>20 || value.strategies.some(item=>typeof item!=='string' || !item || item.length>1000))throw new Error('Use up to 20 approaches, each 1–1000 characters.');

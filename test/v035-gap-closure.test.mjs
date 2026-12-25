@@ -398,7 +398,7 @@ test('v0.3.5 Cycle 3: empty-rules hard-deny, /api/state hides crewMember, /api/t
   assert.equal(FILE_COPY_STORE.get(finalId), 'export const x = 1;', 'Earlier finalized message copy entry must remain intact');
 });
 
-test('v0.3.5 Call Budget: generous 5000 default, automatic +1500 headroom on follow-ups, +1500 on paused_budget resume, and duration-scaled Autopilot headroom', async () => {
+test('v0.3.5 Call Budget: generous 5000 default, automatic +3000 headroom on follow-ups, +3000 on paused_budget resume, and duration-scaled Autopilot headroom', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-v035-budget-'));
   let srv;
   try {
@@ -416,15 +416,15 @@ test('v0.3.5 Call Budget: generous 5000 default, automatic +1500 headroom on fol
     });
     assert.equal(created.policy.maxCalls, 5000, 'Default maxCalls should be 5000');
 
-    // Simulate a chat that used 4600/5000 calls (400 remaining) -> new follow-up must top up to >= 6100 (1500 fresh headroom)
+    // Simulate a chat that used 4600/5000 calls (400 remaining) -> new follow-up must top up to >= 7600 (3000 fresh headroom)
     srv.runtime.store.updateTask(created.id, c => { c.status = 'completed'; c.calls = 4600; return c; });
     const afterFollowup = await srv.runtime.addMessage(created.id, 'Build the next big module');
-    assert.ok(afterFollowup.policy.maxCalls >= 6100, `Expected >= 6100 maxCalls after follow-up, got ${afterFollowup.policy.maxCalls}`);
+    assert.ok(afterFollowup.policy.maxCalls >= 7600, `Expected >= 7600 maxCalls after follow-up, got ${afterFollowup.policy.maxCalls}`);
 
-    // Simulate paused_budget at 6100/6100 -> resume must grant +1500 calls (>= 7600)
-    srv.runtime.store.updateTask(created.id, c => { c.status = 'paused_budget'; c.calls = 6100; c.policy.maxCalls = 6100; return c; });
+    // Simulate paused_budget at 7600/7600 -> resume must grant +3000 calls (>= 10600)
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'paused_budget'; c.calls = 7600; c.policy.maxCalls = 7600; return c; });
     const afterResume = srv.runtime.resume(created.id);
-    assert.ok(afterResume.policy.maxCalls >= 7600, `Expected >= 7600 maxCalls after paused_budget resume, got ${afterResume.policy.maxCalls}`);
+    assert.ok(afterResume.policy.maxCalls >= 10600, `Expected >= 10600 maxCalls after paused_budget resume, got ${afterResume.policy.maxCalls}`);
 
     // Starting a 4-hour (240m) owner Autopilot must scale call headroom (>= calls + 14400) and default maxTurns (240)
     srv.runtime.store.updateTask(created.id, c => { c.status = 'waiting_input'; c.calls = 1000; c.policy.maxCalls = 5000; return c; });
@@ -443,7 +443,7 @@ test('v0.3.5 Call Budget: generous 5000 default, automatic +1500 headroom on fol
     assert.equal(agent.autopilot.maxTurns, 200, 'Agent runs stay within the tool schema even after an owner window');
     srv.autopilot.stop(created.id);
 
-    for (const [status, limit, expected] of [['paused_budget', 12000, 13500], ['paused', 49500, 50000]]) {
+    for (const [status, limit, expected] of [['paused_budget', 12000, 15000], ['paused', 99500, 100000]]) {
       srv.runtime.store.updateTask(created.id, c => {
         c.status = status;
         c.calls = c.policy.maxCalls = limit;
@@ -452,8 +452,25 @@ test('v0.3.5 Call Budget: generous 5000 default, automatic +1500 headroom on fol
       });
       const extended = srv.runtime.resume(created.id, { increaseBudget: true });
       assert.equal(extended.policy.maxCalls, expected);
-      assert.equal(extended.policy.explicitMaxCalls, true);
+      assert.equal(extended.policy.explicitMaxCalls, false);
     }
+    srv.runtime.store.updateTask(created.id, c => {
+      c.status = 'paused_budget';
+      c.calls = c.policy.maxCalls = 7800;
+      return c;
+    });
+    const custom = srv.runtime.resume(created.id, { maxCalls: 9200 });
+    assert.equal(custom.policy.maxCalls, 9200);
+    assert.equal(custom.policy.explicitMaxCalls, true);
+    srv.runtime.store.updateTask(created.id, c => {
+      c.status = 'blocked';
+      c.recoveries = 3;
+      c.totalRecoveries = 2;
+      return c;
+    });
+    const retried = srv.runtime.resume(created.id);
+    assert.equal(retried.recoveries, 0);
+    assert.equal(retried.totalRecoveries, 5);
   } finally {
     if (srv) await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

@@ -1117,7 +1117,7 @@ export class RuntimeOverseerOpsMixin {
         current.policy = { ...current.policy, maxAttempts: Math.min(100, current.recoveries + 3) };
       }
       if ((current.policy?.maxCalls || 0) <= current.calls) {
-        current.policy = { ...current.policy, maxCalls: Math.min(50000, current.calls + 750) };
+        current.policy = { ...current.policy, maxCalls: Math.min(100000, current.calls + 750) };
       }
       return current;
     }, 'owner.refusal_reported', { providerId: task.providerId, reason: String(message || 'Owner flagged response as an over-refusal.').slice(0, 400) });

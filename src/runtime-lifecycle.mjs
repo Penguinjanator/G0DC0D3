@@ -751,8 +751,8 @@ export class RuntimeLifecycleMixin {
       if (!task.crewMember && !task.fixtureId && !task.policy?.explicitMaxCalls) {
         const curMax = Number(task.policy?.maxCalls || 0);
         const curCalls = Number(task.calls || 0);
-        if (curMax < 50000 && (curMax - curCalls) < 1500) {
-          proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(50000, Math.max(curMax, curCalls + 1500)) };
+        if (curMax < 100000 && (curMax - curCalls) < 3000) {
+          proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(100000, Math.max(curMax, curCalls + 3000)) };
         }
       }
       if (shouldStart) {
@@ -816,8 +816,8 @@ export class RuntimeLifecycleMixin {
       proposed.completionKind = null;
       delete proposed.completedAt;
       const maxCalls = Number(task.policy?.maxCalls || 0), calls = Number(task.calls || 0);
-      if (!task.fixtureId && !task.policy?.explicitMaxCalls && maxCalls < 50000 && maxCalls - calls < 1500) {
-        proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(50000, Math.max(maxCalls, calls + 1500)) };
+      if (!task.fixtureId && !task.policy?.explicitMaxCalls && maxCalls < 100000 && maxCalls - calls < 3000) {
+        proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(100000, Math.max(maxCalls, calls + 3000)) };
       }
     }
     // Move the existing record atomically: retain its ID, attachments and the order of all other messages.
@@ -978,10 +978,10 @@ export class RuntimeLifecycleMixin {
     const baseTask = this._ensureLiveProviderTask(this._withProviderRoute(task, pendingRoute));
     const curMaxCalls = Number(baseTask.policy?.maxCalls || 0);
     const curCallsUsed = Number(task.calls || 0);
-    // Only grant automatic +1500 continuation headroom on default-budget manual follow-ups;
+    // Only grant automatic +3000 continuation headroom on default-budget manual follow-ups;
     // preserve owner-selected hard limits (explicitMaxCalls) unless explicitly increased.
-    const bumpedPolicy = !fromAutopilot && !task.fixtureId && !baseTask.policy?.explicitMaxCalls && curMaxCalls < 50000 && (curMaxCalls - curCallsUsed) < 1500
-      ? { ...(baseTask.policy || defaultPolicy), maxCalls: Math.min(50000, Math.max(curMaxCalls, curCallsUsed + 1500)) }
+    const bumpedPolicy = !fromAutopilot && !task.fixtureId && !baseTask.policy?.explicitMaxCalls && curMaxCalls < 100000 && (curMaxCalls - curCallsUsed) < 3000
+      ? { ...(baseTask.policy || defaultPolicy), maxCalls: Math.min(100000, Math.max(curMaxCalls, curCallsUsed + 3000)) }
       : baseTask.policy;
     let proposed = {
       ...withFollowups(baseTask, followups),

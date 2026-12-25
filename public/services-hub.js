@@ -2535,11 +2535,11 @@ function renderControls(task) {
   if (RESUMABLE.has(task.status) && !decisionPending) {
     const budgetExhausted = !['COST_LIMIT', 'COST_UNKNOWN'].includes(task.blocker?.code)
       && (task.status === 'paused_budget' || (Number(task.policy?.maxCalls || 0) > 0 && Number(task.calls || 0) >= Number(task.policy.maxCalls)));
-    if (budgetExhausted && Number(task.policy?.maxCalls || 0) >= 50000) {
+    if (budgetExhausted && Number(task.policy?.maxCalls || 0) >= 100000) {
       controls += '<span class="field-help">Call limit reached. Start a new chat to continue.</span>';
     } else if (budgetExhausted) {
-      const extra = Math.min(1500, 50000 - Number(task.policy?.maxCalls || 0));
-      controls += `<button type="button" class="button button-primary" data-action="resume-budget" title="Add ${extra} calls to this chat’s call budget and resume">${playSvg}<span>Continue (+${extra} calls)</span></button>`;
+      const extra = Math.min(3000, 100000 - Number(task.policy?.maxCalls || 0));
+      controls += `<button type="button" class="button button-primary" data-action="resume-budget" title="Add ${extra} calls and resume${task.policy?.explicitMaxCalls ? '. Future follow-ups can extend the call limit automatically.' : ''}">${playSvg}<span>Continue (+${extra} calls)${task.policy?.explicitMaxCalls ? ' · Auto-extend' : ''}</span></button>`;
     } else {
       controls += `<button type="button" class="button button-primary" data-action="resume">${playSvg}<span>Resume</span></button>`;
     }

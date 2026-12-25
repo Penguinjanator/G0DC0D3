@@ -268,7 +268,7 @@ export class ConversationAutopilotManager {
           const curCalls = Number(current.calls || 0);
           if (curMax >= 600) {
             const neededHeadroom = Math.max(5000, Math.round(cfg.durationMinutes * 60));
-            const targetMax = Math.min(50000, Math.max(curMax, curCalls + neededHeadroom));
+            const targetMax = Math.min(100000, Math.max(curMax, curCalls + neededHeadroom));
             if (targetMax > curMax) {
               current.policy = { ...(current.policy || {}), maxCalls: targetMax };
             }
