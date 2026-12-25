@@ -17,6 +17,29 @@ const DIRECTIVE_SIGNALS = [
   { id: 'ship_fast', regex: /\b(ship|merge|pr|push|build|let's do it|make it happen)\b/i, directive: 'Bias toward shipping working, tested increments over endless discussion.' },
 ];
 
+function extractVoiceSamples(prompts = []) {
+  const seen = new Set();
+  const samples = [];
+  for (const raw of prompts) {
+    const cleaned = String(raw || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/(?:\/[A-Za-z0-9._-]+){2,}/g, '')
+      .replace(/\b[a-f0-9]{20,}\b/gi, '')
+      .replace(/\b(?:sk|pk|ghp|gho|xoxb|AIza)[A-Za-z0-9_-]{8,}\b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length < 10 || cleaned.length > 180) continue;
+    if (/^\[(?:Autopilot|Overseer Twin)\b/i.test(cleaned)) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    samples.push(cleaned);
+    if (samples.length >= 8) break;
+  }
+  return samples;
+}
+
 export function analyzeUserHistory(tasks = [], getEvents = () => []) {
   const prompts = [];
   const commandCounts = new Map();
@@ -109,6 +132,8 @@ export function analyzeUserHistory(tasks = [], getEvents = () => []) {
     ? `${cadenceDesc}. ${toneNote} Typical mode: ${topMode}, effort: ${topEffort}.`
     : 'No local prompt history analyzed yet. Click Synthesize after a few conversations, or write your own directives below.';
 
+  const voiceSamples = extractVoiceSamples(prompts);
+
   return {
     sampleCount,
     avgPromptChars: avgLength,
@@ -116,6 +141,7 @@ export function analyzeUserHistory(tasks = [], getEvents = () => []) {
     preferredMode: topMode,
     favoriteCommands,
     personaSummary,
+    voiceSamples,
     styleDirectives: detectedDirectives.slice(0, 6),
     avoidPatterns: [
       'Do not pad replies with unnecessary preamble or repetition.',

@@ -94,7 +94,9 @@ function splitAttachedFileBlocks(rawText) {
 function conversationMessage({ role, text, time, provider, providerObj, key, raw, outcome, thinking, attachments, autoExpandThinking = true }, openDetails) {
   const title = role === 'user' ? 'You' : '<span class="wordmark" role="img" aria-label="GodMode">GODMODƎ</span>';
   const parsedUser = role === 'user' ? splitAttachedFileBlocks(text) : { prose: String(text || ''), files: [] };
-  const displayProse = parsedUser.prose;
+  const displayProse = role === 'user'
+    ? parsedUser.prose.replace(/^(\[Autopilot[^\]]*\])\nAutomated suggestion only\.[^\n]*\n/i, '$1\n')
+    : parsedUser.prose;
   const attachedFiles = parsedUser.files;
   const long = role === 'user' && displayProse.length > 1800;
   const expandedKey = `message-${key}`;
