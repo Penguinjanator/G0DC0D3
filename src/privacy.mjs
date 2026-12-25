@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
  * - Never reads local CLI auth files to extract or hash user identities.
  * - Honest per-provider ZDR posture classification (no privacy-washing).
  * - Automatic ZDR request shaping (OpenRouter provider.zdr + data_collection=deny, OpenAI store=false).
- * - Optional Strict ZDR Gate and Local-Only Airgap Mode enforced at runtime & provider boundaries.
+ * - Optional Strict ZDR Gate and local endpoint policy enforced at runtime & provider boundaries.
  * - Pre-flight outbound secret redaction before prompts leave the machine for cloud endpoints.
  */
 
@@ -58,7 +58,7 @@ export const SECURITY_PROFILES = Object.freeze({
   }),
   lockdown: Object.freeze({
     id: 'lockdown',
-    label: 'Airgap Lockdown (Zero Egress)',
+    label: 'Local Lockdown',
     zdrRouting: true,
     strictZdr: true,
     localOnly: true,
@@ -68,16 +68,51 @@ export const SECURITY_PROFILES = Object.freeze({
   }),
 });
 
+// Runtime-only evidence. Never trust a label, persisted flag or client-supplied metadata.
+export const privateRoute = Symbol('privateRoute');
+export const networkLocked = privacy => Boolean(privacy?.localOnly || privacy?.privateOnly ||
+  privacy?.settings?.localOnly || privacy?.settings?.privateOnly);
+
 export const DEFAULT_PRIVACY_SETTINGS = Object.freeze({
+  privateOnly: false,
   securityProfile: 'standard',
   zdrRouting: true,
   strictZdr: false,
   localOnly: false,
   redactOutboundSecrets: true,
   ephemeralSession: false,
+  recallOtherChats: true,
   scopeAllow: Object.freeze([]),
   scopeDeny: Object.freeze([]),
 });
+
+/** Keep an owner's policy revocation attached to retries and auxiliary calls. */
+export function withPolicySignal(signal, policySignal) {
+  return signal && policySignal ? AbortSignal.any([signal, policySignal]) : signal || policySignal;
+}
+
+/** Shared by recall, learned routing and personalization; current-chat history remains available. */
+export function allowsMemoryContext(task, privacy = {}) {
+  return Boolean(task) && String(task.contextMode || '').trim().toLowerCase() !== 'clean' && privacy?.ephemeralSession !== true;
+}
+
+export function allowsTaskLearning(task, privacy = {}) {
+  return allowsMemoryContext(task, privacy) && task.policy?.learning !== false;
+}
+
+export function allowsCrossChatRecall(task, privacy = {}) {
+  return allowsMemoryContext(task, privacy) && String(task.contextMode || '').trim().toLowerCase() !== 'minimal'
+    && privacy?.recallOtherChats !== false;
+}
+
+export function privacyPolicyTightened(current, next) {
+  if (current.recallOtherChats !== false && next.recallOtherChats === false) return true;
+  if (['privateOnly', 'localOnly', 'strictZdr', 'ephemeralSession', 'redactOutboundSecrets', 'zdrRouting'].some(key => next[key] === true && current[key] !== true)) return true;
+  if (next.scopeDeny.some(host => !current.scopeDeny.includes(host))) return true;
+  // Host wildcards make general subset comparison subtle. Any changed, nonempty
+  // allowlist revokes old grants; clearing it is an explicit relaxation.
+  return next.scopeAllow.length > 0 && JSON.stringify([...next.scopeAllow].sort()) !== JSON.stringify([...current.scopeAllow].sort());
+}
 
 function normalizeScopePatterns(raw, fieldName) {
   if (raw === undefined) return undefined;
@@ -101,6 +136,9 @@ function normalizeScopePatterns(raw, fieldName) {
       clean = clean.replace(/:\d+$/, '');
     }
     clean = clean.replace(/\.+$/, '');
+    if (clean.includes(':') && !clean.includes('*')) {
+      try { clean = new URL(`http://[${clean}]/`).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch {}
+    }
     if (!clean) continue;
     if (clean.length > 200 || !/^[a-z0-9*._:-]+$/.test(clean)) {
       throw Object.assign(new Error(`Invalid host pattern "${item.slice(0, 60)}" in ${fieldName}. Use hostnames or *.domain wildcards.`), { code: 'INVALID_PRIVACY', status: 400 });
@@ -118,7 +156,7 @@ function hostMatchesScopePattern(host, pattern) {
   const p = String(pattern || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!h || !p) return false;
   if (p === '*') return true;
-  if (p.startsWith('*.')) {
+  if (p.startsWith('*.') && !p.slice(2).includes('*')) {
     const suffix = p.slice(2);
     return h === suffix || h.endsWith('.' + suffix);
   }
@@ -144,12 +182,28 @@ function hostMatchesScopePattern(host, pattern) {
   return true;
 }
 
+/** @param {string} rawUrl @param {{scopeAllow?: readonly string[], scopeDeny?: readonly string[]}} [privacy] */
 export function checkTargetScope(rawUrl, privacy = DEFAULT_PRIVACY_SETTINGS) {
   const scopeAllow = Array.isArray(privacy?.scopeAllow) ? privacy.scopeAllow : [];
   const scopeDeny = Array.isArray(privacy?.scopeDeny) ? privacy.scopeDeny : [];
   if (!scopeAllow.length && !scopeDeny.length) return { allowed: true, code: null, message: null };
   let host = '';
-  try { host = new URL(String(rawUrl || '')).hostname.toLowerCase(); } catch { host = String(rawUrl || '').toLowerCase(); }
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    if (parsed.hostname) {
+      host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    }
+  } catch {}
+  if (!host) {
+    let raw = String(rawUrl || '').trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/[/?#].*$/, '').replace(/^[^@]*@/, '');
+    const bracketed = raw.match(/^\[([^\]]+)\](?::\d+)?$/);
+    if (bracketed) raw = bracketed[1];
+    else if ((raw.match(/:/g) || []).length === 1) raw = raw.replace(/:\d+$/, '');
+    if (raw.includes(':')) {
+      try { raw = new URL(`http://[${raw}]/`).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch {}
+    }
+    host = raw.replace(/\.+$/, '');
+  }
   for (const deny of scopeDeny) {
     if (hostMatchesScopePattern(host, deny)) {
       return {
@@ -169,12 +223,13 @@ export function checkTargetScope(rawUrl, privacy = DEFAULT_PRIVACY_SETTINGS) {
   return { allowed: true, code: null, message: null };
 }
 
+/** @param {Record<string, any>} [input] @param {any} [base] */
 export function normalizePrivacySettings(input = {}, base = DEFAULT_PRIVACY_SETTINGS) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw Object.assign(new Error('Privacy settings must be an object.'), { code: 'INVALID_PRIVACY', status: 400 });
   }
   const allowed = new Set([...Object.keys(DEFAULT_PRIVACY_SETTINGS), 'applyProfile']);
-  const boolKeys = new Set(['zdrRouting', 'strictZdr', 'localOnly', 'redactOutboundSecrets', 'ephemeralSession']);
+  const boolKeys = new Set(['privateOnly', 'zdrRouting', 'strictZdr', 'localOnly', 'redactOutboundSecrets', 'ephemeralSession', 'recallOtherChats']);
   for (const key of Object.keys(input)) {
     if (!allowed.has(key)) {
       throw Object.assign(new Error(`Unknown privacy setting: ${key}`), { code: 'INVALID_PRIVACY', status: 400 });
@@ -205,18 +260,20 @@ export function normalizePrivacySettings(input = {}, base = DEFAULT_PRIVACY_SETT
   const scopeAllow = normalizeScopePatterns(input.scopeAllow, 'scopeAllow') ?? [...(base.scopeAllow || [])];
   const scopeDeny = normalizeScopePatterns(input.scopeDeny, 'scopeDeny') ?? [...(base.scopeDeny || [])];
   const merged = {
+    privateOnly: input.privateOnly ?? base.privateOnly ?? false,
     zdrRouting: input.zdrRouting ?? profileSeed.zdrRouting ?? base.zdrRouting ?? true,
     strictZdr: input.strictZdr ?? profileSeed.strictZdr ?? base.strictZdr ?? false,
     localOnly: input.localOnly ?? profileSeed.localOnly ?? base.localOnly ?? false,
     redactOutboundSecrets: input.redactOutboundSecrets ?? profileSeed.redactOutboundSecrets ?? base.redactOutboundSecrets ?? true,
     ephemeralSession: input.ephemeralSession ?? profileSeed.ephemeralSession ?? base.ephemeralSession ?? false,
+    recallOtherChats: input.recallOtherChats ?? base.recallOtherChats ?? true,
     scopeAllow,
     scopeDeny,
   };
   // Strict ZDR always enforces ZDR request routing.
   if (merged.strictZdr) merged.zdrRouting = true;
   // Derive honest active security profile badge from effective settings
-  const derivedProfile = (merged.localOnly && merged.strictZdr && merged.redactOutboundSecrets)
+  const derivedProfile = merged.localOnly
     ? 'lockdown'
     : (merged.strictZdr && merged.redactOutboundSecrets && (merged.ephemeralSession || scopeAllow.length > 0 || scopeDeny.length > 0))
       ? 'hardened'
@@ -229,20 +286,25 @@ export function normalizePrivacySettings(input = {}, base = DEFAULT_PRIVACY_SETT
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
 
+function isIpv4Loopback(host) {
+  const m = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  return Boolean(m && [m[1], m[2], m[3]].every(n => Number(n) <= 255));
+}
+
 export function extractHost(baseUrl) {
   if (!baseUrl || typeof baseUrl !== 'string') return '';
-  try { return new URL(baseUrl).hostname.toLowerCase(); } catch { return ''; }
+  try { return new URL(baseUrl).hostname.toLowerCase().replace(/\.+$/, ''); } catch { return ''; }
 }
 
 export function isLoopbackUrl(baseUrl) {
-  const host = extractHost(baseUrl);
-  return Boolean(host) && (LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost'));
+  const host = extractHost(baseUrl).replace(/^\[|\]$/g, '');
+  return Boolean(host) && (LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost') || isIpv4Loopback(host));
 }
 
 export function isPrivateLanHost(rawHost) {
-  const host = String(rawHost || '').toLowerCase().replace(/^\[|\]$/g, '');
+  const host = String(rawHost || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!host) return false;
-  if (LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost')) return true;
+  if (LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost') || isIpv4Loopback(host)) return true;
   if (host === 'host.docker.internal' || host === 'gateway.docker.internal' || host.endsWith('.local')) return true;
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4) {
@@ -272,7 +334,7 @@ export function classifyProviderZdr(provider) {
   if (provider.kind === 'scripted') {
     return { zdrClass: 'local-only', label: 'LOCAL ONLY', detail: 'In-process test double — zero network egress.', strictZdrEligible: true, localOnly: true, skipSecretRedaction: true };
   }
-  if (['codex', 'claude', 'antigravity-cli', 'gemini-cli', 'copilot-cli'].includes(provider.kind)) {
+  if (['codex', 'claude', 'antigravity-cli', 'gemini-cli', 'copilot-cli', 'grok-cli', 'acp'].includes(provider.kind)) {
     return {
       zdrClass: 'provider-policy',
       label: 'CLI SUBSCRIPTION',
@@ -282,32 +344,45 @@ export function classifyProviderZdr(provider) {
     };
   }
   const host = extractHost(provider.baseUrl);
-  if (isLoopbackUrl(provider.baseUrl) || (provider.tier === 'local' && (!host || isLoopbackUrl(provider.baseUrl)))) {
+  const ollamaEndpoint = provider.inferenceStack === 'ollama' || /:11434(?:\/|$)/.test(String(provider.baseUrl || ''));
+  const knownCloud = provider.remoteInference === true || (ollamaEndpoint && /(?:^|[-:])cloud$/i.test(String(provider.model || '')));
+  if (knownCloud) {
+    return { zdrClass: 'provider-policy', label: 'CLOUD VIA ENDPOINT',
+      detail: 'This model is backed by remote inference, even when its API endpoint is on this machine. Retention follows the remote operator.',
+      strictZdrEligible: false, localOnly: false, skipSecretRedaction: false };
+  }
+  if (isLoopbackUrl(provider.baseUrl)) {
     return {
       zdrClass: 'local-only',
-      label: 'LOCAL ONLY',
-      detail: 'On-device loopback inference — prompts and code never leave this machine.',
+      managed: provider[privateRoute]?.(provider) === 'managed',
+      label: 'LOCAL ENDPOINT',
+      detail: 'Loopback API endpoint. Its operator controls whether inference stays on-device or is forwarded; Godmode does not sandbox an externally managed server.',
       strictZdrEligible: true,
       localOnly: true,
-      skipSecretRedaction: true
+      skipSecretRedaction: false
     };
   }
   if (provider.tier === 'local' && isPrivateLanUrl(provider.baseUrl)) {
     return {
       zdrClass: 'local-lan',
       label: 'LOCAL LAN',
-      detail: `Private network / Docker bridge inference (${host}) — zero public internet egress; outbound secret redaction remains active.`,
+      detail: `Private network / Docker bridge endpoint (${host}). Its operator controls onward routing and retention; outbound secret redaction remains active.`,
       strictZdrEligible: true,
       localOnly: true,
       skipSecretRedaction: false
     };
   }
   if (host === 'api.venice.ai' || host.endsWith('.venice.ai')) {
+    const level = provider.baseUrl === 'https://api.venice.ai/api/v1' && provider.protocol === 'openai-chat'
+      ? provider[privateRoute]?.(provider) : null;
+    const verified = level === 'private';
     return {
-      zdrClass: 'native-zdr',
-      label: 'NATIVE ZDR',
-      detail: 'Venice zero-retention inference — prompts and responses are not stored server-side.',
-      strictZdrEligible: true,
+      zdrClass: verified ? 'native-zdr' : 'provider-policy',
+      label: verified ? 'VENICE PRIVATE' : level === 'anonymized' ? 'ANONYMIZED' : 'UNVERIFIED',
+      detail: verified ? 'Venice lists this model as Private.'
+        : level === 'anonymized' ? 'The inference provider may retain anonymized prompts.'
+        : 'No current privacy rating for this model. Refresh the Venice catalog.',
+      strictZdrEligible: verified,
       localOnly: false
     };
   }
@@ -355,15 +430,19 @@ export function checkProviderPrivacyAllowed(provider, privacy = DEFAULT_PRIVACY_
       allowed: false,
       code: 'PRIVACY_LOCAL_ONLY',
       posture,
-      message: `Local-Only Airgap Mode is enabled. Blocked non-local provider "${provider?.label || provider?.id || 'unknown'}". Switch to a local loopback model (e.g. Ollama) or disable Local-Only Mode in Settings → Privacy.`
+      message: `Local endpoints only is enabled. Blocked non-local provider "${provider?.label || provider?.id || 'unknown'}". Switch to a trusted local model endpoint or disable this policy in Settings → Permissions & Privacy.`
     };
+  }
+  if (settings.privateOnly && provider?.kind !== 'scripted' && !posture.managed && posture.zdrClass !== 'native-zdr') {
+    return { allowed: false, code: 'PRIVACY_STRICT_ZDR', posture,
+      message: 'Private mode blocked this route. Choose a current Venice Private model or a model running in Godmode’s local engine.' };
   }
   if (settings.strictZdr && !posture.strictZdrEligible) {
     return {
       allowed: false,
       code: 'PRIVACY_STRICT_ZDR',
       posture,
-      message: `Strict ZDR Gate is enabled. Blocked provider "${provider?.label || provider?.id || 'unknown'}" (${posture.label}). Use a Local, Venice (Native ZDR), or OpenRouter (ZDR-routed) model, or relax Strict ZDR in Settings → Privacy.`
+      message: `Strict ZDR Gate is enabled. Blocked provider "${provider?.label || provider?.id || 'unknown'}" (${posture.label}). Use a Local, Venice Private, or OpenRouter (ZDR-routed) model, or relax Strict ZDR in Settings → Permissions & Privacy.`
     };
   }
   return { allowed: true, code: null, posture, message: null };
@@ -379,11 +458,11 @@ export function applyZdrRequestPolicy(provider, body, privacy = DEFAULT_PRIVACY_
   const host = extractHost(provider?.baseUrl);
   const zdrFlags = [];
   if (posture.localOnly) {
-    zdrFlags.push('local-only:no-egress');
+    zdrFlags.push(provider?.kind === 'scripted' ? 'local-only:no-egress' : 'local-endpoint:operator-trusted');
     return { posture, zdrFlags };
   }
   if (host === 'api.venice.ai' || host.endsWith('.venice.ai')) {
-    zdrFlags.push('venice:native-zdr');
+    if (posture.zdrClass === 'native-zdr') zdrFlags.push('venice:native-zdr');
     return { posture, zdrFlags };
   }
   if (settings.zdrRouting && (host === 'openrouter.ai' || host.endsWith('.openrouter.ai'))) {
@@ -412,24 +491,35 @@ export function applyZdrRequestPolicy(provider, body, privacy = DEFAULT_PRIVACY_
 
 // High-confidence secret patterns scrubbed from outbound cloud prompts when redactOutboundSecrets is enabled.
 const OUTBOUND_SECRET_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{16,8192}?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bsk-ant-[A-Za-z0-9_-]{16,}\b/g,
-  /\bsk-proj-[A-Za-z0-9_-]{16,}\b/g,
-  /\bsk-or-v1-[A-Za-z0-9_-]{16,}\b/g,
-  /\bsk-[A-Za-z0-9_-]{20,}\b/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr|github_pat|hf)_[A-Za-z0-9_]{16,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{30,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\b(?:xoxb|xoxp|xoxa|xoxr)-[0-9A-Za-z-]{16,}\b/g,
-  /\bBearer\s+[A-Za-z0-9._~+\/-]{24,}\b/gi
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]{16,8192}?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g,
+  /\bsk-ant-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
+  /\bsk-proj-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
+  /\bsk-or-v1-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
+  /\bsk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g,
+  /\bxai-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g,
+  /\bLLM\|[0-9]+\|[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
+  /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/g,
+  /\bwhsec_[A-Za-z0-9]{20,}(?![A-Za-z0-9])/g,
+  /\b(?:npm|glpat|dop_v1)[_-][A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
+  /\b(?:ghp|gho|ghu|ghs|ghr|github_pat|hf)_[A-Za-z0-9_]{16,}(?![A-Za-z0-9_])/g,
+  /\bAIza[0-9A-Za-z_-]{30,}(?![A-Za-z0-9_-])/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])/g,
+  /\b(?:xoxb|xoxp|xoxa|xoxr)-[0-9A-Za-z-]{16,}(?![A-Za-z0-9-])/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+  /\bBearer\s+[A-Za-z0-9._~+\/=-]{24,}(?![A-Za-z0-9._~+\/=-])/gi,
+  /\bBasic\s+[A-Za-z0-9+\/]{16,}={0,2}(?![A-Za-z0-9+\/=])/gi,
+  /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|https?):\/\/[^\/\s:@]{0,64}:[^\/\s@]{6,}@/gi
 ];
 
 export function redactOutboundText(text, extraSecrets = []) {
   if (typeof text !== 'string' || !text) return { text: text || '', count: 0 };
   let out = text;
   let count = 0;
-  for (const secret of extraSecrets) {
-    if (typeof secret !== 'string' || secret.length < 12) continue;
+  const sortedSecrets = Array.isArray(extraSecrets)
+    ? [...new Set(extraSecrets.filter(s => typeof s === 'string' && s.length >= 8))].sort((a, b) => b.length - a.length)
+    : [];
+  for (const secret of sortedSecrets) {
     if (out.includes(secret)) {
       const parts = out.split(secret);
       count += parts.length - 1;
@@ -466,10 +556,19 @@ export function prepareOutboundRequest(provider, body, opts = {}) {
 
 export function redactOutboundValue(value, secrets = environmentSecrets()) {
   let count = 0;
+  const seen = new WeakSet();
   function walk(item) {
     if (typeof item === 'string') { const result = redactOutboundText(item, secrets); count += result.count; return result.text; }
-    if (Array.isArray(item)) return item.map(walk);
-    if (item && typeof item === 'object') return Object.fromEntries(Object.entries(item).map(([key, child]) => [key, walk(child)]));
+    if (item && typeof item === 'object') {
+      if (seen.has(item)) return '[circular]';
+      seen.add(item);
+      try {
+        if (Array.isArray(item)) return item.map(walk);
+        return Object.fromEntries(Object.entries(item).map(([key, child]) => [key, walk(child)]));
+      } finally {
+        seen.delete(item);
+      }
+    }
     return item;
   }
   return { value: walk(value), count };
@@ -483,6 +582,7 @@ export class OutboundAuditLog {
   constructor({ maxEntries = 100 } = {}) {
     this.maxEntries = maxEntries;
     this.entries = [];
+    this.revision = 0;
   }
   record(entry = {}) {
     const item = {
@@ -495,30 +595,46 @@ export class OutboundAuditLog {
       zdrFlags: Array.isArray(entry.zdrFlags) ? [...entry.zdrFlags] : [],
       secretsRedacted: Number(entry.secretsRedacted || 0),
       blocked: Boolean(entry.blocked),
-      reason: entry.reason ? String(entry.reason).slice(0, 240) : null
+      reason: entry.reason ? String(entry.reason).slice(0, 240) : null,
+      ...(entry.taskId ? { taskId: String(entry.taskId) } : {}),
     };
     this.entries.push(item);
     if (this.entries.length > this.maxEntries) {
       this.entries.splice(0, this.entries.length - this.maxEntries);
     }
+    this.revision += 1;
     return item;
   }
   list() { return [...this.entries].reverse(); }
-  clear() { this.entries = []; }
+  clear() { this.entries = []; this.revision += 1; }
 }
 
 // Best-effort diagnostic export redaction. Raw local task history remains owner
 // data; this deliberately makes no claim that arbitrary source is secret-free.
-export const environmentSecrets = () => Object.entries(process.env).filter(([key, text]) => /(?:KEY|TOKEN|PASSWORD|SECRET)$/i.test(key) && text?.length >= 8).map(([, text]) => text);
-export function redactDiagnostics(value, secrets = environmentSecrets()) {
+export const environmentSecrets = () => Object.entries(process.env)
+  .filter(([key, text]) => (/(?:KEY|TOKEN|PASSWORD|SECRET|PAT)(?:_[A-Z0-9]+)?$/i.test(key) || /^(?:DATABASE|REDIS|MONGODB|POSTGRES|AMQP)_URL$/i.test(key)) && typeof text === 'string' && text.length >= 8)
+  .map(([, text]) => text);
+export function redactDiagnostics(value, secrets = environmentSecrets(), seen = new WeakSet()) {
+  const sorted = Array.isArray(secrets) ? [...new Set(secrets.filter(s => typeof s === 'string' && s.length >= 8))].sort((a, b) => b.length - a.length) : [];
   const redact = text => {
     let result = text;
-    for (const secret of secrets) if (secret) result = result.split(secret).join('[redacted credential]');
-    return result.replace(/\b(?:sk[-_]|(?:ghp|github_pat|hf)_)[A-Za-z0-9_-]{12,}\b/g, '[redacted credential]')
-      .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]{12,}/gi, 'Bearer [redacted credential]');
+    for (const secret of sorted) result = result.split(secret).join('[redacted credential]');
+    for (const regex of OUTBOUND_SECRET_PATTERNS) {
+      result = result.replace(regex, '[redacted credential]');
+    }
+    return result.replace(/\b(?:sk[-_]|(?:ghp|github_pat|hf)_)[A-Za-z0-9_-]{12,}(?![A-Za-z0-9._~+\/=-])/g, '[redacted credential]')
+      .replace(/\bBearer\s+[A-Za-z0-9._~+\/=-]{12,}/gi, 'Bearer [redacted credential]');
   };
   if (typeof value === 'string') return redact(value);
-  if (Array.isArray(value)) return value.map(item => redactDiagnostics(item, secrets));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, /^(?:api[_-]?key|access[_-]?token|authorization|password|secret)$/i.test(key) ? '[redacted credential]' : redactDiagnostics(item, secrets)]));
+  if (value && typeof value === 'object') {
+    if (seen.has(value)) return '[circular]';
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) return value.map(item => redactDiagnostics(item, sorted, seen));
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, /^(?:api[_-]?key|access[_-]?token|authorization|password|secret)$/i.test(key) ? '[redacted credential]' : redactDiagnostics(item, sorted, seen)]));
+    } finally {
+      seen.delete(value);
+    }
+  }
   return value;
 }

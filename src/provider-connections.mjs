@@ -9,13 +9,16 @@ import {
   AntigravityCliProvider,
   GeminiCliProvider,
   CopilotCliProvider,
+  GrokCliProvider,
   claudeSubscriptionEnvironment,
   antigravitySubscriptionEnvironment,
   geminiSubscriptionEnvironment,
   copilotSubscriptionEnvironment,
+  grokSubscriptionEnvironment,
   cliEnvironment,
   normalizeCliSettings
 } from './providers.mjs';
+import { findWindowsExecutableSync, killProcessTree, resolveSpawnTarget, windowsCliSearchDirs, windowsPathExts } from './win-native.mjs';
 
 const DEFINITIONS = Object.freeze({
   'claude-code': {
@@ -72,6 +75,17 @@ const DEFINITIONS = Object.freeze({
     suggestedModels: ['claude-opus-5.5', 'claude-sonnet-5.5', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-5.6-sol', 'gemini-4-neon'],
     defaultModels: ['claude-opus-5.5', 'claude-sonnet-5.5', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-5.6-sol', 'gemini-4-neon'],
     Provider: CopilotCliProvider
+  },
+  'grok-cli': {
+    name: 'Grok (xAI)',
+    subscription: 'SuperGrok / Grok Build CLI',
+    env: 'G0D_GROK_BINARY',
+    modelEnv: 'G0D_GROK_MODEL',
+    args: ['models'],
+    loginHint: 'Run "grok login" in your terminal, then refresh.',
+    suggestedModels: ['grok-4.7', 'grok-4.7-build-fast', 'grok-4.6', 'grok-4.5'],
+    defaultModels: ['grok-4.7', 'grok-4.7-build-fast', 'grok-4.6', 'grok-4.5'],
+    Provider: GrokCliProvider
   }
 });
 
@@ -84,6 +98,7 @@ export const CLI_INFERENCE_CONSENT = Object.freeze({
     'Requests use your existing account. Provider terms, retention policies, usage limits, and any charges apply.',
     'G0DM0D3 does not copy your login credentials. The CLI manages authentication.',
     'Adding a model grants no workspace command permissions or command network access. Those are controlled per workspace.',
+    'Installed CLIs run as trusted applications under your account. The G0DM0D3 tool sandbox does not contain the CLI application itself.',
     'Discovery and connection send no model prompts. Disconnect at any time in Settings → Models.'
   ]
 });
@@ -128,6 +143,16 @@ function pathBinaries(binName, env, home) {
     path.join(home, '.local/share/pnpm'),
     path.join(home, '.nix-profile/bin')
   );
+  if (process.platform === 'win32') {
+    dirs.push(...windowsCliSearchDirs(env, home));
+    const exts = windowsPathExts(env);
+    const out = [];
+    for (const d of dirs) {
+      for (const ext of exts) out.push(path.join(d, binName + ext));
+      out.push(path.join(d, binName));
+    }
+    return out;
+  }
   return dirs.map(d => path.join(d, binName));
 }
 
@@ -144,7 +169,8 @@ function candidates(id, env, home) {
       '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
       '/Applications/Codex.app/Contents/Resources/codex',
       '/Applications/ChatGPT.app/Contents/Resources/codex',
-      '/opt/homebrew/bin/codex', '/usr/local/bin/codex', path.join(home, '.local/bin/codex')
+      '/opt/homebrew/bin/codex', '/usr/local/bin/codex', path.join(home, '.local/bin/codex'),
+      ...['Codex', 'ChatGPT'].map(app => path.join(home, 'Applications', app + '.app', 'Contents/Resources/codex-cli/bin/codex'))
     ];
   } else if (id === 'claude-code') {
     binName = 'claude';
@@ -161,6 +187,11 @@ function candidates(id, env, home) {
     fixed = [
       '/opt/homebrew/bin/gemini', '/usr/local/bin/gemini', path.join(home, '.local/bin/gemini'), path.join(home, '.npm-global/bin/gemini'), '/usr/bin/gemini'
     ];
+  } else if (id === 'grok-cli') {
+    binName = 'grok';
+    fixed = [
+      path.join(home, '.grok/bin/grok'), '/opt/homebrew/bin/grok', '/usr/local/bin/grok', path.join(home, '.local/bin/grok'), '/usr/bin/grok'
+    ];
   } else {
     binName = 'copilot';
     fixed = [
@@ -171,11 +202,64 @@ function candidates(id, env, home) {
 }
 function codexEnvironment(env) { return cliEnvironment(env); }
 async function discover(id, env, home) {
+  const mode = process.platform === 'win32' ? constants.R_OK : constants.X_OK;
   for (const binary of candidates(id, env, home)) {
-    try { if (!(await fs.stat(binary)).isFile()) continue; await fs.access(binary, constants.X_OK); return binary; } catch {}
+    try { if (!(await fs.stat(binary)).isFile()) continue; await fs.access(binary, mode); return binary; } catch {}
+  }
+  if (process.platform === 'win32') {
+    const override = env[DEFINITIONS[id].env];
+    if (override && path.isAbsolute(override)) return null;
+    const map = { 'codex-cli': 'codex', 'claude-code': 'claude', 'antigravity-cli': 'agy', 'gemini-cli': 'gemini', 'grok-cli': 'grok', 'copilot-cli': 'copilot' };
+    const found = findWindowsExecutableSync(map[id] || id, { env, home });
+    if (found) return found;
   }
   return null;
 }
+// Passive inventory for Conclave. Never spawn a CLI, inspect sessions, or
+// pass a discovered app path to a runner. Only registered CLIs can start chats.
+export async function localHarnessInstalls({ environment = process.env, home = homedir() } = {}) {
+  const extras = {
+    hermes: ['hermes', '.hermes/hermes-agent/venv/bin/hermes'],
+    ollama: ['ollama'],
+    lms: ['lms', '.lmstudio/bin/lms'],
+  };
+  const bundles = {
+    'codex-cli': ['Codex'], 'claude-code': ['Claude'], 'antigravity-cli': ['Antigravity'],
+    'grok-cli': ['Grok Bot'], ollama: ['Ollama'], lms: ['LM Studio'],
+  };
+  const entries = await Promise.all([...Object.keys(DEFINITIONS), ...Object.keys(extras)].map(async id => {
+    let cli = false;
+    if (Object.hasOwn(DEFINITIONS, id)) {
+      cli = Boolean(await discover(id, environment, home));
+    } else {
+      const [name, relative] = extras[id];
+      const files = [...pathBinaries(name, environment, home), path.join(home, '.local/bin', name),
+        '/opt/homebrew/bin/' + name, '/usr/local/bin/' + name];
+      if (relative) files.push(path.join(home, relative));
+      for (const file of files) {
+        try {
+          if (!(await fs.stat(file)).isFile()) continue;
+          await fs.access(file, process.platform === 'win32' ? constants.R_OK : constants.X_OK);
+          cli = true;
+          break;
+        } catch {}
+      }
+    }
+    let desktop = false;
+    if (process.platform === 'darwin' && !cli) {
+      for (const app of bundles[id] || []) {
+        for (const dir of ['/Applications', path.join(home, 'Applications')]) {
+          try {
+            if ((await fs.stat(path.join(dir, app + '.app', 'Contents/Info.plist'))).isFile()) desktop = true;
+          } catch {}
+        }
+      }
+    }
+    return [id, { cli, desktop }];
+  }));
+  return Object.fromEntries(entries);
+}
+
 async function hasNonEmptyFile(filePath) {
   try { const st = await fs.stat(filePath); return st.isFile() && st.size > 2; } catch { return false; }
 }
@@ -268,32 +352,91 @@ async function probeCopilotAuth(env, home) {
   if (await hasNonEmptyFile(path.join(copilotDir, 'config.json')) || await hasNonEmptyFile(path.join(ghConfigDir, 'hosts.yml'))) return true;
   return false;
 }
-function probe(binary, args, env, timeoutMs) {
+export async function readLocalGrokModelsCache(env, home) {
+  // Non-destructive read of ~/.grok/models_cache.json (model catalog only; never reads auth.json).
+  const grokHome = env.GROK_HOME && path.isAbsolute(env.GROK_HOME) ? env.GROK_HOME : path.join(home, '.grok');
+  const cachePath = path.join(grokHome, 'models_cache.json');
+  try {
+    const handle = await fs.open(cachePath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+    try {
+      const st = await handle.stat();
+      if (!st.isFile() || st.size > 512 * 1024) return null;
+      const parsed = JSON.parse(await handle.readFile('utf8'));
+      const rawModels = parsed?.models;
+      if (!rawModels || typeof rawModels !== 'object') return null;
+      const slugs = [], displayNames = {}, reasoningLevels = {};
+      const seen = new Set();
+      for (const [key, entry] of Object.entries(rawModels)) {
+        const info = entry?.info || entry || {};
+        if (info.hidden === true) continue;
+        const slug = String(info.id || key || '').trim();
+        if (!slug || !validModel(slug) || seen.has(slug)) continue;
+        seen.add(slug);
+        slugs.push(slug);
+        if (typeof info.name === 'string' && info.name.trim()) displayNames[slug] = info.name.trim().slice(0, 80);
+        if (info.supports_reasoning_effort) reasoningLevels[slug] = ['low', 'medium', 'high', 'xhigh', 'max'];
+        if (slugs.length >= MAX_CLI_MODELS) break;
+      }
+      if (!slugs.length) return null;
+      return { slugs, displayNames, reasoningLevels, count: slugs.length };
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+function probe(binary, args, env, timeoutMs, signal) {
   return new Promise(resolve => {
-    const child = spawn(binary, args, { cwd: tmpdir(), env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    let target;
+    try {
+      target = resolveSpawnTarget(binary, args, { env });
+    } catch {
+      resolve({ code: -1, stdout: '', stderr: '', output: '', timedOut: false });
+      return;
+    }
+    let child;
+    try {
+      child = spawn(target.command, target.args, {
+        signal,
+        cwd: tmpdir(),
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        ...(target.options || {}),
+      });
+    } catch {
+      resolve({ code: -1, stdout: '', stderr: '', output: '', timedOut: false });
+      return;
+    }
     const outChunks = [], errChunks = [];
-    let bytes = 0, timedOut = false, failed = false, closed = false, terminating = false, killTimer;
-    const kill = () => {
-      if (closed || terminating || !Number.isInteger(child.pid)) return;
-      terminating = true;
-      try { if (process.platform !== 'win32') process.kill(-child.pid, 'SIGTERM'); else child.kill('SIGTERM'); } catch {}
-      killTimer = setTimeout(() => { try { if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch {} }, 100);
-    };
-    const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
-    const collect = bucket => chunk => { bytes += chunk.byteLength; if (bytes > 65536) { failed = true; kill(); return; } bucket.push(chunk); };
-    child.stdout.on('data', collect(outChunks)); child.stderr.on('data', collect(errChunks));
-    child.on('error', () => { failed = true; });
-    child.on('close', code => {
-      closed = true; clearTimeout(timer); clearTimeout(killTimer);
+    let bytes = 0, timedOut = false, failed = false, settled = false, terminating = false, killTimer;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(killTimer);
       const stdout = failed || timedOut ? '' : Buffer.concat(outChunks).toString('utf8');
       const stderr = failed || timedOut ? '' : Buffer.concat(errChunks).toString('utf8');
       resolve({ code: failed || timedOut ? -1 : code, stdout, stderr, output: stdout + stderr, timedOut });
-    });
+    };
+    const kill = () => {
+      if (settled || terminating || !Number.isInteger(child.pid)) return;
+      terminating = true;
+      try { if (process.platform !== 'win32') process.kill(-child.pid, 'SIGTERM'); else killProcessTree(child.pid, 'SIGTERM'); } catch {}
+      killTimer = setTimeout(() => { try { if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL'); else killProcessTree(child.pid, 'SIGKILL'); } catch {} }, 100);
+    };
+    const timer = setTimeout(() => { timedOut = true; kill(); if (!Number.isInteger(child.pid)) finish(-1); }, timeoutMs);
+    const collect = bucket => chunk => { bytes += chunk.byteLength; if (bytes > 65536) { failed = true; kill(); return; } bucket.push(chunk); };
+    child.stdout.on('data', collect(outChunks)); child.stderr.on('data', collect(errChunks));
+    child.on('error', () => { failed = true; finish(-1); });
+    child.on('close', code => finish(code));
   });
 }
 
 /** Only local login probes run here. No inference, login flow, token read or credential copying. */
-export async function createCliConnections({ dataDir, providers, environment = process.env, home = homedir(), probeTimeoutMs = 5000 } = {}) {
+export async function createCliConnections({ dataDir, providers, environment = process.env, home = homedir(), probeTimeoutMs = 5000, getPrivacy = () => ({}), policySignal = () => undefined } = {}) {
   if (!dataDir || !(providers instanceof Map)) throw new TypeError('CLI connections require a data directory and provider Map');
   const filename = path.join(path.resolve(dataDir), 'cli-connections.json');
   let preferences = {}, preferenceError = false, cache = null, refreshing = null, writeQueue = Promise.resolve();
@@ -342,14 +485,16 @@ export async function createCliConnections({ dataDir, providers, environment = p
           ? geminiSubscriptionEnvironment(environment)
           : subscriptionId === 'copilot-cli'
             ? copilotSubscriptionEnvironment(environment)
-            : codexEnvironment(environment);
+            : subscriptionId === 'grok-cli'
+              ? grokSubscriptionEnvironment(environment)
+              : codexEnvironment(environment);
     return new Provider({
       id: providerId,
       subscriptionId,
       binary,
       model: model || undefined,
       cliSettings: normalizeCliSettings(subscriptionId, cliSettings),
-      label: `${def.name} · ${model || 'CLI default'}`,
+      label: model ? `${model} · ${def.name}` : `${def.name} · CLI default`,
       environment: env
     });
   };
@@ -373,7 +518,7 @@ export async function createCliConnections({ dataDir, providers, environment = p
     const prevKeys = ownedProviderKeys(id);
     for (const key of prevKeys) {
       const prev = providers.get(key);
-      if (prev?.children?.size) throw fault('Wait for the active CLI request before changing its models or settings.', 'PROVIDER_BUSY', 409);
+      if (prev?.children?.size || prev?.inFlightSessions?.size) throw fault('Wait for the active CLI request before changing its models or settings.', 'PROVIDER_BUSY', 409);
     }
     for (const key of prevKeys) {
       const prev = providers.get(key);
@@ -396,6 +541,8 @@ export async function createCliConnections({ dataDir, providers, environment = p
   };
 
   const refresh = async () => {
+    if (getPrivacy().privateOnly) throw fault('Private mode blocks CLI sign-in checks.', 'PRIVACY_STRICT_ZDR', 403);
+    const signal = policySignal();
     if (refreshing) return refreshing;
     refreshing = Promise.all(Object.entries(DEFINITIONS).map(async ([id, definition]) => {
       const kindForId = id === 'codex-cli' ? 'codex' : id === 'claude-code' ? 'claude' : id;
@@ -411,11 +558,16 @@ export async function createCliConnections({ dataDir, providers, environment = p
         ]);
         if (localCfg) localDefaultsMap[id] = localCfg;
         if (localModels) localCacheMap[id] = localModels;
+      } else if (id === 'grok-cli') {
+        const localModels = await readLocalGrokModelsCache(environment, home);
+        if (localModels) localCacheMap[id] = localModels;
       }
       const binary = await discover(id, environment, home);
       if (!binary) { setAvailableForKind(false); return { id, binary: null, installed: false, authenticated: false, detail: `CLI not installed. ${definition.loginHint}` }; }
-      const env = id === 'claude-code' ? claudeSubscriptionEnvironment(environment) : id === 'antigravity-cli' ? antigravitySubscriptionEnvironment(environment) : id === 'gemini-cli' ? geminiSubscriptionEnvironment(environment) : id === 'copilot-cli' ? copilotSubscriptionEnvironment(environment) : codexEnvironment(environment);
-      const result = await probe(binary, definition.args, env, probeTimeoutMs);
+      const env = id === 'claude-code' ? claudeSubscriptionEnvironment(environment) : id === 'antigravity-cli' ? antigravitySubscriptionEnvironment(environment) : id === 'gemini-cli' ? geminiSubscriptionEnvironment(environment) : id === 'copilot-cli' ? copilotSubscriptionEnvironment(environment) : id === 'grok-cli' ? grokSubscriptionEnvironment(environment) : codexEnvironment(environment);
+      const effectiveTimeoutMs = id === 'antigravity-cli' ? Math.max(probeTimeoutMs, 20000) : probeTimeoutMs;
+      if (signal?.aborted || getPrivacy().privateOnly) throw fault('Privacy settings changed.', 'PRIVACY_STRICT_ZDR', 403);
+      const result = await probe(binary, definition.args, env, effectiveTimeoutMs, signal);
       let authenticated = false, signInDetected = false;
       if (result.code === 0) {
         if (id === 'codex-cli') authenticated = /logged in.*chatgpt/i.test(result.output);
@@ -429,7 +581,7 @@ export async function createCliConnections({ dataDir, providers, environment = p
           for (const rawLine of cleanOut.split('\n')) {
             // Keep only the final overwritten frame after any carriage-return spinner updates
             const line = rawLine.split('\r').at(-1).trim();
-            const m = line.match(/^([a-zA-Z0-9][a-zA-Z0-9._:/-]{2,80})\s{2,}\S/);
+            const m = line.match(/^([a-zA-Z0-9][a-zA-Z0-9._:/-]{2,80})(?:\t|\s{2,})\S/);
             if (!m) continue;
             const slug = m[1];
             if (HEADER_WORDS.has(slug.toLowerCase())) continue;
@@ -447,6 +599,19 @@ export async function createCliConnections({ dataDir, providers, environment = p
           signInDetected = await probeGeminiAuth(environment, home);
         } else if (id === 'copilot-cli') {
           signInDetected = await probeCopilotAuth(environment, home);
+        } else if (id === 'grok-cli') {
+          const cleanOut = String(result.stdout || '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+          const parsedSlugs = [];
+          for (const rawLine of cleanOut.split('\n')) {
+            const m = rawLine.trim().match(/^[*•-]\s+([a-zA-Z0-9][a-zA-Z0-9._:/-]{1,80})/);
+            if (m && validModel(m[1])) parsedSlugs.push(m[1]);
+          }
+          const uniqueSlugs = [...new Set(parsedSlugs)];
+          if (uniqueSlugs.length > 0 && !localCacheMap[id]?.slugs?.length) {
+            localCacheMap[id] = { slugs: uniqueSlugs, count: uniqueSlugs.length };
+          }
+          authenticated = !/not authenticated|not logged in|please sign in|login required/i.test(result.output)
+            && (uniqueSlugs.length > 0 || Boolean(localCacheMap[id]?.slugs?.length));
         }
       }
       setAvailableForKind(authenticated || signInDetected);
@@ -528,7 +693,7 @@ export async function createCliConnections({ dataDir, providers, environment = p
       });
     }
   }
-  if (Object.values(preferences).some(pref => pref.enabled)) {
+  if (!getPrivacy().privateOnly && Object.values(preferences).some(pref => pref.enabled)) {
     await refresh();
     // Re-sync live-discovered Antigravity models after initial refresh when user has not pinned customModels
     const agyPref = preferences['antigravity-cli'];
@@ -548,7 +713,19 @@ export async function createCliConnections({ dataDir, providers, environment = p
   }
 
   return {
-    async status({ refresh: force = false } = {}) { if (!cache || force) await refresh(); return publicStatus(); },
+    cachedReady(id) {
+      const record = cache?.find(c => c.id === id);
+      return record?.installed ? Boolean(record.authenticated || record.signInDetected) : null;
+    },
+    async status({ refresh: force = false } = {}) {
+      if (!getPrivacy().privateOnly && (!cache || force)) await refresh();
+      const status = publicStatus();
+      if (getPrivacy().privateOnly) for (const c of status.connections) {
+        c.ready = false;
+        c.detail = 'Blocked by Private mode.';
+      }
+      return status;
+    },
     connect(input) {
       const work = async () => {
         if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['id', 'model', 'models', 'settings', 'consentVersion'].includes(key)) || !Object.hasOwn(DEFINITIONS, input.id)) {
@@ -651,7 +828,7 @@ export async function createCliConnections({ dataDir, providers, environment = p
         const keys = ownedProviderKeys(id);
         for (const key of keys) {
           const prev = providers.get(key);
-          if (prev?.children?.size) throw fault('Wait for the active CLI request before disconnecting.', 'PROVIDER_BUSY', 409);
+          if (prev?.children?.size || prev?.inFlightSessions?.size) throw fault('Wait for the active CLI request before disconnecting.', 'PROVIDER_BUSY', 409);
         }
         const next = {
           ...preferences,

@@ -1,30 +1,52 @@
+import { TOOL_RESULT_CHAR_LIMIT } from './compaction.mjs';
+import { parseTemporalFilter } from './recall-time.mjs';
+export { parseTemporalFilter };
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, chmodSync, openSync, closeSync, writeFileSync, readFileSync, unlinkSync, fsyncSync, linkSync } from 'node:fs';
+import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, unlinkSync, fsyncSync, linkSync, realpathSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isHistoryEventActive } from './conversation-controls.mjs';
+import { protectLocalDataPath } from './private-storage.mjs';
+import { INTERNAL_REASONING_FIELDS } from './prompts.mjs';
 import { emptyLearning, applyObservations, applyStrategyObservation, applyLearnedRefusalPattern, removeLearnedRefusalPattern, applyModelPreference, applyDomainOutcome } from './learning.mjs';
 
 const json = value => JSON.stringify(value);
+// Same field projection as portable prompt history, applied before matching or
+// slicing so a snippet cannot expose private reasoning or match only its text.
+const portableEventJsonSql = `json_remove(data, ${INTERNAL_REASONING_FIELDS.flatMap(key => [`'$.data.${key}'`, `'$.data.response.${key}'`]).join(', ')})`;
 const parse = row => row ? JSON.parse(row.data) : undefined;
 const safeParse = row => {
   if (!row) return undefined;
   try { return JSON.parse(row.data); } catch { return undefined; }
 };
 
+// Chats opened in an editor share its folder. One that is waiting for its owner
+// does not hold the folder against the others; a working one does.
+export const editorChatAtRest = (status, approval = null) => !approval && ['waiting_input', 'paused', 'paused_budget', 'blocked', 'failed'].includes(status);
+
 export class Store {
   constructor(dataDir) {
-    this.dataDir = resolve(dataDir);
-    mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
-    try { chmodSync(this.dataDir, 0o700); } catch {}
+    mkdirSync(resolve(dataDir), { recursive: true, mode: 0o700 });
+    this.dataDir = realpathSync(resolve(dataDir));
+    protectLocalDataPath(this.dataDir, 0o700);
+    for (const file of ['state.sqlite', 'state.sqlite-wal', 'state.sqlite-shm']) {
+      protectLocalDataPath(join(this.dataDir, file), 0o600, { optional: true });
+    }
     this.lockPath = join(this.dataDir, 'owner.lock');
     this.ownerToken = randomUUID();
     this._acquireOwnership();
     try {
       this.db = new DatabaseSync(join(this.dataDir, 'state.sqlite'));
-      this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
-      CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(task_id,seq));
+      this._stmts = new Map();
+      this.mutationVersion = 0;
+      this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864;
+      CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL, event_seq INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS task_snapshots(task_id TEXT PRIMARY KEY, initial_snapshot TEXT, import_manifest TEXT);
+      CREATE TABLE IF NOT EXISTS workspace_turns(task_id TEXT, position INTEGER, data TEXT NOT NULL, PRIMARY KEY(task_id,position));
+      CREATE TABLE IF NOT EXISTS workspace_imports(batch TEXT, kind TEXT, ref TEXT, source TEXT, info TEXT NOT NULL, PRIMARY KEY(batch,kind,ref));
+      CREATE INDEX IF NOT EXISTS workspace_import_ref ON workspace_imports(kind,ref);
+      CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT, data TEXT NOT NULL, UNIQUE(task_id,seq));
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, task_id TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS local_state(key TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS learned_events(key TEXT PRIMARY KEY);
@@ -40,19 +62,139 @@ export class Store {
       CREATE INDEX IF NOT EXISTS source_applications_task ON source_applications(task_id);
       CREATE INDEX IF NOT EXISTS memories_scope_title ON memories(scope, lower(title));
       CREATE INDEX IF NOT EXISTS scheduled_runs_job ON scheduled_runs(job_id, started_at DESC);`);
+      // v0.3.5 safe additive migrations: dedicated tasks.event_seq + indexed events.type to eliminate monolithic blob write amplification & JSON-scan queries
+      try {
+        const taskCols = new Set(this.db.prepare('PRAGMA table_info(tasks)').all().map(c => c.name));
+        if (!taskCols.has('event_seq')) {
+          this.db.exec('ALTER TABLE tasks ADD COLUMN event_seq INTEGER NOT NULL DEFAULT 0;');
+          this.db.exec("UPDATE tasks SET event_seq = COALESCE(json_extract(data, '$.eventSeq'), 0) WHERE event_seq = 0;");
+        }
+        const evCols = new Set(this.db.prepare('PRAGMA table_info(events)').all().map(c => c.name));
+        if (!evCols.has('type')) {
+          this.db.exec('ALTER TABLE events ADD COLUMN type TEXT;');
+          this.db.exec("UPDATE events SET type = json_extract(data, '$.type') WHERE type IS NULL;");
+        }
+        this.db.exec('CREATE INDEX IF NOT EXISTS events_task_type_seq ON events(task_id, type, seq);');
+      } catch {}
+      // Memory 3.0 safe additive migration for bi-temporal lifecycle, importance & access reinforcement
+      try {
+        const memCols = new Set(this.db.prepare('PRAGMA table_info(memories)').all().map(c => c.name));
+        const migrations = [
+          ['kind', "ALTER TABLE memories ADD COLUMN kind TEXT NOT NULL DEFAULT 'fact'"],
+          ['importance', 'ALTER TABLE memories ADD COLUMN importance REAL NOT NULL DEFAULT 0.6'],
+          ['confidence', 'ALTER TABLE memories ADD COLUMN confidence REAL NOT NULL DEFAULT 0.85'],
+          ['access_count', 'ALTER TABLE memories ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0'],
+          ['last_accessed_at', 'ALTER TABLE memories ADD COLUMN last_accessed_at TEXT'],
+          ['valid_until', 'ALTER TABLE memories ADD COLUMN valid_until TEXT'],
+          ['superseded_by', 'ALTER TABLE memories ADD COLUMN superseded_by TEXT'],
+          ['source_task_id', 'ALTER TABLE memories ADD COLUMN source_task_id TEXT'],
+        ];
+        for (const [col, sql] of migrations) {
+          if (!memCols.has(col)) this.db.exec(sql);
+        }
+        this.db.exec('CREATE INDEX IF NOT EXISTS memories_active_scope ON memories(scope, valid_until, updated_at DESC);');
+      } catch {}
       this.hasMemoryFts = false;
       try {
-        this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id UNINDEXED, scope, title, content, tags);`);
+        const existingFts = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='memories_fts'").get();
+        if (existingFts?.sql && (!/scope\s+UNINDEXED/i.test(existingFts.sql) || !/porter/i.test(existingFts.sql))) {
+          this.db.exec('DROP TABLE IF EXISTS memories_fts;');
+        }
+        try {
+          this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id UNINDEXED, scope UNINDEXED, title, content, tags, tokenize='porter unicode61');`);
+        } catch {
+          this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id UNINDEXED, scope UNINDEXED, title, content, tags);`);
+        }
+        const activeMemCount = Number(this.db.prepare('SELECT COUNT(*) AS n FROM memories WHERE valid_until IS NULL').get()?.n || 0);
+        const ftsCount = Number(this.db.prepare('SELECT COUNT(*) AS n FROM memories_fts').get()?.n || 0);
+        if (activeMemCount !== ftsCount) {
+          this.db.exec('DELETE FROM memories_fts;');
+          const rows = this.db.prepare('SELECT id, scope, title, content, tags FROM memories WHERE valid_until IS NULL').all();
+          const ins = this.db.prepare('INSERT INTO memories_fts(id, scope, title, content, tags) VALUES(?, ?, ?, ?, ?)');
+          for (const r of rows) {
+            let tagText = '';
+            try { const arr = JSON.parse(r.tags); if (Array.isArray(arr)) tagText = arr.join(' '); } catch {}
+            ins.run(r.id, r.scope, r.title, r.content, tagText);
+          }
+        }
+        // Core secure_delete does not remove FTS5 delete-key remnants. Enable
+        // the index's separate setting and rebuild legacy segments once.
+        const secureFts = this.db.prepare("SELECT v FROM memories_fts_config WHERE k='secure-delete'").get()?.v === 1;
+        if (!secureFts) {
+          this.db.exec("INSERT INTO memories_fts(memories_fts, rank) VALUES('secure-delete', 1)");
+          if (existingFts) {
+            this.db.exec("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')");
+            this.checkpointDeletedData();
+          }
+        }
         this.hasMemoryFts = true;
       } catch {
         this.hasMemoryFts = false;
       }
+      // Memory 4.0: Lightweight SQLite Entity-Relation Graph + Optional Dense Embeddings + Full-History Chat FTS5
+      try {
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS memory_edges (
+            id TEXT PRIMARY KEY,
+            memory_id TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            relation TEXT NOT NULL,
+            object TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            valid_from TEXT NOT NULL,
+            valid_until TEXT
+          );
+          CREATE INDEX IF NOT EXISTS idx_memory_edges_subj ON memory_edges(subject, valid_until);
+          CREATE INDEX IF NOT EXISTS idx_memory_edges_obj ON memory_edges(object, valid_until);
+          CREATE INDEX IF NOT EXISTS idx_memory_edges_mem ON memory_edges(memory_id);
+          CREATE TABLE IF NOT EXISTS memory_embeddings (
+            memory_id TEXT PRIMARY KEY,
+            model TEXT NOT NULL,
+            dims INTEGER NOT NULL,
+            vector TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+        `);
+      } catch {}
+      this.hasChatFts = false;
+      this.chatRecallStatus = { state: 'not_checked' };
+      // One eligibility rule for live indexing, migration and the no-FTS
+      // fallback. The view stores no additional text. FTS hits also check the
+      // current task metadata and shared history rule before returning text.
+      this.db.exec(`CREATE VIEW IF NOT EXISTS chat_recall_events AS
+        SELECT e.* FROM events e JOIN tasks t ON t.id=e.task_id
+        WHERE coalesce(json_extract(t.data,'$.contextMode'),'unified') != 'clean'
+          AND coalesce(json_extract(t.data,'$.fixtureId'),0) IN (0, '')
+          AND coalesce(json_extract(t.data,'$.crewMember'),0) IN (0, '')
+          AND (e.type='user.message' OR (e.type='model.response' AND coalesce(json_extract(e.data,'$.data.superseded'),0) IN (0, '')))
+          AND NOT EXISTS (SELECT 1 FROM json_each(t.data,'$.historyExclusions') r
+            WHERE e.seq BETWEEN json_extract(r.value,'$[0]') AND json_extract(r.value,'$[1]'))`);
+      try {
+        const version = this.getLocalState('chatRecallIndex', null);
+        const exists = this._stmt("SELECT 1 FROM sqlite_master WHERE name='chat_turns_fts'").get();
+        this.transaction(() => {
+          // Rebuild the old derived index once: it used unrelated row IDs and
+          // could retain deleted or rewound text. Source events stay untouched.
+          if (version?.version !== 2 || !exists) {
+            this.db.exec('DROP TABLE IF EXISTS chat_turns_fts');
+            const complete = !this._stmt('SELECT 1 FROM events LIMIT 1').get();
+            this.setLocalState('chatRecallIndex', { version: 2, cursor: 0, complete });
+          }
+          this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chat_turns_fts USING fts5(task_id UNINDEXED, event_seq UNINDEXED, role UNINDEXED, created_at UNINDEXED, content, tokenize='porter unicode61');
+            INSERT INTO chat_turns_fts(chat_turns_fts, rank) VALUES('secure-delete', 1);`);
+        });
+        this.hasChatFts = true;
+        if (exists && version?.version !== 2) this.checkpointDeletedData();
+      } catch {
+        this.chatRecallStatus = { state: 'degraded', code: 'CHAT_RECALL_INDEX_UNAVAILABLE' };
+      }
+      for (const file of ['state.sqlite', 'state.sqlite-wal', 'state.sqlite-shm', 'owner.lock']) {
+        protectLocalDataPath(join(this.dataDir, file), 0o600, { optional: true });
+      }
     } catch (cause) { try { this.db?.close(); } catch {} this._releaseOwnership(); throw cause; }
-    for (const file of ['state.sqlite', 'state.sqlite-wal', 'state.sqlite-shm', 'owner.lock']) {
-      try { chmodSync(join(this.dataDir, file), 0o600); } catch {}
-    }
     this.closed = false;
     this._txDepth = 0;
+    this._scheduleChatBackfill();
   }
   _acquireOwnership() {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -99,8 +241,12 @@ export class Store {
       if (depth === 0) this.db.exec('BEGIN IMMEDIATE');
       else this.db.exec(`SAVEPOINT ${sp}`);
       const value = fn();
-      if (depth === 0) this.db.exec('COMMIT');
-      else this.db.exec(`RELEASE ${sp}`);
+      if (depth === 0) {
+        this.db.exec('COMMIT');
+        this.mutationVersion += 1;
+      } else {
+        this.db.exec(`RELEASE ${sp}`);
+      }
       return value;
     } catch (error) {
       try {
@@ -115,19 +261,96 @@ export class Store {
       this._txDepth = depth;
     }
   }
-  getTask(id) { return parse(this.db.prepare('SELECT data FROM tasks WHERE id=?').get(id)); }
+  _stmt(sql) {
+    let stmt = this._stmts.get(sql);
+    if (!stmt) {
+      stmt = this.db.prepare(sql);
+      this._stmts.set(sql, stmt);
+    }
+    return stmt;
+  }
+  _splitTaskForStorage(task) {
+    if (!task || typeof task !== 'object') return { slim: task, initialSnapshot: undefined, importManifest: undefined };
+    const { initialSnapshot, importManifest, ...slim } = task;
+    return { slim, initialSnapshot, importManifest };
+  }
+  _persistTaskSnapshots(taskId, initialSnapshot, importManifest) {
+    if (initialSnapshot === undefined && importManifest === undefined) return;
+    const prev = this._stmt('SELECT initial_snapshot, import_manifest FROM task_snapshots WHERE task_id=?').get(taskId);
+    const nextInit = initialSnapshot !== undefined ? (initialSnapshot === null ? null : json(initialSnapshot)) : (prev?.initial_snapshot ?? null);
+    const nextManifest = importManifest !== undefined ? (importManifest === null ? null : json(importManifest)) : (prev?.import_manifest ?? null);
+    this._stmt('INSERT INTO task_snapshots(task_id, initial_snapshot, import_manifest) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET initial_snapshot=excluded.initial_snapshot, import_manifest=excluded.import_manifest')
+      .run(taskId, nextInit, nextManifest);
+  }
+  _parseSnapshot(value, column) {
+    if (value == null) return undefined;
+    try { return JSON.parse(value); }
+    catch {
+      // Polling the same task must not flood the log or expose the damaged JSON.
+      this.snapshotWarnings ??= new Set();
+      if (!this.snapshotWarnings.has(column)) {
+        this.snapshotWarnings.add(column);
+        process.emitWarning(`Could not read a saved task's ${column}. Review the current files before applying changes.`, { code: 'TASK_SNAPSHOT_UNREADABLE' });
+      }
+      return undefined;
+    }
+  }
+  _hydrateTaskRow(row, { includeSnapshots = true } = {}) {
+    if (!row) return undefined;
+    const task = safeParse(row);
+    if (!task) return undefined;
+    if (row.event_seq !== undefined && row.event_seq !== null) {
+      task.eventSeq = Math.max(Number(task.eventSeq || 0), Number(row.event_seq || 0));
+    }
+    if (includeSnapshots) {
+      if (task.initialSnapshot === undefined && row.initial_snapshot != null) {
+        task.initialSnapshot = this._parseSnapshot(row.initial_snapshot, 'initial_snapshot');
+      }
+      if (task.importManifest === undefined && row.import_manifest != null) {
+        task.importManifest = this._parseSnapshot(row.import_manifest, 'import_manifest');
+      }
+    }
+    return task;
+  }
+  _getTaskSlim(id) {
+    const row = this._stmt('SELECT data, event_seq FROM tasks WHERE id=?').get(id);
+    return this._hydrateTaskRow(row, { includeSnapshots: false });
+  }
+  _loadTaskSnapshotField(taskId, column) {
+    const row = this._stmt(`SELECT ${column} AS val FROM task_snapshots WHERE task_id=?`).get(taskId);
+    return this._parseSnapshot(row?.val, column);
+  }
+  getTask(id) {
+    const row = this._stmt('SELECT t.data, t.event_seq, s.initial_snapshot, s.import_manifest FROM tasks t LEFT JOIN task_snapshots s ON s.task_id=t.id WHERE t.id=?').get(id);
+    return this._hydrateTaskRow(row, { includeSnapshots: true });
+  }
   requireTask(id) { const task = this.getTask(id); if (!task) throw Object.assign(new Error('Task not found'), { code: 'TASK_NOT_FOUND' }); return task; }
-  listTasks() { return this.db.prepare('SELECT data FROM tasks ORDER BY rowid DESC').all().map(safeParse).filter(Boolean); }
+  listTasks() {
+    return this._stmt("SELECT t.data, t.event_seq, s.initial_snapshot, s.import_manifest FROM tasks t LEFT JOIN task_snapshots s ON s.task_id=t.id ORDER BY COALESCE(json_extract(t.data, '$.lastMessageAt'), json_extract(t.data, '$.updatedAt'), json_extract(t.data, '$.createdAt')) DESC, t.rowid DESC")
+      .all().map(row => this._hydrateTaskRow(row, { includeSnapshots: true })).filter(Boolean);
+  }
+  listTaskSummaries() {
+    return this._stmt("SELECT json_remove(data, '$.initialSnapshot', '$.importManifest') AS data, event_seq FROM tasks ORDER BY COALESCE(json_extract(data, '$.lastMessageAt'), json_extract(data, '$.updatedAt'), json_extract(data, '$.createdAt')) DESC, rowid DESC")
+      .all().map(row => this._hydrateTaskRow(row, { includeSnapshots: false })).filter(Boolean);
+  }
+  hasNativeFileEdits(taskId) {
+    return Boolean(this._stmt("SELECT 1 FROM events WHERE task_id=? AND type='tool.completed' AND json_extract(data,'$.data.name') IN ('repo.write','repo.patch') LIMIT 1").get(taskId));
+  }
+  hasRemovedMessage(taskId, messageId) {
+    return Boolean(this._stmt("SELECT 1 FROM events WHERE task_id=? AND type='user.message.removed' AND json_extract(data,'$.data.id')=? LIMIT 1").get(taskId, messageId));
+  }
   createTask(task) {
     return this.transaction(() => {
-      // This check belongs in the same transaction as insertion: concurrent callers
-      // may both have awaited filesystem capture before arriving here.
-      for (const existing of this.listTasks()) {
+      // Lightweight indexed/columnar workspace-overlap check (never parses full task snapshots under BEGIN IMMEDIATE)
+      const existingRows = this._stmt("SELECT id, json_extract(data,'$.workspace') AS workspace, json_extract(data,'$.status') AS status, json_extract(data,'$.editorSession.id') AS editor, json_extract(data,'$.pendingApproval.id') AS approval FROM tasks").all();
+      for (const existing of existingRows) {
+        if (!existing.workspace || !task.workspace) continue;
         const overlaps = existing.workspace === task.workspace || existing.workspace.startsWith(task.workspace + sep) || task.workspace.startsWith(existing.workspace + sep);
         if (!overlaps) continue;
         const unresolved = this.getOperations(existing.id).some(operation => !['succeeded', 'failed'].includes(operation.status));
         const crewOwns = ['preparing','running','verifying','applying','ready','paused'].includes(this.latestCrew(existing.id)?.status);
-        if (!['completed', 'cancelled'].includes(existing.status) || unresolved || crewOwns) throw Object.assign(new Error('Another unfinished task owns this workspace or an overlapping directory.'), { code: 'WORKSPACE_BUSY' });
+        const steppedAside = task.editorSession && existing.editor && editorChatAtRest(existing.status, existing.approval);
+        if ((!['completed', 'cancelled'].includes(existing.status) && !steppedAside) || unresolved || crewOwns) throw Object.assign(new Error('Another unfinished task owns this workspace or an overlapping directory.'), { code: 'WORKSPACE_BUSY' });
       }
       if (task.crewMember) {
         const crew = this.getCrew(task.crewMember.runId), parent = crew && this.requireTask(crew.parentId);
@@ -136,18 +359,94 @@ export class Store {
         task.providerNotBefore = { ...(parent.providerNotBefore || {}) };
         this._writeCrew(crew);
       }
-      this.db.prepare('INSERT INTO tasks(id,data) VALUES(?,?)').run(task.id, json(task));
+      const { slim, initialSnapshot, importManifest } = this._splitTaskForStorage(task);
+      const initSeq = Number(slim.eventSeq || 0);
+      this._stmt('INSERT INTO tasks(id,data,event_seq) VALUES(?,?,?)').run(task.id, json(slim), initSeq);
+      this._persistTaskSnapshots(task.id, initialSnapshot, importManifest);
       this._appendEvent(task.id, 'task.created', { title: task.title });
       return this.getTask(task.id);
     });
   }
+  _writeChatRecallRow(row) {
+    const ev = JSON.parse(row.data);
+    const text = row.type === 'model.response' ? ev.data?.response?.text : ev.data?.message;
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (clean.length < 4) return;
+    this._stmt('INSERT OR REPLACE INTO chat_turns_fts(rowid, task_id, event_seq, role, created_at, content) VALUES(?, ?, ?, ?, ?, ?)')
+      .run(row.id, row.task_id, row.seq, row.type === 'model.response' ? 'assistant' : 'user', String(ev.time || ''), clean.slice(0, 6000));
+  }
+  _indexChatTurnEvent(eventId, type) {
+    if (!this.hasChatFts || !['user.message', 'model.response'].includes(type)) return;
+    try {
+      const row = this._stmt('SELECT * FROM chat_recall_events WHERE id=?').get(eventId);
+      if (row) this._writeChatRecallRow(row);
+    } catch {
+      // Preserve the user's message, but leave a durable repair cursor instead
+      // of silently declaring a partially indexed history complete.
+      this._restartChatBackfill();
+      this.chatRecallStatus = { state: 'degraded', code: 'CHAT_RECALL_INDEX_UNAVAILABLE' };
+    }
+  }
+  removeChatTurnsFromFts(taskId) {
+    if (!taskId) return;
+    if (this.hasChatFts || this._stmt("SELECT 1 FROM sqlite_master WHERE name='chat_turns_fts'").get()) {
+      const condition = this.getLocalState('chatRecallIndex', null)?.version === 2
+        ? 'rowid IN (SELECT id FROM events WHERE task_id=?)' : 'task_id=?';
+      this._stmt(`DELETE FROM chat_turns_fts WHERE ${condition}`).run(taskId);
+    }
+  }
+  clearChatRecall() {
+    clearImmediate(this._chatBackfill);
+    this._chatBackfill = null;
+    if (this.hasChatFts || this._stmt("SELECT 1 FROM sqlite_master WHERE name='chat_turns_fts'").get()) this.db.exec('DELETE FROM chat_turns_fts');
+    this.setLocalState('chatRecallIndex', { version: 2, cursor: 0, complete: false });
+    this.chatRecallStatus = { state: 'not_checked' };
+  }
+  _restartChatBackfill() {
+    this.setLocalState('chatRecallIndex', { version: 2, cursor: 0, complete: false });
+    this._scheduleChatBackfill();
+  }
+  _scheduleChatBackfill() {
+    if (this.closed || !this.hasChatFts || this._chatBackfill) return;
+    this._chatBackfill = setImmediate(() => {
+      this._chatBackfill = null;
+      this._ensureChatFtsBackfilled();
+    });
+    this._chatBackfill.unref?.();
+  }
+  _ensureChatFtsBackfilled() {
+    if (!this.hasChatFts || this.closed) return;
+    try {
+      const state = this.getLocalState('chatRecallIndex', { version: 2, cursor: 0, complete: false });
+      if (state.complete) { this.chatRecallStatus = { state: 'healthy' }; return; }
+      // Bound each event-loop slice. Persist progress atomically with indexed
+      // rows, and key rows by source event ID so live writes/restarts are safe.
+      const batch = this._stmt('SELECT id FROM events WHERE id>? ORDER BY id LIMIT 250').all(state.cursor);
+      const cursor = Number(batch.at(-1)?.id || state.cursor);
+      const complete = batch.length < 250;
+      this.transaction(() => {
+        const rows = this._stmt(`SELECT v.* FROM chat_recall_events v WHERE v.id>? AND v.id<=?
+          AND NOT EXISTS (SELECT 1 FROM chat_turns_fts f WHERE f.rowid=v.id)
+          ORDER BY v.id`).all(state.cursor, cursor);
+        for (const row of rows) this._writeChatRecallRow(row);
+        this.setLocalState('chatRecallIndex', { version: 2, cursor, complete });
+      });
+      this.chatRecallStatus = { state: complete ? 'healthy' : 'indexing' };
+      if (!complete) this._scheduleChatBackfill();
+    } catch {
+      // No hot retry loop and no private database error in UI/API diagnostics.
+      this.chatRecallStatus = { state: 'degraded', code: 'CHAT_RECALL_INDEX_UNAVAILABLE' };
+    }
+  }
   _appendEvent(taskId, type, data = {}, time = new Date().toISOString()) {
-    const task = this.requireTask(taskId);
-    const seq = (task.eventSeq || 0) + 1;
+    // Fast path: increment dedicated tasks.event_seq with zero tasks.data JSON parsing or blob rewrite.
+    const row = this._stmt('SELECT event_seq FROM tasks WHERE id=?').get(taskId);
+    if (!row) throw Object.assign(new Error('Task not found'), { code: 'TASK_NOT_FOUND' });
+    const seq = Number(row.event_seq || 0) + 1;
     const event = { taskId, seq, type, time, data };
-    const inserted = this.db.prepare('INSERT INTO events(task_id,seq,data) VALUES(?,?,?)').run(taskId, seq, json(event));
-    task.eventSeq = seq;
-    this.db.prepare('UPDATE tasks SET data=? WHERE id=?').run(json(task), taskId);
+    const inserted = this._stmt('INSERT INTO events(task_id,seq,type,data) VALUES(?,?,?,?)').run(taskId, seq, type, json(event));
+    this._stmt('UPDATE tasks SET event_seq=? WHERE id=?').run(seq, taskId);
+    this._indexChatTurnEvent(Number(inserted.lastInsertRowid), type);
     return { id: Number(inserted.lastInsertRowid), ...event };
   }
   appendEvent(taskId, type, data = {}) { return this.transaction(() => this._appendEvent(taskId, type, data)); }
@@ -160,39 +459,149 @@ export class Store {
     });
   }
   updateTask(id, mutate, type, data = {}) {
-    return this.transaction(() => {
-      const task = this.requireTask(id);
+    let recallChanged = false;
+    const result = this.transaction(() => {
+      // Load slim task row without LEFT JOINing multi-MB task_snapshots.
+      // Attach lazy getters/setters so task_snapshots is ONLY read if mutate() accesses it,
+      // and ONLY written if mutate() actually sets/replaces initialSnapshot or importManifest!
+      const task = this._getTaskSlim(id);
+      if (!task) throw Object.assign(new Error('Task not found'), { code: 'TASK_NOT_FOUND' });
+      const recallPolicy = t => json([t.contextMode === 'clean', t.fixtureId, t.crewMember, t.historyExclusions || []]);
+      const previousRecallPolicy = recallPolicy(task);
+      let initLoaded = Object.hasOwn(task, 'initialSnapshot');
+      let initVal = task.initialSnapshot;
+      let initDirty = initLoaded; // migrate legacy inline initialSnapshot out of tasks.data if present
+      let manifestLoaded = Object.hasOwn(task, 'importManifest');
+      let manifestVal = task.importManifest;
+      let manifestDirty = manifestLoaded;
+      Object.defineProperty(task, 'initialSnapshot', {
+        configurable: true,
+        enumerable: false,
+        get: () => {
+          if (!initLoaded) { initVal = this._loadTaskSnapshotField(id, 'initial_snapshot'); initLoaded = true; }
+          return initVal;
+        },
+        set: (v) => { initVal = v; initLoaded = true; initDirty = true; },
+      });
+      Object.defineProperty(task, 'importManifest', {
+        configurable: true,
+        enumerable: false,
+        get: () => {
+          if (!manifestLoaded) { manifestVal = this._loadTaskSnapshotField(id, 'import_manifest'); manifestLoaded = true; }
+          return manifestVal;
+        },
+        set: (v) => { manifestVal = v; manifestLoaded = true; manifestDirty = true; },
+      });
+      const prevVersion = task.version || 0;
       const updated = mutate(task) || task;
+      const returnedDifferent = updated !== task;
+      const nextInit = returnedDifferent && Object.hasOwn(updated, 'initialSnapshot') ? updated.initialSnapshot : (initDirty ? initVal : undefined);
+      const nextManifest = returnedDifferent && Object.hasOwn(updated, 'importManifest') ? updated.importManifest : (manifestDirty ? manifestVal : undefined);
       updated.id = id;
-      updated.version = (task.version || 0) + 1;
+      updated.version = prevVersion + 1;
       updated.updatedAt = new Date().toISOString();
-      this.db.prepare('UPDATE tasks SET data=? WHERE id=?').run(json(updated), id);
-      if (type) this._appendEvent(id, type, typeof data === 'function' ? data(updated) : data);
-      return this.getTask(id);
+      const latestSeqRow = this._stmt('SELECT event_seq FROM tasks WHERE id=?').get(id);
+      updated.eventSeq = Math.max(Number(updated.eventSeq || 0), Number(latestSeqRow?.event_seq || 0));
+      let insertedEventId;
+      if (type) {
+        const seq = (updated.eventSeq || 0) + 1;
+        const payload = typeof data === 'function' ? data(updated) : data;
+        const event = { taskId: id, seq, type, time: updated.updatedAt, data: payload };
+        insertedEventId = Number(this._stmt('INSERT INTO events(task_id,seq,type,data) VALUES(?,?,?,?)').run(id, seq, type, json(event)).lastInsertRowid);
+        updated.eventSeq = seq;
+      }
+      const { slim } = this._splitTaskForStorage(updated);
+      this._stmt('UPDATE tasks SET data=?, event_seq=? WHERE id=?').run(json(slim), Number(updated.eventSeq || 0), id);
+      recallChanged = previousRecallPolicy !== recallPolicy(updated);
+      if (recallChanged) {
+        // Cleanup shares the source update's transaction. A failure leaves the
+        // previous owner state visible and retryable, never a false success.
+        this.removeChatTurnsFromFts(id);
+        this._restartChatBackfill();
+      }
+      if (insertedEventId) this._indexChatTurnEvent(insertedEventId, type);
+      if (nextInit !== undefined || nextManifest !== undefined) {
+        this._persistTaskSnapshots(id, nextInit, nextManifest);
+      }
+      // Return plain object with lazy-safe snapshot access if caller inspects it immediately
+      if (nextInit !== undefined) slim.initialSnapshot = nextInit;
+      else if (initLoaded && initVal !== undefined) slim.initialSnapshot = initVal;
+      else Object.defineProperty(slim, 'initialSnapshot', {
+        configurable: true,
+        enumerable: false,
+        get: () => {
+          if (!initLoaded && !this.closed) { initVal = this._loadTaskSnapshotField(id, 'initial_snapshot'); initLoaded = true; }
+          return initVal;
+        },
+      });
+      if (nextManifest !== undefined) slim.importManifest = nextManifest;
+      else if (manifestLoaded && manifestVal !== undefined) slim.importManifest = manifestVal;
+      else Object.defineProperty(slim, 'importManifest', {
+        configurable: true,
+        enumerable: false,
+        get: () => {
+          if (!manifestLoaded && !this.closed) { manifestVal = this._loadTaskSnapshotField(id, 'import_manifest'); manifestLoaded = true; }
+          return manifestVal;
+        },
+      });
+      return slim;
     });
+    if (recallChanged) this.checkpointDeletedData();
+    return result;
   }
   getEvents(taskId, after = 0) {
-    return this.db.prepare('SELECT id,data FROM events WHERE task_id=? AND seq>? ORDER BY seq').all(taskId, Number(after) || 0).map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
+    return this._stmt('SELECT id,data FROM events WHERE task_id=? AND seq>? ORDER BY seq').all(taskId, Number(after) || 0).map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
   }
   getRecentEvents(taskId, limit = 80) {
     const count = Math.max(1, Math.min(1000, Math.trunc(limit) || 80));
-    return this.db.prepare('SELECT id,data FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?').all(taskId, count).reverse().map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
+    return this._stmt('SELECT id,data FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?').all(taskId, count).reverse().map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
   }
-  latestModelResponse(taskId) {
-    const row = this.db.prepare(`SELECT json_extract(data,'$.data.response') AS reply FROM events
-      WHERE task_id=? AND json_extract(data,'$.type')='model.response'
+  getTimelineEvents(taskId, recentLimit = 200, messageLimit = 120) {
+    const recent = this.getRecentEvents(taskId, recentLimit);
+    const msgCap = Math.max(1, Math.min(500, Math.trunc(messageLimit) || 120));
+    const convoRows = this._stmt(`SELECT id,data FROM events WHERE task_id=? AND (
+      type IN ('user.message','user.messages.applied','model.interrupted','conclave.completed','advisor.interjection','task.created')
+      OR (
+        type='model.response'
+        AND coalesce(json_extract(data,'$.data.superseded'),0)=0
+        AND length(trim(coalesce(json_extract(data,'$.data.response.text'),json_extract(data,'$.data.text'),'')))>0
+      )
+    ) ORDER BY seq DESC LIMIT ?`).all(taskId, msgCap);
+    const bySeq = new Map();
+    for (const row of convoRows) {
+      const ev = { id: Number(row.id), ...JSON.parse(row.data) };
+      bySeq.set(ev.seq ?? ev.id, ev);
+    }
+    for (const ev of recent) bySeq.set(ev.seq ?? ev.id, ev);
+    return [...bySeq.values()].sort((a, b) => (a.seq ?? a.id) - (b.seq ?? b.id));
+  }
+  // Worker conversations live in the existing task journal. Keep them out of the hot Stage poll.
+  getConclaveTurns(taskId, runId, role, before = 0, limit = 24) {
+    return this._stmt(`SELECT seq,data FROM events WHERE task_id=? AND seq < ?
+      AND type IN ('subagent.completed','conclave.worker_paused','conclave.delegated','conclave.steered')
+      AND json_extract(data,'$.data.conclaveRunId')=? AND json_extract(data,'$.data.role')=?
+      ORDER BY seq DESC LIMIT ?`).all(taskId, before || Number.MAX_SAFE_INTEGER, runId, role, limit)
+      .reverse().map(row => JSON.parse(row.data));
+  }
+  latestModelResponse(taskId, { forRecall = false } = {}) {
+    const row = this._stmt(`SELECT json_extract(data,'$.data.response') AS reply FROM ${forRecall ? 'chat_recall_events' : 'events'}
+      WHERE task_id=? AND type='model.response'
       AND coalesce(json_extract(data,'$.data.superseded'),0)=0 ORDER BY seq DESC LIMIT 1`).get(taskId);
     return row?.reply ? JSON.parse(row.reply) : null;
   }
   searchEvents(taskId, { query = '', afterSeq = 0, limit = 10 } = {}) {
     // Search only this task. Exclude retrieval traffic so earlier excerpts do not
     // recursively become the principal search results.
-    const rows = this.db.prepare(`SELECT id, seq, json_extract(data,'$.type') AS type,
+    const rows = this._stmt(`WITH portable AS (
+      SELECT id, seq, ${portableEventJsonSql} AS data FROM events
+      WHERE task_id=? AND seq>? AND (?='' OR instr(lower(data),lower(?))>0)
+      AND instr(data,'"name":"task.history"')=0
+    ) SELECT id, seq, json_extract(data,'$.type') AS type,
       json_extract(data,'$.time') AS time, length(data) AS total_chars,
       CASE WHEN ?='' THEN 1 ELSE MAX(1,instr(lower(data),lower(?))-120) END AS snippet_start,
       substr(data,CASE WHEN ?='' THEN 1 ELSE MAX(1,instr(lower(data),lower(?))-120) END,1600) AS snippet
-      FROM events WHERE task_id=? AND seq>? AND (?='' OR instr(lower(data),lower(?))>0)
-      AND instr(data,'"name":"task.history"')=0 ORDER BY seq LIMIT ?`).all(query, query, query, query, taskId, afterSeq, query, query, limit + 1);
+      FROM portable WHERE (?='' OR instr(lower(data),lower(?))>0)
+      ORDER BY seq LIMIT ?`).all(taskId, afterSeq, query, query, query, query, query, query, query, query, limit + 1);
     const events = [];
     let bytes = 0;
     for (const row of rows.slice(0, limit)) {
@@ -204,21 +613,231 @@ export class Store {
       if (bytes + itemBytes > 14 * 1024 && events.length) break;
       events.push(event); bytes += itemBytes;
     }
-    return { ok: true, events, nextAfterSeq: events.at(-1)?.seq ?? afterSeq, hasMore: rows.length > events.length, truncated: rows.length > events.length || events.some(event => event.truncated), excludedRetrievalTraffic: true };
+    // Keep the byte guard above for multibyte text. Never let the context
+    // builder replace the whole page with a truncation notice.
+    const page = { ok: true, events, nextAfterSeq: events.at(-1)?.seq ?? afterSeq, hasMore: rows.length > events.length, truncated: rows.length > events.length || events.some(event => event.truncated), excludedRetrievalTraffic: true };
+    while (events.length > 1 && json(page).length > TOOL_RESULT_CHAR_LIMIT) {
+      events.pop();
+      page.nextAfterSeq = events.at(-1).seq;
+      page.hasMore = true;
+      page.truncated = true;
+    }
+    return page;
   }
-  getOperation(id) { return parse(this.db.prepare('SELECT data FROM operations WHERE id=?').get(id)); }
-  getCrew(id) { return parse(this.db.prepare('SELECT data FROM crews WHERE id=?').get(id)); }
-  latestCrew(parentId) { return parse(this.db.prepare('SELECT data FROM crews WHERE parent_id=? ORDER BY rowid DESC LIMIT 1').get(parentId)); }
-  listCrews() { return this.db.prepare('SELECT data FROM crews ORDER BY rowid').all().map(safeParse).filter(Boolean); }
-  listCrewsForParent(parentId) { return this.db.prepare('SELECT data FROM crews WHERE parent_id=? ORDER BY rowid').all(parentId).map(safeParse).filter(Boolean); }
+  searchPastConversations({ query = '', excludeTaskId = null, limit = 12, maxExcerptChars = 480, nowMs = Date.now() } = {}) {
+    const cap = Math.max(1, Math.min(20, Math.trunc(Number(limit) || 12)));
+    const excerptCap = Math.max(120, Math.min(1000, Math.trunc(Number(maxExcerptChars) || 480)));
+    const temporal = parseTemporalFilter(query, nowMs);
+    if (temporal && !(temporal.afterMs < temporal.beforeMs)) return [];
+    const windowStart = temporal && new Date(temporal.afterMs).toISOString();
+    const windowEnd = temporal && new Date(temporal.beforeMs).toISOString();
+    const cleanedQuery = temporal ? String(query || '').toLowerCase().replace(temporal.label, ' ') : String(query || '');
+    const STOP = new Set([
+      'the', 'and', 'for', 'that', 'this', 'with', 'from', 'have', 'your', 'about', 'what', 'when',
+      'where', 'which', 'would', 'could', 'should', 'just', 'into', 'more', 'some', 'than', 'then',
+      'them', 'they', 'were', 'been', 'will', 'make', 'like', 'also', 'only', 'very', 'please',
+      'help', 'can', 'you', 'our', 'are', 'not', 'but', 'how', 'why', 'who', 'all', 'any', 'its',
+      'out', 'use', 'did', 'does', 'was', 'has', 'had', 'get', 'got', 'now', 'see', 'try', 'let',
+      'today', 'yesterday', 'week', 'month', 'days', 'hours', 'last', 'past',
+    ]);
+    const rawTokens = cleanedQuery
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}_/-]+/gu, ' ')
+      .split(/\s+/)
+      .filter(w => w.length >= 3 && !STOP.has(w));
+    const tokens = [...new Set(rawTokens)].slice(0, 12);
+    if (!tokens.length && !temporal && cleanedQuery.trim()) return [];
+    const summaries = this.listTaskSummaries();
+    const eligible = new Map();
+    for (const s of summaries) {
+      if (!s || !s.id || s.id === excludeTaskId || s.fixtureId || s.crewMember || s.contextMode === 'clean') continue;
+      eligible.set(s.id, s);
+    }
+    if (!eligible.size) return [];
+
+    const formatAge = iso => {
+      const ms = Date.parse(iso || '');
+      if (!Number.isFinite(ms)) return '';
+      const diffMin = Math.max(0, Math.round((nowMs - ms) / 60000));
+      if (diffMin < 60) return diffMin <= 1 ? 'just now' : `${diffMin}m ago`;
+      const diffHr = Math.round(diffMin / 60);
+      if (diffHr < 24) return `${diffHr}h ago`;
+      const diffDay = Math.round(diffHr / 24);
+      return diffDay === 1 ? 'yesterday' : `${diffDay}d ago`;
+    };
+    const extractSummaryText = s => {
+      if (typeof s.workingSummary === 'string') return s.workingSummary;
+      const sem = s.workingSummary?.semantic;
+      if (!sem || typeof sem !== 'object') return s.workingSummary?.summary || '';
+      const parts = [];
+      if (typeof sem.goalAndState === 'string' && sem.goalAndState.trim()) parts.push(sem.goalAndState.trim());
+      if (Array.isArray(sem.decisions) && sem.decisions.length) parts.push(`Decisions: ${sem.decisions.slice(0, 3).join('; ')}`);
+      return parts.join(' · ');
+    };
+    const scoreField = (text, weight) => {
+      if (!text || !tokens.length) return 0;
+      const hay = String(text).toLowerCase();
+      let hits = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) hits += 1;
+      }
+      if (!hits) return 0;
+      return weight * (hits / Math.sqrt(tokens.length));
+    };
+
+    // Bounded BM25 candidate retrieval; source eligibility is maintained in the
+    // same transaction as history changes. Recheck current metadata/ranges on
+    // the small result set instead of joining every FTS match to its event JSON.
+    const eventHitsByTask = new Map();
+    if (tokens.length) {
+      if (this.hasChatFts) {
+        this._ensureChatFtsBackfilled();
+        const ftsTerms = tokens.slice(0, 8).map(t => `"${t.replace(/"/g, '')}"`);
+        const ftsExpr = ftsTerms.join(' OR ');
+        try {
+          const rows = this._stmt(`
+            SELECT task_id, event_seq, created_at, content, bm25(chat_turns_fts) AS rank
+            FROM chat_turns_fts WHERE chat_turns_fts MATCH ? AND task_id != ?
+            ${temporal ? 'AND created_at >= ? AND created_at < ?' : ''}
+            ORDER BY rank ASC LIMIT 120
+          `).all(ftsExpr, excludeTaskId || '', ...(temporal ? [windowStart, windowEnd] : []));
+          for (const row of rows) {
+            const source = eligible.get(row.task_id);
+            if (!source || !isHistoryEventActive(source, row.event_seq)) continue;
+            const clean = String(row.content || '').replace(/\s+/g, ' ').trim();
+            if (!clean) continue;
+            const prev = eventHitsByTask.get(row.task_id) || { hits: 0, bm25Boost: 0, snippet: '' };
+            prev.hits += 1;
+            if (!prev.time) prev.time = row.created_at;
+            const bm25Score = Number.isFinite(row.rank) ? 1 + Math.min(3.5, Math.abs(row.rank)) : 1.0;
+            prev.bm25Boost = Math.max(prev.bm25Boost, bm25Score);
+            if (!prev.snippet) {
+              const lower = clean.toLowerCase();
+              let idx = -1;
+              for (const tok of tokens) {
+                const pos = lower.indexOf(tok);
+                if (pos >= 0 && (idx < 0 || pos < idx)) idx = pos;
+              }
+              const start = idx > 60 ? Math.max(0, idx - 60) : 0;
+              prev.snippet = (start > 0 ? '…' : '') + clean.slice(start, start + excerptCap);
+            }
+            eventHitsByTask.set(row.task_id, prev);
+          }
+        } catch { this.chatRecallStatus = { state: 'degraded', code: 'CHAT_RECALL_INDEX_UNAVAILABLE' }; }
+      }
+      if (!this.hasChatFts || this.chatRecallStatus.state === 'degraded') {
+        const probeTokens = [...tokens].sort((a, b) => b.length - a.length).slice(0, 4);
+        for (const tok of probeTokens) {
+          try {
+            const rows = this._stmt(`
+              SELECT task_id, time, text FROM (
+                SELECT task_id, json_extract(data, '$.time') AS time,
+                  CASE type WHEN 'model.response' THEN json_extract(data, '$.data.response.text')
+                    ELSE json_extract(data, '$.data.message') END AS text
+                FROM chat_recall_events WHERE task_id != ?
+                ORDER BY id DESC LIMIT 3000
+              )
+              WHERE instr(lower(text), ?) > 0
+              ${temporal ? 'AND time >= ? AND time < ?' : ''}
+              LIMIT 80
+            `).all(excludeTaskId || '', tok, ...(temporal ? [windowStart, windowEnd] : []));
+            for (const row of rows) {
+              if (!eligible.has(row.task_id)) continue;
+              const clean = String(row.text || '').replace(/\s+/g, ' ').trim();
+              if (!clean) continue;
+              const prev = eventHitsByTask.get(row.task_id) || { hits: 0, bm25Boost: 0, snippet: '' };
+              prev.hits += 1;
+              if (!prev.time) prev.time = row.time;
+              if (!prev.snippet) {
+                const idx = clean.toLowerCase().indexOf(tok);
+                const start = idx > 60 ? Math.max(0, idx - 60) : 0;
+                prev.snippet = (start > 0 ? '…' : '') + clean.slice(start, start + excerptCap);
+              }
+              eventHitsByTask.set(row.task_id, prev);
+            }
+          } catch {}
+        }
+      }
+    }
+
+    // A missing dated match is a miss. Never widen the owner's time window.
+    const scored = [];
+    for (const [id, s] of eligible) {
+      const evHit = eventHitsByTask.get(id);
+      const chatTime = s.lastMessageAt || s.updatedAt || s.createdAt;
+      const chatMs = Date.parse(chatTime || '');
+      const inRange = !temporal || (chatMs >= temporal.afterMs && chatMs < temporal.beforeMs);
+      if (!inRange && !evHit) continue;
+      const matchedAt = temporal && evHit ? evHit.time : chatTime;
+      const ts = Date.parse(matchedAt || '');
+      const title = typeof s.title === 'string' ? s.title.trim() : '';
+      const objective = inRange && typeof s.objective === 'string' ? s.objective.replace(/\s+/g, ' ').trim() : '';
+      const digest = !inRange ? '' : extractSummaryText(s).replace(/\s+/g, ' ').trim();
+      const project = s.sourcePath ? (String(s.sourcePath).split(/[\\/]+/).filter(Boolean).pop() || '') : '';
+      const followupText = inRange && Array.isArray(s.followups)
+        ? s.followups.slice(-5).map(f => String(f?.message || '')).join(' ')
+        : '';
+      let score = 0;
+      if (tokens.length) {
+        score += scoreField(title, 3.2);
+        score += scoreField(digest, 2.5);
+        score += scoreField(objective, 2.2);
+        score += scoreField(followupText, 1.8);
+        score += scoreField(project, 1.6);
+        if (evHit) score += Math.min(4.5, (evHit.bm25Boost || 0) + evHit.hits * 0.85);
+        if (score <= 0) continue;
+      } else {
+        score = 1;
+      }
+      const ageDays = Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 86400000) : 30;
+      const recency = 1 + (0.35 / (1 + ageDays / 14));
+      scored.push({
+        id,
+        title: (title || objective || 'Untitled chat').slice(0, 90),
+        age: formatAge(matchedAt),
+        project,
+        score: Math.round(score * recency * 1000) / 1000,
+        objective: objective.slice(0, 200),
+        digest: digest.slice(0, 320),
+        matchedSnippet: evHit?.snippet || '',
+      });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const top = scored.slice(0, cap);
+    return top.map(item => {
+      let excerpt = item.matchedSnippet;
+      if (!excerpt && !temporal) {
+        try {
+          const reply = this.latestModelResponse(item.id, { forRecall: true });
+          const replyText = String(reply?.text || '').replace(/\s+/g, ' ').trim();
+          if (replyText) excerpt = replyText.slice(0, excerptCap);
+        } catch {}
+      }
+      return {
+        id: item.id,
+        title: item.title,
+        age: item.age,
+        ...(item.project ? { project: item.project } : {}),
+        score: item.score,
+        ...(item.digest ? { digest: item.digest } : (item.objective ? { digest: item.objective } : {})),
+        ...(excerpt ? { excerpt: excerpt.slice(0, excerptCap) } : {}),
+      };
+    });
+  }
+  getOperation(id) { return parse(this._stmt('SELECT data FROM operations WHERE id=?').get(id)); }
+  getCrew(id) { return parse(this._stmt('SELECT data FROM crews WHERE id=?').get(id)); }
+  latestCrew(parentId) { return parse(this._stmt('SELECT data FROM crews WHERE parent_id=? ORDER BY rowid DESC LIMIT 1').get(parentId)); }
+  listCrews() { return this._stmt('SELECT data FROM crews ORDER BY rowid').all().map(safeParse).filter(Boolean); }
+  listCrewsForParent(parentId) { return this._stmt('SELECT data FROM crews WHERE parent_id=? ORDER BY rowid').all(parentId).map(safeParse).filter(Boolean); }
   _writeCrew(crew) {
     crew.updatedAt = new Date().toISOString();
-    this.db.prepare('INSERT INTO crews(id,parent_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(crew.id, crew.parentId, json(crew));
+    this._stmt('INSERT INTO crews(id,parent_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(crew.id, crew.parentId, json(crew));
     return crew;
   }
   _writeTask(task) {
     task.version = (task.version || 0) + 1; task.updatedAt = new Date().toISOString();
-    this.db.prepare('UPDATE tasks SET data=? WHERE id=?').run(json(task), task.id);
+    const { slim } = this._splitTaskForStorage(task);
+    this._stmt('UPDATE tasks SET data=?, event_seq=? WHERE id=?').run(json(slim), Number(task.eventSeq || 0), task.id);
     return task;
   }
   putCrew(crew, eventType) {
@@ -245,15 +864,38 @@ export class Store {
       return this.getTask(child.id);
     });
   }
-  recordProviderDelay(taskId, providerKey, retryAt) {
+  reserveCrewSubagentCall(taskId) {
+    return this.transaction(() => {
+      const child = this.getTask(taskId);
+      if (!child?.crewMember) return false;
+      const crew = this.getCrew(child.crewMember.runId);
+      const parent = crew && this.getTask(crew.parentId);
+      if (!crew || !parent || !['running', 'verifying'].includes(crew.status) || parent.epoch !== crew.parentEpoch || !Object.values(crew.members).includes(child.id)) return false;
+      if (Date.now() >= crew.deadlineAt) return false;
+      if (crew.calls >= crew.maxCalls || parent.calls >= parent.policy.maxCalls || child.calls >= child.policy.maxCalls) return false;
+      child.calls += 1;
+      parent.calls += 1;
+      crew.calls += 1;
+      this._writeTask(child);
+      this._writeTask(parent);
+      this._writeCrew(crew);
+      return true;
+    });
+  }
+  recordProviderDelay(taskId, providerKeys, retryAt) {
+    const keys = Array.isArray(providerKeys) ? providerKeys : [providerKeys];
     return this.transaction(() => {
       const task = this.requireTask(taskId);
       const targets = [task, ...(task.crewMember ? [this.requireTask(task.crewMember.parentId)] : [])];
       for (const target of targets) {
         target.providerNotBefore ||= {};
-        target.providerNotBefore[providerKey] = Math.max(target.providerNotBefore[providerKey] || 0, retryAt);
+        for (const providerKey of keys) {
+          target.providerNotBefore[providerKey] = Math.max(target.providerNotBefore[providerKey] || 0, retryAt);
+        }
         this._writeTask(target);
-        this._appendEvent(target.id, 'provider.wait_recorded', { providerKey, retryAt: target.providerNotBefore[providerKey], workerId: task.id });
+        for (const providerKey of keys) {
+          this._appendEvent(target.id, 'provider.wait_recorded', { providerKey, retryAt: target.providerNotBefore[providerKey], workerId: task.id });
+        }
       }
       return this.getTask(taskId);
     });
@@ -272,9 +914,14 @@ export class Store {
   }
   adoptCrew(crewId, workspace, verification) {
     return this.transaction(() => {
-      const crew = this.getCrew(crewId), parent = this.requireTask(crew.parentId);
+      const crew = this.getCrew(crewId);
+      if (!crew) throw Object.assign(new Error('Crew not found.'), { code: 'CREW_STALE_PARENT' });
+      const parent = this.requireTask(crew.parentId);
+      if (parent.workspaceMode === 'live_ro') throw Object.assign(new Error('Cannot adopt crew candidate into a read-only live workspace.'), { code: 'WORKSPACE_READ_ONLY', boundaryCategory: 'workspace_scope' });
       if (crew.status !== 'applying' || parent.epoch !== crew.parentEpoch || parent.workspace !== crew.originalWorkspace || parent.contractVersion !== crew.contractVersion) throw Object.assign(new Error('Task changed before candidate adoption.'), { code: 'CREW_STALE_PARENT' });
-      parent.workspace = workspace; parent.epoch += 1; parent.status = 'completed'; parent.completionKind = 'verified';
+      parent.workspace = workspace;
+      if (parent.workspaceMode === 'live_rw') { parent.workspaceMode = 'copy'; delete parent.workspaceIdentity; }
+      parent.epoch += 1; parent.status = 'completed'; parent.completionKind = 'verified';
       parent.verification = verification; parent.blocker = null; parent.completedAt = new Date().toISOString();
       delete parent.acceptedSnapshotHash;
       crew.status = 'applied'; crew.phase = 'done'; crew.adoptedWorkspace = workspace; crew.appliedAt = parent.completedAt;
@@ -285,7 +932,7 @@ export class Store {
   }
   _sourceWithBackup(record) {
     if (!record) return record;
-    const backup = safeParse(this.db.prepare('SELECT data FROM source_application_backups WHERE id=?').get(record.id));
+    const backup = safeParse(this._stmt('SELECT data FROM source_application_backups WHERE id=?').get(record.id));
     if (Array.isArray(backup)) {
       const byPath = new Map(backup.map(file => [file.path, file]));
       record.files = record.files.map(file => {
@@ -295,67 +942,78 @@ export class Store {
     }
     return record;
   }
-  getSourceApplication(id) { return this._sourceWithBackup(parse(this.db.prepare('SELECT data FROM source_applications WHERE id=?').get(id))); }
+  getSourceApplication(id) { return this._sourceWithBackup(parse(this._stmt('SELECT data FROM source_applications WHERE id=?').get(id))); }
   getSourceApplications(taskId) {
     return this.getSourceApplicationSummaries(taskId).map(record => this._sourceWithBackup(record));
   }
   getSourceApplicationSummaries(taskId) {
-    return (taskId ? this.db.prepare('SELECT data FROM source_applications WHERE task_id=? ORDER BY rowid').all(taskId) : this.db.prepare('SELECT data FROM source_applications ORDER BY rowid').all()).map(parse);
+    return (taskId ? this._stmt('SELECT data FROM source_applications WHERE task_id=? ORDER BY rowid').all(taskId) : this._stmt('SELECT data FROM source_applications ORDER BY rowid').all()).map(parse);
   }
   putSourceApplication(application, eventType) {
     return this.transaction(() => {
       // Commit the immutable originals once. Updating progress or polling the
       // receipt must not rewrite or load every source file on every step.
       const hasContentPayload = Array.isArray(application.files) && application.files.some(f => Object.hasOwn(f, 'before') || Object.hasOwn(f, 'after'));
-      if (hasContentPayload && !this.db.prepare('SELECT id FROM source_application_backups WHERE id=?').get(application.id)) {
-        this.db.prepare('INSERT INTO source_application_backups(id,data) VALUES(?,?)').run(application.id, json(application.files.map(({ path, before, after }) => ({ path, before, after }))));
+      if (hasContentPayload && !this._stmt('SELECT id FROM source_application_backups WHERE id=?').get(application.id)) {
+        this._stmt('INSERT INTO source_application_backups(id,data) VALUES(?,?)').run(application.id, json(application.files.map(({ path, before, after }) => ({ path, before, after }))));
       }
       const metadata = { ...application, files: application.files.map(({ before, after, observed, ...file }) => ({ ...file, ...(observed ? { observed: { hash: observed.hash, mode: observed.mode, identity: observed.identity, parents: observed.parents } } : {}) })) };
-      this.db.prepare('INSERT INTO source_applications(id,task_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(application.id, application.taskId, json(metadata));
+      this._stmt('INSERT INTO source_applications(id,task_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(application.id, application.taskId, json(metadata));
       if (eventType) this._appendEvent(application.taskId, eventType, { applicationId: application.id, status: application.status, files: application.files.map(({ path, state }) => ({ path, state })), error: application.error || null });
       return application;
     });
   }
   getLocalState(key, fallback = undefined) {
-    const value = safeParse(this.db.prepare('SELECT data FROM local_state WHERE key=?').get(String(key)));
+    const value = safeParse(this._stmt('SELECT data FROM local_state WHERE key=?').get(String(key)));
     return value === undefined ? fallback : value;
+  }
+  nativeSessionTaskIds(cwd) {
+    // Query just IDs when the owner opens folder history. No task snapshots.
+    return this._stmt(`SELECT t.id FROM local_state l JOIN tasks t
+      ON t.id=substr(l.key,length('nativeSessions:')+1) WHERE l.key GLOB 'nativeSessions:*'
+      AND json_extract(t.data,'$.workspace')=? AND l.data!='[]'
+      ORDER BY t.rowid DESC LIMIT 50`).all(cwd).map(row => row.id);
+  }
+  clearNativeSessions(taskId) {
+    if (taskId) this._stmt('DELETE FROM local_state WHERE key=?').run('nativeSessions:' + taskId);
+    else this._stmt("DELETE FROM local_state WHERE key GLOB 'nativeSessions:*'").run();
   }
   setLocalState(key, value) {
     return this.transaction(() => {
-      this.db.prepare('INSERT INTO local_state(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').run(String(key), json(value));
+      this._stmt('INSERT INTO local_state(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').run(String(key), json(value));
       return value;
     });
   }
-  getLearning() { return safeParse(this.db.prepare("SELECT data FROM local_state WHERE key='learning'").get()) || emptyLearning(); }
+  getLearning() { return safeParse(this._stmt("SELECT data FROM local_state WHERE key='learning'").get()) || emptyLearning(); }
   recordLearning(key, observations = [], noteIds = []) {
     return this.transaction(() => {
-      if (this.db.prepare('SELECT key FROM learned_events WHERE key=?').get(key)) return this.getLearning();
+      if (this._stmt('SELECT key FROM learned_events WHERE key=?').get(key)) return this.getLearning();
       const learning = applyObservations(this.getLearning(), observations, noteIds);
-      this.db.prepare("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
-      this.db.prepare('INSERT INTO learned_events(key) VALUES(?)').run(key);
+      this._stmt("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
+      this._stmt('INSERT INTO learned_events(key) VALUES(?)').run(key);
       return learning;
     });
   }
   recordStrategyLearning(key, observation) {
     return this.transaction(() => {
-      if (this.db.prepare('SELECT key FROM learned_events WHERE key=?').get(key)) return this.getLearning();
+      if (this._stmt('SELECT key FROM learned_events WHERE key=?').get(key)) return this.getLearning();
       const learning = applyStrategyObservation(this.getLearning(), observation);
-      this.db.prepare("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
-      this.db.prepare('INSERT INTO learned_events(key) VALUES(?)').run(key);
+      this._stmt("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
+      this._stmt('INSERT INTO learned_events(key) VALUES(?)').run(key);
       return learning;
     });
   }
   recordRefusalPattern(pattern) {
     return this.transaction(() => {
       const learning = applyLearnedRefusalPattern(this.getLearning(), pattern);
-      this.db.prepare("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
+      this._stmt("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
       return learning;
     });
   }
   deleteRefusalPattern(signature = null) {
     return this.transaction(() => {
       const learning = removeLearnedRefusalPattern(this.getLearning(), signature);
-      this.db.prepare("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
+      this._stmt("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
       return learning;
     });
   }
@@ -365,84 +1023,126 @@ export class Store {
       if (domain && (signal === 'pin' || signal === 'demote')) {
         learning = applyDomainOutcome(learning, { domain, providerId, outcome: signal === 'pin' ? 'prefer' : 'demote' });
       }
-      this.db.prepare("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
+      this._stmt("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
       return learning;
     });
   }
   recordDomainOutcome(outcome) {
     return this.transaction(() => {
       const learning = applyDomainOutcome(this.getLearning(), outcome);
-      this.db.prepare("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
+      this._stmt("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
       return learning;
     });
   }
   resetDomainElo() {
     return this.transaction(() => {
       const learning = { ...this.getLearning(), domainElo: {}, updatedAt: new Date().toISOString() };
-      this.db.prepare("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
+      this._stmt("INSERT INTO local_state(key,data) VALUES('learning',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(json(learning));
       return learning;
     });
   }
   resetLearning() {
     return this.transaction(() => {
-      this.db.prepare("DELETE FROM local_state WHERE key='learning'").run();
-      this.db.prepare('DELETE FROM learned_events').run();
+      this._stmt("DELETE FROM local_state WHERE key='learning'").run();
+      this._stmt('DELETE FROM learned_events').run();
       return this.getLearning();
     });
   }
-  getOperations(taskId) { return this.db.prepare('SELECT data FROM operations WHERE task_id=? ORDER BY rowid').all(taskId).map(parse); }
+  getOperations(taskId) { return this._stmt('SELECT data FROM operations WHERE task_id=? ORDER BY rowid').all(taskId).map(parse); }
   putOperation(operation, eventType, eventData) {
     return this.transaction(() => {
-      this.db.prepare('INSERT INTO operations(id,task_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(operation.id, operation.taskId, json(operation));
+      this._stmt('INSERT INTO operations(id,task_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(operation.id, operation.taskId, json(operation));
       if (eventType) this._appendEvent(operation.taskId, eventType, eventData || { operationId: operation.id, name: operation.name, status: operation.status });
       return operation;
     });
   }
-  purgeTask(taskId) {
+  deletePreparedOperation(id) {
     return this.transaction(() => {
-      const task = this.getTask(taskId);
-      if (!task) return { deleted: false, task: null };
-      const apps = this.db.prepare('SELECT id FROM source_applications WHERE task_id=?').all(taskId);
-      for (const row of apps) {
-        this.db.prepare('DELETE FROM source_application_backups WHERE id=?').run(row.id);
-      }
-      this.db.prepare('DELETE FROM source_applications WHERE task_id=?').run(taskId);
-      this.db.prepare('DELETE FROM crews WHERE parent_id=?').run(taskId);
-      this.db.prepare('DELETE FROM operations WHERE task_id=?').run(taskId);
-      this.db.prepare('DELETE FROM events WHERE task_id=?').run(taskId);
-      this.db.prepare('DELETE FROM tasks WHERE id=?').run(taskId);
-      return { deleted: true, task };
+      this._stmt("DELETE FROM operations WHERE id=? AND json_extract(data,'$.status')='prepared'").run(id);
     });
   }
+  _purgeSingleTaskRows(taskId) {
+    this._stmt('DELETE FROM workspace_turns WHERE task_id=?').run(taskId);
+    this._stmt("DELETE FROM workspace_imports WHERE kind='chat' AND ref=?").run(taskId);
+    this.removeChatTurnsFromFts(taskId);
+    const apps = this._stmt('SELECT id FROM source_applications WHERE task_id=?').all(taskId);
+    for (const row of apps) {
+      this._stmt('DELETE FROM source_application_backups WHERE id=?').run(row.id);
+    }
+    this._stmt('DELETE FROM source_applications WHERE task_id=?').run(taskId);
+    this._stmt('DELETE FROM crews WHERE parent_id=?').run(taskId);
+    this._stmt('DELETE FROM operations WHERE task_id=?').run(taskId);
+    this._stmt('DELETE FROM events WHERE task_id=?').run(taskId);
+    this._stmt('DELETE FROM task_snapshots WHERE task_id=?').run(taskId);
+    this._stmt('DELETE FROM tasks WHERE id=?').run(taskId);
+  }
+  purgeTask(taskId) {
+    const result = this.transaction(() => {
+      const task = this.getTask(taskId);
+      if (!task) return { deleted: false, task: null };
+      // Recursively purge any child crew worker tasks so transcripts never orphan in SQLite.
+      const children = this._stmt("SELECT id FROM tasks WHERE json_extract(data,'$.crewMember.parentId')=?").all(taskId);
+      for (const child of children) {
+        if (child?.id && child.id !== taskId) this._purgeSingleTaskRows(child.id);
+      }
+      this._purgeSingleTaskRows(taskId);
+      const safeArtId = String(taskId || '').replace(/[^a-zA-Z0-9._-]/g, '');
+      if (safeArtId && safeArtId !== '.' && safeArtId !== '..' && this.dataDir) {
+        try { rmSync(join(this.dataDir, 'artifacts', safeArtId), { recursive: true, force: true }); } catch {}
+      }
+      return { deleted: true, task };
+    });
+    if (result.deleted) this.checkpointDeletedData();
+    return result;
+  }
+  checkpointDeletedData() {
+    if (this.closed || this._txDepth > 0) return false;
+    // Best effort when another reader holds a snapshot. This clears the active
+    // DB/WAL, not filesystem snapshots, backups or SSD historical blocks.
+    try {
+      const result = this._stmt('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      return Number(result?.busy) === 0;
+    } catch { return false; }
+  }
+  shredAndCompact() {
+    if (this.closed) return false;
+    try {
+      const checkpointed = this.checkpointDeletedData();
+      this.db.exec('VACUUM');
+      this.mutationVersion += 1;
+      return this.checkpointDeletedData() && checkpointed;
+    } catch { return false; }
+  }
   listScheduledJobs() {
-    return this.db.prepare('SELECT data FROM scheduled_jobs ORDER BY rowid DESC').all().map(safeParse).filter(Boolean);
+    return this._stmt('SELECT data FROM scheduled_jobs ORDER BY rowid DESC').all().map(safeParse).filter(Boolean);
   }
   getScheduledJob(id) {
-    return safeParse(this.db.prepare('SELECT data FROM scheduled_jobs WHERE id=?').get(id));
+    return safeParse(this._stmt('SELECT data FROM scheduled_jobs WHERE id=?').get(id));
   }
   putScheduledJob(job) {
     return this.transaction(() => {
-      this.db.prepare('INSERT INTO scheduled_jobs(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(job.id, json(job));
+      this._stmt('INSERT INTO scheduled_jobs(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(job.id, json(job));
       return job;
     });
   }
   deleteScheduledJob(id) {
     return this.transaction(() => {
-      this.db.prepare('DELETE FROM scheduled_runs WHERE job_id=?').run(id);
-      this.db.prepare('DELETE FROM scheduled_jobs WHERE id=?').run(id);
+      this._stmt('DELETE FROM scheduled_runs WHERE job_id=?').run(id);
+      this._stmt("DELETE FROM workspace_imports WHERE kind='schedule' AND ref=?").run(id);
+      this._stmt('DELETE FROM scheduled_jobs WHERE id=?').run(id);
       return true;
     });
   }
   listScheduledRuns(jobId, limit = 25) {
     const cap = Math.max(1, Math.min(200, Number(limit) || 25));
-    return this.db.prepare('SELECT data FROM scheduled_runs WHERE job_id=? ORDER BY started_at DESC, rowid DESC LIMIT ?').all(jobId, cap).map(safeParse).filter(Boolean);
+    return this._stmt('SELECT data FROM scheduled_runs WHERE job_id=? ORDER BY started_at DESC, rowid DESC LIMIT ?').all(jobId, cap).map(safeParse).filter(Boolean);
   }
   putScheduledRun(run) {
     return this.transaction(() => {
-      this.db.prepare('INSERT INTO scheduled_runs(id,job_id,started_at,data) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET started_at=excluded.started_at, data=excluded.data').run(run.id, run.jobId, run.startedAt || new Date().toISOString(), json(run));
-      this.db.prepare('DELETE FROM scheduled_runs WHERE job_id=? AND id NOT IN (SELECT id FROM scheduled_runs WHERE job_id=? ORDER BY started_at DESC, rowid DESC LIMIT 200)').run(run.jobId, run.jobId);
+      this._stmt('INSERT INTO scheduled_runs(id,job_id,started_at,data) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET started_at=excluded.started_at, data=excluded.data').run(run.id, run.jobId, run.startedAt || new Date().toISOString(), json(run));
+      this._stmt('DELETE FROM scheduled_runs WHERE job_id=? AND id NOT IN (SELECT id FROM scheduled_runs WHERE job_id=? ORDER BY started_at DESC, rowid DESC LIMIT 200)').run(run.jobId, run.jobId);
       return run;
     });
   }
-  close() { if (!this.closed) { this.db.close(); this.closed = true; this._releaseOwnership(); } }
+  close() { if (!this.closed) { clearImmediate(this._chatBackfill); this._chatBackfill = null; try { this._stmts?.clear(); this.db.close(); } finally { this.closed = true; this._releaseOwnership(); } } }
 }

@@ -7,6 +7,8 @@ import { computeAgentStats, EXTERNAL_HARNESSES, normalizeRosterAgent } from '../
 import { discoverSubagents } from '../src/subagents.mjs';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
+import { openConclaveFixture } from './helpers/conclave-browser.mjs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 
 test('Conclave Agent Stats Engine computes real benchmark radar stats & OVR across frontier APIs and external harnesses', () => {
   const geminiStats = computeAgentStats({
@@ -31,10 +33,10 @@ test('Conclave Agent Stats Engine computes real benchmark radar stats & OVR acro
   assert.ok(EXTERNAL_HARNESSES.some(h => h.id === 'hermes'));
   assert.ok(EXTERNAL_HARNESSES.some(h => h.id === 'grok'));
 
-  const norm = normalizeRosterAgent({ name: 'Grok Red Teamer', harnessId: 'grok', primarySpecialty: 'security_research', sigil: '⛨' });
+  const norm = normalizeRosterAgent({ name: 'Grok Red Teamer', harnessId: 'grok', primarySpecialty: 'security_research', sigil: '⌖' });
   assert.equal(norm.slug, 'grok-red-teamer');
   assert.equal(norm.harnessId, 'grok');
-  assert.equal(norm.sigil, '⛨');
+  assert.equal(norm.sigil, '⌖');
 });
 
 test('Conclave Roster API CRUD, live stats preview, custom agent.spawn hydration, and headless Chromium Builder UI', async () => {
@@ -112,15 +114,13 @@ test('Conclave Roster API CRUD, live stats preview, custom agent.spawn hydration
     assert.equal(discovered.get('valkyrie-red-team').model, hermes.id);
 
     // 4. Headless Chromium UI check: Roster lens, Radar canvases, Harness click -> Builder, Save, Squad Deploy, 0 inline style=, 0 JS errors
-    await pool.open('roster-ui', { url: root + '/', viewport: { width: 1440, height: 900 }, waitMs: 1000 }, { privacy: { localOnly: false } });
+    const click = await openConclaveFixture(app, pool, 'roster-ui', root);
     await pool.evaluate('roster-ui', {
       expression: `window.__RE=[]; window.addEventListener('error', e => window.__RE.push(e.message)); true;`
     });
-    const dlgs = JSON.parse((await pool.evaluate('roster-ui', { expression: `[...document.querySelectorAll('dialog[open]')].map(d => d.id)` })).result);
-    if (dlgs.length) await pool.act('roster-ui', { action: 'press', key: 'Escape', waitMs: 180 }, { privacy: { localOnly: false } });
-
-    await pool.act('roster-ui', { action: 'click', selector: '#conclave-toggle-btn', waitMs: 300 }, { privacy: { localOnly: false } });
-    await pool.act('roster-ui', { action: 'click', selector: '[data-conclave-lens="roster"]', waitMs: 450 }, { privacy: { localOnly: false } });
+    await click('#conclave-sidebar-btn', 300);
+    await click('[data-conclave-lens="roster"]', 450);
+    await waitForBrowserState(pool, 'roster-ui', "document.querySelectorAll('.roster-card').length >= 4", 'roster cards');
 
     const rosterCheck = JSON.parse((await pool.evaluate('roster-ui', {
       expression: `(() => ({
@@ -135,8 +135,18 @@ test('Conclave Roster API CRUD, live stats preview, custom agent.spawn hydration
     assert.ok(rosterCheck.harnesses >= 6);
     assert.equal(rosterCheck.inlineStyles, 0);
 
+    const session = pool.sessions.get('roster-ui');
+    for (const width of [320, 390]) {
+      await session.send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      await waitForBrowserState(pool, 'roster-ui', `window.innerWidth === ${width} &&
+        [...document.querySelectorAll('.roster-stat-grid strong')].every(score =>
+          score.getBoundingClientRect().right <= score.closest('.roster-card').getBoundingClientRect().right + 1)`,
+        'roster scores to fit at ' + width);
+    }
+    await session.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
     // Click Antigravity harness pill to open Builder pre-bound to Antigravity!
-    await pool.act('roster-ui', { action: 'click', selector: '[data-roster-harness="antigravity"]', waitMs: 350 }, { privacy: { localOnly: false } });
+    await click('[data-roster-harness="antigravity"]', 350);
     const builderCheck = JSON.parse((await pool.evaluate('roster-ui', {
       expression: `(() => ({
         visible: Boolean(document.querySelector('#conclave-builder')),
@@ -151,9 +161,10 @@ test('Conclave Roster API CRUD, live stats preview, custom agent.spawn hydration
     assert.equal(builderCheck.inlineStyles, 0);
 
     // Save the Antigravity agent right from UI, add 2 agents to Squad, click Deploy Squad!
-    await pool.act('roster-ui', { action: 'click', selector: '#pb-save', waitMs: 400 }, { privacy: { localOnly: false } });
-    await pool.act('roster-ui', { action: 'click', selector: '[data-roster-squad="valkyrie-red-team"]', waitMs: 200 }, { privacy: { localOnly: false } });
-    await pool.act('roster-ui', { action: 'click', selector: '#roster-deploy-squad', waitMs: 250 }, { privacy: { localOnly: false } });
+    await click('#pb-save', 400);
+    await waitForBrowserState(pool, 'roster-ui', "!document.querySelector('#conclave-builder')", 'builder to close after save');
+    await click('[data-roster-squad="valkyrie-red-team"]', 200);
+    await click('#roster-deploy-squad', 250);
     const composerVal = (await pool.evaluate('roster-ui', { expression: `document.querySelector('#composer-input')?.value || ''` })).result;
     assert.ok(composerVal.includes('valkyrie-red-team'), 'Expected Squad Deploy to load custom agent into composer');
 
@@ -169,7 +180,7 @@ test('Conclave Roster API CRUD, live stats preview, custom agent.spawn hydration
   } finally {
     await pool.closeAll();
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
-    await fs.rm(workDir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.rm(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

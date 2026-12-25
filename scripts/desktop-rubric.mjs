@@ -105,3 +105,5 @@ check('unfinished-json', () => assert.equal(preview('data.json', '{"unfinished":
 check('escaped-table-pipe', () => assert.match(markdown('| A\\|B | C |\n| --- | --- |\n| x | y |'), /<th\b[^>]*>A\|B<\/th>/), true);
 check('ordinary-links', () => assert.match(inline('[Docs](https://example.com)'), /href="https:\/\/example.com"/), true);
 console.log(JSON.stringify({ passed: results.filter(r => r.pass).length, total: results.length, results }));
+
+if (results.some(result => !result.pass)) process.exitCode = 1;

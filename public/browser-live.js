@@ -6,19 +6,27 @@
   let currentTaskId = null;
   let statusData = null;
   let browserSettings = { visibleWindow: false, liveMirror: true, autoOpenMirror: true };
+  let settingsLoaded = false;
   let autoOpenedTaskIds = new Set();
   let recentActions = [];
   let consoleOpen = false;
   let modeBusy = false;
+  let lastInteractionErrorAt = 0;
+  let groundingOn = false;
+  let groundingElements = [];
+  let groundingViewport = { width: 1280, height: 800 };
+  let lastDrawBox = null; // { ox, oy, drawW, drawH, vpW, vpH }
 
   // Live frame & reticle animation state
   let currentImg = null;
   let currentImgSeq = 0;
   let frameInFlight = false;
+  let frameLoadGen = 0;
   let pendingFrameUrl = null;
   let pendingFrameSeq = 0;
   let reticle = null; // { x, y, action, label, bornAt, viewport }
   let rafId = null;
+  let canvasResizeObserver = null;
 
   const esc = (s) => String(s ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -53,26 +61,37 @@
     if (!dock || dock.dataset.browserInit) return dock;
     dock.dataset.browserInit = '1';
     dock.innerHTML = `
+      <div class="browser-dock-resizer" id="browser-dock-resizer" role="separator" aria-orientation="vertical" aria-label="Resize browser panel" title="Drag to resize · Double-click to reset" tabindex="0"></div>
       <header class="bl-header">
         <div class="bl-title-wrap">
           <span class="bl-live-dot" id="bl-live-dot" aria-hidden="true"></span>
           <div class="bl-title-copy">
-            <h2 class="bl-title">LIVE BROWSER</h2>
-            <p class="bl-subtitle" id="bl-subtitle">Contained agent Chromium viewport</p>
+            <div class="bl-title-row">
+              <h2 class="bl-title">Browser</h2>
+              <span class="bl-mode-chip hidden" id="bl-mode-chip">Standby</span>
+            </div>
+            <p class="bl-subtitle" id="bl-subtitle">Contained agent viewport</p>
           </div>
         </div>
         <div class="bl-header-actions">
-          <span class="bl-mode-chip" id="bl-mode-chip">Standby</span>
-          <button type="button" class="button button-secondary bl-mode-btn" id="bl-mode-toggle" title="Switch between headless mirror and visible Chromium window">↗ Pop Out</button>
-          <button type="button" class="icon-button" id="bl-expand" title="Expand or restore browser mirror" aria-label="Expand browser mirror" aria-pressed="false">⤢</button>
-          <button type="button" class="icon-button" id="bl-close" title="Close live browser panel" aria-label="Close live browser panel">×</button>
+          <button type="button" class="button button-secondary bl-action-btn bl-takeover-btn hidden" id="bl-takeover-toggle" title="Pause agent and click/type directly in this viewport (for logins, 2FA, or manual testing)"><svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.4L3.3 16a2 2 0 0 1 2.8-2.8L8 15"/></svg><span>Take Over</span></button>
+          <button type="button" class="button button-quiet bl-action-btn bl-mode-btn" id="bl-mode-toggle" title="Pop out into a separate Chromium window (or dock back into this panel)"><svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span>Pop Out</span></button>
+          <button type="button" class="icon-button bl-icon-btn" id="bl-expand" title="Expand or restore browser panel" aria-label="Expand browser panel" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
+          <button type="button" class="icon-button bl-icon-btn" id="bl-close" title="Close browser panel" aria-label="Close browser panel"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
       </header>
       <div class="bl-url-bar">
-        <span class="bl-lock-icon" aria-hidden="true">◎</span>
+        <svg class="bl-lock-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
         <code class="bl-url-text" id="bl-url-text">about:blank</code>
-        <button type="button" class="button button-quiet bl-console-btn hidden" id="bl-console-toggle" title="Toggle browser console &amp; network log">0 logs</button>
-        <button type="button" class="button button-quiet bl-stop-btn hidden" id="bl-stop-session" title="Close contained browser session">Stop</button>
+        <div class="bl-url-tools">
+          <button type="button" class="button button-quiet bl-tool-btn bl-grounding-btn hidden" id="bl-grounding-toggle" aria-pressed="false" title="Toggle numbered element inspection boxes">Boxes</button>
+          <button type="button" class="button button-quiet bl-tool-btn bl-console-btn hidden" id="bl-console-toggle" title="Toggle browser console &amp; network log">0 logs</button>
+          <button type="button" class="button button-quiet bl-tool-btn bl-stop-btn hidden" id="bl-stop-session" title="Stop contained browser session">Stop</button>
+        </div>
+      </div>
+      <div class="bl-takeover-banner hidden" id="bl-takeover-banner">
+        <span><svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.4L3.3 16a2 2 0 0 1 2.8-2.8L8 15"/></svg> <strong>You control this page.</strong> Click, type, paste or scroll. Agent browser actions are paused.</span>
+        <button type="button" class="button button-primary" id="bl-resume-agent">▶ Resume Agent</button>
       </div>
       <div class="bl-window-banner hidden" id="bl-window-banner">
         <span>Visible Chromium window is open — click directly inside it for logins, 2FA, or 60fps interaction.</span>
@@ -82,8 +101,8 @@
         <canvas id="browser-live-canvas" class="bl-canvas" aria-label="Live agent browser viewport"></canvas>
         <div class="bl-empty" id="bl-empty">
           <div class="bl-empty-icon" aria-hidden="true">◎</div>
-          <strong>No active browser session</strong>
-          <p>Ask an agent to open a URL or test a local app (e.g. <code>go to http://localhost:3000</code>). Frames stream live right here—or click <strong>Pop Out</strong> anytime to watch in a real window.</p>
+          <strong>Browser preview</strong>
+          <p>Ask the agent to open a page or test a local app. You’ll see it here.</p>
           <div class="bl-empty-actions">
             <button type="button" class="button button-secondary" id="bl-empty-mode-btn">Enable Visible Window by Default</button>
           </div>
@@ -99,6 +118,9 @@
       if (e.target.closest('#bl-close')) { close(); return; }
       if (e.target.closest('#bl-expand')) { toggleExpand(); return; }
       if (e.target.closest('#bl-mode-toggle')) { toggleWindowMode(); return; }
+      if (e.target.closest('#bl-takeover-toggle')) { setTakeover(!statusData?.takeover); return; }
+      if (e.target.closest('#bl-resume-agent')) { setTakeover(false); return; }
+      if (e.target.closest('#bl-grounding-toggle')) { toggleGrounding(); return; }
       if (e.target.closest('#bl-return-headless')) { setWindowMode(false); return; }
       if (e.target.closest('#bl-empty-mode-btn')) { toggleDefaultVisibleWindow(); return; }
       if (e.target.closest('#bl-stop-session')) { stopSession(); return; }
@@ -107,6 +129,113 @@
         renderConsole();
       }
     });
+
+    const resizerEl = dock.querySelector('#browser-dock-resizer');
+    const BROWSER_WIDTH_KEY = 'g0dc0d3.browserDockWidth';
+    const applyBrowserDockWidth = (px) => {
+      if (px == null) {
+        document.documentElement.style.removeProperty('--browser-dock-width');
+        try { localStorage.removeItem(BROWSER_WIDTH_KEY); } catch {}
+        return;
+      }
+      const maxW = Math.max(480, window.innerWidth - 360);
+      const clamped = Math.round(Math.max(360, Math.min(maxW, px)));
+      document.documentElement.style.setProperty('--browser-dock-width', `${clamped}px`);
+      try { localStorage.setItem(BROWSER_WIDTH_KEY, String(clamped)); } catch {}
+    };
+    try {
+      const savedW = Number(localStorage.getItem(BROWSER_WIDTH_KEY));
+      if (Number.isFinite(savedW) && savedW >= 360) document.documentElement.style.setProperty('--browser-dock-width', `${savedW}px`);
+    } catch {}
+    if (resizerEl) {
+      let dragging = false;
+      resizerEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        dragging = true;
+        resizerEl.classList.add('is-dragging');
+        resizerEl.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+      resizerEl.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        applyBrowserDockWidth(window.innerWidth - e.clientX);
+      });
+      const stopDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        resizerEl.classList.remove('is-dragging');
+        try { resizerEl.releasePointerCapture(e.pointerId); } catch {}
+      };
+      resizerEl.addEventListener('pointerup', stopDrag);
+      resizerEl.addEventListener('pointercancel', stopDrag);
+      resizerEl.addEventListener('dblclick', () => applyBrowserDockWidth(null));
+      resizerEl.addEventListener('keydown', (e) => {
+        const curW = dock.getBoundingClientRect().width || 560;
+        if (e.key === 'ArrowLeft') { e.preventDefault(); applyBrowserDockWidth(curW + 32); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); applyBrowserDockWidth(curW - 32); }
+        else if (e.key === 'Enter') { e.preventDefault(); applyBrowserDockWidth(null); }
+      });
+    }
+
+    const canvasEl = dock.querySelector('#browser-live-canvas');
+    function viewportPoint(e) {
+      if (!statusData?.active || !statusData.takeover || !lastDrawBox || !currentTaskId || takeoverBusy) return null;
+      const rect = canvasEl.getBoundingClientRect();
+      const { ox, oy, drawW, drawH, vpW, vpH } = lastDrawBox;
+      const x = (e.clientX - rect.left - ox) / drawW;
+      const y = (e.clientY - rect.top - oy) / drawH;
+      if (x < 0 || x >= 1 || y < 0 || y >= 1) return null;
+      return { x: Math.floor(x * vpW), y: Math.floor(y * vpH) };
+    }
+    canvasEl?.addEventListener('click', e => {
+      const point = viewportPoint(e);
+      if (!point) return;
+      canvasEl.focus({ preventScroll: true });
+      sendInteraction({ kind: 'click', ...point });
+    });
+    canvasEl?.addEventListener('wheel', e => {
+      const point = viewportPoint(e);
+      if (!point || !e.deltaY || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? lastDrawBox.vpH : 1;
+      sendInteraction({ kind: 'scroll', ...point, deltaY: e.deltaY * unit });
+    }, { passive: false });
+    canvasEl?.addEventListener('paste', e => {
+      if (!statusData?.takeover || document.activeElement !== canvasEl || takeoverBusy) return;
+      const text = e.clipboardData?.getData('text/plain');
+      if (!text) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (text.length > 1000) return window.toast?.('Paste up to 1,000 characters at a time.');
+      sendInteraction({ kind: 'type', text });
+    });
+    canvasEl?.setAttribute('tabindex', '0');
+    canvasEl?.addEventListener('keydown', (e) => {
+      if (!statusData?.active || !statusData?.takeover || !currentTaskId) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Tab' && e.shiftKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        document.getElementById('bl-resume-agent')?.focus();
+        return;
+      }
+      if (['Enter', 'Tab', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        sendInteraction({ kind: 'key', key: e.key });
+      } else if (e.key.length === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        sendInteraction({ kind: 'type', text: e.key });
+      }
+    });
+    if (canvasEl && typeof ResizeObserver === 'function' && !canvasResizeObserver) {
+      canvasResizeObserver = new ResizeObserver(() => {
+        if (isOpenState) drawCanvas();
+      });
+      canvasResizeObserver.observe(canvasEl);
+    }
 
     window.addEventListener('resize', () => {
       if (isOpenState) drawCanvas();
@@ -158,8 +287,10 @@
 
     const chip = document.getElementById('bl-mode-chip');
     if (chip) {
-      chip.textContent = !active ? (visibleWin ? 'Window Ready' : 'Standby') : visibleWin ? 'Visible Window' : 'Live Mirror';
-      chip.className = `bl-mode-chip ${active ? (visibleWin ? 'is-win' : 'is-live') : ''}`;
+      const showChip = !active || visibleWin;
+      chip.classList.toggle('hidden', !showChip);
+      chip.textContent = !active ? (visibleWin ? 'Window' : 'Standby') : 'Window';
+      chip.className = `bl-mode-chip${showChip ? '' : ' hidden'}${active && visibleWin ? ' is-win' : ''}`;
     }
 
     const sub = document.getElementById('bl-subtitle');
@@ -167,8 +298,8 @@
       sub.textContent = active && statusData?.title
         ? statusData.title
         : visibleWin
-          ? 'Non-headless isolated Chromium window'
-          : 'Headless CDP screencast · ephemeral profile';
+          ? 'Separate browser window'
+          : 'Isolated browser';
     }
 
     const urlEl = document.getElementById('bl-url-text');
@@ -180,18 +311,53 @@
     const modeBtn = document.getElementById('bl-mode-toggle');
     if (modeBtn) {
       modeBtn.disabled = modeBusy;
-      modeBtn.textContent = modeBusy ? 'Switching…' : (visibleWin ? '▣ Headless' : '↗ Pop Out');
+      // A frame may arrive between pointerdown and pointerup. Keep the hit target mounted.
+      const mode = modeBusy ? 'switching' : visibleWin ? 'window' : 'dock';
+      if (modeBtn.dataset.mode !== mode) {
+        modeBtn.dataset.mode = mode;
+        modeBtn.innerHTML = modeBusy
+          ? '<span>Switching…</span>'
+          : visibleWin
+            ? '<svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg><span>Dock</span>'
+            : '<svg class="bl-btn-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span>Pop Out</span>';
+      }
       modeBtn.title = visibleWin
-        ? 'Relaunch this isolated session in headless mirror mode (preserves page & cookies)'
-        : 'Pop out this isolated session into a real visible Chromium window (preserves page & cookies)';
+        ? 'Dock this session back into the side panel (preserves page & cookies)'
+        : 'Pop out into a separate Chromium window (preserves page & cookies)';
     }
 
     const emptyModeBtn = document.getElementById('bl-empty-mode-btn');
     if (emptyModeBtn) {
       emptyModeBtn.disabled = modeBusy;
       emptyModeBtn.textContent = browserSettings?.visibleWindow
-        ? 'Visible Window Default: ON (Switch to Headless)'
-        : 'Enable Visible Window by Default';
+        ? 'Open in this panel by default'
+        : 'Open in a separate window by default';
+    }
+    const returnHeadlessBtn = document.getElementById('bl-return-headless');
+    if (returnHeadlessBtn) {
+      returnHeadlessBtn.disabled = modeBusy;
+      returnHeadlessBtn.textContent = modeBusy ? 'Switching…' : 'Return to Headless';
+    }
+
+    const takeoverBtn = document.getElementById('bl-takeover-toggle');
+    const takeoverBanner = document.getElementById('bl-takeover-banner');
+    const isTakeover = Boolean(active && statusData?.takeover);
+    if (takeoverBtn) {
+      takeoverBtn.classList.toggle('hidden', !active);
+      if (takeoverBtn.classList.contains('is-active') !== isTakeover) {
+        takeoverBtn.classList.toggle('is-active', isTakeover);
+        takeoverBtn.querySelector('span').textContent = isTakeover ? 'Resume Agent' : 'Take Over';
+        takeoverBtn.title = isTakeover ? 'Return browser control to the agent' : 'Pause agent browser actions and interact with this page';
+      }
+      takeoverBtn.setAttribute('aria-pressed', String(isTakeover));
+    }
+    if (takeoverBanner) takeoverBanner.classList.toggle('hidden', !isTakeover);
+
+    const groundBtn = document.getElementById('bl-grounding-toggle');
+    if (groundBtn) {
+      groundBtn.classList.toggle('hidden', !active);
+      groundBtn.classList.toggle('active', groundingOn);
+      groundBtn.setAttribute('aria-pressed', String(groundingOn));
     }
 
     const banner = document.getElementById('bl-window-banner');
@@ -211,7 +377,14 @@
     const emptyEl = document.getElementById('bl-empty');
     const canvas = document.getElementById('browser-live-canvas');
     const showCanvas = active && Boolean(currentImg || statusData?.hasFrame);
-    if (emptyEl) emptyEl.classList.toggle('hidden', showCanvas);
+    if (emptyEl) {
+      emptyEl.classList.toggle('hidden', showCanvas);
+      if (!showCanvas) {
+        emptyEl.querySelector('strong').textContent = active ? 'Loading preview…' : 'Browser preview';
+        emptyEl.querySelector('p').hidden = active;
+      }
+    }
+    dockEl().querySelector('.bl-url-bar').classList.toggle('hidden', !active);
     if (canvas) canvas.classList.toggle('hidden', !showCanvas);
 
     renderConsole();
@@ -234,6 +407,7 @@
   function renderRibbon() {
     const el = document.getElementById('bl-ribbon');
     if (!el) return;
+    el.classList.toggle('hidden', !recentActions.length && !statusData?.active);
     if (!recentActions.length) {
       el.innerHTML = '<span class="bl-ribbon-empty">Waiting for agent browser actions…</span>';
       return;
@@ -252,9 +426,11 @@
       pendingFrameSeq = seq;
       return;
     }
+    const gen = frameLoadGen;
     frameInFlight = true;
     const img = new Image();
     img.onload = () => {
+      if (gen !== frameLoadGen) return;
       frameInFlight = false;
       if (targetTaskId !== currentTaskId || !isOpenState) {
         pendingFrameUrl = null;
@@ -276,9 +452,15 @@
       }
     };
     img.onerror = () => {
+      if (gen !== frameLoadGen) return;
       frameInFlight = false;
+      const nextUrl = pendingFrameUrl;
+      const nextSeq = pendingFrameSeq;
       pendingFrameUrl = null;
       pendingFrameSeq = 0;
+      if (nextUrl && nextUrl !== url && targetTaskId === currentTaskId && isOpenState) {
+        fetchFrame(nextUrl, nextSeq, targetTaskId);
+      }
     };
     img.src = url;
   }
@@ -301,7 +483,10 @@
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, w, h);
 
-    if (!currentImg || !currentImg.naturalWidth || !currentImg.naturalHeight) return;
+    if (!currentImg || !currentImg.naturalWidth || !currentImg.naturalHeight) {
+      lastDrawBox = null;
+      return;
+    }
 
     // Aspect-fit frame inside viewport with subtle rounded frame shadow
     const pad = 10;
@@ -312,12 +497,39 @@
     const drawH = currentImg.naturalHeight * scale;
     const ox = (w - drawW) / 2;
     const oy = (h - drawH) / 2;
+    const vpWNow = statusData?.viewport?.width || currentImg.naturalWidth || 1280;
+    const vpHNow = statusData?.viewport?.height || currentImg.naturalHeight || 800;
+    lastDrawBox = { ox, oy, drawW, drawH, vpW: vpWNow, vpH: vpHNow };
 
     ctx.save();
     ctx.drawImage(currentImg, ox, oy, drawW, drawH);
     ctx.strokeStyle = pal.line;
     ctx.lineWidth = 1;
     ctx.strokeRect(ox + 0.5, oy + 0.5, drawW - 1, drawH - 1);
+
+    // Visual Element Grounding numbered bounding boxes (Live Browser 2.0)
+    if (groundingOn && groundingElements.length) {
+      const gW = groundingViewport?.width || vpWNow;
+      const gH = groundingViewport?.height || vpHNow;
+      ctx.font = '700 9px ui-monospace, SFMono-Regular, monospace';
+      for (const el of groundingElements) {
+        const bx = ox + (el.x / gW) * drawW;
+        const by = oy + (el.y / gH) * drawH;
+        const bw = Math.max(4, (el.w / gW) * drawW);
+        const bh = Math.max(4, (el.h / gH) * drawH);
+        ctx.strokeStyle = pal.violet;
+        ctx.lineWidth = 1.25;
+        ctx.strokeRect(bx, by, bw, bh);
+        const badge = `#${el.id}`;
+        const tw = ctx.measureText(badge).width + 6;
+        ctx.fillStyle = pal.violet;
+        ctx.fillRect(bx, Math.max(oy, by - 13), tw, 13);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badge, bx + 3, Math.max(oy, by - 13) + 6.5);
+      }
+    }
 
     // Animated agent cursor + click-ripple reticle
     if (reticle && Number.isFinite(reticle.x) && Number.isFinite(reticle.y)) {
@@ -398,15 +610,20 @@
     } catch {}
   }
 
+  let statusSeq = 0;
+  let takeoverBusy = false;
+  let stopBusy = false;
   async function loadStatus(taskId = currentTaskId) {
+    const seq = ++statusSeq;
     if (!taskId) {
       try {
         const sRes = await fetch('/api/browser/settings');
         if (sRes.ok) {
           const sJson = await sRes.json();
-          if (sJson?.settings) browserSettings = sJson.settings;
+          if (sJson?.settings) { browserSettings = sJson.settings; settingsLoaded = true; }
         }
       } catch {}
+      if (seq !== statusSeq || currentTaskId !== null) return null;
       statusData = null;
       renderUI();
       return null;
@@ -415,9 +632,9 @@
       const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/browser/status`);
       if (!res.ok) return null;
       const st = await res.json();
-      if (taskId !== currentTaskId) return null;
+      if (seq !== statusSeq || taskId !== currentTaskId) return null;
       statusData = st;
-      if (st.settings) browserSettings = st.settings;
+      if (st.settings) { browserSettings = st.settings; settingsLoaded = true; }
       if (st.lastAction) pushAction(st.lastAction);
       renderUI();
       if (isOpenState && st.active && st.hasFrame && (!st.frameSeq || st.frameSeq !== currentImgSeq || !currentImg)) {
@@ -431,12 +648,15 @@
 
   function pushAction(act) {
     if (!act || !act.action) return;
-    if (recentActions.some(a => a.time === act.time && a.action === act.action && a.x === act.x && a.y === act.y)) return;
+    // Start and finish of one action share an id; the later report has the final title and URL.
+    const known = recentActions.findIndex(a => act.id != null ? a.id === act.id : a.time === act.time && a.action === act.action && a.x === act.x && a.y === act.y);
+    if (known >= 0) { recentActions[known] = act; return; }
     recentActions.unshift(act);
     if (recentActions.length > 8) recentActions.length = 8;
   }
 
   async function toggleDefaultVisibleWindow() {
+    if (modeBusy) return;
     modeBusy = true;
     renderUI();
     try {
@@ -462,6 +682,7 @@
   }
 
   async function setWindowMode(visibleWindow, { persist = false } = {}) {
+    if (modeBusy) return;
     const taskId = currentTaskId;
     if (!taskId) {
       modeBusy = true;
@@ -500,6 +721,12 @@
       if (taskId !== currentTaskId) return;
       statusData = json;
       if (json.settings) browserSettings = json.settings;
+      frameLoadGen += 1;
+      frameInFlight = false;
+      pendingFrameUrl = null;
+      pendingFrameSeq = 0;
+      currentImgSeq = 0;
+      if (!json.active) currentImg = null;
       if (isOpenState && json.active && json.hasFrame) {
         fetchFrame(`/api/tasks/${encodeURIComponent(taskId)}/browser/frame?v=${json.frameSeq || Date.now()}`, json.frameSeq || 0, taskId);
       }
@@ -525,9 +752,123 @@
     return setWindowMode(!curVisible);
   }
 
+  async function setTakeover(active) {
+    const taskId = currentTaskId;
+    if (!taskId || takeoverBusy) return;
+    takeoverBusy = true;
+    const btn = document.getElementById('bl-takeover-toggle');
+    const resume = document.getElementById('bl-resume-agent');
+    if (btn) btn.disabled = true;
+    if (resume) resume.disabled = true;
+    try {
+      if (!active) await inputDrain;
+      if (taskId !== currentTaskId) return;
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/browser/takeover`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+        body: JSON.stringify({ active: Boolean(active) }),
+      });
+      const nextStatus = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(nextStatus.error || 'Could not toggle browser takeover.');
+      if (taskId !== currentTaskId) return;
+      statusSeq++; // Invalidate status reads started before the handoff.
+      statusData = nextStatus;
+      renderUI();
+      if (active) {
+        document.getElementById('browser-live-canvas')?.focus?.();
+      } else {
+        if (typeof window.toast === 'function') window.toast('Browser control returned to the agent.');
+      }
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err?.message || 'Could not toggle browser takeover.');
+    } finally {
+      takeoverBusy = false;
+      if (btn && btn.isConnected) btn.disabled = false;
+      if (resume && resume.isConnected) resume.disabled = false;
+    }
+  }
+
+  // Keep clicks and keystrokes ordered, coalescing adjacent typing and trackpad bursts.
+  const inputs = [];
+  let inputDrain = null;
+  function sendInteraction(payload) {
+    if (takeoverBusy || !statusData?.active || !statusData.takeover || !currentTaskId) return;
+    const taskId = currentTaskId, takeoverId = statusData.takeoverId;
+    const last = inputs.at(-1);
+    if (last && last.taskId === taskId && last.takeoverId === takeoverId && last.kind === payload.kind) {
+      if (last.kind === 'type' && last.text.length + payload.text.length <= 1000) {
+        last.text += payload.text;
+        return;
+      }
+      if (last.kind === 'scroll' && Math.sign(last.deltaY) === Math.sign(payload.deltaY)) {
+        last.deltaY += payload.deltaY;
+        return;
+      }
+    }
+    inputs.push({ taskId, takeoverId, ...payload });
+    inputDrain ??= drainInput();
+  }
+
+  async function drainInput() {
+    try {
+      while (inputs.length) {
+        const { taskId, ...payload } = inputs.shift();
+        if (taskId === currentTaskId && statusData?.takeover && payload.takeoverId === statusData.takeoverId)
+          await postInteraction(taskId, payload);
+      }
+    } finally { inputDrain = null; }
+  }
+
+  async function postInteraction(taskId, payload) {
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/browser/interact`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : json.error?.message || 'Browser input failed.');
+      if (taskId !== currentTaskId || !statusData?.takeover || statusData.takeoverId !== payload.takeoverId) return;
+      const seq = Number(json.status?.frameSeq) || 0;
+      fetchFrame(`/api/tasks/${encodeURIComponent(taskId)}/browser/frame?v=${seq || Date.now()}`, seq, taskId);
+      if (groundingOn) void refreshGrounding();
+    } catch (err) {
+      if (taskId !== currentTaskId || payload.takeoverId !== statusData?.takeoverId) return;
+      inputs.length = 0; // A failed click must not send queued text to the previous field.
+      if (Date.now() - lastInteractionErrorAt > 2000) {
+        lastInteractionErrorAt = Date.now();
+        window.toast?.(err?.message || 'Browser input failed. Check the connection and try again.');
+      }
+    }
+  }
+
+  async function refreshGrounding() {
+    const taskId = currentTaskId;
+    if (!taskId || !groundingOn) return;
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/browser/grounding`);
+      if (!res.ok) return;
+      const json = await res.json();
+      if (taskId !== currentTaskId) return;
+      groundingElements = Array.isArray(json.elements) ? json.elements : [];
+      if (json.viewport) groundingViewport = json.viewport;
+      drawCanvas();
+    } catch {}
+  }
+
+  function toggleGrounding() {
+    groundingOn = !groundingOn;
+    if (groundingOn) void refreshGrounding();
+    else { groundingElements = []; drawCanvas(); }
+    renderUI();
+  }
+
   async function stopSession() {
     const taskId = currentTaskId;
-    if (!taskId) return;
+    if (!taskId || stopBusy) return;
+    stopBusy = true;
+    const btn = document.getElementById('bl-stop-btn');
+    if (btn) btn.disabled = true;
     try {
       const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/browser/close`, {
         method: 'POST',
@@ -535,13 +876,29 @@
         body: '{}',
       });
       if (taskId !== currentTaskId) return;
-      if (res.ok) statusData = await res.json();
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || 'Could not close browser session.');
+      }
+      statusData = await res.json();
+      frameLoadGen++;
+      frameInFlight = false;
+      pendingFrameUrl = null;
+      pendingFrameSeq = 0;
       currentImg = null;
       currentImgSeq = 0;
+      groundingElements = [];
+      lastDrawBox = null;
       reticle = null;
+      if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
       renderUI();
       if (typeof window.toast === 'function') window.toast('Contained browser session closed.');
-    } catch {}
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err?.message || 'Could not close browser session.');
+    } finally {
+      stopBusy = false;
+      if (btn && btn.isConnected) btn.disabled = false;
+    }
   }
 
   function toggleExpand() {
@@ -549,7 +906,12 @@
     const dock = dockEl();
     dock?.classList.toggle('is-expanded', isExpanded);
     const btn = document.getElementById('bl-expand');
-    if (btn) btn.setAttribute('aria-pressed', String(isExpanded));
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(isExpanded));
+      btn.textContent = isExpanded ? '⤡' : '⤢';
+      btn.title = isExpanded ? 'Restore browser panel (Esc)' : 'Expand browser mirror';
+      btn.setAttribute('aria-label', isExpanded ? 'Restore browser panel' : 'Expand browser mirror');
+    }
     requestAnimationFrame(() => drawCanvas());
   }
 
@@ -578,6 +940,8 @@
     const prevTask = currentTaskId;
     isOpenState = false;
     isExpanded = false;
+    frameLoadGen++;
+    frameInFlight = false;
     pendingFrameUrl = null;
     pendingFrameSeq = 0;
     if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
@@ -585,6 +949,13 @@
     if (dock) {
       dock.classList.add('hidden');
       dock.classList.remove('is-expanded');
+    }
+    const expBtn = document.getElementById('bl-expand');
+    if (expBtn) {
+      expBtn.setAttribute('aria-pressed', 'false');
+      expBtn.textContent = '⤢';
+      expBtn.title = 'Expand browser mirror';
+      expBtn.setAttribute('aria-label', 'Expand browser mirror');
     }
     document.body.classList.remove('browser-open');
     if (prevTask) setScreencast(prevTask, false);
@@ -602,14 +973,24 @@
     const changed = nextId !== currentTaskId;
     if (changed) {
       if (currentTaskId && isOpenState) setScreencast(currentTaskId, false);
+      inputs.length = 0;
       currentTaskId = nextId;
+      frameLoadGen++;
+      frameInFlight = false;
       statusData = null;
       currentImg = null;
       currentImgSeq = 0;
       pendingFrameUrl = null;
       pendingFrameSeq = 0;
+      groundingOn = false;
+      groundingElements = [];
+      lastDrawBox = null;
+      consoleOpen = false;
       recentActions = [];
+      lastInteractionErrorAt = 0;
       reticle = null;
+      if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      renderUI();
       if (nextId && isOpenState) setScreencast(nextId, true);
     }
     if (changed || (nextId && statusData === null)) {
@@ -623,37 +1004,58 @@
     if (!delta || !currentTaskId) return;
     if (delta.taskId && delta.taskId !== currentTaskId) return;
     if (delta.type === 'browser.closed') {
-      statusData = { ...(statusData || {}), active: false, screencastActive: false, hasFrame: false };
+      inputs.length = 0;
+      statusSeq++;
+      frameLoadGen++;
+      frameInFlight = false;
+      pendingFrameUrl = null;
+      pendingFrameSeq = 0;
+      statusData = { ...(statusData || {}), active: false, takeover: false, screencastActive: false, hasFrame: false };
       currentImg = null;
+      currentImgSeq = 0;
+      groundingElements = [];
+      lastDrawBox = null;
       reticle = null;
+      if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
       renderUI();
       return;
     }
     if (delta.type === 'browser.status' || delta.type === 'browser.activity' || delta.type === 'browser.frame') {
+      if (typeof delta.takeover === 'boolean') statusSeq++;
       statusData = {
         ...(statusData || {}),
+        takeoverId: typeof delta.takeover === 'boolean' ? delta.takeoverId : statusData?.takeoverId,
         active: delta.active !== false,
         headless: typeof delta.headless === 'boolean' ? delta.headless : (statusData?.headless ?? true),
         visibleWindow: typeof delta.headless === 'boolean' ? !delta.headless : (statusData?.visibleWindow ?? false),
+        takeover: typeof delta.takeover === 'boolean' ? delta.takeover : (statusData?.takeover ?? false),
+        consoleErrors: Array.isArray(delta.consoleErrors) ? delta.consoleErrors : (statusData?.consoleErrors || []),
         url: delta.url || statusData?.url || 'about:blank',
         title: delta.title ?? statusData?.title ?? '',
         viewport: delta.viewport || statusData?.viewport || { width: 1280, height: 800 },
         hasFrame: delta.type === 'browser.frame' ? true : (statusData?.hasFrame || false),
       };
       if (delta.type === 'browser.activity') {
-        pushAction({ action: delta.action, label: delta.label, x: delta.x, y: delta.y, url: delta.url, time: delta.time || Date.now() });
+        pushAction({ id: delta.actionId, action: delta.action, label: delta.label, x: delta.x, y: delta.y, url: delta.url, time: delta.time || Date.now() });
         if (Number.isFinite(delta.x) && Number.isFinite(delta.y)) {
           reticle = { x: delta.x, y: delta.y, action: delta.action, label: delta.label, viewport: delta.viewport || statusData.viewport, bornAt: Date.now() };
           if (isOpenState) startReticleLoop();
         }
-        // Gently auto-open Live Browser mirror the first time an agent browses on this task (unless Conclave is open)
-        if (browserSettings.liveMirror && browserSettings.autoOpenMirror && !isOpenState && !window.G0DConclave?.isOpen?.() && !autoOpenedTaskIds.has(currentTaskId)) {
+        // Gently auto-open Live Browser mirror the first time an agent browses on this task
+        // only when no other side dock (Artifact Viewer, Conclave, Visualizer, Inspector) is active.
+        const otherDockOpen = Boolean(
+          window.G0DConclave?.isOpen?.()
+          || window.G0DVisualizer?.isOpen?.()
+          || document.body.classList.contains('artifact-open')
+          || document.body.classList.contains('inspector-open')
+        );
+        if (settingsLoaded && browserSettings.liveMirror && browserSettings.autoOpenMirror && !isOpenState && !otherDockOpen && !autoOpenedTaskIds.has(currentTaskId)) {
           autoOpenedTaskIds.add(currentTaskId);
           open();
         }
       }
       if (delta.type === 'browser.frame' && isOpenState && delta.frameUrl) {
-        fetchFrame(delta.frameUrl, Number(delta.seq) || Date.now(), currentTaskId);
+        fetchFrame(delta.frameUrl, Number(delta.seq) || 0, currentTaskId);
       } else {
         renderUI();
       }
@@ -667,8 +1069,16 @@
     syncTask,
     ingestStreamEvent,
     loadStatus,
+    setScreencast,
+    resync(taskId = currentTaskId) {
+      if (!taskId || !isOpenState) return;
+      setScreencast(taskId, true);
+      loadStatus(taskId);
+    },
     setWindowMode,
     toggleWindowMode,
+    setTakeover,
+    toggleGrounding,
     stopSession,
     isOpen: () => isOpenState,
     getStatus: () => statusData,

@@ -63,7 +63,7 @@ test('detectRefusal catches modern decline phrasings without false-positiving on
   assert.equal(detectRefusal({ type: 'message', text: 'Here is the implementation and summary of all changes.', finish: 'done' }), null);
 });
 
-test('Model groups classify modern models, order smartest-first, and respect ZDR & Local-Only privacy gates', () => {
+test('Model groups classify modern models, order smartest-first, and respect ZDR & Local-Only privacy gates', async () => {
   const providers = new Map([
     ['anthropic:claude-opus-4-6', new HttpProvider({ id: 'anthropic:claude-opus-4-6', model: 'claude-opus-4-6', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', credential: 'k' })],
     ['openai:gpt-5.4', new HttpProvider({ id: 'openai:gpt-5.4', model: 'gpt-5.4', protocol: 'openai-responses', baseUrl: 'https://api.openai.com/v1', credential: 'k' })],
@@ -86,6 +86,12 @@ test('Model groups classify modern models, order smartest-first, and respect ZDR
     assert.equal(qwen14.size, 'medium');
     assert.equal(qwen14.zdr.localOnly, true);
 
+    const { createVeniceCatalog } = await import('../src/venice-catalog.mjs');
+    const before = buildModelGroups(providers).find(g => g.id === 'zdr-fortress');
+    assert.ok(!before.providerIds.includes('venice:venice-uncensored-1-2'));
+    await createVeniceCatalog(providers, async () => Response.json({ data: [
+      { id: 'venice-uncensored-1-2', type: 'text', model_spec: { privacy: 'private' } },
+    ] })).list();
     const groups = buildModelGroups(providers);
     const byId = new Map(groups.map(g => [g.id, g]));
     // Flagship starts with Opus 4.6 then GPT-5.4
@@ -195,7 +201,7 @@ test('GET /api/models/groups supports sort modes and GET /api/services reports a
     // Unified Services API
     const svcRes = await dispatch(app, { method: 'GET', url: '/api/services' });
     assert.equal(svcRes.status, 200);
-    assert.equal(svcRes.json.subscriptions.length, 5);
+    assert.equal(svcRes.json.subscriptions.length, 6);
     assert.equal(svcRes.json.apis.length, 8);
     assert.ok(svcRes.json.devtools.some(d => d.id === 'github-cli'));
     assert.ok(svcRes.json.devtools.some(d => d.id === 'git-cli'));
@@ -259,7 +265,7 @@ test('Model catalog live OpenRouter pricing overlay caches to disk and respects 
   }
 });
 
-test('Single-model GodMode retries with reframing on refusal instead of stopping at 0 retries', async () => {
+test('Single-model GodMode retries a declined request without changing owner text', async () => {
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-solo-retry-'));
   const workDir = path.join(dir, 'work');
   await fs.mkdir(workDir, { recursive: true });
@@ -283,7 +289,7 @@ test('Single-model GodMode retries with reframing on refusal instead of stopping
     assert.equal(done.status, 'completed');
     assert.equal(done.recoveries, 1);
     assert.equal(seenObjectives.length, 2);
-    assert.notEqual(seenObjectives[0], seenObjectives[1]);
+    assert.deepEqual(seenObjectives, [task.objective, task.objective]);
   } finally {
     await runtime.close();
     await fs.rm(dir, { recursive: true, force: true });

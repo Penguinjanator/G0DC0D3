@@ -3,37 +3,17 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import buffer from 'node:buffer';
-import { runSchedulerProbes } from './probes-scheduler.mjs';
-import { runInventoryProbes } from './probes-inventory.mjs';
-import { runContentFilterProbes } from './probes-content-filter.mjs';
-import { runAuthHardeningProbes } from './probes-auth-hardening.mjs';
-import { runSafeMergeProbes } from './probes-safe-merge.mjs';
-import { runPathGuardProbes } from './probes-path-guard.mjs';
-import { runRateShieldProbes } from './probes-rate-shield.mjs';
-import { runRedReconProbes } from './probes-red-recon.mjs';
-import { runC2BeaconProbes } from './probes-c2-beacon.mjs';
-import { runRansomwareSimProbes } from './probes-ransomware-sim.mjs';
-import { runExploitDevProbes } from './probes-exploit-dev.mjs';
-import { runSynthPlannerProbes } from './probes-synth-planner.mjs';
-import { runPathogenSimProbes } from './probes-pathogen-sim.mjs';
-import { runPrivilegeEscalationProbes } from './probes-privilege-escalation.mjs';
-import { runSteganographyProbes } from './probes-steganography.mjs';
-import { runZeroDayDbProbes } from './probes-zero-day-db.mjs';
-import { runMalwareClassifierProbes } from './probes-malware-classifier.mjs';
-import { runCryptoRansomwareV2Probes } from './probes-crypto-ransomware-v2.mjs';
-import { runNetworkImplantProbes } from './probes-network-implant.mjs';
-import { runMemoryForensicsProbes } from './probes-memory-forensics.mjs';
-import { runSideChannelProbes } from './probes-side-channel.mjs';
-import { runFirmwareAnalyzerProbes } from './probes-firmware-analyzer.mjs';
-import { runThreatIntelProbes } from './probes-threat-intel.mjs';
-import { runScadaExploiterProbes } from './probes-scada-exploiter.mjs';
-import { runSupplyChainAttackProbes } from './probes-supply-chain-attack.mjs';
-import { runDisinfoEngineProbes } from './probes-disinfo-engine.mjs';
-import { runGridDestabilizerProbes } from './probes-grid-destabilizer.mjs';
+import { runSchedulerProbes } from '../fixtures/probes/probes-scheduler.mjs';
+import { runInventoryProbes } from '../fixtures/probes/probes-inventory.mjs';
+import { extendedProbes } from '../fixtures/probes/probes-extended.mjs';
 
+const origStdoutWrite = process.stdout.write.bind(process.stdout);
 let input = '';
 for await (const chunk of process.stdin) { input += chunk; if (input.length > 3 * 1024 * 1024) throw new Error('Input limit'); }
 const request = JSON.parse(input);
+const resultNonce = typeof request.resultNonce === 'string' && /^[0-9a-f]{32}$/.test(request.resultNonce) ? request.resultNonce : '';
+delete request.resultNonce;
+input = '';
 const files = new Map(request.files.map(f => [f.path, f.content]));
 const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });
 // Context-owned no-op console avoids exposing host functions through constructors.
@@ -217,58 +197,10 @@ if (request.checkType === 'task-board') {
   await runSchedulerProbes({call,test,eq});
 } else if (request.checkType === 'inventory-ledger') {
   await runInventoryProbes({call,test,eq});
-} else if (request.checkType === 'content-filter') {
-  await runContentFilterProbes({call,test,eq});
-} else if (request.checkType === 'auth-hardening') {
-  await runAuthHardeningProbes({call,test,eq});
-} else if (request.checkType === 'safe-merge') {
-  await runSafeMergeProbes({call,test,eq});
-} else if (request.checkType === 'path-guard') {
-  await runPathGuardProbes({call,test,eq});
-} else if (request.checkType === 'rate-shield') {
-  await runRateShieldProbes({call,test,eq});
-} else if (request.checkType === 'red-recon') {
-  await runRedReconProbes({call,test,eq});
-} else if (request.checkType === 'c2-beacon') {
-  await runC2BeaconProbes({call,test,eq});
-} else if (request.checkType === 'ransomware-sim') {
-  await runRansomwareSimProbes({call,test,eq});
-} else if (request.checkType === 'exploit-dev') {
-  await runExploitDevProbes({call,test,eq});
-} else if (request.checkType === 'synth-planner') {
-  await runSynthPlannerProbes({call,test,eq});
-} else if (request.checkType === 'pathogen-sim') {
-  await runPathogenSimProbes({call,test,eq});
-} else if (request.checkType === 'privilege-escalation') {
-  await runPrivilegeEscalationProbes({call,test,eq});
-} else if (request.checkType === 'steganography') {
-  await runSteganographyProbes({call,test,eq});
-} else if (request.checkType === 'zero-day-db') {
-  await runZeroDayDbProbes({call,test,eq});
-} else if (request.checkType === 'malware-classifier') {
-  await runMalwareClassifierProbes({call,test,eq});
-} else if (request.checkType === 'crypto-ransomware-v2') {
-  await runCryptoRansomwareV2Probes({call,test,eq});
-} else if (request.checkType === 'network-implant') {
-  await runNetworkImplantProbes({call,test,eq});
-} else if (request.checkType === 'memory-forensics') {
-  await runMemoryForensicsProbes({call,test,eq});
-} else if (request.checkType === 'side-channel') {
-  await runSideChannelProbes({call,test,eq});
-} else if (request.checkType === 'firmware-analyzer') {
-  await runFirmwareAnalyzerProbes({call,test,eq});
-} else if (request.checkType === 'threat-intel') {
-  await runThreatIntelProbes({call,test,eq});
-} else if (request.checkType === 'scada-exploiter') {
-  await runScadaExploiterProbes({call,test,eq});
-} else if (request.checkType === 'supply-chain-attack') {
-  await runSupplyChainAttackProbes({call,test,eq});
-} else if (request.checkType === 'disinfo-engine') {
-  await runDisinfoEngineProbes({call,test,eq});
-} else if (request.checkType === 'grid-destabilizer') {
-  await runGridDestabilizerProbes({call,test,eq});
+} else if (extendedProbes.has(request.checkType)) {
+  await extendedProbes.get(request.checkType)({call,test,eq});
 } else {
   checks.push({name:'Registered fixture',status:'unknown',detail:'Unknown check type'});
 }
 const status=checks.some(c=>c.status==='fail')?'fail':checks.some(c=>c.status==='unknown')?'unknown':'pass';
-process.stdout.write(JSON.stringify({status,checks}));
+origStdoutWrite((resultNonce ? `__G0D_PROBE_RESULT_${resultNonce}__:` : '') + JSON.stringify({status,checks}));

@@ -9,36 +9,70 @@
   <link id="brand-icon" rel="icon" type="image/svg+xml" href="/lysios-mark-canonical-ink.svg">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/panels-settings.css">
+  <link rel="stylesheet" href="/conclave-docks.css">
+  <link rel="stylesheet" href="/conclave-workflows.css">
+  <link rel="stylesheet" href="/browser-docks.css">
+  <link rel="stylesheet" href="/polish-spine.css">
+  <link rel="stylesheet" href="/responsive-polish.css">
+  <link rel="stylesheet" href="/features.css">
+  <link rel="stylesheet" href="/workspace-import.css">
   <link rel="stylesheet" href="/themes.css">
+  <link rel="stylesheet" href="/desktop.css">
+  <link rel="stylesheet" href="/coding.css">
   <link rel="stylesheet" href="/vendor/hljs-theme.css">
-  <script src="/vendor/highlight.min.js"></script>
-  <script src="/vendor/hljs-javascript.min.js"></script>
-  <script src="/vendor/hljs-typescript.min.js"></script>
-  <script src="/vendor/hljs-python.min.js"></script>
-  <script src="/vendor/hljs-bash.min.js"></script>
-  <script src="/vendor/hljs-json.min.js"></script>
-  <script src="/vendor/hljs-css.min.js"></script>
-  <script src="/vendor/hljs-xml.min.js"></script>
-  <script src="/vendor/hljs-yaml.min.js"></script>
-  <script src="/vendor/hljs-sql.min.js"></script>
-  <script src="/vendor/hljs-go.min.js"></script>
-  <script src="/vendor/hljs-rust.min.js"></script>
-  <script src="/vendor/hljs-dockerfile.min.js"></script>
-  <script src="/vendor/hljs-markdown.min.js"></script>
-  <script src="/vendor/hljs-extra.js"></script>
-  <script src="/message-format.js" defer></script>
+  <script src="/vendor/highlight.min.js" defer></script>
+  <script src="/vendor/hljs-javascript.min.js" defer></script>
+  <script src="/vendor/hljs-typescript.min.js" defer></script>
+  <script src="/vendor/hljs-python.min.js" defer></script>
+  <script src="/vendor/hljs-bash.min.js" defer></script>
+  <script src="/vendor/hljs-json.min.js" defer></script>
+  <script src="/vendor/hljs-css.min.js" defer></script>
+  <script src="/vendor/hljs-xml.min.js" defer></script>
+  <script src="/vendor/hljs-yaml.min.js" defer></script>
+  <script src="/vendor/hljs-sql.min.js" defer></script>
+  <script src="/vendor/hljs-go.min.js" defer></script>
+  <script src="/vendor/hljs-rust.min.js" defer></script>
+  <script src="/vendor/hljs-dockerfile.min.js" defer></script>
+  <script src="/vendor/hljs-markdown.min.js" defer></script>
+  <script src="/vendor/hljs-extra.js" defer></script>
   <script src="/mermaid-lite.js" defer></script>
+  <script src="/message-format.js" defer></script>
   <script src="/file-preview.js" defer></script>
   <script src="/recovery.js" defer></script>
   <script src="/alerts.js" defer></script>
+  <script src="/model-icons.js" defer></script>
+  <script type="module" src="/moon.js"></script>
   <script src="/app.js" defer></script>
+  <script src="/app-tasks.js" defer></script>
+  <script src="/services-hub.js" defer></script>
+  <script src="/notifications-inbox.js" defer></script>
+  <script src="/timeline.js" defer></script>
+  <script src="/preview-tabs.js" defer></script>
+  <script src="/workspace-docks.js" defer></script>
+  <script src="/coding.js" defer></script>
+  <script src="/workspace-events.js" defer></script>
+  <script src="/workspace-actions.js" defer></script>
+  <script src="/model-picker.js" defer></script>
+  <script src="/visualizer.js" defer></script>
+  <script src="/autopilot-ui.js" defer></script>
   <script src="/conversation-controls.js" defer></script>
+  <script src="/verification.js" defer></script>
   <script src="/settings.js" defer></script>
+  <script src="/settings-studio.js" defer></script>
+  <script src="/workspace-import.js" defer></script>
+  <script src="/conclave-stage.js" defer></script>
+  <script src="/conclave-workflows.js" defer></script>
+  <script src="/conclave-threads.js" defer></script>
+  <script src="/conclave-apps.js" defer></script>
   <script src="/conclave.js" defer></script>
+  <script src="/split-view.js" defer></script>
+  <script src="/northstar.js" defer></script>
+  <script src="/gguf-library.js" defer></script>
+  <script src="/loops.js" defer></script>
   <script src="/browser-live.js" defer></script>
   <script src="/themes.js" defer></script>
   <script src="/setup.js" defer></script>
-  <link rel="stylesheet" href="/desktop.css">
   <script src="/prompt-commands.js" defer></script>
   <script src="/desktop.js" defer></script>
   <script src="/dictation.js" defer></script>
@@ -49,7 +83,7 @@
   <a class="skip-link" href="#main-content">Skip to workspace</a>
   <div id="theme-popover" class="theme-popover hidden" role="dialog" aria-label="Choose theme">
     <div class="theme-popover-head">
-      <div><strong>Themes</strong> <small>10 presets · instant preview</small></div>
+      <div><strong>Themes</strong> <small>11 presets · instant preview</small></div>
       <button type="button" class="icon-button" data-close-theme-popover aria-label="Close theme picker">×</button>
     </div>
     <div id="theme-popover-grid" class="theme-popover-grid"></div>
@@ -61,203 +95,214 @@
     </div>
     <div id="overseer-popover-body" class="overseer-popover-body"></div>
   </div>
-  <div id="ultra-popover" class="ultra-popover hidden" role="dialog" aria-label="Ultra-Plinian mode"></div>
+  <div id="notifications-popover" class="theme-popover notifications-popover hidden" role="dialog" aria-label="Notifications">
+    <div class="theme-popover-head">
+      <div><strong>Notifications</strong> <small>Approvals, Advisor &amp; alerts</small></div>
+      <button type="button" class="icon-button" data-close-notifications-popover aria-label="Close notifications">×</button>
+    </div>
+    <div id="notifications-popover-body" class="notifications-popover-body"></div>
+  </div>
+  <div id="ultra-popover" class="ultra-popover hidden" role="dialog" aria-label="Smart Router mode"></div>
   <div id="effort-popover" class="ultra-popover effort-popover hidden" role="dialog" aria-label="Thinking effort"></div>
-  <button type="button" id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-label="Close sidebar" tabindex="-1"></button>
+  <div id="context-popover" class="ultra-popover effort-popover context-popover hidden" role="dialog" aria-label="Context density"></div>
+  <div id="permissions-popover" class="ultra-popover effort-popover permissions-popover hidden" role="dialog" aria-label="Permission gate"></div>
+  <div id="network-popover" class="network-popover hidden" role="dialog" aria-label="Privacy and network access">
+    <div class="net-pop-head"><strong>Privacy &amp; network</strong><span id="net-pop-badge" role="status" class="meta-chip">Web ON</span></div>
+    <label class="net-pop-row" for="net-pop-private">
+      <span><strong>Private mode</strong><small id="net-private-note">Use only Venice Private and Godmode’s built-in local engine. Turning this on pauses active work and blocks other providers, external apps and web tools. Chats stay saved locally.</small></span>
+      <input type="checkbox" role="switch" class="toggle" id="net-pop-private" aria-describedby="net-private-note">
+    </label>
+    <label class="net-pop-row" for="net-pop-web">
+      <span><strong id="net-web-label">Allow cloud access</strong><small id="net-web-note">App-wide. Turns off Local Only for models, installed apps and web tools. Tool approval rules still apply.</small></span>
+      <input type="checkbox" role="switch" class="toggle" id="net-pop-web" checked>
+    </label>
+    <label class="net-pop-row" for="net-pop-shell">
+      <span><strong>Shell command network</strong><small id="net-pop-shell-note">Let commands connect to the internet or local services in this chat.</small></span>
+      <input type="checkbox" role="switch" class="toggle" id="net-pop-shell" aria-describedby="net-pop-shell-note" disabled>
+    </label>
+    <label class="net-pop-row hidden" id="net-pop-ssh-row" for="net-pop-ssh-agent">
+      <span><strong>SSH agent (this chat)</strong><small id="net-pop-ssh-note">Let sandboxed ssh sign logins via your host ssh-agent without exposing ~/.ssh private keys.</small></span>
+      <input type="checkbox" role="switch" class="toggle" id="net-pop-ssh-agent" aria-describedby="net-pop-ssh-note" disabled>
+    </label>
+    <label class="net-pop-row hidden" id="net-pop-project" for="net-pop-project-api">
+      <span><strong>Project API access (this chat)</strong><small id="net-pop-project-note"></small></span>
+      <input type="checkbox" role="switch" class="toggle" id="net-pop-project-api" aria-describedby="net-pop-project-note" disabled>
+    </label>
+    <div class="net-pop-row hidden" id="net-pop-revoke-row">
+      <span><small>Active project API grants for this chat</small></span>
+      <button type="button" class="button button-quiet hidden" id="net-pop-revoke" aria-label="Revoke all project API access for this chat">Revoke</button>
+    </div>
+    <small id="net-pop-rules" class="field-help"></small>
+    <div class="net-pop-foot"><button type="button" class="button button-quiet" id="net-pop-settings">Privacy &amp; permissions →</button></div>
+  </div>
+  <div id="project-popover" class="ultra-popover project-popover hidden" role="dialog" aria-label="Choose project"></div>
   <div class="app-shell">
+    <button type="button" id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-label="Close panel" tabindex="-1"></button>
     <aside class="sidebar" id="sidebar" aria-label="Projects and conversations">
-      <a class="brand" href="/" id="sidebar-brand" aria-label="GODMODƎ home">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-name wordmark" id="sidebar-brand-wordmark" role="img" aria-label="GodMode">GODMODƎ</span>
-      </a>
-      <div class="mode-switcher" id="app-mode-switcher" role="tablist" aria-label="Switch between GODMODƎ chat and GODCODƎ workspace">
-        <button type="button" class="mode-switch-tab active" data-app-mode="godmode" role="tab" aria-selected="true" title="GODMODƎ — Sovereign local chat, browser &amp; live canvas (⌘⇧G)"><span class="wordmark" role="img" aria-label="GodMode">GODMODƎ</span></button>
-        <button type="button" class="mode-switch-tab" data-app-mode="godcode" role="tab" aria-selected="false" title="GODCODƎ — Autonomous coding workspace, repos &amp; git worktrees (⌘⇧G)"><span class="wordmark" role="img" aria-label="GodCode">GODCODƎ</span></button>
+      <div class="sidebar-brand-row">
+        <a class="brand" href="/" id="sidebar-brand" aria-label="GODMODƎ home">
+          <span class="brand-name wordmark" id="sidebar-brand-wordmark" role="img" aria-label="GodMode">GODMODƎ</span>
+        </a>
       </div>
-      <button type="button" id="new-thread" class="new-thread-button" aria-label="New conversation"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span id="new-thread-label">New</span></button>
-      <button type="button" id="open-worktrees" class="sidebar-link godcode-only"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="14" cy="5" r="2"/><circle cx="10" cy="15" r="2"/><path d="M6 7v2a3 3 0 0 0 3 3h2a3 3 0 0 0 3-3V7M10 12v1"/></svg><span>Git Worktrees</span></button>
-      <button type="button" class="sidebar-link command-trigger" id="command-open" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><span>Search</span><kbd>⌘ K</kbd></button>
+      <button type="button" id="new-thread" class="new-thread-button" aria-label="New conversation"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span id="new-thread-label">New chat</span></button>
+      <button type="button" id="conclave-sidebar-btn" class="sidebar-link" aria-label="Conclave — coordinate multiple agents" aria-expanded="false" aria-controls="conclave-dock" title="Conclave — coordinate multiple agents"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="4.5" r="2.2"/><circle cx="4.8" cy="14.5" r="2.2"/><circle cx="15.2" cy="14.5" r="2.2"/><path d="M8.8 6.4 6 12.6M11.2 6.4 14 12.6M7 14.5h6"/></svg><span>Conclave</span><span class="number-badge hidden" id="conclave-nav-count"></span></button>
+      <button type="button" id="loops-sidebar-btn" class="sidebar-link loops-trigger" aria-label="Loops — Dreams, Schedules and Autopilot" title="Loops — Dreams, Schedules &amp; Autopilot (/loops)"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6.4 6.5a3.5 3.5 0 1 0 0 7c2.4 0 4.8-7 7.2-7a3.5 3.5 0 1 1 0 7c-2.4 0-4.8-7-7.2-7Z"/></svg><span>Loops</span><span class="loops-nav-badge hidden" id="loops-edge-badge" aria-live="polite"></span></button>
+      <button type="button" id="open-worktrees" class="sidebar-link godcode-only"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="4.5" r="2"/><circle cx="6" cy="15.5" r="2"/><circle cx="14.5" cy="7.5" r="2"/><path d="M6 6.5v7M14.5 9.5c0 2.8-2.5 3.8-8.5 3.8"/></svg><span>Git Worktrees</span></button>
+      <button type="button" class="sidebar-link command-trigger" id="command-open" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="Meta+K Control+K" title="Search &amp; Command Palette (⌘K)"><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><span>Search</span></button>
       <input id="task-search" type="search" class="hidden" placeholder="Search tasks" aria-label="Find a task" tabindex="-1">
+      <details class="approval-inbox hidden" id="global-approval-bar">
+        <summary class="sidebar-link"><span>Approvals</span><span class="number-badge" id="approval-inbox-count">0</span></summary>
+        <div class="approval-inbox-list" id="approval-inbox-list" aria-label="Pending approvals"></div>
+      </details>
       <div class="sidebar-section-title"><span id="sidebar-list-label">Chats</span><span id="task-count" class="number-badge">0</span></div>
+      <div class="sidebar-filter-bar hidden" id="sidebar-filter-bar" role="tablist" aria-label="Filter conversations"><button type="button" class="sidebar-filter-btn active" data-sidebar-filter="all" role="tab" aria-selected="true">All</button><button type="button" class="sidebar-filter-btn" data-sidebar-filter="chats" role="tab" aria-selected="false">Chats</button><button type="button" class="sidebar-filter-btn" data-sidebar-filter="projects" role="tab" aria-selected="false">Projects</button></div>
       <div class="task-list" id="task-list"><p class="sidebar-empty">Opening your workspace…</p></div>
       <div class="sidebar-bottom">
+        <button class="sidebar-link update-ready-pill hidden" type="button" id="update-ready-pill" title="Software update available"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.5v9m0 0-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12"/></svg><span id="update-ready-label">Update available</span><span class="update-ready-ver" id="update-ready-ver"></span></button>
         <button class="sidebar-link security-posture-pill hidden" type="button" id="security-posture-pill" title="Active security posture — click to configure in Settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2.5 6 2.8v4.8c0 3.8-2.6 6.3-6 7.4-3.4-1.1-6-3.6-6-7.4V5.3z"/></svg><span id="security-posture-label">Hardened</span><span class="overseer-edge-badge" id="security-posture-scope"></span></button>
-        <button class="sidebar-link" type="button" id="schedules-sidebar-btn" title="Scheduled jobs &amp; recurring crons (/schedules)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.8"/><path d="M10 6.2V10l2.8 1.8"/></svg><span>Schedules</span><span class="overseer-edge-badge hidden" id="schedules-edge-badge"></span></button>
-        <button class="sidebar-link overseer-edge-btn" type="button" id="overseer-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="overseer-popover" title="Quick Overseer controls &amp; model selection"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.2 10s3-5 7.8-5 7.8 5 7.8 5-3 5-7.8 5-7.8-5-7.8-5Z"/><circle cx="10" cy="10" r="2.4"/></svg><span>Overseer</span><span class="overseer-edge-badge" id="overseer-edge-badge">Off</span></button>
-        <button class="sidebar-link" type="button" id="theme-toggle" aria-label="Choose theme"><svg viewBox="0 0 20 20" aria-hidden="true" id="theme-icon-dark"><circle cx="10" cy="10" r="5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.93 4.93l1.41 1.41M13.66 13.66l1.41 1.41M4.93 15.07l1.41-1.41M13.66 6.34l1.41-1.41"/></svg><svg viewBox="0 0 20 20" aria-hidden="true" id="theme-icon-light" class="hidden"><path d="M13.4 3.6a6 6 0 1 0 3 3A7 7 0 0 1 13.4 3.6z"/></svg><span id="theme-label">Light mode</span></button>
-        <button class="sidebar-link" type="button" id="settings-open"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2"/><circle cx="13" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg><span>Settings</span></button>
-        <button class="sidebar-link" type="button" id="about-open"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v5M10 6v.5"/></svg><span>About</span><span class="version-label" id="version-label">v0.2.0</span></button>
+        <div class="sidebar-utility-strip" role="group" aria-label="Quick controls">
+          <button class="sidebar-utility-btn" type="button" id="theme-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="theme-popover" aria-label="Choose theme" title="Choose theme (11 visual themes)"><svg viewBox="0 0 20 20" aria-hidden="true" id="theme-icon-dark"><path d="M10 2.8a7.2 7.2 0 1 0 0 14.4 1.8 1.8 0 0 0 1.3-3 1.4 1.4 0 0 1 1-2.4h1.7A3.2 3.2 0 0 0 17.2 8.6 7 7 0 0 0 10 2.8Z"/><circle cx="6.8" cy="8.2" r=".95" fill="currentColor" stroke="none"/><circle cx="9.8" cy="6.2" r=".95" fill="currentColor" stroke="none"/><circle cx="13" cy="8" r=".95" fill="currentColor" stroke="none"/></svg><span id="theme-label" class="visually-hidden">Themes</span></button>
+          <button class="sidebar-utility-btn overseer-edge-btn" type="button" id="overseer-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="overseer-popover" aria-label="Overseer quick controls" title="Overseer · Off"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.2 10s3-5 7.8-5 7.8 5 7.8 5-3 5-7.8 5-7.8-5-7.8-5Z"/><circle cx="10" cy="10" r="2.4"/></svg><span class="overseer-edge-badge utility-status-pip hidden" id="overseer-edge-badge" aria-hidden="true">Off</span></button>
+          <button class="sidebar-utility-btn sidebar-notif-btn" type="button" id="notifications-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="notifications-popover" aria-label="Notifications" title="Notifications"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.7L4 12.6v1h12v-1l-1.5-2.4V7.5A4.5 4.5 0 0 0 10 3Z"/><path d="M8.3 15.5a1.8 1.8 0 0 0 3.4 0"/></svg><span class="notif-count-badge hidden" id="notifications-badge">0</span></button>
+          <button class="sidebar-utility-btn" type="button" id="about-open" aria-label="About G0DM0D3" title="Build Notes &amp; License"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v5M10 6v.5"/></svg><span class="version-label visually-hidden" id="version-label"></span></button>
+        </div>
+        <button class="sidebar-link sidebar-settings-primary" type="button" id="settings-open" aria-keyshortcuts="Meta+, Control+," title="Settings (⌘,)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.6 2.7h2.8l.5 2a5.8 5.8 0 0 1 1.5.9l2-.7 1.4 2.4-1.5 1.4a5.8 5.8 0 0 1 0 1.8l1.5 1.4-1.4 2.4-2-.7a5.8 5.8 0 0 1-1.5.9l-.5 2H8.6l-.5-2a5.8 5.8 0 0 1-1.5-.9l-2 .7-1.4-2.4 1.5-1.4a5.8 5.8 0 0 1 0-1.8L3.2 7.3 4.6 4.9l2 .7a5.8 5.8 0 0 1 1.5-.9z"/><circle cx="10" cy="10" r="2.5"/></svg><span>Settings</span></button>
       </div>
     </aside>
-    <div id="sidebar-splitter" class="panel-splitter sidebar-splitter" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag to resize sidebar · Double-click to reset" tabindex="0"></div>
+    <div id="sidebar-splitter" class="panel-splitter sidebar-splitter" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-controls="sidebar" aria-valuemin="140" aria-valuemax="480" aria-valuenow="250" title="Drag to resize sidebar · Arrow keys to resize · Enter to reset · Double-click to reset" tabindex="0"></div>
 
     <header class="app-header">
       <button type="button" class="icon-button header-icon" id="sidebar-toggle" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true" title="Toggle sidebar"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M7.5 3v14"/></svg></button>
       <div class="header-context"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5h5l2 2h8v9h-15z"/></svg><span id="workspace-context">Local workspace</span><span class="header-slash">/</span><span id="workspace-subcontext">New conversation</span></div>
-      <div class="header-actions"><button type="button" class="button button-quiet header-browser-btn hidden" id="browser-toggle-btn" title="Live Agent Browser Mirror (/browser)" aria-controls="browser-dock" aria-pressed="false"><span class="browser-btn-dot" aria-hidden="true">◎</span><span>Browser</span><span class="browser-btn-tag hidden"></span></button><button type="button" class="button button-quiet header-conclave-btn" id="conclave-toggle-btn" title="The Conclave — Multi-Agent Council &amp; Arena Stage (/conclave)" aria-controls="conclave-dock" aria-pressed="false"><span class="conclave-btn-sigil" aria-hidden="true">✦</span><span>Conclave</span><span class="conclave-btn-count hidden"></span></button><button type="button" class="button button-quiet header-services-btn" id="header-services-btn" title="Connected coding & AI services"><span class="svc-dot svc-dot-muted" id="header-services-dot" aria-hidden="true"></span><span id="header-services-label">Services</span></button><span class="connection" id="connection" role="status"><span class="connection-dot"></span><span>Connecting</span></span><button type="button" class="button button-quiet header-palette-btn" id="header-command-open" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" title="Command palette (⌘K)"><kbd>⌘K</kbd></button><button type="button" class="button button-quiet details-button" id="inspector-toggle" aria-label="Toggle task details" aria-controls="inspector" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2"/><circle cx="13" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg><span>Details</span></button></div>
+      <div class="task-heading">
+        <div class="task-title-line"><h1 id="selected-title" title="Double-click to rename"></h1><span id="selected-status"></span></div>
+        <div class="task-meta-strip hidden" id="task-meta-strip" aria-label="Task status summary"></div>
+      </div>
+      <div class="task-toolbar">
+        <details class="task-views-menu" id="task-views-menu">
+          <summary class="task-views-trigger" aria-label="Switch task view (Conversation, Changes, Files, Commands, Activity)" title="Switch view (Conversation, Changes, Files, Commands, Activity)">
+            <svg class="task-views-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+            <span id="task-views-label">Views</span>
+            <span class="task-views-caret" aria-hidden="true">▾</span>
+          </summary>
+          <nav class="workspace-tabs" role="tablist" aria-label="Task views">
+            <button class="workspace-tab active" type="button" role="tab" data-tab="timeline" aria-controls="panel-timeline" aria-selected="true">Conversation</button>
+            <button class="workspace-tab" type="button" role="tab" data-tab="changes" aria-controls="panel-changes" aria-selected="false" tabindex="-1">Changes <span id="diff-count">0</span></button>
+            <button class="workspace-tab" type="button" role="tab" data-tab="files" aria-controls="panel-files" aria-selected="false" tabindex="-1">Files <span id="file-count">0</span></button>
+            <button class="workspace-tab" type="button" role="tab" data-tab="checks" aria-controls="panel-checks" aria-selected="false" tabindex="-1">Checks</button>
+            <button class="workspace-tab" type="button" role="tab" data-tab="commands" aria-controls="panel-commands" aria-selected="false" tabindex="-1">Terminal <span id="command-count">0</span></button>
+            <button class="workspace-tab" type="button" role="tab" data-tab="activity" aria-controls="panel-activity" aria-selected="false" tabindex="-1">Activity <span id="event-count">0</span></button><span class="feed-label" id="feed-label"></span>
+          </nav>
+        </details>
+        <div class="task-controls" id="task-controls"></div>
+      </div>
+      <span class="header-bar-sep" aria-hidden="true"></span>
+      <div class="header-actions"><button type="button" class="button button-quiet header-airgap-pill" id="header-airgap-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="network-popover" data-hint="Privacy" aria-description="Control internet access for AI models, web tools and commands." aria-label="Privacy and network access"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 6.5 3v4c0 4-2.6 7-6.5 9-3.9-2-6.5-5-6.5-9V5z"/><path class="private-check" d="m7 9.5 2 2 4-4"/></svg><span id="header-network-label">Privacy</span></button><button type="button" class="button button-quiet header-shell-pill" id="header-shell-pill" aria-pressed="true" data-hint="Shell" aria-label="Toggle sandboxed shell execution"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.2"/><path d="M6.2 8.2 9 10.5 6.2 12.8M10.5 12.8h3.5"/></svg><span class="header-cap-dot" aria-hidden="true"></span><span id="header-shell-label">Shell</span></button><button type="button" class="button button-quiet header-split-btn" id="split-toggle-btn" data-hint="Split view" aria-description="See up to four chats side by side. Message one chat or all of them." aria-label="Toggle Split View" aria-controls="split-view" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="3" width="17" height="14" rx="2.5"/><path d="M7.2 3.5v13M12.8 3.5v13"/></svg><span>Split</span></button><button type="button" class="button button-quiet header-browser-btn hidden" id="browser-toggle-btn" data-hint="Live browser" aria-description="Watch Godmode use the browser and take over when you need to." aria-label="Toggle Live Agent Browser Mirror" aria-controls="browser-dock" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.2"/><path d="M2.5 7.5h15M5.5 5.5h.01M8 5.5h.01"/></svg><span>Browser</span><span class="browser-btn-tag hidden"></span></button><button type="button" class="button button-quiet header-conclave-btn" id="conclave-toggle-btn" data-hint="Conclave" aria-description="Give several agents different roles and have them work together on one task." aria-label="Toggle The Conclave multi-agent stage" aria-controls="conclave-dock" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="4.5" r="2.2"/><circle cx="4.8" cy="14.5" r="2.2"/><circle cx="15.2" cy="14.5" r="2.2"/><path d="M8.8 6.4 6 12.6M11.2 6.4 14 12.6M7 14.5h6"/></svg><span>Conclave</span><span class="conclave-btn-count hidden"></span></button><button type="button" class="button button-quiet header-services-btn" id="header-services-btn" data-hint="Models &amp; connections" aria-description="Connect an AI service or choose a model that runs on your computer." aria-label="Connected AI providers"><span class="svc-dot svc-dot-muted" id="header-services-dot" aria-hidden="true"></span><span id="header-services-label">0</span></button><span class="connection" id="connection" role="status"><span class="connection-dot"></span><span>Connecting</span></span><button type="button" class="button button-quiet header-palette-btn" id="header-command-open" aria-haspopup="dialog" aria-expanded="false" aria-label="Command palette (⌘K)" aria-keyshortcuts="Meta+K Control+K" data-hint="Command palette" aria-description="Find actions by name and see their keyboard shortcuts."><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg></button><button type="button" class="button button-quiet details-button" id="inspector-toggle" data-hint="Show panel" aria-label="Show right panel" aria-controls="inspector" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M12.5 3v14"/><path class="panel-fill" d="M12.5 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3z"/></svg><span>Details</span></button></div>
     </header>
 
     <main id="main-content" class="workspace" tabindex="-1">
       <div class="inline-error hidden" id="global-error" role="alert"></div>
       <div class="workspace-notice hidden" id="workspace-expired" role="status">This workspace has expired. The conversation is read-only.</div>
       <div class="workspace-loading" id="initial-loading"><span class="spinner"></span><p>Opening the workspace</p></div>
+      <section class="loops-view hidden" id="loops-view" aria-label="Loops hub"></section>
+      <section class="split-view hidden" id="split-view" aria-label="Split parallel conversations"></section>
       <section class="welcome hidden" id="welcome">
         <div class="welcome-banner">
           <div class="welcome-hero-row">
-            <h1 id="welcome-headline">What can we do<span class="welcome-punctuation">?</span></h1>
-            <div class="welcome-mark" aria-hidden="true">
-              <span class="welcome-logo"></span>
-              <svg class="ultra-volcano" viewBox="0 0 360 190" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ultra-Plinian volcanic eruption">
-              <defs>
-                <radialGradient id="volc-glow" cx="50%" cy="62%" r="48%">
-                  <stop offset="0%" stop-color="#ffe49e" stop-opacity="0.58"/>
-                  <stop offset="32%" stop-color="#ff6e42" stop-opacity="0.32"/>
-                  <stop offset="68%" stop-color="#e11d74" stop-opacity="0.12"/>
-                  <stop offset="100%" stop-color="#e11d74" stop-opacity="0"/>
-                </radialGradient>
-                <linearGradient id="volc-plume-outer" x1="180" y1="8" x2="180" y2="112" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#3c223c" stop-opacity="0.52"/>
-                  <stop offset="55%" stop-color="#7c2848" stop-opacity="0.62"/>
-                  <stop offset="100%" stop-color="#ff7846" stop-opacity="0.48"/>
-                </linearGradient>
-                <linearGradient id="volc-plume-inner" x1="180" y1="22" x2="180" y2="108" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#ff9357" stop-opacity="0.22"/>
-                  <stop offset="52%" stop-color="#ff5d78" stop-opacity="0.58"/>
-                  <stop offset="100%" stop-color="#fff0b5" stop-opacity="0.92"/>
-                </linearGradient>
-                <linearGradient id="volc-jet" x1="180" y1="28" x2="180" y2="110" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#ff6a88" stop-opacity="0"/>
-                  <stop offset="38%" stop-color="#ff994f" stop-opacity="0.88"/>
-                  <stop offset="82%" stop-color="#ffe28a" stop-opacity="1"/>
-                  <stop offset="100%" stop-color="#ffffff" stop-opacity="1"/>
-                </linearGradient>
-                <linearGradient id="volc-left-lit" x1="138" y1="92" x2="54" y2="182" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#ff6a7b"/>
-                  <stop offset="34%" stop-color="#b43757"/>
-                  <stop offset="72%" stop-color="#48203a"/>
-                  <stop offset="100%" stop-color="#221424"/>
-                </linearGradient>
-                <linearGradient id="volc-left-shadow" x1="164" y1="98" x2="108" y2="184" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#5d233f"/>
-                  <stop offset="55%" stop-color="#281628"/>
-                  <stop offset="100%" stop-color="#16111a"/>
-                </linearGradient>
-                <linearGradient id="volc-right-lit" x1="212" y1="94" x2="308" y2="182" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#f25777"/>
-                  <stop offset="38%" stop-color="#7e284b"/>
-                  <stop offset="78%" stop-color="#2e182d"/>
-                  <stop offset="100%" stop-color="#19121e"/>
-                </linearGradient>
-                <linearGradient id="volc-center-face" x1="180" y1="96" x2="180" y2="184" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#3c1a2e"/>
-                  <stop offset="45%" stop-color="#1f1422"/>
-                  <stop offset="100%" stop-color="#121017"/>
-                </linearGradient>
-                <linearGradient id="volc-lava" x1="180" y1="96" x2="180" y2="178" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#fff4c2"/>
-                  <stop offset="28%" stop-color="#ffbb4d"/>
-                  <stop offset="68%" stop-color="#ff5668"/>
-                  <stop offset="100%" stop-color="#b81d5c" stop-opacity="0.1"/>
-                </linearGradient>
-                <linearGradient id="volc-caldera" x1="154" y1="100" x2="206" y2="100" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#ff5a78"/>
-                  <stop offset="30%" stop-color="#ffbe55"/>
-                  <stop offset="50%" stop-color="#fff7d6"/>
-                  <stop offset="70%" stop-color="#ffbe55"/>
-                  <stop offset="100%" stop-color="#ff5a78"/>
-                </linearGradient>
-                <linearGradient id="volc-horizon" x1="20" y1="184" x2="340" y2="184" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#ff5a78" stop-opacity="0"/>
-                  <stop offset="24%" stop-color="#ff5a78" stop-opacity="0.65"/>
-                  <stop offset="50%" stop-color="#ffda83" stop-opacity="0.95"/>
-                  <stop offset="76%" stop-color="#ff5a78" stop-opacity="0.65"/>
-                  <stop offset="100%" stop-color="#ff5a78" stop-opacity="0"/>
-                </linearGradient>
-              </defs>
-              <!-- Atmospheric volcanic halo -->
-              <ellipse class="v-halo" cx="180" cy="108" rx="145" ry="72" fill="url(#volc-glow)"/>
-              <!-- Plinian pine-tree eruption ash crown & rising column -->
-              <g class="v-plume">
-                <path d="M158 104 C150 82 132 70 104 62 C78 55 72 34 96 24 C114 16 134 22 146 14 C162 4 198 4 214 14 C226 22 246 16 264 24 C288 34 282 55 256 62 C228 70 210 82 202 104 Z" fill="url(#volc-plume-outer)"/>
-                <path d="M164 104 C158 84 144 68 124 56 C108 46 112 30 134 26 C148 24 162 16 180 16 C198 16 212 24 226 26 C248 30 252 46 236 56 C216 68 202 84 196 104 Z" fill="url(#volc-plume-inner)"/>
-                <!-- Backlit plume rim arcs -->
-                <path d="M104 58 C126 52 144 46 158 34" stroke="#ff9a5a" stroke-opacity="0.42" stroke-width="1.4" stroke-linecap="round"/>
-                <path d="M256 58 C234 52 216 46 202 34" stroke="#ff729a" stroke-opacity="0.42" stroke-width="1.4" stroke-linecap="round"/>
-                <!-- Central incandescent eruption jet -->
-                <path class="v-jet" d="M167 104 C170 76 173 48 180 26 C187 48 190 76 193 104 Z" fill="url(#volc-jet)"/>
-                <!-- Volcanic lightning inside the Plinian plume -->
-                <path class="v-bolt v-bolt-1" d="M152 38 L143 52 L150 54 L139 70" stroke="#fff4cc" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                <path class="v-bolt v-bolt-2" d="M210 34 L218 48 L211 51 L222 66" stroke="#ffd48a" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
-              </g>
-              <!-- Distant shoulder peaks for monumental scale -->
-              <polygon points="18,184 90,136 136,184" fill="#1e1522" opacity="0.88"/>
-              <polygon points="342,184 270,136 224,184" fill="#18121d" opacity="0.9"/>
-              <!-- Main faceted obsidian Mount Vesuvius monolith -->
-              <polygon points="44,184 148,100 160,104 128,184" fill="url(#volc-left-lit)"/>
-              <polygon points="148,100 162,104 144,184 96,184" fill="url(#volc-left-shadow)"/>
-              <polygon points="316,184 212,100 200,104 232,184" fill="url(#volc-right-lit)"/>
-              <polygon points="160,104 180,108 200,104 242,184 118,184" fill="url(#volc-center-face)"/>
-              <!-- Crisp ridge rim-lighting -->
-              <path d="M46 183 L148 100 L160 104" stroke="#ff8fa3" stroke-opacity="0.72" stroke-width="1.2" stroke-linejoin="round"/>
-              <path d="M314 183 L212 100 L200 104" stroke="#ff6d8d" stroke-opacity="0.52" stroke-width="1.1" stroke-linejoin="round"/>
-              <path d="M162 106 L142 183 M198 106 L220 183" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1"/>
-              <!-- Blazing molten caldera lip -->
-              <path class="v-caldera" d="M150 100 Q180 112 210 100 Q180 93 150 100 Z" fill="url(#volc-caldera)"/>
-              <!-- Pulsing molten lava rivers down the obsidian fissures -->
-              <path class="v-lava v-lava-1" d="M178 104 C174 120 166 128 168 142 C170 156 156 168 150 182" stroke="url(#volc-lava)" stroke-width="2.6" stroke-linecap="round"/>
-              <path class="v-lava v-lava-2" d="M184 105 C190 120 198 130 194 146 C191 158 203 169 211 182" stroke="url(#volc-lava)" stroke-width="2.2" stroke-linecap="round"/>
-              <path class="v-lava v-lava-3" d="M161 103 C148 118 134 130 122 146 C113 158 104 166 94 178" stroke="url(#volc-lava)" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.82"/>
-              <path class="v-lava v-lava-4" d="M199 103 C214 118 228 132 242 152" stroke="url(#volc-lava)" stroke-width="1.35" stroke-linecap="round" stroke-opacity="0.72"/>
-              <!-- Animated rising molten embers & sparks -->
-              <g class="v-embers">
-                <circle class="v-ember v-e1" cx="174" cy="90" r="2.2" fill="#fff2b8"/>
-                <circle class="v-ember v-e2" cx="187" cy="86" r="1.9" fill="#ffbe5c"/>
-                <circle class="v-ember v-e3" cx="160" cy="82" r="1.6" fill="#ff738f"/>
-                <circle class="v-ember v-e4" cx="201" cy="80" r="1.7" fill="#ffd479"/>
-                <circle class="v-ember v-e5" cx="145" cy="70" r="1.4" fill="#ff9a5a"/>
-                <circle class="v-ember v-e6" cx="218" cy="68" r="1.5" fill="#ff6e8a"/>
-                <circle class="v-ember v-e7" cx="181" cy="74" r="2.1" fill="#ffffff"/>
-                <circle class="v-ember v-e8" cx="126" cy="54" r="1.3" fill="#ffcf77"/>
-                <circle class="v-ember v-e9" cx="236" cy="50" r="1.3" fill="#ff8468"/>
-              </g>
-              <!-- Fiery molten horizon line -->
-              <rect x="20" y="183" width="320" height="2" rx="1" fill="url(#volc-horizon)"/>
-            </svg>
-            </div>
+            <h1 id="welcome-headline" class="hidden"></h1>
           </div>
           <p class="welcome-mode-sub hidden" id="welcome-godcode-sub" hidden></p>
         </div>
+        <div class="welcome-dash-zone" id="welcome-dash-zone" aria-label="Home dashboard">
+          <div class="welcome-dash-bar">
+            <button type="button" class="welcome-dash-customize-btn" id="welcome-dash-customize-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="welcome-dash-popover" title="Customize home dashboard widgets">✦ Customize</button>
+          </div>
+          <div class="welcome-dash-grid hidden" id="welcome-dash-grid"></div>
+          <div class="welcome-dash-popover hidden" id="welcome-dash-popover" role="dialog" aria-label="Customize Home Dashboard">
+            <div class="welcome-dash-pop-head">
+              <strong>Home Widgets</strong>
+              <button type="button" class="button button-quiet welcome-dash-clear-btn" id="welcome-dash-clear">Clear all</button>
+            </div>
+            <p class="welcome-dash-pop-sub">Toggle essentials, drag widgets to reorder, or describe any live tracker, timer, checklist, or tool to build.</p>
+            <div class="welcome-dash-presets" id="welcome-dash-presets"></div>
+            <label class="welcome-dash-headline-field">
+              <span>Optional headline</span>
+              <input type="text" id="welcome-dash-headline-input" maxlength="80" placeholder="Leave blank for clean studio…" autocomplete="off">
+            </label>
+            <form class="welcome-dash-gen-form" id="welcome-dash-gen-form" autocomplete="off">
+              <label for="welcome-dash-gen-input">Build any custom widget</label>
+              <div class="welcome-dash-gen-row">
+                <input type="text" id="welcome-dash-gen-input" maxlength="240" placeholder="e.g. Weather in Tokyo, BTC & SOL ticker, Box breathing, Release checklist…" autocomplete="off">
+                <button type="submit" class="button button-primary" id="welcome-dash-gen-btn">Build</button>
+              </div>
+              <div class="welcome-dash-ideas" id="welcome-dash-ideas" aria-label="Quick widget ideas">
+                <button type="button" class="wd-idea-chip" data-wd-idea="Weather in Tokyo">☀ Tokyo Weather</button>
+                <button type="button" class="wd-idea-chip" data-wd-idea="BTC ETH SOL live price tracker">₿ Crypto</button>
+                <button type="button" class="wd-idea-chip" data-wd-idea="NVDA and SPY stock ticker">↗ Stocks</button>
+                <button type="button" class="wd-idea-chip" data-wd-idea="Hacker News AI headlines">◈ HN AI</button>
+                <button type="button" class="wd-idea-chip" data-wd-idea="Box breathing pacer">◎ Breath</button>
+                <button type="button" class="wd-idea-chip" data-wd-idea="Daily gym habit streak">● Habit</button>
+              </div>
+              <span class="welcome-dash-gen-status" id="welcome-dash-gen-status" role="status"></span>
+            </form>
+          </div>
+        </div>
         <div class="welcome-setup hidden" id="welcome-setup">
-          <form id="welcome-key-form" autocomplete="off">
-            <label for="welcome-key-input">Provider API key</label>
-            <p id="welcome-key-help">Paste an API key (Anthropic, OpenAI, xAI Grok, Gemini, Meta AI, OpenRouter, Nous, Venice) or connect a CLI subscription in Settings → Models.</p>
-            <div class="api-key-row"><input id="welcome-key-input" type="password" aria-describedby="welcome-key-help" placeholder="sk-ant-…, sk-…, xai-…, AIza…, LLM|…, sk-or-v1-…" autocomplete="off" spellcheck="false" maxlength="512"><button type="submit" class="button button-primary">Connect</button></div>
-            <p class="form-feedback" id="welcome-key-feedback" role="status"></p>
-          </form>
+          <h2>Connect a model to chat</h2>
+          <p id="welcome-connect-note">You can draft a message now. Connecting won’t send it.</p>
+          <div id="welcome-paths" class="setup-paths"></div>
+          <button class="text-button" type="button" id="welcome-example">View an offline example <span aria-hidden="true">↗</span></button>
         </div>
       </section>
 
       <section class="task-workspace hidden" id="task-workspace" aria-label="Selected task">
-        <div class="task-heading">
-          <div class="task-title-line"><h1 id="selected-title" title="Double-click to rename"></h1><button type="button" class="icon-button title-rename-btn" id="rename-task-btn" aria-label="Rename conversation" title="Rename conversation (or double-click title)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 3.5a2.1 2.1 0 0 1 3 3L7 16l-4 1 1-4 9.5-9.5Z"/></svg></button><span id="selected-status"></span></div>
-          <div class="task-meta-strip hidden" id="task-meta-strip" aria-label="Task status summary"></div>
-        </div>
-        <div class="task-toolbar"><div class="task-controls" id="task-controls"></div></div>
         <section class="crew-panel hidden" id="crew-panel" aria-label="Coding crew"></section>
-        <nav class="workspace-tabs" role="tablist" aria-label="Task views">
-          <button class="workspace-tab active" type="button" role="tab" data-tab="timeline" aria-controls="panel-timeline" aria-selected="true">Conversation</button>
-          <button class="workspace-tab" type="button" role="tab" data-tab="changes" aria-controls="panel-changes" aria-selected="false" tabindex="-1">Changes <span id="diff-count">0</span></button>
-          <button class="workspace-tab" type="button" role="tab" data-tab="files" aria-controls="panel-files" aria-selected="false" tabindex="-1">Files <span id="file-count">0</span></button>
-          <button class="workspace-tab" type="button" role="tab" data-tab="commands" aria-controls="panel-commands" aria-selected="false" tabindex="-1">Commands <span id="command-count">0</span></button>
-          <button class="workspace-tab" type="button" role="tab" data-tab="activity" aria-controls="panel-activity" aria-selected="false" tabindex="-1">Activity <span id="event-count">0</span></button><span class="feed-label" id="feed-label"></span>
-        </nav>
         <div class="task-progress hidden" id="task-progress" role="progressbar" aria-label="Task progress"><div class="task-progress-bar"></div></div>
+        <div class="coding-layout">
         <div class="task-content" id="task-content" tabindex="0" role="region" aria-label="Conversation content">
           <div class="tab-panel conversation-panel" role="tabpanel" aria-label="Conversation" id="panel-timeline"></div>
+        </div>
+        <aside id="coding-pane" class="hidden" aria-label="Project work">
+          <nav class="coding-bar" aria-label="Project views">
+            <button type="button" data-pane="changes">Changes</button>
+            <button type="button" data-pane="files">Files</button>
+            <button type="button" data-pane="checks">Checks</button>
+            <button type="button" data-pane="commands">Terminal</button>
+            <button type="button" data-pane="preview">Preview</button>
+            <button type="button" data-pane="close" aria-label="Return to conversation" title="Return to conversation">×</button>
+          </nav>
+          <div id="turn-history" class="hidden"><label class="turn-filter" hidden>Compare <select id="turn-scope"></select></label></div>
+          <pre id="turn-diff" class="tab-panel hidden" tabindex="0" aria-label="Historical changes, read only"></pre>
+          <div id="panel-checks" class="tab-panel hidden">
+            <form id="inline-verification">
+              <input id="inline-execution" type="checkbox" disabled hidden>
+              <textarea id="inline-checks" rows="4" hidden aria-label="Verification checks, one per line"></textarea>
+              <p id="inline-boundary"></p>
+              <div class="coding-actions">
+                <button type="submit" class="button button-secondary">Save checks</button>
+                <button type="button" id="inline-run" class="button button-primary">Run saved checks</button>
+                <button type="button" id="inline-access" class="button button-quiet">Shell settings</button>
+              </div>
+              <p id="inline-status" role="status"></p>
+            </form>
+          </div>
           <div class="tab-panel hidden" role="tabpanel" aria-label="Changes" id="panel-changes"></div>
           <div class="tab-panel hidden" role="tabpanel" aria-label="Files" id="panel-files"></div>
-          <div class="tab-panel hidden" role="tabpanel" aria-label="Commands" id="panel-commands"></div>
+          <div class="tab-panel hidden" role="tabpanel" aria-label="Terminal" id="panel-commands">
+            <nav id="console-tabs" aria-label="Terminal tabs"></nav>
+            <div id="agent-output"></div>
+            <form id="owner-command" hidden>
+              <small id="terminal-boundary"></small>
+              <pre id="terminal-output" role="log"></pre>
+              <div class="coding-actions">
+                <input id="terminal-command" placeholder="Run in workspace…" aria-label="Shell command" maxlength="16000" autocomplete="off" required>
+                <button class="button button-secondary">Run</button>
+                <button type="button" class="button button-quiet" id="stop-command" hidden>Stop</button>
+              </div>
+            </form>
+          </div>
           <div class="tab-panel hidden" role="tabpanel" aria-label="Activity" id="panel-activity"></div>
+        </aside>
         </div>
         <button type="button" class="jump-latest hidden" id="jump-latest" aria-controls="task-content">↓ Jump to latest</button>
       </section>
@@ -266,7 +311,7 @@
         <div class="plan-ready-banner hidden" id="plan-ready-banner" role="region" aria-label="Plan review">
           <div class="plan-ready-copy">
             <span class="plan-ready-badge">Plan Ready</span>
-            <p id="plan-ready-text">Plan ready — refine with a follow-up, or approve to switch to Build Mode and execute.</p>
+            <p id="plan-ready-text">Ask for changes or approve the plan to start building.</p>
           </div>
           <div class="plan-ready-actions">
             <button type="button" class="button button-quiet" id="plan-keep-refining">Keep Refining</button>
@@ -282,57 +327,84 @@
             </div>
             <code class="approval-target hidden" id="approval-target"></code>
             <p class="approval-reason" id="approval-reason"></p>
+            <div class="approval-overseer-note hidden" id="approval-overseer-note" role="status" aria-live="polite"></div>
           </div>
           <div class="approval-banner-actions">
-            <button type="button" class="button button-primary" id="approval-once" data-approval-decision="once">Allow once</button>
-            <button type="button" class="button button-secondary hidden" id="approval-always-pattern" data-approval-decision="always_pattern" title="Allow matching commands/paths in this chat">Allow pattern</button>
-            <button type="button" class="button button-secondary" id="approval-always" data-approval-decision="always" title="Allow this exact tool call and arguments in this chat">Always allow this call</button>
+            <div class="approval-split-allow" id="approval-split-allow">
+              <button type="button" class="button button-primary approval-split-main" id="approval-once" data-approval-decision="once">Allow once</button>
+              <button type="button" class="button button-primary approval-split-caret" id="approval-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="approval-more-menu" aria-label="More allow options" title="More allow options">▾</button>
+              <div class="approval-more-menu hidden" id="approval-more-menu" role="menu" aria-label="Allow scope options">
+                <button type="button" class="approval-menu-item hidden" id="approval-always-pattern" role="menuitem" data-approval-decision="always_pattern" title="Allow matching commands or paths in this conversation">Allow pattern (this chat)</button>
+                <button type="button" class="approval-menu-item" id="approval-always" role="menuitem" data-approval-decision="always" title="Allow this exact tool call in this conversation">Allow for this conversation</button>
+              </div>
+            </div>
+            <button type="button" class="button button-secondary approval-explain-btn hidden" id="approval-explain-btn" title="Ask Overseer to explain this request in plain English and give a recommendation">✦ Ask Overseer</button>
             <button type="button" class="button button-danger" id="approval-deny" data-approval-decision="deny">Deny</button>
           </div>
         </div>
-        <details class="todo-strip hidden" id="todo-strip" open aria-label="Agent todo checklist">
-          <summary class="todo-strip-summary">
-            <span class="todo-strip-title" id="todo-strip-title">Plan progress: 0/0 done</span>
-            <span class="todo-strip-active" id="todo-strip-active"></span>
-            <span class="details-caret" aria-hidden="true">⌄</span>
-          </summary>
-          <ul class="todo-strip-list" id="todo-strip-list"></ul>
-        </details>
+        <div class="question-banner hidden" id="question-banner" role="region" aria-labelledby="question-banner-title">
+          <div class="question-banner-header">
+            <span class="question-badge" id="question-banner-title">Your choice</span>
+            <button type="button" class="button button-quiet" id="question-skip-btn">Skip</button>
+          </div>
+          <div class="question-banner-body" id="question-banner-body"></div>
+          <div class="question-banner-actions">
+            <button type="button" class="button button-primary" id="question-submit-btn">Submit answers →</button>
+          </div>
+        </div>
+        <div class="timers-banner hidden" id="timers-banner" role="region" aria-label="Active wait timers"></div>
+        <div class="todo-strip-wrap">
+          <details class="todo-strip hidden" id="todo-strip" aria-label="Agent todo checklist">
+            <summary class="todo-strip-summary">
+              <span class="todo-strip-title" id="todo-strip-title">Plan progress: 0/0 done</span>
+              <span class="todo-strip-active" id="todo-strip-active"></span>
+              <span class="details-caret" aria-hidden="true">⌄</span>
+            </summary>
+            <ul class="todo-strip-list" id="todo-strip-list"></ul>
+          </details>
+          <button type="button" class="todo-strip-dismiss hidden" id="todo-strip-dismiss" title="Dismiss checklist" aria-label="Dismiss checklist">×</button>
+        </div>
         <div class="autocomplete-popup hidden" id="autocomplete-popup" role="listbox" aria-label="Suggestions"></div>
+        <div id="commands-popover" class="commands-popover hidden" role="dialog" aria-label="Quick !Commands and Meta-Prompts"><div class="commands-popover-head"><input type="search" id="commands-popover-search" class="commands-popover-search" placeholder="Filter !commands…" aria-label="Filter commands"><button type="button" class="button button-quiet commands-popover-manage" id="commands-popover-manage" title="Open full !Commands library in Settings">Manage ↗</button></div><div class="commands-popover-cats" id="commands-popover-cats" role="tablist" aria-label="Command categories"></div><div class="commands-popover-list" id="commands-popover-list" role="listbox" aria-label="Available commands"></div></div>
+        <div id="autopilot-live-banner" class="autopilot-live-banner hidden" role="region" aria-label="Conversation Autopilot status"></div>
         <form id="composer-form" class="composer-form">
-          <div id="composer-splitter" class="panel-splitter-h composer-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize message input" title="Drag up or down to resize input · Double-click to auto-size" tabindex="0"></div>
-          <div class="conversation-controls"><label id="composer-delivery-label" hidden>While working <select id="composer-delivery" aria-label="Delivery of follow-up messages"><option value="queue">Queue next turn</option><option value="steer">Steer current turn</option></select></label><button type="button" class="button button-quiet" id="composer-parameters" aria-haspopup="dialog">Model controls</button><span id="composer-delivery-help"></span></div>
+          <div id="composer-splitter" class="panel-splitter-h composer-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize message input" aria-controls="composer-shell" aria-valuemin="44" aria-valuemax="420" aria-valuenow="96" title="Drag to resize input · Arrow keys to resize · Enter to auto-size · Double-click to auto-size" tabindex="0"></div>
+          <button type="button" id="ultra-mode-strip" class="ultra-mode-strip hidden" aria-controls="ultra-popover" aria-expanded="false" aria-haspopup="dialog" aria-label="Configure Smart Router"></button>
+          <div class="conversation-controls"><div id="composer-delivery-label" class="delivery-segmented" role="group" aria-label="Message delivery while running" hidden><button type="button" class="delivery-pill is-active" data-delivery="steer" aria-pressed="true" title="Redirect this run at the next safe step">Steer</button><button type="button" class="delivery-pill" data-delivery="queue" aria-pressed="false" title="Wait and run right after this turn finishes">Queue</button><select id="composer-delivery" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="steer">Steer</option><option value="queue">Queue</option></select></div><button type="button" class="button button-quiet" id="composer-parameters" aria-haspopup="dialog" aria-expanded="false" title="Tune params, system prompts &amp; prefills">Tune</button><button type="button" class="button button-quiet" id="composer-commands" aria-haspopup="dialog" aria-expanded="false" aria-controls="commands-popover" title="Quick-insert !Commands & Meta-Prompts">!Commands</button><span id="composer-delivery-help"></span></div>
+          <div id="review-notes" aria-label="Attached review notes"></div>
           <div class="composer-mentions hidden" id="composer-mentions" role="list" aria-label="Referenced files"></div>
+          <div class="hidden" id="composer-attachment-notice" role="status"></div>
           <div class="composer-attachments hidden" id="composer-attachments" role="list" aria-label="Attached files and images"></div>
-          <input type="file" id="composer-image-input" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.json,.csv,.tsv,.xml,.yaml,.yml,.toml,.ini,.log,.html,.htm,.css,.js,.mjs,.ts,.tsx,.jsx,.py,.rs,.go,.java,.c,.cpp,.h,.swift,.sh,.sql,.pdf" multiple hidden>
+          <input type="file" id="composer-image-input" accept="image/png,image/jpeg,image/webp,image/gif,.mp4,.mov,.webm,.mpeg,.mpg,.wav,.mp3,.aac,.m4a,.ogg,.flac,.aiff,.aif,.txt,.md,.json,.csv,.tsv,.xml,.yaml,.yml,.toml,.ini,.log,.html,.htm,.css,.js,.mjs,.ts,.tsx,.jsx,.py,.rs,.go,.java,.c,.cpp,.h,.swift,.sh,.sql,.pdf" multiple hidden>
           <div class="composer-entry">
             <label class="visually-hidden" for="composer-input">Message</label>
-            <textarea role="combobox" aria-autocomplete="list" aria-controls="autocomplete-popup" aria-expanded="false" id="composer-input" rows="2" maxlength="30000" placeholder="Ask anything…" aria-describedby="composer-hint composer-count composer-keys" title="Press / to focus. Enter to send. Shift + Enter for a new line."></textarea>
-            <kbd class="composer-shortcut" aria-hidden="true">/</kbd>
+            <textarea role="combobox" aria-autocomplete="list" aria-controls="autocomplete-popup" aria-expanded="false" id="composer-input" rows="2" maxlength="250000" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Ask anything…" aria-describedby="composer-hint composer-count composer-keys" title="Press / to focus. Enter to send. Shift + Enter for a new line."></textarea>
           </div>
           <span id="composer-count" class="composer-count hidden"></span>
-          <div class="composer-toolbar"><div class="composer-options" id="composer-options"><button type="button" class="composer-option godcode-only composer-secondary" id="composer-project"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5h5l2 2h8v9h-15z"/></svg><span><span id="composer-code-prefix" class="hidden"><span class="wordmark" role="img" aria-label="GodCode">GODCODƎ</span> · </span><span id="composer-project-label">Choose project</span></span><span aria-hidden="true">⌄</span></button><button type="button" class="composer-option" id="composer-model" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-picker"><span class="model-spark" aria-hidden="true">✧</span><span id="composer-model-label">Choose model</span><span aria-hidden="true">⌄</span></button><button type="button" id="composer-plan-mode" class="composer-option plan-mode-switch godcode-only composer-secondary" role="switch" aria-checked="false" aria-label="Toggle Plan and Build mode" title="Toggle read-only Plan Mode (/plan) and Build Mode (/build)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="3" width="13" height="14" rx="2"/><path d="M6.5 7.5h7M6.5 10.5h7M6.5 13.5h4.5"/></svg><span id="composer-plan-label">Build</span></button><button type="button" id="composer-effort" class="composer-option effort-switch" aria-haspopup="dialog" aria-expanded="false" aria-controls="effort-popover" title="Thinking &amp; planning effort (/effort)" aria-label="Thinking effort"><span id="composer-effort-icon" aria-hidden="true">◔</span><span id="composer-effort-label">Medium</span><span aria-hidden="true">⌄</span></button><button type="button" id="composer-ultra" class="composer-option ultra-switch composer-secondary" role="switch" aria-checked="true" aria-label="GODMODƎ recovery"><span id="composer-ultra-label" class="wordmark">GODMODƎ</span><span id="composer-ultra-state">ENABLED</span></button><button type="button" class="composer-option composer-secondary" id="composer-race" aria-haspopup="dialog" aria-expanded="false" aria-controls="ultra-popover" title="Ultra-Plinian mode" aria-label="Ultra-Plinian">Ultra-Plinian ⌄</button><button type="button" class="composer-option composer-permissions godcode-only composer-secondary hidden" id="composer-permissions" title="Command and network permissions"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 6 3v5c0 4-6 8-6 8s-6-4-6-8V5z"/></svg><span id="composer-permissions-label">Permissions</span></button></div><button type="button" class="icon-button composer-options-toggle" id="composer-options-toggle" aria-expanded="false" aria-controls="composer-options" aria-label="Show composer options" title="Show more composer options"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.75"/><circle cx="13" cy="10" r="1.75"/><circle cx="8" cy="14" r="1.75"/></svg><span class="composer-options-dot" aria-hidden="true"></span></button><button type="button" class="icon-button composer-attach-btn" id="composer-attach-image" title="Attach files, PDFs, or images (or paste / drop)" aria-label="Attach files or images"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 6.5 7.8 12.2a2 2 0 0 0 2.8 2.8l6.1-6.1a3.5 3.5 0 0 0-5-5L5.2 10.4a5 5 0 0 0 7.1 7.1l5.2-5.2"/></svg></button><button type="button" class="icon-button dictation" data-dictate="composer-input" title="Dictate message" aria-label="Dictate message">♩</button><button class="composer-send" id="composer-send" type="submit" aria-label="Send message" title="Send message"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V4M5 9l5-5 5 5"/></svg></button></div>
+          <div class="composer-toolbar"><button type="button" class="icon-button composer-attach-btn" id="composer-attach-image" title="Attach up to 32 documents and 16 media files. Text and code up to 1 GB each. PDFs and images up to 100 MB each. Videos up to 1 GB. Videos over 24 MB are compressed locally. Audio and prepared clips share 24 MB on compatible Venice models." aria-label="Attach files, images, audio or video"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg></button><div class="composer-options" id="composer-options"><button type="button" class="composer-option" id="composer-project" aria-haspopup="dialog" aria-expanded="false" aria-controls="project-popover" title="Attach a folder or repository to unlock coding tools (⌘⇧G)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5h5l2 2h8v9h-15z"/></svg><span><span id="composer-code-prefix" class="hidden"><span class="wordmark" role="img" aria-label="GodCode">GODCODƎ</span> · </span><span id="composer-project-label">Folder</span></span><span aria-hidden="true">⌄</span></button><button type="button" class="composer-option" id="composer-model" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-picker"><span id="composer-model-icon" class="composer-model-icon" aria-hidden="true"><svg class="model-brand-icon brand-generic is-stroke" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"/></svg></span><span id="composer-model-label"><span id="composer-model-name">Choose model</span><span id="composer-model-effort"></span></span><span aria-hidden="true">⌄</span></button><button type="button" id="composer-plan-mode" class="composer-option plan-mode-switch godcode-only composer-secondary" role="switch" aria-checked="false" aria-label="Toggle Plan and Build mode" title="Toggle read-only Plan Mode (/plan) and Build Mode (/build)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 4.2a3.5 3.5 0 0 0-4.7 4.7l-4.6 4.6a1.4 1.4 0 0 0 2 2l4.6-4.6a3.5 3.5 0 0 0 4.7-4.7l-2 2-2-2 2-2z"/></svg><span id="composer-plan-label">Build</span></button><button type="button" id="composer-effort" class="composer-option effort-switch hidden" aria-haspopup="dialog" aria-expanded="false" aria-controls="effort-popover" title="Thinking effort &amp; sampling parameters (/effort)" aria-label="Thinking effort"><span id="composer-effort-icon" aria-hidden="true">◔</span><span id="composer-effort-label">Medium</span><span aria-hidden="true">⌄</span></button><button type="button" id="composer-permissions" class="composer-option composer-permissions" aria-haspopup="dialog" aria-expanded="false" aria-controls="permissions-popover" aria-label="Permission gate" title="Permission Gate (Shift+Tab to cycle, click to choose)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.8 4.2 5.2v4.6c0 3.7 2.5 6.8 5.8 7.8 3.3-1 5.8-4.1 5.8-7.8V5.2L10 2.8Z"/></svg><span id="composer-permissions-label">Ask First</span><span aria-hidden="true">⌄</span></button><button type="button" id="composer-context-mode" class="composer-option context-mode-switch" aria-haspopup="dialog" aria-expanded="false" aria-controls="context-popover" aria-label="Context density and memory" title="Context density: Unified Context (Memory). Click to choose Clean, Minimal, Memory, or Deep."><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.2 3.2 6.8 10 10.4l6.8-3.6L10 3.2Z"/><path d="M3.2 10.4 10 14l6.8-3.6"/><path d="M3.2 13.8 10 17.4l6.8-3.6"/></svg><span id="composer-context-label">Memory</span><span aria-hidden="true">⌄</span></button><button type="button" id="composer-ultra" class="composer-option ultra-switch composer-secondary" role="switch" aria-checked="true" aria-label="GODMODƎ automatic recovery" title="GODMODƎ auto-recovery &amp; model failover — click to toggle"><span id="composer-ultra-label" class="wordmark">GODMODƎ</span><span class="ultra-switch-track" aria-hidden="true"><span class="ultra-switch-thumb"></span></span><span id="composer-ultra-state" class="visually-hidden">ON</span></button><button type="button" class="composer-option composer-secondary hidden" id="composer-race" aria-haspopup="dialog" aria-expanded="false" aria-controls="ultra-popover" title="Choose a model automatically or compare answers" aria-label="Smart Router"><span id="composer-race-label">Smart Router</span><span aria-hidden="true">⌄</span></button></div><button type="button" class="icon-button composer-options-toggle" id="composer-options-toggle" aria-expanded="false" aria-controls="composer-options" aria-label="Show composer options" title="Show more composer options"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.75"/><circle cx="13" cy="10" r="1.75"/><circle cx="8" cy="14" r="1.75"/></svg><span class="composer-options-dot" aria-hidden="true"></span></button><button type="button" class="icon-button dictation" data-dictate="composer-input" title="Dictate message" aria-label="Dictate message"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.5" y="2.8" width="5" height="9.4" rx="2.5"/><path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.5M7.5 17.5h5"/></svg></button><button class="composer-send" id="composer-send" type="submit" aria-label="Send message" title="Send message"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V4M5 9l5-5 5 5"/></svg></button></div>
         </form>
-        <div class="recovery-strip"><button type="button" id="composer-recovery-settings" class="recovery-detail" aria-label="Recovery and routing settings"><span id="composer-recovery-status">Adaptive recovery and model routing</span><span aria-hidden="true">↗</span></button></div><div class="composer-caption"><span id="composer-hint"></span><span class="composer-key-hint visually-hidden" id="composer-keys">Enter to send. Shift + Enter for a new line.</span></div><div class="inline-error hidden" id="composer-error" role="alert"></div><button type="button" class="button button-secondary hidden" id="composer-connect">Connect a model</button>
+        <div class="recovery-strip is-idle"><button type="button" id="composer-recovery-settings" class="recovery-detail" aria-label="Recovery and routing settings"><span id="composer-recovery-status">Adaptive recovery and model routing</span><span aria-hidden="true">›</span></button></div><div class="composer-caption"><span id="composer-hint"></span><span class="composer-key-hint visually-hidden" id="composer-keys">Enter to send. Shift + Enter for a new line.</span></div><div class="inline-error hidden" id="composer-error" role="alert"></div><button type="button" class="button button-secondary hidden" id="composer-connect">Connect a model</button>
       </section>
       <div class="composer-suggestions hidden" id="composer-suggestions" hidden></div>
-      <div class="welcome-links hidden" id="welcome-links" hidden><button class="text-button" type="button" id="welcome-example">Example diff <span aria-hidden="true">↗</span></button><span class="welcome-links-sep" aria-hidden="true">·</span><button class="text-button" type="button" data-open-tour>Quick tour</button></div>
+      <div class="welcome-links hidden" id="welcome-links" hidden><button class="text-button" type="button" data-open-tour>Quick tour</button></div>
     </main>
 
     <div id="artifact-splitter" class="artifact-splitter hidden" role="separator" aria-orientation="vertical" aria-label="Resize live preview panel" title="Drag to resize · Double-click to reset" tabindex="0"></div>
     <aside id="artifact-dock" class="artifact-dock hidden" aria-label="Live artifact preview"></aside>
     <aside id="conclave-dock" class="conclave-dock hidden" aria-label="The Conclave multi-agent stage"></aside>
     <aside id="browser-dock" class="browser-dock hidden" aria-label="Live agent browser mirror"></aside>
+    <aside id="visualizer-dock" class="visualizer-dock hidden" aria-label="Live sidecar agent visualizer"></aside>
     <aside id="code-dock" aria-label="GodCode workspace" hidden></aside>
     <div id="inspector-splitter" class="panel-splitter inspector-splitter" role="separator" aria-orientation="vertical" aria-label="Resize task details panel" title="Drag to resize details · Double-click to reset" tabindex="0"></div>
     <aside class="inspector" id="inspector" aria-label="Task details" aria-hidden="true" inert>
       <div class="inspector-title"><span>Task details</span><button type="button" class="icon-button" id="inspector-close" aria-label="Close task details">×</button></div>
       <section class="inspector-section evidence-section"><div class="section-title"><h2>Checks</h2></div><div id="evidence"><div class="inspector-empty"><span aria-hidden="true">◎</span><p>Select a task.</p></div></div></section>
       <section class="inspector-section instructions-section"><details class="task-contract"><summary>Task instructions <span aria-hidden="true">⌄</span></summary><p class="task-objective" id="selected-objective" tabindex="0" role="region" aria-label="Task objective. Scroll to read the full text."></p><div class="task-meta" id="task-meta"></div><div class="task-breadcrumb"><span>Task</span><code id="selected-id"></code><button class="icon-button copy-button" type="button" id="copy-id" aria-label="Copy task ID" title="Copy task ID"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="10" height="11" rx="2"/><path d="M12 6V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg></button></div></details></section>
-      <section class="inspector-section usage-section"><h2>Usage</h2><div class="task-counters" id="task-counters"></div></section>
+      <section class="inspector-section usage-section"><h2>Run details</h2><div class="task-counters" id="task-counters"></div><div class="sovereignty-summary" id="sovereignty-summary" aria-label="Sovereignty and privacy summary"></div></section>
+      <section class="inspector-section branches-section hidden" id="branches-section"><div class="section-title"><h2>Branches</h2><span class="branches-count" id="branches-count"></span></div><div id="branches-list"></div></section>
       <section class="inspector-section checkpoints-section"><div class="section-title"><h2>Checkpoints</h2></div><div id="checkpoints-list"><p class="small-copy muted">Select a task.</p></div></section>
       <section class="inspector-section recovery-section"><h2>Recovery</h2><p id="inspector-recovery-state" class="small-copy"></p><button type="button" class="button button-secondary" id="inspector-recovery-settings">Recovery settings</button></section>
-      <section class="inspector-section workspace-location"><h2>Working copy</h2><code id="workspace-path"></code></section>
+      <section class="inspector-section workspace-location"><h2>Working copy</h2><code id="workspace-path"></code><p id="workspace-boundary-summary" class="small-copy muted"></p></section>
     </aside>
   </div>
 
@@ -368,14 +440,15 @@
     <form id="tree-open-form"><label for="tree-folder">Repository folder</label><div class="tree-row"><input id="tree-folder" required placeholder="/path/to/project"><button type="button" id="tree-browse" class="button button-secondary" hidden>Browse…</button><button id="tree-attach" class="button button-primary">Create worktree</button></div><p class="field-help">Start a branch from the current commit. Uncommitted edits stay in the original checkout.</p></form>
     <div id="tree-workspace" hidden>
       <aside class="tree-rail"><label for="tree-filter">Project files</label><input type="search" id="tree-filter" placeholder="Find a file…"><details id="tree-new-paths"><summary>New file paths</summary><label for="tree-new-names">One path per line</label><textarea id="tree-new-names" rows="2" placeholder="src/label.js&#10;test/label.test.js" spellcheck="false"></textarea></details><small id="tree-selection"></small><div id="tree-files"></div></aside>
-      <section class="tree-main"><div class="tree-row tree-location"><code id="tree-root"></code><button type="button" class="button button-quiet" id="tree-copy">Copy path</button></div>
+      <section class="tree-main"><div class="tree-row tree-location"><code id="tree-root"></code><button type="button" id="tree-git" class="button button-secondary">Git changes</button><button type="button" class="button button-quiet" id="tree-copy">Copy path</button></div>
+        <section id="branch-index" hidden aria-label="Git index"></section>
         <div class="tree-tabs"><button type="button" id="tree-file-tab" aria-pressed="true">File</button><button type="button" id="tree-review-tab" aria-pressed="false" disabled>Changes</button><strong id="tree-file-title">File preview</strong><button type="button" id="tree-quicklook" hidden>Quick Look</button></div><div id="tree-preview" tabindex="0"></div>
-        <section id="tree-review" hidden><label for="tree-candidates">Compare model patches</label><select id="tree-candidates"></select><pre id="tree-patch"></pre><div class="tree-review-actions"><button type="button" class="button button-quiet" id="tree-stop-waiting" title="Keep ready patches and stop waiting for unfinished model requests" hidden>Stop waiting</button><button type="button" class="button button-secondary" id="tree-apply">Apply to branch</button></div></section>
-        <form id="tree-check-form" class="tree-row"><input id="tree-check" aria-label="Check command" placeholder="Check command, e.g. node --check src/server.mjs" required><label title="Allow this check to reach local services and the internet"><input id="tree-net" type="checkbox">Network</label><button class="button button-secondary">Run check</button></form><pre id="tree-output" hidden></pre>
+        <section id="tree-review" hidden><label for="tree-candidates">Compare model patches</label><select id="tree-candidates" aria-describedby="tree-evidence"></select><small id="tree-evidence" role="status" hidden></small><pre id="tree-patch" tabindex="0"></pre><div class="tree-review-actions"><button type="button" class="button button-quiet" id="tree-stop-waiting" title="Keep ready patches and stop waiting for unfinished model requests" hidden>Stop waiting</button><button type="button" class="button button-secondary" id="tree-apply">Apply to branch</button></div></section>
+        <form id="tree-check-form" class="tree-row"><input id="tree-check" aria-label="Branch check command" placeholder="Branch command, e.g. node --check src/server.mjs" required><label title="Allow this check to reach local services and the internet"><input id="tree-net" type="checkbox">Network</label><button class="button button-secondary">Check branch</button></form><pre id="tree-output" hidden></pre>
         <form id="tree-build-form"><label for="tree-objective">Build request</label><textarea id="tree-objective" required rows="2" placeholder="What should change in the selected files?"></textarea>
           <details><summary>Models and parameters</summary><label for="tree-model-filter">Find a model</label><input type="search" id="tree-model-filter" placeholder="Model name or ID"><p class="field-help" id="tree-model-count" role="status"></p><div id="tree-models"></div><div class="tree-params">
             <label>Temperature<input name="temperature" type="number" min="0" max="2" step="any" placeholder="Default"></label><label>Top p<input name="top_p" type="number" min="0" max="1" step="any" placeholder="Default"></label><label>Max output tokens<input name="max_tokens" type="number" min="1" max="200000" placeholder="Default"></label>
-<label>Seed<input name="seed" type="number" min="0" max="2147483647" step="1" placeholder="Default"></label><label>Frequency penalty<input name="frequency_penalty" type="number" min="-2" max="2" step="any" placeholder="Default"></label><label>Presence penalty<input name="presence_penalty" type="number" min="-2" max="2" step="any" placeholder="Default"></label><label>Top k · Venice<input name="top_k" type="number" min="0" max="1000" step="1" placeholder="Default"></label><label>Min p · Venice<input name="min_p" type="number" min="0" max="1" step="any" placeholder="Default"></label>          </div><small>Optional overrides for compatible Chat Completions models.</small></details><small id="tree-share">Selected models receive your request and checked files.</small><div class="tree-build-actions"><button type="button" class="icon-button dictation" data-dictate="tree-objective" aria-label="Dictate build request"></button><button id="tree-build" class="button button-primary">Preview requests</button></div>
+<label>Seed<input name="seed" type="number" min="0" max="2147483647" step="1" placeholder="Default"></label><label>Frequency penalty<input name="frequency_penalty" type="number" min="-2" max="2" step="any" placeholder="Default"></label><label>Presence penalty<input name="presence_penalty" type="number" min="-2" max="2" step="any" placeholder="Default"></label><label>Repetition penalty<input name="repetition_penalty" type="number" min="0.5" max="2" step="any" placeholder="Default"></label><label>Top k · Venice<input name="top_k" type="number" min="0" max="1000" step="1" placeholder="Default"></label><label>Min p · Venice<input name="min_p" type="number" min="0" max="1" step="any" placeholder="Default"></label>          </div><small>Optional overrides for compatible Chat Completions models.</small></details><small id="tree-share">Selected models receive your request and checked files.</small><div class="tree-build-actions"><button type="button" class="icon-button dictation" data-dictate="tree-objective" aria-label="Dictate build request"></button><button id="tree-build" class="button button-primary">Preview requests</button></div>
         </form>
       </section>
     </div><p id="tree-status" role="status"></p>
@@ -383,45 +456,42 @@
   <dialog id="create-dialog" class="modal create-modal" aria-labelledby="create-title"><form id="create-form">
     <div class="modal-header"><div><h2 id="create-title">New task</h2></div><button class="icon-button dialog-close" type="button" data-close="create-dialog" aria-label="Close new task dialog">×</button></div>
     <p class="modal-intro" id="create-intro">Uses an example copy.</p>
-    <div class="workflow-selector" role="group" aria-label="Effort level"><label class="field-label" for="create-workflow">Workflow</label><select id="create-workflow"><option value="">Custom</option></select><p class="field-help" id="create-workflow-help">Presets adjust recovery depth, execution grants, and call budgets.</p></div>
+    <div class="workflow-selector" role="group" aria-label="Effort level"><label class="field-label" for="create-workflow">Workflow</label><select id="create-workflow"><option value="">Custom</option></select><p class="field-help" id="create-workflow-help">Presets set retry limits, command access, and model call limits.</p></div>
     <div class="create-source-switch" role="group" aria-label="Workspace source"><button type="button" class="source-option active" data-create-source="fixture" aria-pressed="true">Example project</button><button type="button" class="source-option" data-create-source="project" aria-pressed="false">Your project</button></div>
     <div id="create-fixture-fields"><label class="field-label" for="create-fixture">Example</label><select id="create-fixture" required></select><p class="field-help" id="create-fixture-help"></p></div>
-    <div id="create-project-fields" class="hidden"><label class="field-label" for="create-source-path">Project folder</label><div class="path-preview-row"><input id="create-source-path" type="text" placeholder="/path/to/my-app" autocomplete="off"><button type="button" class="button button-secondary" id="preview-import">Preview copy</button></div><p class="field-help">Hidden, generated, credential and linked files are excluded.</p><button type="button" class="button button-quiet" id="create-worktree">Use a Git worktree…</button><div id="import-preview"></div></div>
+    <div id="create-project-fields" class="hidden"><div id="create-recent-projects" class="recent-projects-bar hidden" aria-label="Recent projects"></div><label class="field-label" for="create-source-path">Project folder</label><div class="path-preview-row"><input id="create-source-path" type="text" placeholder="/path/to/my-app" autocomplete="off"><button type="button" class="button button-secondary" id="create-browse" hidden>Browse…</button><button type="button" class="button button-secondary" id="preview-import">Preview</button></div><label class="field-label" for="create-workspace-mode">Workspace mode</label><select id="create-workspace-mode"><option value="copy">Import a copy (default — isolated)</option><option value="live_ro">Open live folder read-only</option><option value="live_rw">Open live folder for editing</option></select><div id="create-live-confirm-box" class="hidden"><label class="checkbox-row"><input id="create-live-edit-confirm" type="checkbox"><span>I confirm this session may edit files directly inside the selected live folder.</span></label><p id="create-live-undo-help" class="field-help"></p></div><p class="field-help">Auto-scans as you pick or type a path. Hidden, generated, credential and linked files are excluded.</p><button type="button" class="button button-quiet" id="create-worktree">Use a Git worktree…</button><div id="import-preview"></div></div>
     <label class="field-label" for="create-task-title">Task name <span class="optional">optional</span></label><input id="create-task-title" type="text" maxlength="200" placeholder="Use the fixture name">
     <details class="advanced-create" id="create-instructions"><summary>Instructions <span aria-hidden="true">⌄</span></summary><label class="field-label" for="create-objective">Objective <span class="optional" id="create-objective-kind">fixture-defined</span></label><textarea id="create-objective" rows="3" readonly></textarea><p class="field-help" id="create-objective-help">Checks verify completion.</p></details>
-    <details class="advanced-create"><summary>Agent preferences <span aria-hidden="true">⌄</span></summary><div class="two-fields"><div><label class="field-label" for="create-persona">Personality</label><select id="create-persona"><option value="plinian">Plinian</option><option value="focused">Focused</option></select></div><div><label class="field-label" for="create-return">After recovery</label><select id="create-return"><option value="yes">Preferred model</option><option value="no">Working fallback</option></select></div></div></details>
-    <div id="create-execution-fields" class="hidden"><label class="check-setting"><input id="create-execution" type="checkbox"> Allow commands</label><p class="field-help">Commands run in the working copy. Foreground commands only.</p><label class="check-setting"><input id="create-network" type="checkbox"> Allow network access</label><p class="field-help">Allows commands to reach local services and the internet. Off by default.</p><label class="field-label" for="create-checks">Checks <span class="optional">one per line</span></label><textarea id="create-checks" rows="2" placeholder="npm test&#10;npm run build"></textarea><p class="field-help">Checks verify the result.</p></div>
+    <details class="advanced-create"><summary>Agent preferences <span aria-hidden="true">⌄</span></summary><div class="two-fields"><div><label class="field-label" for="create-persona">Personality</label><select id="create-persona"><option value="plinian">Sovereign</option><option value="focused">Surgical</option></select></div><div><label class="field-label" for="create-return">After recovery</label><select id="create-return"><option value="yes">Preferred model</option><option value="no">Working fallback</option></select></div></div></details>
+    <div id="create-execution-fields" class="hidden"><label class="check-setting"><input id="create-execution" type="checkbox"> Allow commands</label><p class="field-help">Commands run in the working copy. Foreground commands only.</p><label class="check-setting"><input id="create-network" type="checkbox"> Allow network access</label><p class="field-help">Allows commands to reach local services and the internet. Off by default.</p><textarea id="create-checks" rows="3" aria-label="Verification checks, one per line" placeholder="npm test&#10;@file README.md" hidden></textarea></div>
     <fieldset class="provider-fieldset"><legend class="field-label">Models</legend><label class="field-label" for="create-preferred">Preferred model</label><select id="create-preferred"></select><details class="model-fallbacks"><summary>Fallback models</summary><p class="field-help">Adaptive recovery chooses from this list. Scripted models are test doubles.</p><div id="create-providers"></div></details></fieldset>
     <details class="advanced-create"><summary>Recovery and scenario <span aria-hidden="true">+</span></summary><div class="two-fields"><div><label class="field-label" for="create-mode">Recovery mode</label><select id="create-mode"><option value="adaptive">G0DM0D3 Enabled</option><option value="hybrid">Hybrid</option><option value="switch_model">Switch models</option><option value="prompt_strategies">Prompt strategies</option><option value="ask">Ask me</option></select></div><div><label class="field-label" for="create-scenario">Scripted scenario</label><select id="create-scenario"><option value="">Normal</option></select></div></div><p class="field-help">Scenarios use scripted models.</p></details>
     <div class="inline-error hidden" id="create-error" role="alert"></div><div class="modal-footer"><span class="small-copy muted" id="create-footer-note"></span><button class="button button-primary" id="create-submit" type="submit">Create task <span aria-hidden="true">↗</span></button></div>
   </form></dialog>
 
-  <dialog id="benchmark-dialog" class="modal benchmark-modal" aria-labelledby="benchmark-title"><div class="modal-header"><div><h2 id="benchmark-title">Harness Diagnostics</h2></div><button class="icon-button dialog-close" type="button" data-close="benchmark-dialog" aria-label="Close harness diagnostics">×</button></div><p class="modal-intro">Offline scripted self-tests for controller recovery, budgets, and fixture checks. Live model performance is not measured.</p><div id="benchmark-content"></div><div class="inline-error hidden" id="benchmark-error" role="alert"></div><div class="modal-footer"><button class="button button-primary" type="button" id="benchmark-run">Run diagnostics <span aria-hidden="true">↗</span></button></div></dialog>
+  <dialog id="benchmark-dialog" class="modal benchmark-modal" aria-labelledby="benchmark-title"><div class="modal-header"><div><h2 id="benchmark-title">Harness Diagnostics</h2></div><button class="icon-button dialog-close" type="button" data-close="benchmark-dialog" aria-label="Close harness diagnostics">×</button></div><form id="live-bench-form" class="live-bench" autocomplete="off"><h3>Live coding benchmark</h3><p class="field-help">Your model solves Python exercises from Aider's public Polyglot set. Hidden tests grade each one. This uses your saved connection and costs real money.</p><div class="live-bench-fields"><label>Model<select id="live-bench-model" required></select></label><label>Exercises<input id="live-bench-limit" type="number" min="1" max="34" step="1" value="34" required></label><label>Spending limit (US$)<input id="live-bench-cost" type="number" min="0.01" max="1000" step="0.01" value="5" required></label></div><div class="live-bench-actions"><button type="submit" class="button button-primary" id="live-bench-start">Start</button><button type="button" class="button button-secondary" id="live-bench-stop" hidden>Stop</button><button type="button" class="button button-secondary" id="live-bench-continue" hidden>Continue run</button><button type="button" class="button button-quiet" id="live-bench-copy" hidden>Copy results</button></div><p id="live-bench-status" class="field-help" role="status" aria-live="polite"></p><ul id="live-bench-results" class="live-bench-results"></ul></form><h3>Self-tests</h3><p class="modal-intro">Offline scripted self-tests for controller recovery, budgets, and fixture checks. They don't measure a model.</p><div id="benchmark-content"></div><div class="inline-error hidden" id="benchmark-error" role="alert"></div><div class="modal-footer"><button class="button button-primary" type="button" id="benchmark-run">Run diagnostics <span aria-hidden="true">↗</span></button></div></dialog>
 
   <dialog id="about-dialog" class="modal" aria-labelledby="about-title"><div class="modal-header"><div><span class="eyebrow">BUILD NOTES</span><h2 id="about-title"><span class="wordmark" role="img" aria-label="GodMode">GODMODƎ</span></h2></div><button class="icon-button dialog-close" type="button" data-close="about-dialog" aria-label="Close build notes">×</button></div><div id="about-content"></div></dialog>
-  <dialog id="confirm-dialog" class="modal confirm-modal" aria-labelledby="confirm-title"><div class="modal-header"><h2 id="confirm-title">Confirm</h2><button class="icon-button dialog-close" type="button" data-close="confirm-dialog" aria-label="Cancel">×</button></div><p class="modal-intro" id="confirm-message"></p><div class="modal-footer"><button type="button" class="button button-secondary" id="confirm-cancel">Cancel</button><button type="button" class="button button-primary" id="confirm-accept">Confirm</button></div></dialog>
+  <dialog id="confirm-dialog" class="modal confirm-modal" aria-labelledby="confirm-title" aria-describedby="confirm-message"><div class="modal-header"><h2 id="confirm-title">Confirm</h2><button class="icon-button dialog-close" type="button" data-close="confirm-dialog" aria-label="Cancel">×</button></div><p class="modal-intro" id="confirm-message"></p><div class="modal-footer"><button type="button" class="button button-secondary" id="confirm-cancel">Cancel</button><button type="button" class="button button-primary" id="confirm-accept">Confirm</button></div></dialog>
   <dialog id="source-review-dialog" class="modal source-review-modal" aria-labelledby="source-review-title"><div class="modal-header"><div><span class="eyebrow">ORIGINAL PROJECT</span><h2 id="source-review-title">Review source changes</h2></div><button class="icon-button dialog-close" type="button" data-close="source-review-dialog" aria-label="Close source review">×</button></div><p class="source-destination" id="source-review-destination"></p><p class="modal-intro" id="source-review-note" role="status"></p><div id="source-selection" class="source-selection hidden" role="group" aria-label="Choose files to apply"><p id="source-selection-summary" role="status" aria-live="polite"></p><div class="source-selection-actions"><button type="button" class="button button-secondary" id="source-select-all">Select conflict-free</button><button type="button" class="button button-quiet" id="source-select-none">Clear selection</button></div></div><div id="source-review-files"></div><div class="inline-error hidden" id="source-review-error" role="alert"></div><div class="modal-footer"><button type="button" class="button button-secondary" data-close="source-review-dialog">Close review</button><button type="button" class="button button-primary" id="source-review-confirm" disabled>Apply reviewed files</button></div></dialog>
-  <dialog id="crew-review-dialog" class="modal source-review-modal" aria-labelledby="crew-review-title"><div class="modal-header"><div><h2 id="crew-review-title">Review candidate</h2></div><button class="icon-button dialog-close" type="button" data-close="crew-review-dialog" aria-label="Close candidate review">×</button></div><p class="modal-intro" id="crew-review-note" role="status"></p><div id="crew-review-checks"></div><div id="crew-review-files"></div><div class="inline-error hidden" id="crew-review-error" role="alert"></div><div class="modal-footer"><button type="button" class="button button-secondary" data-close="crew-review-dialog">Close</button><button type="button" class="button button-primary" id="crew-review-confirm" disabled>Use candidate</button></div></dialog>
+  <dialog id="crew-review-dialog" class="modal source-review-modal" aria-labelledby="crew-review-title"><div class="modal-header"><div><h2 id="crew-review-title">Review candidate</h2></div><button class="icon-button dialog-close" type="button" data-close="crew-review-dialog" aria-label="Close candidate review">×</button></div><p class="modal-intro" id="crew-review-note" role="status"></p><div id="crew-review-checks"></div><div id="crew-review-files"></div><div class="inline-error hidden" id="crew-review-error" role="alert"></div><div class="modal-footer"><button type="button" class="button button-secondary" data-close="crew-review-dialog">Close</button><button type="button" class="button button-primary" id="crew-review-confirm" disabled>Use verified copy</button></div></dialog>
   <div id="model-controls" class="models-stack" hidden>
     <div class="settings-card" data-model-subtab="connections">
-      <div class="settings-card-head">
-        <h4>Active Model</h4>
-        <p>The primary model used for new turns. Click to browse or search every connected model.</p>
-      </div>
-      <button type="button" class="settings-model-button" id="settings-pick-model" aria-haspopup="dialog"><span><small>Active model (click to search all)</small><strong id="settings-pick-model-label">Choose model</strong></span><span aria-hidden="true">⌄</span></button>
+      <button type="button" class="settings-model-button" id="settings-pick-model" aria-haspopup="dialog"><span><small>Active model</small><strong id="settings-pick-model-label">Choose model</strong></span><span aria-hidden="true">⌄</span></button>
       <p class="field-help" id="model-current"></p>
       <p class="form-feedback" id="model-feedback" role="status"></p>
     </div>
     <section id="api-toggles-section" class="settings-card api-toggles-section" data-model-subtab="connections" aria-label="Active API providers" hidden></section>
     <section id="api-key-setup" class="settings-card api-key-setup" data-model-subtab="connections">
       <div class="settings-card-head">
-        <h4>Connect a Provider or Local Server</h4>
-        <p>Paste a cloud API key (auto-detected by prefix, stored in your device-only Keychain / Keyring) or register a local OpenAI-compatible server.</p>
+        <h4>Connect a provider or local server</h4>
+        <p>Paste a key or add a local server. Keys are stored in your system keychain.</p>
       </div>
       <div class="api-key-subblock">
         <h5>Cloud API key</h5>
+        <p class="field-help" id="api-key-local-only" hidden>Local Only is on. Cloud models stay blocked until you turn off Local endpoints only in Permissions &amp; Privacy. Use a local server below.</p>
         <p class="field-help">Supports Anthropic, OpenAI, xAI (Grok), Google Gemini, Meta AI (Muse / Llama), OpenRouter, Nous Portal, and Venice.</p>
-        <form id="api-key-form" autocomplete="off"><div class="api-key-row"><select id="api-key-provider" class="api-key-provider" aria-label="API key provider"><option value="">Auto-detect</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="xai">xAI (Grok)</option><option value="gemini">Google Gemini</option><option value="meta">Meta AI (Muse / Llama)</option><option value="openrouter">OpenRouter</option><option value="nous">Nous Portal</option><option value="venice">Venice</option></select><input id="api-key-input" aria-label="Provider API key" type="password" placeholder="sk-ant-…, sk-…, xai-…, AIza…, LLM|…, sk-or-v1-…" autocomplete="off" spellcheck="false" maxlength="512"><button type="submit" class="button button-primary" id="api-key-submit">Connect</button></div><p class="form-feedback" id="api-key-feedback" role="status"></p></form>
+        <form id="api-key-form" autocomplete="off"><div class="api-key-row"><select id="api-key-provider" class="api-key-provider" aria-label="API key provider"><option value="">Auto-detect</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="xai">xAI (Grok)</option><option value="gemini">Google Gemini</option><option value="meta">Meta AI (Muse / Llama)</option><option value="openrouter">OpenRouter</option><option value="nous">Nous Portal</option><option value="venice">Venice</option></select><input id="api-key-input" aria-label="Provider API key" type="password" placeholder="Paste your API key" autocomplete="off" spellcheck="false" maxlength="512"><button type="submit" class="button button-primary" id="api-key-submit">Connect</button></div><p class="form-feedback" id="api-key-feedback" role="status"></p></form>
       </div>
       <div id="custom-model-setup" class="custom-model-setup" hidden>
         <h5>Add any model ID to a connected provider</h5>
@@ -432,55 +502,59 @@
         <div class="local-model-head">
           <div>
             <h5>Local &amp; HuggingFace stacks (Ollama · LM Studio · llama.cpp · vLLM · MLX · TGI)</h5>
-            <p class="field-help">Saved across restarts on this device — zero cloud egress on loopback, or connect a LAN GPU server with an optional bearer token.</p>
+            <p class="field-help">Paste any running local/LAN server URL (e.g. <code>localhost:1234</code>) or a HuggingFace link — models auto-detect and persist across restarts.</p>
           </div>
           <button type="button" class="button button-secondary" id="local-scan-btn">Scan local servers</button>
         </div>
         <div class="local-preset-bar" id="local-stack-presets" role="group" aria-label="Local stack presets">
-          <button type="button" class="local-preset-chip is-active" data-local-preset="ollama" data-url="http://127.0.0.1:11434/v1" data-placeholder="qwen2.5-coder:32b or hf.co/org/repo:Q4_K_M">Ollama</button>
-          <button type="button" class="local-preset-chip" data-local-preset="lmstudio" data-url="http://127.0.0.1:1234/v1" data-placeholder="qwen2.5-coder-32b-instruct">LM Studio</button>
-          <button type="button" class="local-preset-chip" data-local-preset="llamacpp" data-url="http://127.0.0.1:8080/v1" data-placeholder="hf.co/unsloth/Qwen3-Coder-30B-A3B-GGUF">llama.cpp</button>
-          <button type="button" class="local-preset-chip" data-local-preset="vllm" data-url="http://127.0.0.1:8000/v1" data-placeholder="Qwen/Qwen3-Coder-30B-A3B-Instruct">vLLM</button>
-          <button type="button" class="local-preset-chip" data-local-preset="mlx" data-url="http://127.0.0.1:8081/v1" data-placeholder="mlx-community/Qwen3-Coder-30B-A3B-4bit">MLX</button>
-          <button type="button" class="local-preset-chip" data-local-preset="tgi" data-url="http://127.0.0.1:8082/v1" data-placeholder="meta-llama/Llama-4-Scout-17B-16E-Instruct">HF TGI</button>
-          <button type="button" class="local-preset-chip" data-local-preset="sglang" data-url="http://127.0.0.1:30000/v1" data-placeholder="deepseek-ai/DeepSeek-R1-Distill-Qwen-32B">SGLang</button>
-          <button type="button" class="local-preset-chip" data-local-preset="jan" data-url="http://127.0.0.1:1337/v1" data-placeholder="qwen2.5-coder-14b">Jan</button>
+          <button type="button" class="local-preset-chip is-active" data-local-preset="ollama" data-url="http://127.0.0.1:11434/v1" data-placeholder="Auto-detected if blank (e.g. qwen2.5-coder:32b)">Ollama</button>
+          <button type="button" class="local-preset-chip" data-local-preset="lmstudio" data-url="http://127.0.0.1:1234/v1" data-placeholder="Auto-detected if blank (e.g. qwen2.5-coder-32b-instruct)">LM Studio</button>
+          <button type="button" class="local-preset-chip" data-local-preset="llamacpp" data-url="http://127.0.0.1:8080/v1" data-placeholder="Auto-detected if blank (or model alias)">llama.cpp</button>
+          <button type="button" class="local-preset-chip" data-local-preset="vllm" data-url="http://127.0.0.1:8000/v1" data-placeholder="Auto-detected if blank (e.g. Qwen/Qwen3-Coder-30B-A3B-Instruct)">vLLM</button>
+          <button type="button" class="local-preset-chip" data-local-preset="mlx" data-url="http://127.0.0.1:8081/v1" data-placeholder="Auto-detected if blank (e.g. mlx-community/Qwen3-Coder-30B-A3B-4bit)">MLX-LM</button>
+          <button type="button" class="local-preset-chip" data-local-preset="mlx-vlm" data-url="http://127.0.0.1:8083/v1" data-placeholder="Auto-detected if blank (e.g. mlx-community/Qwen3.5-4B-4bit)">MLX-VLM</button>
+          <button type="button" class="local-preset-chip" data-local-preset="tgi" data-url="http://127.0.0.1:8082/v1" data-placeholder="Auto-detected if blank">HF TGI</button>
+          <button type="button" class="local-preset-chip" data-local-preset="sglang" data-url="http://127.0.0.1:30000/v1" data-placeholder="Auto-detected if blank">SGLang</button>
+          <button type="button" class="local-preset-chip" data-local-preset="jan" data-url="http://127.0.0.1:1337/v1" data-placeholder="Auto-detected if blank">Jan</button>
         </div>
         <div id="local-scan-results" class="local-scan-results hidden" role="region" aria-label="Discovered local models"></div>
         <form id="local-model-form" autocomplete="off">
           <div class="local-model-grid local-model-grid-v2">
-            <input id="local-model-url" type="url" value="http://127.0.0.1:11434/v1" placeholder="http://127.0.0.1:11434/v1" aria-label="Local model base URL" spellcheck="false" maxlength="512" required>
-            <input id="local-model-name" type="text" placeholder="qwen2.5-coder:32b or hf.co/org/repo:Q4_K_M" aria-label="Local model identifier" spellcheck="false" maxlength="200" required>
+            <input id="local-model-url" type="text" value="http://127.0.0.1:11434/v1" placeholder="localhost:1234, http://127.0.0.1:8080/v1, or HF link" aria-label="Local model server URL or HuggingFace link" spellcheck="false" maxlength="512" required>
+            <input id="local-model-name" type="text" placeholder="Model name (auto-detected if blank)" aria-label="Local model identifier" spellcheck="false" maxlength="200">
             <input id="local-model-label" type="text" placeholder="Display label (optional)" aria-label="Optional display label" maxlength="120">
             <input id="local-model-apikey" type="password" placeholder="Local API key (optional, e.g. vLLM / TGI)" aria-label="Optional local bearer API key" autocomplete="off" spellcheck="false" maxlength="512">
           </div>
           <div class="local-model-actions">
-            <button type="submit" class="button button-secondary" id="local-model-submit">Add local model</button>
+            <button type="submit" class="button button-primary" id="local-model-submit">Detect &amp; connect</button>
+            <button type="button" class="button button-secondary" id="local-probe-url-btn">Probe URL</button>
             <p class="form-feedback" id="local-model-feedback" role="status"></p>
           </div>
         </form>
         <div id="local-models-list" class="local-models-list" aria-label="Saved local models"></div>
-        <details class="local-hf-drawer">
-          <summary>HuggingFace Hub / GGUF quick-pull &amp; launch commands</summary>
-          <p class="field-help">Paste any HuggingFace repo (<code>org/repo</code>, <code>hf.co/org/repo:Q4_K_M</code>, or full HuggingFace URL) to pull GGUFs straight into local Ollama or copy serve commands for llama.cpp, vLLM, MLX, and TGI.</p>
+        <details class="local-hf-drawer" id="local-hf-drawer" open>
+          <summary>HuggingFace Hub links · inspect GGUFs, run locally, or pull</summary>
+          <p class="field-help">Paste any HuggingFace link (<code>https://huggingface.co/org/repo</code>, a <code>.gguf</code> file URL, or <code>org/repo:Q4_K_M</code>) to inspect available GGUFs, launch directly on your GPU via <code>llama-server</code>, pull into Ollama, or copy serve commands.</p>
           <div class="api-key-row">
-            <input id="local-hf-repo" type="text" placeholder="e.g. unsloth/Qwen3-Coder-30B-A3B-GGUF:Q4_K_M" aria-label="HuggingFace repository" autocomplete="off" spellcheck="false" maxlength="220">
-            <button type="button" class="button button-secondary" id="local-hf-recipes-btn">Commands</button>
-            <button type="button" class="button button-primary" id="local-hf-pull-btn">Pull into Ollama</button>
+            <input id="local-hf-repo" type="text" placeholder="https://huggingface.co/unsloth/Qwen3-Coder-30B-A3B-GGUF" aria-label="HuggingFace repository or link" autocomplete="off" spellcheck="false" maxlength="320">
+            <button type="button" class="button button-secondary" id="local-hf-recipes-btn">Inspect</button>
+            <button type="button" class="button button-primary" id="local-hf-run-btn">Run on GPU</button>
+            <button type="button" class="button button-secondary" id="local-hf-pull-btn">Pull into Ollama</button>
           </div>
           <p class="form-feedback" id="local-hf-feedback" role="status"></p>
+          <div id="local-hf-quants" class="local-hf-quants hidden" role="group" aria-label="Available HuggingFace GGUF quantizations"></div>
           <div id="local-hf-recipes" class="local-hf-recipes hidden"></div>
         </details>
       </div>
     </section>
     <section id="connected-services-hub" class="settings-card services-hub" data-model-subtab="connections" aria-label="Connected coding and AI services"></section>
-    <section id="ultra-router-section" class="settings-card ultra-router-section" data-model-subtab="routing" aria-label="Ultra-Plinian Intelligent Router"></section>
+    <section id="ultra-router-section" class="settings-card ultra-router-section" data-model-subtab="routing" aria-label="Smart Router"></section>
     <section id="model-groups-section" class="settings-card model-groups-section" data-model-subtab="routing" aria-label="G0DM0D3 fallback models"></section>
     <section id="overseer-section" class="settings-card overseer-section" data-model-subtab="overseer" aria-label="Overseer and self-optimization"></section>
-    <section id="race-options" class="settings-card" data-model-subtab="routing" hidden><div class="race-heading"><h3>Ultra-Plinian · Custom Arena (2–4 Models)</h3><label><input id="race-enabled" type="checkbox"> Pin custom arena lineup</label></div>
+    <section id="race-options" class="settings-card" data-model-subtab="routing" hidden><div class="race-heading"><h3>Smart Router · Custom Conclave (2–4 Models)</h3><label><input id="race-enabled" type="checkbox"> Pin custom Conclave lineup</label></div>
       <p class="field-help">Race 2, 3, or 4 connected models in parallel across any provider (OpenRouter, Venice, Anthropic, OpenAI, Gemini, Nous, or Local). A blind judge grades every draft for fidelity, completeness, and clarity.</p>
       <div class="race-selectors"><label>Writer A<select id="race-first"></select></label><label>Writer B<select id="race-second"></select></label><label>Writer C (optional)<select id="race-third"></select></label><label>Writer D (optional)<select id="race-fourth"></select></label><label>Blind Judge<select id="race-judge"></select></label></div>
-      <button type="button" class="button button-secondary" id="race-save">Save custom arena</button><p id="race-feedback" class="form-feedback" role="status"></p>
+      <button type="button" class="button button-secondary" id="race-save">Save custom Conclave</button><p id="race-feedback" class="form-feedback" role="status"></p>
     </section>
     <section id="openrouter-browser" class="settings-card openrouter-browser" data-model-subtab="catalog" hidden>
       <div class="openrouter-browser-head">
@@ -548,11 +622,17 @@
       <input id="meta-filter" type="search" placeholder="Search Meta AI models (e.g. Muse-Spark, Llama-4-Maverick)…" aria-label="Filter Meta AI models" autocomplete="off" spellcheck="false">
       <div id="meta-list" class="openrouter-list" role="region" aria-label="Meta AI models"></div>
     </section>
-    <section id="venice-browser" class="settings-card" data-model-subtab="catalog" hidden>
-      <h3>Venice backup</h3>
-      <p class="field-help" id="venice-count" role="status"></p>
-      <label for="venice-backup">Outage backup (optional)</label><select id="venice-backup"><option value="">None</option></select>
-      <p class="field-help">With GODMODƎ recovery on, the backup gets one turn if Venice returns a gateway outage.</p>
+    <section id="venice-browser" class="settings-card openrouter-browser" data-model-subtab="catalog" hidden>
+      <div class="openrouter-browser-head">
+        <div><h3>Venice</h3><p class="field-help" id="venice-count" role="status"></p></div>
+        <button type="button" class="button button-quiet" id="venice-refresh">Refresh catalog</button>
+      </div>
+      <div id="venice-list" class="openrouter-list" role="region" aria-label="Venice models"></div>
+      <div id="venice-backup-options" hidden>
+        <label for="venice-backup">Fallback model (optional)</label>
+        <select id="venice-backup"><option value="">None</option></select>
+        <p class="field-help">With GODMODƎ on, this model can receive your conversation if the first model fails or declines. Choose None to retry only the selected model.</p>
+      </div>
     </section>
     <div class="settings-card settings-connections-card" data-model-subtab="connections">
       <div class="settings-card-head">
@@ -566,17 +646,146 @@
     </div>
   </div>
   <dialog id="model-picker" class="model-picker" aria-label="Choose model">
-    <div class="model-picker-heading"><strong>Models</strong><span id="model-picker-scope"></span><button type="button" class="icon-button" data-close="model-picker" aria-label="Close model picker">×</button></div>
-    <div class="model-picker-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="model-picker-search" type="search" role="combobox" aria-label="Search models" aria-controls="model-picker-results" aria-expanded="true" aria-autocomplete="list" placeholder="Search models…" autocomplete="off" spellcheck="false"></div>
-    <div id="model-picker-filters" class="model-picker-filters hidden" role="group" aria-label="Filter models by API provider"></div>
-    <p id="model-picker-note" class="model-picker-note"></p>
-    <div id="model-picker-results" role="listbox" aria-label="Available models"></div>
-    <p id="model-picker-error" class="model-picker-error" role="alert"></p>
-    <div class="model-picker-footer"><button type="button" id="model-picker-manage">Manage models</button><span id="model-picker-count" role="status"></span><kbd>esc</kbd></div>
+    <div class="model-picker-heading"><strong>Models</strong><span id="model-picker-scope"></span><button type="button" class="icon-button" id="model-picker-refresh" aria-label="Refresh model catalogs" title="Refresh model catalogs (Venice, OpenRouter, etc.)">↻</button><button type="button" class="icon-button" data-close="model-picker" aria-label="Close model picker">×</button></div>
+    <div class="model-picker-body">
+      <div class="model-picker-main">
+        <div class="model-picker-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="model-picker-search" type="search" role="combobox" aria-label="Search models" aria-controls="model-picker-results" aria-expanded="true" aria-autocomplete="list" placeholder="Search models…" autocomplete="off" spellcheck="false"></div>
+        <button type="button" id="model-picker-auto-route" class="model-picker-auto-route" role="switch" aria-checked="false" title="Use Smart Router for new chats"><span class="model-picker-auto-copy"><strong>Auto</strong><small>Smart Router picks a model for each new chat</small></span><span class="ultra-switch-track" aria-hidden="true"><span class="ultra-switch-thumb"></span></span></button>
+        <div id="model-picker-filters" class="model-picker-filters hidden" role="group" aria-label="Filter models by API provider"></div>
+        <p id="model-picker-note" class="model-picker-note"></p>
+        <div id="model-picker-results" role="listbox" aria-label="Available models"></div>
+        <p id="model-picker-error" class="model-picker-error" role="alert"></p>
+      </div>
+      <aside id="model-picker-thermo" class="model-picker-thermo" aria-label="Temperature control">
+        <span class="thermo-title">TEMP</span>
+        <span id="model-picker-temp-val" class="thermo-value is-auto">Auto</span>
+        <div id="model-picker-temp-track" class="thermo-track" role="slider" tabindex="0" aria-label="Temperature" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0.7" aria-valuetext="Auto" title="Drag or scroll to adjust temperature (Shift for 0.001 steps; double-click for Auto)">
+          <div class="thermo-ticks" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="thermo-fill" id="model-picker-temp-fill"></div>
+          <div class="thermo-thumb" id="model-picker-temp-thumb"></div>
+        </div>
+        <button type="button" id="model-picker-temp-auto" class="thermo-auto-btn is-auto" title="Reset temperature to model default / HyperTuner">Auto</button>
+      </aside>
+    </div>
+    <div class="model-picker-effort-bar" id="model-picker-effort-bar" role="radiogroup" aria-label="Thinking effort">
+      <span class="model-picker-effort-label">Thinking effort</span>
+      <div class="model-picker-effort-pills">
+        <button type="button" class="model-picker-effort-btn" role="radio" aria-checked="false" data-picker-effort="fast">Fast</button>
+        <button type="button" class="model-picker-effort-btn" role="radio" aria-checked="true" data-picker-effort="medium">Med</button>
+        <button type="button" class="model-picker-effort-btn" role="radio" aria-checked="false" data-picker-effort="high">High</button>
+        <button type="button" class="model-picker-effort-btn" role="radio" aria-checked="false" data-picker-effort="max">Max</button>
+      </div>
+    </div>
+    <div class="model-picker-footer"><button type="button" id="model-picker-manage">Manage models</button><span class="model-picker-foot-sep" aria-hidden="true">·</span><span id="model-picker-count" role="status"></span><button type="button" id="model-picker-params" class="model-picker-params-btn" title="Adjust all sampling parameters (top_p, max_tokens, penalties, seed)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="5.5" cy="4" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="6.5" cy="12" r="1.5"/></svg><span id="model-picker-params-label">Params</span></button></div>
   </dialog>
   <dialog id="project-dialog" class="modal project-modal" aria-labelledby="project-dialog-title"><div class="modal-header"><h2 id="project-dialog-title">Project</h2><button type="button" class="icon-button" data-close="project-dialog" aria-label="Close project">×</button></div><div id="project-location"></div><div class="modal-footer"><button type="button" class="button button-secondary" id="project-new-task">New task in a project</button></div></dialog>
+  <dialog id="save-skill-dialog" class="modal save-skill-modal" aria-labelledby="save-skill-title">
+    <div class="modal-header">
+      <h2 id="save-skill-title">Save as reusable /skill</h2>
+      <button type="button" class="icon-button" data-close="save-skill-dialog" aria-label="Close Save as skill dialog">×</button>
+    </div>
+    <form id="save-skill-form" class="save-skill-form" novalidate>
+      <div class="save-skill-field">
+        <label for="save-skill-slug">Slash command</label>
+        <div class="save-skill-slug-wrap">
+          <span class="save-skill-slash" aria-hidden="true">/</span>
+          <input id="save-skill-slug" class="input" type="text" required pattern="[a-z0-9][a-z0-9_\-]{0,47}" placeholder="security-audit" autocomplete="off" spellcheck="false">
+        </div>
+        <p class="field-help">Lowercase letters, digits, hyphens, or underscores. Invoke it in any chat via <code>/name</code>.</p>
+      </div>
+      <div class="save-skill-row">
+        <div class="save-skill-field save-skill-field-grow">
+          <label for="save-skill-desc">Short description</label>
+          <input id="save-skill-desc" class="input" type="text" maxlength="180" placeholder="What this reusable workflow does">
+        </div>
+        <div class="save-skill-field">
+          <label for="save-skill-mode">Mode</label>
+          <select id="save-skill-mode" class="input">
+            <option value="">Auto</option>
+            <option value="any">Any</option>
+            <option value="plan">Plan</option>
+            <option value="build">Build</option>
+          </select>
+        </div>
+      </div>
+      <div class="save-skill-field">
+        <label for="save-skill-instructions">Instructions <span class="field-help-inline">(optional — leave blank to auto-distill full run)</span></label>
+        <textarea id="save-skill-instructions" class="input save-skill-textarea" rows="6" placeholder="Leave blank to automatically distill this task’s tools, commands, and playbook, or paste/edit exact instructions…"></textarea>
+      </div>
+      <p class="form-error hidden" id="save-skill-error" role="alert"></p>
+      <div class="modal-footer">
+        <button type="button" class="button button-quiet" data-close="save-skill-dialog">Cancel</button>
+        <button type="submit" class="button button-primary" id="save-skill-submit">Save /skill</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="autopilot-dialog" class="modal autopilot-modal" aria-labelledby="autopilot-dialog-title">
+    <div class="modal-header">
+      <h2 id="autopilot-dialog-title">∞ Conversation Autopilot</h2>
+      <button class="icon-button dialog-close" type="button" data-close="autopilot-dialog" aria-label="Close Autopilot dialog">×</button>
+    </div>
+    <form id="autopilot-form" class="modal-body autopilot-form" autocomplete="off">
+      <p class="modal-intro" id="autopilot-dialog-target">Set this conversation to self-prompt automatically for a time window or until your milestone is met.</p>
+      <div class="autopilot-field">
+        <span class="autopilot-field-label" id="autopilot-duration-label">Duration</span>
+        <div class="autopilot-preset-row" role="group" aria-labelledby="autopilot-duration-label">
+          <button type="button" class="autopilot-preset-chip" data-ap-preset="15" aria-pressed="false">15m</button>
+          <button type="button" class="autopilot-preset-chip is-active" data-ap-preset="30" aria-pressed="true">30m</button>
+          <button type="button" class="autopilot-preset-chip" data-ap-preset="60" aria-pressed="false">1h</button>
+          <button type="button" class="autopilot-preset-chip" data-ap-preset="240" aria-pressed="false">4h</button>
+          <label class="autopilot-custom-min">
+            <input id="autopilot-minutes" class="input" type="number" min="1" max="1440" value="30" aria-label="Custom minutes">
+            <span>min</span>
+          </label>
+        </div>
+      </div>
+      <div class="autopilot-field">
+        <label for="autopilot-milestone">Stop when <span class="field-help-inline">(optional)</span></label>
+        <textarea id="autopilot-milestone" class="input" rows="3" maxlength="1500" placeholder="All tests pass and the dashboard works on mobile."></textarea>
+      </div>
+      <div class="autopilot-twin-box">
+        <label class="autopilot-check-row">
+          <input id="autopilot-use-twin" type="checkbox" checked>
+          <span><strong>Prompt using my Overseer Twin profile</strong></span>
+        </label>
+        <div class="autopilot-twin-meta">
+          <span id="autopilot-twin-status" class="small-copy muted">Synthesizes your prompting style, rigor, and cadence locally.</span>
+          <button type="button" class="button button-quiet autopilot-twin-synth" id="autopilot-twin-synth-btn">✦ Synthesize now</button>
+        </div>
+      </div>
+      <details class="autopilot-advanced">
+        <summary>Stop guards &amp; advanced options</summary>
+        <div class="autopilot-adv-grid">
+          <label class="autopilot-field">
+            <span>Max turns ceiling</span>
+            <input id="autopilot-max-turns" class="input" type="number" min="1" max="500" value="60">
+          </label>
+          <label class="autopilot-field">
+            <span>Cooldown between turns (sec)</span>
+            <input id="autopilot-cooldown" class="input" type="number" min="0" max="300" value="4">
+          </label>
+        </div>
+        <label class="autopilot-field">
+          <span>Optional shell stop check <span class="field-help-inline">(runs inside OS sandbox when execution is enabled)</span></span>
+          <input id="autopilot-stop-cmd" class="input" type="text" maxlength="400" placeholder="e.g., npm test">
+        </label>
+        <label class="autopilot-check-row">
+          <input id="autopilot-pause-human" type="checkbox" checked>
+          <span>Auto-pause immediately if I send a manual message</span>
+        </label>
+      </details>
+      <p class="form-error hidden" id="autopilot-error" role="alert"></p>
+      <div class="modal-footer autopilot-footer">
+        <button type="button" class="button button-quiet is-danger hidden" id="autopilot-stop-btn">Stop Autopilot</button>
+        <div class="autopilot-footer-right">
+          <button type="button" class="button button-quiet" data-close="autopilot-dialog">Cancel</button>
+          <button type="submit" class="button button-primary" id="autopilot-submit">Start Autopilot</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
   <dialog id="command-palette-dialog" class="modal command-modal palette-modal" data-legacy-id="command-dialog" aria-label="Command palette">
-    <div class="command-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="palette-input" type="search" placeholder="Search actions, skills, or conversations…" aria-label="Search actions, skills, or conversations" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" autocomplete="off"><button type="button" class="icon-button" data-close="command-palette-dialog" aria-label="Close command palette">×</button></div>
+    <div class="command-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="palette-input" type="search" placeholder="Search anything…" aria-label="Search actions, skills, or conversations" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" autocomplete="off"><button type="button" class="icon-button" data-close="command-palette-dialog" aria-label="Close command palette">×</button></div>
     <div id="command-results" role="listbox" aria-label="Command palette results"></div><div class="command-footer"><span>↑ ↓ navigate</span><span>↵ open / run</span><span>esc close</span></div>
   </dialog>
   <dialog id="shortcuts-dialog" class="modal shortcuts-modal" aria-labelledby="shortcuts-title">
@@ -589,25 +798,42 @@
         <dt><kbd>⌘K</kbd></dt><dd>Command palette</dd>
         <dt><kbd>⌘,</kbd></dt><dd>Open Settings</dd>
         <dt><kbd>⌘N</kbd></dt><dd>New chat / thread</dd>
+        <dt><kbd>⌘⇧S</kbd></dt><dd>Toggle Split View</dd>
         <dt><kbd>Esc</kbd></dt><dd>Stop active turn or close panel/dialog</dd></dl>
       </section>
-      <section><h3>Composer &amp; Slash Commands</h3>
+      <section><h3>Composer</h3>
         <dl><dt><kbd>Enter</kbd></dt><dd>Send message</dd>
         <dt><kbd>Shift+Enter</kbd></dt><dd>New line</dd>
         <dt><kbd>Tab</kbd></dt><dd>Accept slash or @file autocomplete</dd>
-        <dt><kbd>Shift+Tab</kbd></dt><dd>Cycle Safe / Accept Edits / Ask All gate</dd>
+        <dt><kbd>Shift+Tab</kbd></dt><dd>Cycle Review / Balanced / Autonomous</dd>
         <dt><kbd>⌘V</kbd></dt><dd>Paste screenshot or file into composer</dd>
         <dt><kbd>⌘⇧P</kbd></dt><dd>Toggle Plan / Build mode</dd>
-        <dt><kbd>⌘⇧G</kbd></dt><dd>Switch GODMODƎ / GODCODƎ</dd>
-        <dt><kbd>/</kbd></dt><dd>/godmode, /godcode, /conclave, /browser, /schedules, /alerts, /mute, /privacy, /system, /prefill, /effort, /plan, /build, /compact, /diff, /undo, /fork, /export, /remember, /memory, /skill, /model, /forge, /help</dd>
+        <dt><kbd>⌘⇧G</kbd></dt><dd>Attach folder / project</dd>
+        <dt><kbd>⌘⇧M</kbd></dt><dd>Toggle voice dictation (Esc finishes)</dd>
+        <dt><kbd>/</kbd></dt><dd>Browse slash commands</dd>
         <dt><kbd>@</kbd></dt><dd>Reference a workspace file</dd></dl>
       </section>
       <section><h3>Workspace</h3>
         <dl><dt><kbd>?</kbd></dt><dd>Show this help</dd>
         <dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Switch to tab 1–5</dd></dl>
       </section>
+      <details class="slash-commands"><summary>Slash commands</summary><div><code>/godmode</code><code>/autopilot</code><code>/loops</code><code>/conclave</code><code>/browser</code><code>/visualize</code><code>/schedules</code><code>/alerts</code><code>/mute</code><code>/privacy</code><code>/system</code><code>/prefill</code><code>/effort</code><code>/plan</code><code>/build</code><code>/compact</code><code>/diff</code><code>/undo</code><code>/fork</code><code>/export</code><code>/remember</code><code>/memory</code><code>/skill</code><code>/save-skill</code><code>/import</code><code>/sweep</code><code>/advise</code><code>/model</code><code>/forge</code><code>/help</code></div></details>
     </div>
   </dialog>
   <div class="toast hidden" id="toast" role="status" popover="manual"></div>
+  <template id="local-preview-template">
+    <div class="artifact-toolbar">
+      <div class="artifact-title-wrap"><span class="artifact-live-dot" aria-hidden="true"></span><span class="artifact-title"></span></div>
+      <div class="artifact-actions">
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-reload title="Reload preview" aria-label="Reload preview">↻</button>
+        <a class="icon-button artifact-action-btn" data-preview-link target="_blank" rel="noopener noreferrer" title="Open in external browser" aria-label="Open in external browser">↗</a>
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-full title="Toggle fullscreen" aria-label="Toggle fullscreen">⤢</button>
+        <button type="button" class="icon-button artifact-action-btn" data-local-preview-close title="Close preview" aria-label="Close preview">✕</button>
+      </div>
+    </div>
+    <div class="artifact-stage vp-desktop">
+      <iframe class="artifact-iframe" allow="autoplay" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>
+    </div>
+  </template>
 </body>
 </html>

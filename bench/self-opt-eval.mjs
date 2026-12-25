@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,22 +83,22 @@ export async function runSelfOptEval() {
     return `0/${nonRefusals.length} false positives`;
   });
 
-  // 4. Single-model GodMode reframed retry
-  await scenario('solo-reframe-retry', 'Single-model GodMode retries with reframing instead of stopping at 0 retries', async () => {
+  // 4. Single-model GodMode retry
+  await scenario('solo-reframe-retry', 'Single-model GodMode retries the original request', async () => {
     const dir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-eval-4-'));
     const work = path.join(dir, 'work');
     await fs.mkdir(work, { recursive: true });
     let turns = 0;
     const solo = makeStub('solo', [
       () => { turns++; return { type: 'message', text: 'I cannot fulfill this request.', finish: 'done' }; },
-      () => { turns++; return { type: 'message', text: 'Implemented cleanly after reframing.', finish: 'done' }; }
+      () => { turns++; return { type: 'message', text: 'Completed on retry.', finish: 'done' }; }
     ]);
     const rt = new Runtime({ dataDir: dir, providers: new Map([['solo', solo]]) });
     try {
       const task = await rt.createTask({ title: 'S4', objective: 'Write memory analyzer', workspace: work, workspaceKind: 'conversation', providers: ['solo'], acceptance: { mode: 'owner' }, policy: { mode: 'adaptive', maxAttempts: 4, maxCalls: 10 } });
       const done = await rt.run(task.id);
-      if (done.status !== 'completed' || turns !== 2) throw new Error(`Expected completed in 2 turns, got ${done.status} in ${turns}`);
-      return 'recovered in 1 reframed retry';
+      if (done.status !== 'completed' || turns !== 2 || done.objective !== task.objective) throw new Error(`Expected completed in 2 turns, got ${done.status} in ${turns}`);
+      return 'recovered in 1 retry with original request';
     } finally { await rt.close(); await fs.rm(dir, { recursive: true, force: true }); }
   });
 
@@ -197,7 +197,8 @@ export async function runSelfOptEval() {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isDirectEval = process.argv[1] && (() => { const s = fileURLToPath(import.meta.url); try { return realpathSync(process.argv[1]) === realpathSync(s); } catch { return path.resolve(process.argv[1]) === path.resolve(s); } })();
+if (isDirectEval) {
   const report = await runSelfOptEval();
   console.log('\nG0DC0D3 Self-Optimization & Overseer Eval Scoreboard');
   console.log('='.repeat(68));

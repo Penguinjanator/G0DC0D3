@@ -15,7 +15,7 @@ export const WORKFLOW_PRESETS = {
     policy: {
       mode: 'adaptive',
       maxAttempts: 3,
-      maxCalls: 10,
+      maxCalls: 25,
       strategies: ['continue'],
       requestTimeoutMs: 60000,
       maxNoProgressTurns: 2,
@@ -32,7 +32,7 @@ export const WORKFLOW_PRESETS = {
     policy: {
       mode: 'adaptive',
       maxAttempts: 15,
-      maxCalls: 60,
+      maxCalls: 250,
       strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'],
       requestTimeoutMs: 90000,
       maxNoProgressTurns: 3,
@@ -49,7 +49,7 @@ export const WORKFLOW_PRESETS = {
     policy: {
       mode: 'adaptive',
       maxAttempts: 30,
-      maxCalls: 150,
+      maxCalls: 500,
       strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach', 'escalate'],
       requestTimeoutMs: 60000,
       maxNoProgressTurns: 5,
@@ -66,7 +66,7 @@ export const WORKFLOW_PRESETS = {
     policy: {
       mode: 'adaptive',
       maxAttempts: 50,
-      maxCalls: 300,
+      maxCalls: 5000,
       strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach', 'escalate', 'rewrite-objective'],
       requestTimeoutMs: 600000,
       maxNoProgressTurns: 8,
@@ -83,7 +83,7 @@ export const WORKFLOW_PRESETS = {
     policy: {
       mode: 'adaptive',
       maxAttempts: 100,
-      maxCalls: 1000,
+      maxCalls: 2000,
       strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach', 'escalate', 'rewrite-objective', 'brute-rotate'],
       requestTimeoutMs: 600000,
       maxNoProgressTurns: 6,
@@ -98,9 +98,9 @@ export const WORKFLOW_PRESETS = {
 export const WORKFLOW_NAMES = Object.keys(WORKFLOW_PRESETS);
 
 export function resolveWorkflow(name) {
+  if (typeof name !== 'string' || !Object.hasOwn(WORKFLOW_PRESETS, name)) return null;
   const preset = WORKFLOW_PRESETS[name];
-  if (!preset) return null;
-  return { policy: { ...preset.policy }, execution: { ...preset.execution }, persona: preset.persona };
+  return { policy: { ...preset.policy, strategies: [...preset.policy.strategies] }, execution: { ...preset.execution }, persona: preset.persona };
 }
 
 export function listWorkflows() {

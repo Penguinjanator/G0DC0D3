@@ -12,6 +12,8 @@ import {
 } from '../src/conclave-roster.mjs';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
+import { openConclaveFixture } from './helpers/conclave-browser.mjs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 import { HttpProvider } from '../src/providers.mjs';
 
 test('Conclave Power #1: Bounded non-shell external CLI harness runner + injection guard + fallback', async () => {
@@ -28,10 +30,11 @@ test('Conclave Power #1: Bounded non-shell external CLI harness runner + injecti
     '-c', 'approval_policy="never"', '-c', 'web_search="disabled"', '-'
   ]);
   assert.equal(inv.stdinText, 'audit auth');
-  // Positional CLI harnesses separate prompt with '--' to block flag injection
+  // Gemini CLI pipes prompt via stdin to eliminate argv flag injection & ARG_MAX truncation
   const gemInv = buildHarnessInvocation('gemini-cli', null, '--yolo');
   assert.equal(gemInv.binName, 'gemini');
-  assert.deepEqual(gemInv.args, ['-p', '--', '--yolo']);
+  assert.equal(gemInv.stdinText, '--yolo');
+  assert.ok(!gemInv.args.includes('--yolo'), 'prompt must never appear in argv');
 
   // Real bounded subprocess execution via safe node binary
   let streamed = '';
@@ -49,10 +52,19 @@ test('Conclave Power #1: Bounded non-shell external CLI harness runner + injecti
   assert.match(okRes.output, /CLI_HARNESS_BRIEF/);
   assert.match(streamed, /CLI_HARNESS_BRIEF/);
 
-  // Non-existent CLI returns HARNESS_NOT_FOUND cleanly (never throws)
-  const missRes = await runExternalHarnessSubagent({
+  // Unlisted arbitrary binary is blocked by strict allowlist (never spawned)
+  const blockedRes = await runExternalHarnessSubagent({
     harnessCommand: 'definitely-not-installed-harness-xyz-999',
     prompt: 'hello'
+  });
+  assert.equal(blockedRes.ok, false);
+  assert.equal(blockedRes.code, 'HARNESS_INVALID_CMD');
+
+  // Allowlisted CLI missing on PATH returns HARNESS_NOT_FOUND cleanly (never throws)
+  const missRes = await runExternalHarnessSubagent({
+    harnessCommand: 'opencode',
+    prompt: 'hello',
+    env: { PATH: '/nonexistent', HOME: '/nonexistent' }
   });
   assert.equal(missRes.ok, false);
   assert.equal(missRes.code, 'HARNESS_NOT_FOUND');
@@ -139,7 +151,7 @@ test('Conclave Power #3 & #4: Formations CRUD, Agent XP leveling, Token/Cost & M
     assert.equal(mvpWorker?.workerId, 'w-fast');
   } finally {
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -185,6 +197,7 @@ test('Conclave Power #2: Code Diff Race snapshot surfaces worktree candidates & 
     assert.equal(pState.worktreeRace.candidates[0].additions, 2);
     assert.equal(pState.worktreeRace.candidates[0].deletions, 1);
     assert.equal(pState.worktreeRace.candidates[0].status, 'ready');
+    assert.deepEqual(pState.worktreeRace.candidates[0].syntax, { checked: 1, total: 1 });
 
     // Adopt winner patch via worktree apply route
     const applyRes = await fetch(`${root}/api/worktrees/${wt.id}/apply`, {
@@ -195,9 +208,43 @@ test('Conclave Power #2: Code Diff Race snapshot surfaces worktree candidates & 
     assert.equal(applyRes.status, 200);
     const afterState = await (await fetch(`${root}/api/tasks/${encodeURIComponent(task.id)}/conclave`)).json();
     assert.equal(afterState.worktreeRace.candidates[0].status, 'applied');
+
+    // Use the reviewed uncommitted bytes. Git accepts this invalid JS.
+    const projects = app.runtime.worktrees;
+    const before = await fs.readFile(path.join(wt.root, 'app.js'), 'utf8');
+    const stored = projects.get(wt.id);
+    stored.lastCheck = { command: 'previous check', exitCode: 0 };
+    projects.save(stored);
+    const propose = (files, newFiles = []) => projects.build(wt.id, { objective: 'Compare edits', files, newFiles, providerIds: [stub.id] });
+    stub.proposePatch = async () => 'diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1,2 +1,2 @@\n export const v = 2;\n-export const ok = true;\n+export const ok = v || null ?? true;\n';
+    const broken = await propose(['app.js']);
+    assert.ok(broken.candidates[0].patch);
+    assert.deepEqual(broken.candidates[0].syntax, { checked: 1, total: 1, issue: { path: 'app.js', line: 2 } });
+    assert.equal(await fs.readFile(path.join(wt.root, 'app.js'), 'utf8'), before);
+    const race = (await (await fetch(`${root}/api/tasks/${task.id}/conclave`)).json()).worktreeRace;
+    assert.equal(race.lastCheck, null);
+    assert.deepEqual(race.candidates[0].syntax, broken.candidates[0].syntax);
+    const create = (name, body) => [
+      'diff --git a/' + name + ' b/' + name, 'new file mode 100644', '--- /dev/null', '+++ b/' + name,
+      '@@ -0,0 +1 @@', '+' + body, ''
+    ].join('\n');
+    stub.proposePatch = async () => create('new.json', '{"a":}');
+    assert.equal((await propose([], ['new.json'])).candidates[0].syntax.issue.path, 'new.json');
+    const marker = path.join(dir, 'executed');
+    stub.proposePatch = async () => create('safe.mjs', 'import fs from "node:fs"; fs.writeFileSync(' + JSON.stringify(marker) + ', "bad");') +
+      create('notes.txt', '++ literal diff text');
+    const mixed = (await propose([], ['safe.mjs', 'notes.txt'])).candidates[0];
+    assert.deepEqual(mixed.counts, { additions: 2, deletions: 0 });
+    assert.deepEqual(mixed.syntax, { checked: 1, total: 2 });
+    assert.deepEqual((await projects.inspect(wt.id)).candidates[0].syntax, mixed.syntax);
+    for (const file of [marker, ...['safe.mjs', 'notes.txt', 'new.json'].map(name => path.join(wt.root, name))])
+      await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+    stub.proposePatch = async () => create('notes.txt', 'Hello');
+    assert.deepEqual((await propose([], ['notes.txt'])).candidates[0].syntax, { checked: 0, total: 1 });
+    assert.match((await propose(['app.js'])).candidates[0].error, /outside the selection/);
   } finally {
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -217,18 +264,20 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
   const root = await app.listen(0);
   const pool = new BrowserPool();
   const sid = 'conclave-power-ui';
-
   try {
     // Seed 5 runs of XP so Atlas displays Lv.2
     for (let i = 0; i < 5; i++) app.runtime.recordConclaveAgentRun('explore', { ok: true, durationMs: 1800 });
 
-    await pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 }, waitMs: 900 }, { privacy: { localOnly: false } });
+    const click = await openConclaveFixture(app, pool, sid, root);
     await pool.evaluate(sid, {
       expression: `(() => { window.__PP_ERRS = []; window.addEventListener('error', e => window.__PP_ERRS.push(e.message)); window.addEventListener('unhandledrejection', e => window.__PP_ERRS.push(String(e.reason))); return true; })()`
     });
-    const dlgs = JSON.parse((await pool.evaluate(sid, { expression: `[...document.querySelectorAll('dialog[open]')].map(d => d.id)` })).result);
-    if (dlgs.length) await pool.act(sid, { action: 'press', key: 'Escape', waitMs: 200 }, { privacy: { localOnly: false } });
 
+    // Keep the demo on the completed swarm while CI is busy. Explicit replay
+    // still runs, but the automatic 2.8s rotation into a new race is disabled.
+    await pool.sessions.get(sid).send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
     // Open Conclave in completed Demo Swarm (tick 4) to test ★ MVP, Est. Cost & Replay 4x
     await pool.evaluate(sid, { expression: `window.G0DConclave.open({ demo: true, demoTick: 4 }); true;` });
     await new Promise(r => setTimeout(r, 350));
@@ -245,17 +294,29 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
     assert.equal(stageCheck.inlineStyles, 0);
 
     // Click Replay 4x and verify scrub advances cleanly
-    await pool.act(sid, { action: 'click', selector: '#conclave-replay-toggle', waitMs: 250 }, { privacy: { localOnly: false } });
+    await click('#conclave-replay-toggle', 250);
     const scrubMid = Number((await pool.evaluate(sid, { expression: `document.getElementById('conclave-replay-scrub')?.value` })).result);
     assert.ok(scrubMid >= 0 && scrubMid <= 100);
 
-    // Check Cards lens shows ★ MVP badge
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="cards"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    // MVP is intentionally hidden while replay projects unfinished workers.
+    // Seek to the completed state through the real range control before checking it.
+    await pool.act(sid, { action: 'press', key: 'Tab', waitMs: 0 }, { privacy: { localOnly: false } });
+    await waitForBrowserState(pool, sid, "document.activeElement?.id === 'conclave-replay-scrub'", 'keyboard focus on the replay slider');
+    await pool.act(sid, { action: 'press', key: 'End', waitMs: 0 }, { privacy: { localOnly: false } });
+    assert.equal(Number((await pool.evaluate(sid, { expression: `document.getElementById('conclave-replay-scrub')?.value` })).result), 100);
+
+    // Check Cards lens shows ★ MVP badge at the completed replay position.
+    await click('[data-conclave-lens="cards"]', 250);
     const hasMvpBadge = JSON.parse((await pool.evaluate(sid, { expression: `Boolean(document.querySelector('.conclave-mvp-badge'))` })).result);
     assert.equal(hasMvpBadge, true);
 
     // Check Roster lens shows Formations strip, Lv.2 XP pill, and lets user save a custom formation
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="roster"]', waitMs: 400 }, { privacy: { localOnly: false } });
+    await click('[data-conclave-lens="roster"]', 0);
+    await waitForBrowserState(pool, sid, "document.getElementById('conclave-tab-roster')?.getAttribute('aria-selected') === 'true'",
+      'the roster tab to activate');
+    await waitForBrowserState(pool, sid,
+      "document.querySelectorAll('.roster-formations [data-formation-launch]').length >= 2",
+      'the saved formations to load', 15000);
     const rosterCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
         formations: document.querySelectorAll('.roster-formations [data-formation-launch]').length,
@@ -268,9 +329,12 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
     assert.equal(rosterCheck.inlineStyles, 0);
 
     // Save a custom formation via UI
-    await pool.act(sid, { action: 'click', selector: '#roster-save-formation-toggle', waitMs: 200 }, { privacy: { localOnly: false } });
+    await click('#roster-save-formation-toggle', 200);
     await pool.act(sid, { action: 'type', selector: '#rf-name', text: 'Ship Squad', waitMs: 150 }, { privacy: { localOnly: false } });
-    await pool.act(sid, { action: 'click', selector: '#rf-save', waitMs: 350 }, { privacy: { localOnly: false } });
+    await click('#rf-save', 0);
+    await waitForBrowserState(pool, sid,
+      `Boolean(document.querySelector('.roster-formations [data-formation-launch="ship-squad"]'))`,
+      'the newly saved Ship Squad formation');
     const formAfter = JSON.parse((await pool.evaluate(sid, {
       expression: `[...document.querySelectorAll('.roster-formations [data-formation-launch]')].map(el => el.dataset.formationLaunch)`
     })).result);
@@ -281,7 +345,7 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
   } finally {
     await pool.closeAll();
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -364,7 +428,7 @@ test('Ultra-Plinian 3-Way Arena Race & arenaSize routing across non-Venice provi
     assert.equal(badSize.status, 400);
   } finally {
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -447,4 +511,18 @@ test('Audit regression: HttpProvider Anthropic/Responses draft(), supportsFuncti
   assert.equal(sentParams.properties.note.type, 'string');
   assert.equal(sentParams.properties.note.nullable, true);
   assert.equal('additionalProperties' in sentParams, false);
+});
+
+test('External workers receive owner constraints and redacted role guidance over stdin', async () => {
+  const secret = 'synthetic-credential-for-conclave-test';
+  const result = await runExternalHarnessSubagent({
+    instructions: 'Review layouts. ' + 'a'.repeat(1600) + ' ROLE_END',
+    prompt: `Compare both designs. ${secret} ${'x'.repeat(8300)} MISSION_END ${'y'.repeat(2100)} OWNER_END`,
+    outbound: { extraSecrets: [secret] },
+    _overrideSpawnSpec: { binPath: process.execPath, args: ['-e', 'process.stdin.pipe(process.stdout)'] },
+  });
+  assert.equal(result.ok, true);
+  assert.match(result.output, /ROLE_END[\s\S]*STRICTLY READ-ONLY[\s\S]*Compare both designs[\s\S]*MISSION_END[\s\S]*OWNER_END$/);
+  assert.ok(!result.output.includes(secret));
+  assert.ok(result.output.split('Task: ')[1].length <= 8000);
 });

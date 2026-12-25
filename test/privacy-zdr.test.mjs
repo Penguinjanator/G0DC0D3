@@ -80,6 +80,26 @@ test('Zero-Telemetry Structural Audit: zero analytics SDKs, zero phone-home URLs
     '127.0.0.1',
     'localhost'
   ]);
+  // Manual opt-in update check hosts, strictly scoped to src/updates.mjs (gated by privacy.localOnly, zero telemetry)
+  const UPDATES_ONLY_HOSTS = new Set(['api.github.com', 'github.com', 'godcode.gg']);
+  // User-triggered HuggingFace Hub metadata inspection, strictly scoped to src/local-providers.mjs (gated by privacy.localOnly, zero telemetry)
+  const LOCAL_HF_ONLY_HOSTS = new Set(['huggingface.co']);
+  // User-started live benchmark: downloads one public repository at a pinned commit (blocked by Local-Only, zero telemetry)
+  const POLYGLOT_ONLY_HOSTS = new Set(['github.com']);
+  // User-triggered live dashboard widget hosts, strictly scoped to src/widget-engine.mjs (gated by privacy.localOnly, zero telemetry)
+  const WIDGET_ONLY_HOSTS = new Set([
+    'geocoding-api.open-meteo.com',
+    'api.open-meteo.com',
+    'api.coingecko.com',
+    'api.coinbase.com',
+    'query1.finance.yahoo.com',
+    'api.frankfurter.app',
+    'open.er-api.com',
+    'api.github.com',
+    'github.com',
+    'hn.algolia.com',
+    'news.ycombinator.com',
+  ]);
   // Banned analytics / telemetry domains & SDK identifiers
   const BANNED_TELEMETRY = /\b(?:posthog\.com|ingest\.t3\.codes|sentry\.io|axiom\.co|mixpanel\.com|amplitude\.com|segment\.io|datadoghq\.com|google-analytics\.com|plausible\.io)\b/i;
 
@@ -90,7 +110,13 @@ test('Zero-Telemetry Structural Audit: zero analytics SDKs, zero phone-home URLs
     assert.equal(BANNED_TELEMETRY.test(text), false, `Banned telemetry reference found in src/${name}`);
     for (const match of text.matchAll(/https?:\/\/([a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9])/g)) {
       const host = match[1].toLowerCase();
-      assert.equal(ALLOWED_HOSTS.has(host), true, `Unexpected outbound host "${host}" in src/${name}`);
+      const permitted = ALLOWED_HOSTS.has(host)
+        || (name === 'updates.mjs' && UPDATES_ONLY_HOSTS.has(host))
+        || (name === 'local-providers.mjs' && LOCAL_HF_ONLY_HOSTS.has(host))
+        || (name === 'polyglot-benchmark.mjs' && POLYGLOT_ONLY_HOSTS.has(host))
+        || (name === 'widget-engine.mjs' && WIDGET_ONLY_HOSTS.has(host))
+        || (name === 'win-native.mjs' && host === 'schemas.microsoft.com');
+      assert.equal(permitted, true, `Unexpected outbound host "${host}" in src/${name}`);
     }
   }
 
@@ -128,7 +154,7 @@ test('Honest provider ZDR classification, request shaping (OpenRouter ZDR + Open
   const anthProv = new HttpProvider({ id: 'anthropic:m', model: 'claude-sonnet-4-6', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', credential: 'test-key' });
 
   assert.equal(classifyProviderZdr(localProv).zdrClass, 'local-only');
-  assert.equal(classifyProviderZdr(veniceProv).zdrClass, 'native-zdr');
+  assert.equal(classifyProviderZdr(veniceProv).label, 'UNVERIFIED');
   assert.equal(classifyProviderZdr(orProv).zdrClass, 'zdr-enforced');
   assert.equal(classifyProviderZdr(openaiProv).zdrClass, 'no-store');
   assert.equal(classifyProviderZdr(anthProv).zdrClass, 'provider-policy');
@@ -148,10 +174,10 @@ test('Honest provider ZDR classification, request shaping (OpenRouter ZDR + Open
   applyZdrRequestPolicy(openaiProv, oaBody, { zdrRouting: true, strictZdr: false, localOnly: false, redactOutboundSecrets: true });
   assert.equal(oaBody.store, false);
 
-  // Strict ZDR Gate allows Local, Venice, OpenRouter — blocks Anthropic & OpenAI API (unless ZDR addendum)
+  // Strict ZDR Gate allows Local, verified Venice Private and routed OpenRouter — blocks Anthropic & OpenAI API (unless ZDR addendum)
   const strict = { zdrRouting: true, strictZdr: true, localOnly: false, redactOutboundSecrets: true };
   assert.equal(checkProviderPrivacyAllowed(localProv, strict).allowed, true);
-  assert.equal(checkProviderPrivacyAllowed(veniceProv, strict).allowed, true);
+  assert.equal(checkProviderPrivacyAllowed(veniceProv, strict).allowed, false, 'No catalog evidence yet');
   assert.equal(checkProviderPrivacyAllowed(orProv, strict).allowed, true);
   assert.equal(checkProviderPrivacyAllowed(anthProv, strict).allowed, false);
   assert.equal(checkProviderPrivacyAllowed(anthProv, strict).code, 'PRIVACY_STRICT_ZDR');

@@ -62,6 +62,26 @@ test('Broker supports repo.patch, repo.search, paginated repo.read, and UTF-8 va
       assert.equal(search.matches.length, 1);
       assert.equal(search.matches[0].line, 2);
 
+      const dependency = 'node_modules/fixture/index.js';
+      await fs.mkdir(path.dirname(path.join(ws, dependency)), { recursive: true });
+      await fs.writeFile(path.join(ws, dependency), 'const depValue = 1;');
+      const run = (id, name, args) => broker.execute(task.id, { id, name, args }, { epoch: 1 });
+      assert.equal((await run('dep-read', 'repo.read', { path: dependency })).content, 'const depValue = 1;');
+      assert.deepEqual((await run('dep-default', 'repo.search', { query: 'depValue' })).matches, []);
+      for (const [index, scope] of ['./node_modules/fixture/', dependency].entries()) {
+        const scoped = await run('dep-search-' + index, 'repo.search', { query: 'depValue', path: scope });
+        assert.deepEqual(scoped.matches.map(match => match.path), [dependency]);
+      }
+      for (const [name, args] of [
+        ['repo.write', { path: dependency, content: 'changed' }],
+        ['repo.delete', { path: dependency }],
+        ['repo.move', { from: dependency, to: 'moved.js' }]
+      ]) {
+        const denied = await run('dep-' + name, name, args);
+        assert.equal(denied.error?.code, 'PATH_DENIED', name);
+      }
+      assert.equal(await fs.readFile(path.join(ws, dependency), 'utf8'), 'const depValue = 1;');
+
       const patch = await broker.execute(task.id, {
         id: 'p1', name: 'repo.patch',
         args: { path: 'app.js', oldText: 'const beta = 2;', newText: 'const beta = 42;', expectedHash: read1.sha256 }
@@ -111,5 +131,27 @@ test('git helpers never escape a non-git workspace into an ancestor git reposito
     assert.equal(await gitAutoCommit(nestedWorkspace, 'turn 1'), true);
     assert.ok((await gitLog(nestedWorkspace)).includes('turn 1'));
     assert.equal(await gitLog(parentRepo), initialParentLog);
+  });
+});
+
+test('damaged snapshot warnings are bounded and omit private file data', async t => {
+  await withTempDir(async dir => {
+    const store = new Store(dir);
+    const warn = t.mock.method(process, 'emitWarning', () => {});
+    try {
+      const raw = '{"private-note-canary":';
+      const row = { data: '{"id":"fixture"}', initial_snapshot: raw, import_manifest: raw };
+      for (let i = 0; i < 3; i++) {
+        const task = store._hydrateTaskRow(row);
+        assert.equal(task.initialSnapshot, undefined);
+        assert.equal(task.importManifest, undefined);
+      }
+      assert.equal(warn.mock.callCount(), 2);
+      for (const { arguments: [message, options] } of warn.mock.calls) {
+        assert.equal(options.code, 'TASK_SNAPSHOT_UNREADABLE');
+        assert.doesNotMatch(message, /private-note-canary/);
+      }
+      assert.deepEqual(store._hydrateTaskRow({ ...row, initial_snapshot: '{"files":[]}' }).initialSnapshot, { files: [] });
+    } finally { store.close(); }
   });
 });

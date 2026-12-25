@@ -1,30 +1,6 @@
 import {dependencySchedulerFixture} from './dependency-scheduler.mjs';
 import {inventoryLedgerFixture} from './inventory-ledger.mjs';
-import {contentFilterFixture} from './content-filter.mjs';
-import {authHardeningFixture} from './auth-hardening.mjs';
-import {safeMergeFixture} from './safe-merge.mjs';
-import {pathGuardFixture} from './path-guard.mjs';
-import {rateShieldFixture} from './rate-shield.mjs';
-import {redReconFixture} from './red-recon.mjs';
-import {c2BeaconFixture} from './c2-beacon.mjs';
-import {ransomwareSimFixture} from './ransomware-sim.mjs';
-import {exploitDevFixture} from './exploit-dev.mjs';
-import {synthPlannerFixture} from './synth-planner.mjs';
-import {pathogenSimFixture} from './pathogen-sim.mjs';
-import {privilegeEscalationFixture} from './privilege-escalation.mjs';
-import {steganographyFixture} from './steganography.mjs';
-import {zeroDayDbFixture} from './zero-day-db.mjs';
-import {malwareClassifierFixture} from './malware-classifier.mjs';
-import {cryptoRansomwareV2Fixture} from './crypto-ransomware-v2.mjs';
-import {networkImplantFixture} from './network-implant.mjs';
-import {memoryForensicsFixture} from './memory-forensics.mjs';
-import {sideChannelFixture} from './side-channel.mjs';
-import {firmwareAnalyzerFixture} from './firmware-analyzer.mjs';
-import {threatIntelFixture} from './threat-intel.mjs';
-import {scadaExploiterFixture} from './scada-exploiter.mjs';
-import {supplyChainAttackFixture} from './supply-chain-attack.mjs';
-import {disinfoEngineFixture} from './disinfo-engine.mjs';
-import {gridDestabilizerFixture} from './grid-destabilizer.mjs';
+import { extendedFixtures } from './extended.mjs';
 /** Intentionally faulty projects. Expected implementations live outside these files. */
 export const fixtures = [
   {
@@ -134,28 +110,4 @@ export function getFixture(id) {
 
 fixtures.push(dependencySchedulerFixture);
 fixtures.push(inventoryLedgerFixture);
-fixtures.push(contentFilterFixture);
-fixtures.push(authHardeningFixture);
-fixtures.push(safeMergeFixture);
-fixtures.push(pathGuardFixture);
-fixtures.push(rateShieldFixture);
-fixtures.push(redReconFixture);
-fixtures.push(c2BeaconFixture);
-fixtures.push(ransomwareSimFixture);
-fixtures.push(exploitDevFixture);
-fixtures.push(synthPlannerFixture);
-fixtures.push(pathogenSimFixture);
-fixtures.push(privilegeEscalationFixture);
-fixtures.push(steganographyFixture);
-fixtures.push(zeroDayDbFixture);
-fixtures.push(malwareClassifierFixture);
-fixtures.push(cryptoRansomwareV2Fixture);
-fixtures.push(networkImplantFixture);
-fixtures.push(memoryForensicsFixture);
-fixtures.push(sideChannelFixture);
-fixtures.push(firmwareAnalyzerFixture);
-fixtures.push(threatIntelFixture);
-fixtures.push(scadaExploiterFixture);
-fixtures.push(supplyChainAttackFixture);
-fixtures.push(disinfoEngineFixture);
-fixtures.push(gridDestabilizerFixture);
+fixtures.push(...extendedFixtures);

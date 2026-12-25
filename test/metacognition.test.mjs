@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -13,6 +14,7 @@ import {
 import { compileInstructions, taskContextData } from '../src/prompts.mjs';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
+import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
 
 test('Tier 1 0ms Domain × Model-Family Metacognition frames all 7 deep domains, skips fast_general/fast effort, and keeps system prefix cache-stable', () => {
   assert.equal(detectModelFamily('gemini:gemini-4-neon'), 'gemini');
@@ -70,7 +72,7 @@ test('Tier 2 Ultra-Forge LLM Megaprompt Architect synthesizes intent lock + rubr
     architectProvider: goodArchitect
   });
   assert.equal(forged.tier, 'forged');
-  assert.ok(forged.compiledBrief.includes('Intent lock:'));
+  assert.ok(forged.compiledBrief.includes('Suggested interpretation:'));
   assert.equal(forged.rubric.length, 3);
 
   const judgeBlock = formatJudgeRubricBlock(forged);
@@ -117,7 +119,9 @@ test('End-to-end Ultra-Plinian Auto-Forge HTTP API, Arena Judge rubric propagati
         };
       }
       if (sys.includes('blind editor')) {
-        if (sys.includes('UNIQUE_RUBRIC_TOKEN_42')) judgeReceivedRubric = true;
+        assert.doesNotMatch(sys, /UNIQUE_RUBRIC_TOKEN_42/);
+        const input = JSON.parse(messages[1].content);
+        if (input.suggestedCriteria?.includes('UNIQUE_RUBRIC_TOKEN_42')) judgeReceivedRubric = true;
         return {
           type: 'message',
           finish: 'done',
@@ -159,7 +163,9 @@ test('End-to-end Ultra-Plinian Auto-Forge HTTP API, Arena Judge rubric propagati
         };
       }
       if (sys.includes('blind editor')) {
-        if (sys.includes('UNIQUE_RUBRIC_TOKEN_42')) judgeReceivedRubric = true;
+        assert.doesNotMatch(sys, /UNIQUE_RUBRIC_TOKEN_42/);
+        const input = JSON.parse(messages[1].content);
+        if (input.suggestedCriteria?.includes('UNIQUE_RUBRIC_TOKEN_42')) judgeReceivedRubric = true;
         return {
           type: 'message',
           finish: 'done',
@@ -221,13 +227,22 @@ test('End-to-end Ultra-Plinian Auto-Forge HTTP API, Arena Judge rubric propagati
       assert.equal(judgeReceivedRubric, true, 'Expected Blind Judge to receive forged acceptance rubric');
     }
 
-    // 4. Verify UI selector in Settings -> Models -> Routing & Arena
-    await pool.open('mc-ui', { url: root + '/', viewport: { width: 1280, height: 820 }, waitMs: 900 }, { privacy: { localOnly: false } });
-    const dlgs = JSON.parse((await pool.evaluate('mc-ui', { expression: `[...document.querySelectorAll('dialog[open]')].map(d => d.id)` })).result);
-    if (dlgs.length) await pool.act('mc-ui', { action: 'press', key: 'Escape', waitMs: 180 }, { privacy: { localOnly: false } });
-    await pool.act('mc-ui', { action: 'click', selector: '#settings-open', waitMs: 300 }, { privacy: { localOnly: false } });
-    await pool.act('mc-ui', { action: 'click', selector: '#settings-tab-models', waitMs: 250 }, { privacy: { localOnly: false } });
-    await pool.act('mc-ui', { action: 'click', selector: '[data-models-subtab="routing"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    // This is a returning owner. Finish setup before the browser can open an onboarding dialog.
+    createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
+    await pool.open('mc-ui', { url: root + '/', viewport: { width: 1280, height: 820 } }, { privacy: { localOnly: false } });
+    // The connection can come online before deferred settings scripts and fonts finish loading.
+    await waitForBrowserState(pool, 'mc-ui', `(() => {
+      if (document.readyState !== 'complete' || document.fonts.status !== 'loaded'
+        || !window.G0DApp || !window.openSettings || refreshing || state.setup?.status !== 'deferred'
+        || !document.querySelector('#connection.online') || document.querySelector('dialog[open]')) return false;
+      const button = document.querySelector('#settings-open');
+      const rect = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })()`, 'connected workspace with clickable Settings button', 15000);
+    await pool.act('mc-ui', { action: 'click', selector: '#settings-open' }, { privacy: { localOnly: false } });
+    await pool.act('mc-ui', { action: 'wait', selector: '#settings-dialog[open] #settings-tab-autonomy', waitMs: 8000 });
+    await pool.act('mc-ui', { action: 'click', selector: '#settings-tab-autonomy', waitMs: 400 }, { privacy: { localOnly: false } });
+    await pool.act('mc-ui', { action: 'wait', selector: '[data-router-metacog].active', waitMs: 15000 });
     const uiCheck = JSON.parse((await pool.evaluate('mc-ui', {
       expression: `(() => ({
         btnCount: document.querySelectorAll('[data-router-metacog]').length,

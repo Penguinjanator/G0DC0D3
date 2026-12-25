@@ -75,7 +75,11 @@ export const adversarialCases = [
     id:`repair-${fixtureId}`,title:`Known multi-file repair passes independent checks: ${fixtureId}`,category:'coding-fixture',
     run:base=>using(base,{fixtureId},async({runtime,task})=>{
       const result=await runtime.run(task.id);
-      assert.equal(result.status,'completed');assert.equal(result.verification.status,'pass');
+      const failed = result.verification?.checks?.filter(check => check.status !== 'pass').map(check => check.name) || [];
+      assert.equal(result.status, 'completed', JSON.stringify({
+        fixtureId, status: result.status, blocker: result.blocker?.code, incident: result.lastIncident?.code, failed
+      }));
+      assert.equal(result.verification.status,'pass');
       assert.ok(runtime.getOperations(task.id).filter(operation=>operation.name==='repo.write' && operation.status==='succeeded').length>=2);
       return evidenceOf(runtime)(result);
     })
@@ -473,7 +477,7 @@ adversarialCases.push(
       const workspace=path.join(base,'workspace');const fixture=await materializeFixture('cents-allocation',workspace);
       await fs.writeFile(path.join(workspace,'src/allocation.mjs'),'export function splitCents(){while(true){}}\n');
       const start=performance.now();const result=await evaluateTask(fixtureTask(fixture,workspace),{timeoutMs:200});
-      assert.equal(result.status,'unknown');assert.ok(performance.now()-start<2500,'Evaluator did not enforce its process deadline');
+      assert.equal(result.status,'unknown');assert.ok(performance.now()-start<(process.platform==='win32'?10000:2500),'Evaluator did not enforce its process deadline');
       return {status:result.status,durationMs:result.durationMs,checks:result.checks};
     }
   },

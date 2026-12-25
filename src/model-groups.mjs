@@ -3,6 +3,8 @@ import { providerObservedStats } from './learning.mjs';
 import { providerIdentity } from './routing.mjs';
 import {
   resolveCatalogEntry,
+  resolveModelBrand,
+  MODEL_BRANDS,
   computeBlendedPrice,
   computeValueScore,
   formatPricePer1M
@@ -65,7 +67,7 @@ export const MODEL_GROUP_PRESETS = Object.freeze([
     id: 'zdr-fortress',
     name: 'ZDR-Only Waterfall',
     shortName: 'ZDR-Only',
-    description: 'Strictly Zero Data Retention endpoints (Local, Venice Native ZDR, OpenRouter ZDR).',
+    description: 'Eligible routes include trusted local endpoints, Venice Private models and OpenRouter ZDR routes.',
     sortBy: 'intelligence',
     filter: meta => meta.zdr.strictZdrEligible === true
   },
@@ -93,7 +95,7 @@ export function classifyModel(provider, { catalog = null, learning = null } = {}
   const entry = catalog?.lookup ? catalog.lookup(provider) : resolveCatalogEntry(provider, catalog?.liveMap || null);
   const tags = new Set(entry.tags || []);
 
-  const isSubscription = ['claude', 'codex', 'antigravity-cli', 'gemini-cli', 'copilot-cli'].includes(provider?.kind);
+  const isSubscription = ['claude', 'codex', 'antigravity-cli', 'gemini-cli', 'copilot-cli', 'grok-cli'].includes(provider?.kind);
   const billing = zdr.localOnly ? 'local' : isSubscription ? 'subscription' : 'api';
 
   if (zdr.zdrClass === 'native-zdr') tags.add('zdr-native');
@@ -138,11 +140,14 @@ export function classifyModel(provider, { catalog = null, learning = null } = {}
   }
   const preferenceDelta = preference === 'pin' ? 8 : preference === 'demote' ? -10 : 0;
 
+  const brand = entry.brand || resolveModelBrand(provider);
   return {
     id: provider?.id || '',
     label: provider?.label || provider?.id || '',
     model: provider?.model || null,
     family: entry.family,
+    brand,
+    brandLabel: entry.brandLabel || MODEL_BRANDS[brand]?.label || 'Model',
     kind: provider?.kind || 'http',
     tier: entry.tier,
     providerTier: provider?.tier || 'standard',

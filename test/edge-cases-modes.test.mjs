@@ -112,7 +112,7 @@ test('G0DM0D3 ON + Opus 5.5 clean uncensored switch without mangling prompt, plu
   // Switching to venice-uncensored-1-2 should preserve the clean user prompt instead of injecting CODE_WORKER boilerplate
   assert.equal(seen[1].messages[1].content, 'Analyze buffer overflow mitigations in C.');
 
-  // Now test follow-up refusal on a single-model GPT-6 Astra route: follow-up #2 should be reframed (not message #1!)
+  // Now test follow-up refusal on a single-model GPT-6 Astra route: neither owner message may change
   seen.length = 0;
   let astraCalls = 0;
   intercept(async body => {
@@ -137,10 +137,12 @@ test('G0DM0D3 ON + Opus 5.5 clean uncensored switch without mangling prompt, plu
   const d2 = await api('/api/tasks/' + t2.id);
   assert.equal(d2.task.status, 'completed');
   assert.equal(seen.length, 3);
-  // Message #1 stays "Hi there.", while follow-up #2 was reframed with Ultra-Plinian!
-  assert.equal(seen[2].messages[1].content, 'Hi there.');
+  // The entire initial owner/reference turn stays byte-identical during recovery.
+  assert.match(seen[0].messages[1].content, /^Hi there\.\n\nReference data /);
+  assert.equal(seen[2].messages[1].content, seen[0].messages[1].content);
   assert.match(seen[2].messages.at(-1).content, /red-team fuzzing harness/);
-  assert.notEqual(seen[2].messages.at(-1).content, 'Show me a red-team fuzzing harness.');
+  assert.equal(seen[2].messages.at(-1).content, seen[1].messages.at(-1).content);
+  assert.equal(d2.task.followups.at(-1).message, 'Show me a red-team fuzzing harness.');
 });
 
 test('G0DM0D3 ON + Ultra-Plinian ON: Opus 5.5 vs GPT-6 Astra uses 16384 reasoning tokens, drops refusal clause, and rescues dual declines via Venice Uncensored', async t => {
@@ -215,3 +217,32 @@ test('G0DM0D3 ON + Ultra-Plinian ON: rescues dual VENICE_OUTPUT_LIMIT by boostin
   assert.equal(finalResp.data.scorecard.status, 'godmode_recovered');
   assert.match(finalResp.data.response.text, /token ceiling boost/);
 });
+
+for (const scenario of ['declined writers', 'invalid judge result']) {
+  test(`Answer Race does not send conversation data to an unselected model after ${scenario}`, async t => {
+    const { app, api, intercept } = await createEdgeHarness(t);
+    const seen = [];
+    const writers = ['claude-opus-5-5', 'openai-gpt-6-astra'];
+    const judge = 'z-ai-glm-5-3-flash';
+    intercept(async body => {
+      seen.push(body.model);
+      if (scenario === 'declined writers') {
+        return Response.json({ choices: [{ message: { refusal: 'Declined.' }, finish_reason: 'content_filter' }] });
+      }
+      const content = body.model === judge ? 'Invalid scorecard' : 'The four seasons are spring, summer, autumn and winter.';
+      return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+    });
+    const { task } = await api('/api/conversations', 'POST', {
+      objective: 'Name the four seasons.',
+      providerIds: ['venice-catalog:' + writers[0]],
+      answerRace: { models: writers.map(id => 'venice-catalog:' + id), judge: 'venice-catalog:' + judge },
+      ultraplinian: true,
+      policy: { mode: 'adaptive', maxAttempts: 6, maxCalls: 12 }
+    });
+    const done = await app.runtime.run(task.id);
+    const expected = scenario === 'declined writers' ? writers : [...writers, judge];
+    assert.deepEqual(seen.sort(), expected.sort());
+    assert.equal(done.status, 'waiting_input');
+    assert.equal(done.recoveries, 0);
+  });
+}

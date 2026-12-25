@@ -2,62 +2,45 @@
 
 const choice = (name, value, label) => `<label><input type="radio" name="${name}" value="${value}"><span>${label}</span></label>`;
 const SETTINGS_ICONS = {
-  general: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3"/><path d="M10 2.5v2M10 15.5v2M3.5 10h2M14.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>',
-  notifications: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.7L4 12.6v1.2h12v-1.2l-1.5-2.4V7.5A4.5 4.5 0 0 0 10 3z"/><path d="M8.3 15.8a1.9 1.9 0 0 0 3.4 0"/></svg>',
-  shortcuts: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="5" width="15" height="10" rx="2"/><path d="M5.5 8.5h1M8.5 8.5h1M11.5 8.5h1M14.5 8.5h.5M6.5 11.5h7"/></svg>',
-  models: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5 12 8l5.5 2-5.5 2-2 5.5L8 12l-5.5-2L8 8z"/></svg>',
-  recovery: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 7.5A6 6 0 1 0 16 11"/><path d="M15.5 3.5v4h-4"/></svg>',
-  memory: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><circle cx="10" cy="10" r="2.5"/><path d="M10 3.5v2M10 14.5v2"/></svg>',
-  prompts: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5h12M4 10h8M4 14.5h10"/><circle cx="15.5" cy="10" r="1.5"/></svg>',
+  general: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.8" y="3.5" width="14.4" height="13" rx="2"/><path d="M2.8 7.5h14.4"/></svg>',
+  models: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.6"/><path d="M8 2.5v3M12 2.5v3M8 14.5v3M12 14.5v3M2.5 8h3M2.5 12h3M14.5 8h3M14.5 12h3"/></svg>',
+  autonomy: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/><circle cx="7.5" cy="6" r="1.8"/><circle cx="13" cy="10" r="1.8"/><circle cx="9" cy="14" r="1.8"/></svg>',
+  memory: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5 3 8l7 3.5L17 8zM3 11.5 10 15l7-3.5"/></svg>',
+  import: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9m0 0-3.2-3.2M10 12l3.2-3.2M4 13.5v2A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg>',
   schedules: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.8"/><path d="M10 6.2V10l2.8 1.8"/></svg>',
   tools: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2.5 6 2.8v4.8c0 3.8-2.6 6.3-6 7.4-3.4-1.1-6-3.6-6-7.4V5.3z"/></svg>',
-  privacy: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>',
-  system: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 7 3.5 10l3 3M13.5 7l3 3-3 3M11.2 5l-2.4 10"/></svg>',
-  advanced: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 6h13M3.5 10h13M3.5 14h13"/><circle cx="7" cy="6" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="8.5" cy="14" r="1.6"/></svg>',
+  developer: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 7 3.5 10l3 3M13.5 7l3 3-3 3M11.2 5l-2.4 10"/></svg>',
 };
-const SETTINGS_GROUPS = [
-  {
-    label: 'Workspace',
-    tabs: [
-      { id: 'general', label: 'General', hint: 'Themes, text & workflow' },
-      { id: 'notifications', label: 'Sounds & Alerts', hint: 'Chimes, banners & mute', badgeId: 'settings-badge-notifications' },
-      { id: 'shortcuts', label: 'Shortcuts', hint: 'Hotkeys & /commands' },
-    ],
-  },
-  {
-    label: 'Intelligence',
-    tabs: [
-      { id: 'models', label: 'Models & APIs', hint: 'Keys, catalog & routing', badgeId: 'settings-badge-models' },
-      { id: 'recovery', label: 'Recovery', hint: 'GODMODƎ failover & limits', badgeId: 'settings-badge-recovery' },
-    ],
-  },
-  {
-    label: 'Customization',
-    tabs: [
-      { id: 'memory', label: 'Instructions & Memory', hint: 'Rules, facts & /skills' },
-      { id: 'prompts', label: 'Prompt Commands', hint: 'Saved !chat shortcuts' },
-      { id: 'schedules', label: 'Schedules & Crons', hint: 'Recurring & timed jobs', badgeId: 'settings-badge-schedules' },
-    ],
-  },
-  {
-    label: 'Safety & System',
-    tabs: [
-      { id: 'tools', label: 'Tools & Permissions', hint: 'Gate, shell & hooks', badgeId: 'settings-badge-tools' },
-      { id: 'privacy', label: 'Privacy & ZDR', hint: 'Zero telemetry & airgap', badgeId: 'settings-badge-privacy' },
-      { id: 'system', label: 'System Lab', hint: 'Prompts, schemas & prefills', badgeId: 'settings-badge-system' },
-      { id: 'advanced', label: 'Diagnostics', hint: 'Export, storage & bench' },
-    ],
-  },
+const SETTINGS_TABS = [
+  { id: 'general', label: 'General', hint: 'Appearance, themes, sound packs, updates and keyboard shortcuts' },
+  { id: 'models', label: 'Models & connections', hint: 'API keys, CLI accounts, local models, Hugging Face and the catalog' },
+  { id: 'autonomy', label: 'Agent behavior', legacy: 'Autonomy & Tuning', hint: 'Godmode recovery, Smart Router, Conclave, Overseer and HyperTuner' },
+  { id: 'tools', label: 'Privacy & access', legacy: 'Permissions & Privacy', hint: 'Approvals, permissions, shell, browser, MCP, ZDR and data controls' },
+  { id: 'memory', label: 'Memory & instructions', legacy: 'Instructions & Skills', hint: 'Personal rules, memory, skills, commands and history import' },
+  { id: 'developer', label: 'Advanced', hint: 'Developer tools, system prompts, tool schemas, backups and diagnostics' },
 ];
-const SETTINGS_TABS = SETTINGS_GROUPS.flatMap(g => g.tabs);
+const SETTINGS_TAB_ALIASES = Object.freeze({
+  notifications: { pane: 'general', scrollTo: '#settings-section-notifications' },
+  shortcuts: { pane: 'general', scrollTo: '#settings-section-shortcuts' },
+  hypertuner: { pane: 'autonomy', scrollTo: '#hypertuner-card' },
+  overseer: { pane: 'autonomy', scrollTo: '#overseer-section' },
+  overwatch: { pane: 'autonomy', scrollTo: '#overwatch-panel' },
+  advisor: { pane: 'autonomy', scrollTo: '#advisor-panel' },
+  recovery: { pane: 'autonomy', scrollTo: '#settings-section-recovery' },
+  prompts: { pane: 'memory', scrollTo: '#settings-section-prompts' },
+  migrate: { pane: 'import' },
+  privacy: { pane: 'tools', scrollTo: '#settings-section-privacy' },
+  system: { pane: 'developer', scrollTo: '#settings-section-system' },
+  advanced: { pane: 'developer', scrollTo: '#settings-section-advanced' },
+});
 document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" class="modal settings-modal" aria-labelledby="settings-title">
   <header class="modal-header settings-header">
     <div class="settings-header-copy">
       <h2 id="settings-title">Settings</h2>
-      <p class="settings-header-sub">Tune workspace, models, rules, permissions, and privacy — changes save automatically.</p>
+      <p class="settings-header-sub">Preferences for this device</p>
     </div>
     <div class="settings-header-actions">
-      <div class="settings-context" id="settings-context-bar">
+      <div class="settings-context hidden" id="settings-context-bar">
         <div id="settings-scope-choices" class="segmented" aria-label="Settings apply to"><button type="button" data-settings-scope="task" aria-pressed="true">This chat</button><button type="button" data-settings-scope="defaults" aria-pressed="false">New chats</button></div>
         <span id="settings-scope" class="settings-scope-pill"></span>
       </div>
@@ -65,298 +48,309 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <button type="button" class="icon-button" data-close="settings-dialog" aria-label="Close settings">×</button>
     </div>
   </header>
-  <nav class="settings-tabs" role="tablist" aria-label="Settings categories">
+  <nav class="settings-tabs" aria-label="Settings categories">
     <div class="settings-search-box">
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
-      <input type="search" id="settings-global-search" placeholder="Search settings…" aria-label="Search all settings" autocomplete="off" spellcheck="false">
+      <input type="search" id="settings-global-search" placeholder="Search…" aria-label="Search all settings" autocomplete="off" spellcheck="false">
       <kbd aria-hidden="true">⌘F</kbd>
     </div>
-    ${SETTINGS_GROUPS.map((group, gIdx) => `<div class="settings-nav-group"><span class="settings-nav-group-label">${group.label}</span>${group.tabs.map((tab, tIdx) => {
-      const first = gIdx === 0 && tIdx === 0;
-      return `<button type="button" role="tab" id="settings-tab-${tab.id}" aria-controls="settings-pane-${tab.id}" aria-selected="${first}" tabindex="${first ? 0 : -1}" data-settings-tab="${tab.id}"><span class="settings-tab-icon" aria-hidden="true">${SETTINGS_ICONS[tab.id] || ''}</span><span class="settings-tab-text"><strong>${tab.label}</strong><small>${tab.hint}</small></span>${tab.badgeId ? `<span class="settings-nav-badge hidden" id="${tab.badgeId}"></span>` : ''}</button>`;
-    }).join('')}</div>`).join('')}
+    <select id="settings-section-picker" aria-label="Settings section">
+      ${SETTINGS_TABS.map(tab => `<option value="${tab.id}">${tab.label}</option>`).join('')}
+    </select>
+    <div role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+      ${SETTINGS_TABS.map((tab, i) => `<button type="button" role="tab" id="settings-tab-${tab.id}" aria-controls="settings-pane-${tab.id}" aria-selected="${i === 0}" tabindex="${i ? -1 : 0}" data-settings-tab="${tab.id}" title="${tab.hint}">
+        <span class="settings-tab-icon" aria-hidden="true">${SETTINGS_ICONS[tab.id]}</span>
+        <span class="settings-tab-text"><strong>${tab.label}</strong></span>
+      </button>`).join('')}
+    </div>
   </nav>
   <div class="settings-body">
     <section id="settings-search-results" class="settings-search-results hidden" aria-label="Matching settings"></section>
     <section id="settings-pane-general" role="tabpanel" aria-labelledby="settings-tab-general">
       <header class="settings-pane-head">
-        <h3>General</h3>
-        <p>Personalize appearance, reading comfort, everyday shortcuts, and audio alerts on this device.</p>
+        <h3>General <span class="settings-nav-badge hidden" id="settings-badge-general"></span></h3>
+        <p>Appearance, typing, sounds and updates on this device.</p>
       </header>
 
       <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Appearance &amp; Style</h4>
-          <p>Visual theme, reading size, and response tone.</p>
-        </div>
         <div class="settings-theme-block">
           <div class="settings-theme-head"><h3>Theme</h3><span id="settings-theme-active">Obsidian</span></div>
           <div id="settings-theme-grid" class="theme-gallery-grid theme-gallery-compact" role="group" aria-label="Theme gallery"></div>
         </div>
         <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Text size</legend><div><h3>Text size</h3><p>Adjusts reading size across the app on this device.</p></div><div class="segmented">${choice('settings-text-size','comfortable','Default')}${choice('settings-text-size','large','Larger')}${choice('settings-text-size','extra-large','Largest')}</div></fieldset>
-        <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Personality</legend><div><h3>Assistant personality</h3><p><strong>Plinian</strong> is expressive and direct; <strong>Focused</strong> keeps replies concise and formal.</p></div><div class="segmented">${choice('settings-persona','plinian','Plinian')}${choice('settings-persona','focused','Focused')}</div></fieldset>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-head">
-          <h4>Quality of Life &amp; Workflow</h4>
+          <h4>Typing &amp; previews</h4>
           <p>Everyday composer behavior, live preview canvas, diff viewer, and subtle completion alerts.</p>
         </div>
         <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Send message shortcut</legend><div><h3>Send message shortcut</h3><p>Choose whether <strong>Enter</strong> sends immediately or inserts a newline (so <strong>⌘/Ctrl+Enter</strong> sends).</p></div><div class="segmented">${choice('qol-send-key','enter','Enter')}${choice('qol-send-key','mod_enter','⌘ / Ctrl + Enter')}</div></fieldset>
+        <div class="setting-row"><label for="qol-chat-autocorrect">Autocorrect &amp; spellcheck in chat box<small>Off by default so code, flags, and slash commands are never mangled while typing.</small></label><input type="checkbox" role="switch" class="toggle" id="qol-chat-autocorrect" data-qol="chatAutocorrect"></div>
         <div class="setting-row"><label for="qol-auto-preview">Auto-open Live Preview Canvas<small>Automatically slide open the split-screen preview dock when a model finishes an HTML5, SVG, or Mermaid artifact.</small></label><input type="checkbox" role="switch" class="toggle" id="qol-auto-preview" data-qol="autoOpenPreview"></div>
         <div class="setting-row"><label for="qol-expand-thinking">Auto-expand reasoning blocks<small>Show completed model <code>Reasoning</code> sections expanded by default instead of collapsed.</small></label><input type="checkbox" role="switch" class="toggle" id="qol-expand-thinking" data-qol="expandThinking"></div>
-        <div class="setting-row"><label for="qol-completion-chime">Completion &amp; approval chime<small>Play optional sounds when builds finish or pause for approval. Customize packs, volume, and OS banners in <strong>Sounds &amp; Alerts</strong>.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet settings-test-chime" id="qol-open-alerts">Configure…</button><button type="button" class="button button-quiet settings-test-chime" id="qol-test-chime">Test</button><input type="checkbox" role="switch" class="toggle" id="qol-completion-chime" data-qol="completionChime"></div></div>
         <div class="setting-row"><label for="qol-pause-backdrop">Pause animated theme backdrops<small>Freeze live animated themes on a static art frame to save battery and GPU while keeping full theme colors.</small></label><input type="checkbox" role="switch" class="toggle" id="qol-pause-backdrop" data-qol="pauseBackdrop"></div>
         <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Default diff layout</legend><div><h3>Default diff viewer layout</h3><p>Preferred layout inside GODCODƎ’s <strong>Changes</strong> tab.</p></div><div class="segmented">${choice('qol-diff-mode','unified','Unified')}${choice('qol-diff-mode','split','Side-by-side')}</div></fieldset>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-head">
-          <h4>Getting Started &amp; Setup</h4>
+          <h4>Setup &amp; tour</h4>
           <p>Quickly revisit first-run connections or take the interactive walkthrough.</p>
         </div>
-        <div class="setting-row"><div><h3>Inference connections &amp; permissions</h3><p>Review local CLI logins, API keys, and what each connection allows.</p></div><button type="button" class="button button-secondary" data-open-setup>Review setup</button></div>
-        <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Ultra-Plinian, and model controls.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
+        <div class="setting-row"><div><h3>Inference connections &amp; permissions</h3><p>Change approvals, Shell, web tools, memory and provider access. Review connections.</p></div><button type="button" class="button button-secondary" data-open-setup>Review setup</button></div>
+        <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Smart Router, and params.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
       </div>
-    </section>
 
-    <section id="settings-pane-notifications" role="tabpanel" aria-labelledby="settings-tab-notifications" hidden>
-      <header class="settings-pane-head">
-        <h3>Sounds &amp; Notifications</h3>
-        <p>Optional local audio cues, desktop banners, and macOS Dock attention when long runs finish or pause for approval — 100% local on this device.</p>
-      </header>
-
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Master Controls</h4>
-          <p>Quickly silence everything (Do Not Disturb) or test your current sound and notification setup.</p>
+      <div class="settings-card" id="settings-updates-card">
+        <div class="setting-row update-version">
+          <div>
+            <h4>Software updates</h4>
+            <p>Installed <span id="settings-app-version">v0.4.8</span></p>
+          </div>
+          <button type="button" class="button button-secondary" id="settings-check-updates">Check for updates</button>
+        </div>
+        <div id="settings-update-result" class="update-status-card hidden" role="status" aria-live="polite">
+          <div class="update-copy">
+            <strong id="settings-update-summary"></strong>
+            <p id="update-detail"></p>
+            <progress class="update-progress-bar hidden" aria-label="Download progress" max="100"></progress>
+          </div>
+          <div class="update-links">
+            <a class="button button-quiet" id="update-notes" target="_blank" rel="noopener noreferrer">Release notes</a>
+            <button type="button" class="button button-primary hidden" id="settings-download-update-btn">Download</button>
+            <button type="button" class="button button-primary hidden" id="settings-install-update-btn">Install update</button>
+          </div>
         </div>
         <div class="setting-row">
-          <label for="alerts-muted">Mute all sounds &amp; notifications (Do Not Disturb)<small>Silence every chime, banner, and Dock bounce without losing your settings. Shortcut: <code>/mute</code>.</small></label>
-          <div class="setting-row-controls">
+          <label for="updates-auto-check">Check automatically<small>Check GitHub for updates at launch and every six hours.</small></label>
+          <input type="checkbox" role="switch" class="toggle" id="updates-auto-check" checked>
+        </div>
+        <div class="setting-row">
+          <label for="updates-auto-download">Download automatically<small>Download and verify updates in the background. You choose when to install.</small></label>
+          <input type="checkbox" role="switch" class="toggle" id="updates-auto-download" checked>
+        </div>
+      </div>
+
+      <div class="settings-card" id="settings-cli-card">
+        <div class="setting-row">
+          <div>
+            <h4>Terminal CLI (<code>godmode</code>)</h4>
+            <p id="settings-cli-status">Run <code>godmode</code> in any terminal — shares your desktop keys, Memory 3.0, and live chats.</p>
+          </div>
+          <div class="update-links">
+            <button type="button" class="button button-quiet hidden" id="settings-cli-uninstall">Remove</button>
+            <button type="button" class="button button-secondary" id="settings-cli-install">Install CLI</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <label for="settings-cli-alias-gm">Also install short alias <code>gm</code><small>Skips automatically if another <code>gm</code> binary (like GraphicsMagick) is already installed.</small></label>
+          <input type="checkbox" role="switch" class="toggle" id="settings-cli-alias-gm">
+        </div>
+        <p class="form-feedback" id="settings-cli-feedback" role="status"></p>
+      </div>
+
+      <div id="settings-section-notifications" class="settings-subsection">
+        <div class="settings-card">
+          <div class="settings-card-head alert-heading">
+            <h4>Sounds &amp; notifications</h4>
             <button type="button" class="button button-secondary settings-test-chime" id="alerts-test-all">Test alert</button>
+          </div>
+          <div class="setting-row">
+            <label for="alerts-muted">Do Not Disturb<small>Mute sounds, banners and Dock bounces. Toggle with <code>/mute</code>.</small></label>
             <input type="checkbox" role="switch" class="toggle" id="alerts-muted" data-alert-bool="muted">
           </div>
+          <div class="setting-row">
+            <label for="alerts-sounds-enabled">Enable sound effects<small>Play distinct audio cues for completions, approvals, errors, crons, and Conclave runs.</small></label>
+            <input type="checkbox" role="switch" class="toggle" id="alerts-sounds-enabled" data-alert-bool="soundsEnabled">
+          </div>
+          <div class="setting-row alerts-pack-row">
+            <div>
+              <h3>Sound pack</h3>
+              <p>Click any pack to select and preview its chime.</p>
+            </div>
+            <div class="alerts-pack-grid" id="alerts-pack-grid" role="radiogroup" aria-label="Sound pack">
+              <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="glass"><strong>Crystal Glass</strong><small>Harmonic chime</small></button>
+              <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="synth"><strong>Warm Synth</strong><small>Warm chord</small></button>
+              <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="minimal"><strong>Studio Tap</strong><small>Subtle pulse</small></button>
+              <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="retro"><strong>Retro 8-bit</strong><small>Chiptune blip</small></button>
+              <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="system"><strong>System Sound</strong><small>Native OS chime</small></button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label for="alerts-volume">Sound volume<small>Adjust playback loudness for chimes on this device.</small></label>
+            <div class="alerts-volume-control">
+              <input type="range" id="alerts-volume" min="0" max="100" step="5" value="65" aria-label="Sound volume">
+              <span class="alerts-volume-val" id="alerts-volume-val">65%</span>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label for="alerts-notifs-enabled">Enable desktop notifications<small>Opt-in OS banners. Clicking a banner jumps straight to that chat.</small></label>
+            <input type="checkbox" role="switch" class="toggle" id="alerts-notifs-enabled" data-alert-bool="notificationsEnabled">
+          </div>
+          <details class="settings-disclosure">
+            <summary>Fine-tune desktop banners &amp; per-event alerts</summary>
+            <div class="setting-row">
+              <label for="alerts-sound-unfocused">Only play sounds when app is unfocused<small>Stay silent while you are actively looking at G0DM0D3.</small></label>
+              <input type="checkbox" role="switch" class="toggle" id="alerts-sound-unfocused" data-alert-bool="onlySoundWhenUnfocused">
+            </div>
+            <div class="setting-row">
+              <div>
+                <h3>System permission</h3>
+                <p id="alerts-perm-detail">Checking notification permission on this device…</p>
+              </div>
+              <div class="setting-row-controls">
+                <span class="alerts-perm-pill" id="alerts-perm-pill">Not requested</span>
+                <button type="button" class="button button-secondary settings-test-chime" id="alerts-request-perm">Allow</button>
+                <button type="button" class="button button-quiet settings-test-chime" id="alerts-test-notif">Test banner</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="alerts-only-unfocused">Only show banners when app is unfocused<small>Avoid redundant OS popups while G0DM0D3 is already in front of you.</small></label>
+              <input type="checkbox" role="switch" class="toggle" id="alerts-only-unfocused" data-alert-bool="onlyWhenUnfocused">
+            </div>
+            <div class="setting-row" id="alerts-dock-row">
+              <label for="alerts-dock-bounce">Alert Dock / Taskbar icon when backgrounded<small>Bounce the macOS Dock icon or flash the Windows taskbar icon in the desktop app when a background run completes or needs approval.</small></label>
+              <input type="checkbox" role="switch" class="toggle" id="alerts-dock-bounce" data-alert-bool="dockBounce">
+            </div>
+            <div class="setting-row"><label for="alerts-ev-completed">Task or reply finished<small>When an active build, edit, or long chat answer finishes.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="completed">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-completed" data-alert-event="completed"></div></div>
+            <div class="setting-row"><label for="alerts-ev-approval">Approval required<small>When a tool call or shell command pauses waiting for your permission.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="approval">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-approval" data-alert-event="approval"></div></div>
+            <div class="setting-row"><label for="alerts-ev-error">Error, blocked, or paused<small>When a run fails, hits a budget limit, or gets blocked and needs attention.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="error">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-error" data-alert-event="error"></div></div>
+            <div class="setting-row"><label for="alerts-ev-schedule">Scheduled cron or North Star milestone<small>When a scheduled job completes or a North Star run hits a new record.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="schedule">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-schedule" data-alert-event="schedule"></div></div>
+            <div class="setting-row"><label for="alerts-ev-conclave">Conclave squad or race finished<small>When a multi-agent Conclave squad or Race reports its verdict.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="conclave">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-conclave" data-alert-event="conclave"></div></div>
+          </details>
         </div>
       </div>
 
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Sound Effects</h4>
-          <p>Choose an optional synthesized sound pack or native macOS system chimes, plus volume level.</p>
-        </div>
-        <div class="setting-row">
-          <label for="alerts-sounds-enabled">Enable sound effects<small>Play distinct audio cues for completions, approvals, errors, crons, and Conclave runs.</small></label>
-          <input type="checkbox" role="switch" class="toggle" id="alerts-sounds-enabled" data-alert-bool="soundsEnabled">
-        </div>
-        <div class="setting-row alerts-pack-row">
-          <div>
-            <h3>Sound pack</h3>
-            <p>Click any pack to select and preview its chime.</p>
+      <div id="settings-section-shortcuts" class="settings-subsection">
+        <div class="settings-card">
+          <div class="setting-row settings-row-bare">
+            <div>
+              <h3>Keyboard Shortcuts &amp; Slash Commands</h3>
+              <p>Quick reference for navigation, composer controls, and slash commands. Press <kbd>?</kbd> anytime for the overlay.</p>
+            </div>
+            <button type="button" class="button button-secondary" id="settings-open-shortcuts-modal">Quick overlay (?)</button>
           </div>
-          <div class="alerts-pack-grid" id="alerts-pack-grid" role="radiogroup" aria-label="Sound pack">
-            <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="glass"><strong>Crystal Glass</strong><small>Harmonic chime</small></button>
-            <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="synth"><strong>Plinian Synth</strong><small>Warm chord</small></button>
-            <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="minimal"><strong>Studio Tap</strong><small>Subtle pulse</small></button>
-            <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="retro"><strong>Retro 8-bit</strong><small>Chiptune blip</small></button>
-            <button type="button" class="alerts-pack-btn" role="radio" aria-checked="false" data-alert-pack="system"><strong>macOS System</strong><small>Native NSSound</small></button>
+          <div class="shortcuts-guide">
+            <h4 class="shortcuts-group-title">Navigation</h4>
+            <div class="shortcuts-table">
+              <div class="shortcut-row"><span>Search &amp; Command Palette</span><kbd>⌘ K</kbd></div>
+              <div class="shortcut-row"><span>Open Settings</span><kbd>⌘ ,</kbd></div>
+              <div class="shortcut-row"><span>New chat / thread</span><kbd>⌘ N</kbd></div>
+              <div class="shortcut-row"><span>Focus message composer</span><kbd>/</kbd></div>
+              <div class="shortcut-row"><span>Toggle Split View</span><kbd>⌘ ⇧ S</kbd></div>
+              <div class="shortcut-row"><span>Switch workspace tabs (Conversation → Activity)</span><span class="shortcut-keys"><kbd>1 – 5</kbd><kbd>[</kbd><kbd>]</kbd></span></div>
+              <div class="shortcut-row"><span>Navigate changed files</span><span class="shortcut-keys"><kbd>j</kbd><kbd>k</kbd></span></div>
+              <div class="shortcut-row"><span>Stop active generation or close dialog</span><kbd>Esc</kbd></div>
+            </div>
+            <h4 class="shortcuts-group-title">Composer &amp; Modes</h4>
+            <div class="shortcuts-table">
+              <div class="shortcut-row"><span>Send message / New line</span><span class="shortcut-keys"><kbd>Enter</kbd><kbd>Shift + Enter</kbd></span></div>
+              <div class="shortcut-row"><span>Accept slash or @file autocomplete</span><kbd>Tab</kbd></div>
+              <div class="shortcut-row"><span>Paste screenshot or file into composer</span><kbd>⌘ V</kbd></div>
+              <div class="shortcut-row" data-search-keywords="add project attach repository"><span>Attach folder / project</span><kbd>⌘ ⇧ G</kbd></div>
+              <div class="shortcut-row"><span>Toggle Plan / Build mode</span><kbd>⌘ ⇧ P</kbd></div>
+              <div class="shortcut-row"><span>Toggle voice dictation (Esc finishes)</span><kbd>⌘ ⇧ M</kbd></div>
+              <div class="shortcut-row"><span>Cycle Permission Gate preset</span><kbd>Shift + Tab</kbd></div>
+            </div>
+            <h4 class="shortcuts-group-title">Slash Commands</h4>
+            <div class="shortcuts-table">
+              <div class="shortcut-row"><span>Modes, effort &amp; Conclave</span><code>/godmode · /godcode · /effort · /conclave · /loops</code></div>
+              <div class="shortcut-row"><span>Planning, git undo &amp; memory</span><code>/plan · /build · /undo · /fork · /remember · /skill</code></div>
+              <div class="shortcut-row"><span>Privacy, lab &amp; schedules</span><code>/privacy · /zdr · /system · /prefill · /schedules · /mute</code></div>
+            </div>
           </div>
-        </div>
-        <div class="setting-row">
-          <label for="alerts-volume">Sound volume<small>Adjust playback loudness for chimes on this device.</small></label>
-          <div class="alerts-volume-control">
-            <input type="range" id="alerts-volume" min="0" max="100" step="5" value="65" aria-label="Sound volume">
-            <span class="alerts-volume-val" id="alerts-volume-val">65%</span>
-          </div>
-        </div>
-        <div class="setting-row">
-          <label for="alerts-sound-unfocused">Only play sounds when app is unfocused<small>Stay silent while you are actively looking at G0DM0D3, and chime only when you switch away.</small></label>
-          <input type="checkbox" role="switch" class="toggle" id="alerts-sound-unfocused" data-alert-bool="onlySoundWhenUnfocused">
-        </div>
-      </div>
-
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Desktop Notifications</h4>
-          <p>Opt-in OS banners (native macOS Notification Center in the desktop app, or Browser Notifications). Clicking a banner jumps straight to that chat.</p>
-        </div>
-        <div class="setting-row">
-          <label for="alerts-notifs-enabled">Enable desktop notifications<small>Off by default. Turning this on asks macOS or your browser for local notification permission.</small></label>
-          <input type="checkbox" role="switch" class="toggle" id="alerts-notifs-enabled" data-alert-bool="notificationsEnabled">
-        </div>
-        <div class="setting-row">
-          <div>
-            <h3>System permission</h3>
-            <p id="alerts-perm-detail">Checking notification permission on this device…</p>
-          </div>
-          <div class="setting-row-controls">
-            <span class="alerts-perm-pill" id="alerts-perm-pill">Not requested</span>
-            <button type="button" class="button button-secondary settings-test-chime" id="alerts-request-perm">Allow</button>
-            <button type="button" class="button button-quiet settings-test-chime" id="alerts-test-notif">Test banner</button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <label for="alerts-only-unfocused">Only show banners when app is unfocused<small>Avoid redundant OS popups while G0DM0D3 is already in front of you.</small></label>
-          <input type="checkbox" role="switch" class="toggle" id="alerts-only-unfocused" data-alert-bool="onlyWhenUnfocused">
-        </div>
-        <div class="setting-row" id="alerts-dock-row">
-          <label for="alerts-dock-bounce">Bounce macOS Dock icon when backgrounded<small>Gently bounce the G0DM0D3 Dock icon in the desktop app when a background run completes or needs approval.</small></label>
-          <input type="checkbox" role="switch" class="toggle" id="alerts-dock-bounce" data-alert-bool="dockBounce">
-        </div>
-      </div>
-
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Notify Me On…</h4>
-          <p>Choose which events trigger sounds and desktop banners, and preview each event’s signature tone.</p>
-        </div>
-        <div class="setting-row"><label for="alerts-ev-completed">Task or reply finished<small>When an active build, edit, or long chat answer finishes.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="completed">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-completed" data-alert-event="completed"></div></div>
-        <div class="setting-row"><label for="alerts-ev-approval">Approval required<small>When a tool call or shell command pauses waiting for your permission.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="approval">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-approval" data-alert-event="approval"></div></div>
-        <div class="setting-row"><label for="alerts-ev-error">Error, blocked, or paused<small>When a run fails, hits a budget limit, or gets blocked and needs attention.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="error">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-error" data-alert-event="error"></div></div>
-        <div class="setting-row"><label for="alerts-ev-schedule">Scheduled cron job finished<small>When a recurring or one-shot automation completes in the background.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="schedule">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-schedule" data-alert-event="schedule"></div></div>
-        <div class="setting-row"><label for="alerts-ev-conclave">Conclave squad or Arena finished<small>When a multi-agent squad or Diff Race reports its results.</small></label><div class="setting-row-controls"><button type="button" class="button button-quiet alerts-event-play" data-alert-preview="conclave">Play</button><input type="checkbox" role="switch" class="toggle" id="alerts-ev-conclave" data-alert-event="conclave"></div></div>
-      </div>
-    </section>
-
-    <section id="settings-pane-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" hidden>
-      <header class="settings-pane-head">
-        <h3>Keyboard Shortcuts &amp; Slash Commands</h3>
-        <p>Fast keyboard navigation and composer commands across GODMODƎ and GODCODƎ.</p>
-      </header>
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Navigation &amp; Workspace</h4>
-          <p>Move between panels, tabs, and threads without lifting your hands.</p>
-        </div>
-        <div class="shortcuts-table">
-          <div class="shortcut-row"><span>Open Command Palette</span><kbd>⌘ K</kbd></div>
-          <div class="shortcut-row"><span>Open Settings</span><kbd>⌘ ,</kbd></div>
-          <div class="shortcut-row"><span>New chat / thread</span><kbd>⌘ N</kbd></div>
-          <div class="shortcut-row"><span>Focus message composer</span><kbd>/</kbd></div>
-          <div class="shortcut-row"><span>Stop active generation or close dialog</span><kbd>Esc</kbd></div>
-          <div class="shortcut-row"><span>Switch GODMODƎ / GODCODƎ mode</span><kbd>⌘ ⇧ G</kbd></div>
-          <div class="shortcut-row"><span>Toggle Plan / Build mode</span><kbd>⌘ ⇧ P</kbd></div>
-          <div class="shortcut-row"><span>Cycle Permission Gate preset</span><kbd>Shift + Tab</kbd></div>
-          <div class="shortcut-row"><span>Switch workspace tabs (Conversation → Activity)</span><kbd>1 – 5</kbd></div>
-          <div class="shortcut-row"><span>Previous / next tab or changed file</span><span class="shortcut-keys"><kbd>[ ]</kbd><kbd>j / k</kbd></span></div>
-          <div class="shortcut-row"><span>Paste screenshot into composer</span><kbd>⌘ V</kbd></div>
-          <div class="shortcut-row"><span>Zoom in / out / reset (desktop app)</span><span class="shortcut-keys"><kbd>⌘ +</kbd><kbd>⌘ -</kbd><kbd>⌘ 0</kbd></span></div>
-          <div class="shortcut-row"><span>Search inside Settings</span><kbd>⌘ F</kbd></div>
-          <div class="shortcut-row"><span>Show quick shortcuts overlay</span><kbd>?</kbd></div>
-        </div>
-      </div>
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Composer Slash Commands</h4>
-          <p>Type <code>/</code> in the composer for instant autocomplete.</p>
-        </div>
-        <div class="shortcuts-table">
-          <div class="shortcut-row"><span>Switch modes &amp; reasoning effort</span><code>/godmode · /godcode · /effort · /fast</code></div>
-          <div class="shortcut-row"><span>Multi-agent, live browser &amp; megaprompts</span><code>/conclave · /browser · /forge · /ultra</code></div>
-          <div class="shortcut-row"><span>Schedules, crons &amp; sound alerts</span><code>/schedules · /cron · /alerts · /mute</code></div>
-          <div class="shortcut-row"><span>Planning, git undo &amp; thread branching</span><code>/plan · /build · /diff · /undo · /fork</code></div>
-          <div class="shortcut-row"><span>Context compaction &amp; export</span><code>/compact · /export · /model</code></div>
-          <div class="shortcut-row"><span>Memory, skills &amp; engineering workflows</span><code>/remember · /memory · /skill · /review · /test</code></div>
-          <div class="shortcut-row"><span>Prompt transparency &amp; privacy shortcuts</span><code>/system · /schemas · /prefill · /privacy · /zdr</code></div>
         </div>
       </div>
     </section>
 
     <section id="settings-pane-models" role="tabpanel" aria-labelledby="settings-tab-models" hidden>
       <header class="settings-pane-head">
-        <h3>Models &amp; APIs</h3>
-        <p>Connect 5 CLI subscriptions (Claude Code, Codex, Google Antigravity, Gemini, Copilot), 8 cloud APIs, or local &amp; HuggingFace stacks (Ollama, LM Studio, llama.cpp, vLLM, MLX, TGI).</p>
+        <h3>Models &amp; connections <span class="settings-nav-badge hidden" id="settings-badge-models"></span></h3>
+        <p>Connections are shared across chats. Pick a model for this chat or change the default.</p>
       </header>
       <div class="transparency-subtabs models-subtabs" role="tablist" aria-label="Models sections">
-        <button type="button" class="transparency-subtab active" data-models-subtab="connections" role="tab" aria-selected="true">Connections &amp; Keys</button>
-        <button type="button" class="transparency-subtab" data-models-subtab="catalog" role="tab" aria-selected="false">Catalog &amp; Backups</button>
-        <button type="button" class="transparency-subtab" data-models-subtab="routing" role="tab" aria-selected="false">Routing &amp; Arena</button>
-        <button type="button" class="transparency-subtab" data-models-subtab="overseer" role="tab" aria-selected="false">Overseer</button>
+        <button type="button" class="transparency-subtab active" data-models-subtab="connections" role="tab" aria-selected="true">Connections</button>
+        <button type="button" class="transparency-subtab" data-models-subtab="catalog" role="tab" aria-selected="false">Catalog</button>
+      </div>
+      <div id="unified-catalog-bar" class="settings-card unified-catalog-bar hidden" aria-label="Unified model catalog filter">
+        <div class="unified-catalog-top">
+          <input type="search" id="unified-catalog-search" placeholder="Search all connected models…" aria-label="Search all connected catalogs" autocomplete="off" spellcheck="false">
+        </div>
+        <div id="unified-catalog-pills" class="transparency-cat-pills" role="group" aria-label="Filter catalog by provider"></div>
       </div>
     </section>
 
-    <section id="settings-pane-recovery" role="tabpanel" aria-labelledby="settings-tab-recovery" hidden>
+    <section id="settings-pane-autonomy" role="tabpanel" aria-labelledby="settings-tab-autonomy" hidden>
       <header class="settings-pane-head">
-        <h3>GODMODƎ Recovery &amp; Limits</h3>
-        <p>Unified control over automatic failover, retry budgets, timeouts, and long-output auto-continuation.</p>
+        <h3>Agent behavior <span class="settings-nav-badge hidden" id="settings-badge-autonomy"></span></h3>
+        <p>Choose how the agent recovers, picks a model and reviews its work.</p>
       </header>
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Automatic Recovery (GODMODƎ)</h4>
-          <p>When a model declines, times out, or stalls, GODMODƎ automatically retries or switches to a working fallback model.</p>
-        </div>
-        <div class="setting-row ultra-setting"><div><h3>GODMODƎ recovery</h3><p>Enable automatic retry &amp; model failover for this route.</p></div><button type="button" id="settings-ultra" class="setting-switch" role="switch" aria-label="GODMODƎ recovery" aria-checked="true"><span>On</span></button></div>
+      <div id="settings-section-recovery" class="settings-card">
+        <div class="setting-row ultra-setting"><div><h3>GODMODƎ recovery</h3><p>Retry or switch models if the current one declines or stalls.</p></div><button type="button" id="settings-ultra" class="setting-switch" role="switch" aria-label="GODMODƎ recovery" aria-checked="true"><span>On</span></button></div>
         <p id="settings-recovery-state" class="recovery-readout" role="status"></p>
         <div class="setting-row"><label for="settings-return">Return to preferred model<small>Switch back to your primary model once a fallback gets the task moving.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-return" data-policy="returnToPrimary"></div>
         <div class="setting-row"><label for="settings-sticky-refusal">Stick with working model after decline<small>Keep using the model that helped until it fails, instead of bouncing back to one that just declined.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-sticky-refusal" data-policy="stickyOnRefusal"></div>
         <div class="setting-row"><label for="settings-learning">Learn from outcomes<small>Remember which models succeed best for different tasks — stored locally on this device only.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-learning" data-policy="learning"></div>
-        <div class="settings-limits">
-          <label>Retry limit<span class="settings-field-hint">Max recovery attempts before asking you</span><input id="settings-attempts" data-policy="maxAttempts" type="number" min="0" max="100" required></label>
-          <label>Model call limit<span class="settings-field-hint">Max total turns per task before pausing (default 250)</span><input id="settings-calls" data-policy="maxCalls" type="number" min="1" max="5000" required></label>
-        </div>
-      </div>
-
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Behavior, Timeouts &amp; Continuations</h4>
-          <p>Fine-tune how the runtime handles declines, long-running reasoning turns, truncated replies, and stalled loops.</p>
-        </div>
-        <fieldset class="plain-fieldset"><legend>Recovery behavior</legend><div class="recovery-choices">${[['adaptive','GODMODƎ enabled (Recommended — adapts strategy & model)'],['ask','Ask me before switching or retrying'],['switch_model','Switch models only'],['prompt_strategies','Change prompt approach only'],['hybrid','Change approach first, then switch model']].map(([value,label])=>choice('settings-mode',value,label)).join('')}</div></fieldset>
-        <div class="setting-row"><label for="settings-auto-continue">Auto-continue truncated replies<small>Automatically stitch follow-up continuations when a model hits its single-turn output token limit.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-auto-continue" data-policy="autoContinue"></div>
-        <div class="settings-limits settings-limits-three">
-          <label>Request timeout (seconds)<span class="settings-field-hint">High scales ≥360s, Max ≥600s</span><input id="settings-timeout" data-policy="requestTimeoutMs" type="number" min="0.01" max="900" step="0.01" required></label>
-          <label>No-progress limit<span class="settings-field-hint">Turns before intervening (default 6)</span><input id="settings-stalls" data-policy="maxNoProgressTurns" type="number" min="2" max="30" required></label>
-          <label>Max continuation hops<span class="settings-field-hint">Auto-stitch passes (0–12, default 6)</span><input id="settings-max-continuations" data-policy="maxContinuations" type="number" min="0" max="12" required></label>
-        </div>
-        <div class="settings-field-block">
-          <label class="field-label" for="settings-strategies">Recovery approaches</label>
-          <input id="settings-strategies" data-policy="strategies" type="text">
-          <p class="field-help">Comma-separated strategy names. Retries preserve your original request and permissions.</p>
-        </div>
+        <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Personality</legend><div><h3>Assistant personality</h3><p><strong>Sovereign</strong> is high-agency, first-principles, and direct; <strong>Surgical</strong> keeps replies minimal, exact, and structured.</p></div><div class="segmented">${choice('settings-persona','plinian','Sovereign')}${choice('settings-persona','focused','Surgical')}</div></fieldset>
+        <details class="settings-disclosure">
+          <summary>Advanced recovery limits, timeouts &amp; strategies</summary>
+          <div class="settings-limits">
+            <label>Retry limit<span class="settings-field-hint">Max recovery attempts before asking you</span><input id="settings-attempts" data-policy="maxAttempts" type="number" min="0" max="100" required></label>
+            <label>Model call limit<span class="settings-field-hint">Defaults to 5000 calls with up to 3000 more on follow-ups (Autopilot scales higher with duration). Set a fixed limit here.</span><input id="settings-calls" data-policy="maxCalls" type="number" min="1" max="100000" required></label>
+            <label>Spending limit per chat (US$)<span class="settings-field-hint">Pauses at this estimated cost. Leave empty for no limit. Counts replies, chat summaries, Smart Router drafts and sub-agents; not AI reviews or Conclave.</span><input id="settings-cost" data-policy="maxCostUsd" type="number" min="0.01" max="10000" step="0.01" placeholder="No limit"></label>
+          </div>
+          <fieldset class="plain-fieldset"><legend>Recovery behavior</legend><div class="recovery-choices">${[['adaptive','GODMODƎ enabled (Recommended — adapts strategy & model)'],['ask','Ask me before switching or retrying'],['switch_model','Switch models only'],['prompt_strategies','Change prompt approach only'],['hybrid','Change approach first, then switch model']].map(([value,label])=>choice('settings-mode',value,label)).join('')}</div></fieldset>
+          <div class="setting-row"><label for="settings-auto-continue">Auto-continue truncated replies<small>Automatically stitch follow-up continuations when a model hits its single-turn output token limit.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-auto-continue" data-policy="autoContinue"></div>
+          <div class="settings-limits settings-limits-three">
+            <label>Request timeout (seconds)<span class="settings-field-hint">Edits cap new requests; automatic defaults adapt to model speed.</span><input id="settings-timeout" data-policy="requestTimeoutMs" type="number" min="0.01" max="900" step="0.01" required></label>
+            <label>No-progress limit<span class="settings-field-hint">Turns before intervening (default 6)</span><input id="settings-stalls" data-policy="maxNoProgressTurns" type="number" min="2" max="30" required></label>
+            <label>Max continuation hops<span class="settings-field-hint">Auto-stitch passes (0–12, default 10)</span><input id="settings-max-continuations" data-policy="maxContinuations" type="number" min="0" max="12" required></label>
+          </div>
+          <div class="settings-field-block">
+            <label class="field-label" for="settings-strategies">Recovery approaches</label>
+            <input id="settings-strategies" data-policy="strategies" type="text">
+            <p class="field-help">Comma-separated strategy names. Retries preserve your original request and permissions.</p>
+          </div>
+        </details>
       </div>
     </section>
 
     <section id="settings-pane-tools" role="tabpanel" aria-labelledby="settings-tab-tools" hidden>
       <header class="settings-pane-head">
-        <h3>Tools &amp; Permissions</h3>
-        <p>Control what actions the AI can run on its own — like editing files, executing shell commands, or browsing the web.</p>
+        <h3>Privacy &amp; access <span class="settings-nav-badge hidden" id="settings-badge-tools"></span></h3>
+        <p>Choose when tools can act and when they need your approval.</p>
       </header>
 
+      <div class="settings-shortcuts" aria-label="Jump to access settings">
+        <button type="button" class="button button-secondary" data-settings-jump="settings-section-privacy">Privacy</button>
+        <button type="button" class="button button-secondary" data-settings-jump="settings-execution">Shell</button>
+        <button type="button" class="button button-secondary" data-settings-jump="browser-settings-card">Browser</button>
+        <button type="button" class="button button-secondary" data-settings-jump="mcp-registry-section">MCP</button>
+      </div>
       <section class="settings-card permission-gate-section" id="permission-gate-section">
         <div class="permission-gate-header">
           <div>
-            <h4>Permission Gate</h4>
+            <h4>Tool approvals</h4>
             <p class="field-help" id="permission-gate-scope-note">Pick a preset below to decide whether tools run automatically or pause for your approval.</p>
           </div>
-          <span class="meta-chip" id="permission-gate-badge">Safe</span>
+          <span class="meta-chip" id="permission-gate-badge">Ask Shell &amp; Deletes</span>
         </div>
         <div class="permission-presets" role="group" aria-label="Permission presets">
-          <button type="button" class="permission-preset-card" data-permission-preset="permissive" aria-pressed="false">
-            <strong>Permissive (Auto-Run)</strong>
-            <span>Tools run automatically inside workspace guardrails without confirmation prompts.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="auto" aria-pressed="false">
-            <strong>Auto · AI Judge (Recommended)</strong>
-            <span>Overseer checks shell, deletes &amp; fetches; pauses only on risky ops.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="acceptEdits" aria-pressed="false">
-            <strong>Accept Edits</strong>
-            <span>Auto-approve file edits; ask before shell commands, deletes &amp; commits.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="safe" aria-pressed="false">
-            <strong>Safe Guardrails</strong>
-            <span>Ask before any shell command or file deletion; block destructive ops.</span>
-          </button>
-          <button type="button" class="permission-preset-card" data-permission-preset="default" aria-pressed="false">
-            <strong>Ask Everything</strong>
-            <span>Confirm every edit, delete, shell command, and git commit.</span>
-          </button>
+          ${workspacePermissionChoices().map(c => `<button type="button" class="permission-preset-card" data-permission-preset="${c.id}" aria-pressed="false">
+            <div class="perm-preset-head"><strong>${c.label}</strong>${c.badge ? `<span class="perm-risk-badge ${c.badgeClass || ''}">${c.badge}</span>` : ''}</div><span>${c.desc}</span>
+          </button>`).join('')}
+        </div>
+        <p class="field-help">With Shell on, Balanced and Overseer can run project code and check edits automatically in offline copies. Live folders, extra folders and network access require command review. Overseer can screen dependency installs with scripts disabled.</p>
+        <details><summary>Advanced modes</summary>
+        <div class="permission-presets" role="group" aria-label="Advanced presets">
           <button type="button" class="permission-preset-card" data-permission-preset="dontAsk" aria-pressed="false">
-            <strong>Don’t Ask (CI)</strong>
-            <span>Silently deny shell, deletes &amp; commits without pausing.</span>
+            <div class="perm-preset-head"><strong>Headless CI (No Prompts)</strong><span class="perm-risk-badge risk-strict">Locked</span></div>
+            <span>Never prompts; silently denies shell commands, deletes, browser actions &amp; commits for unattended runs.</span>
           </button>
         </div>
-        <p class="field-help settings-tip-bar">Shortcut: press <kbd>Shift+Tab</kbd> in the composer anytime to cycle permission modes. Custom rules below are evaluated top-to-bottom (last match wins).</p>
+        </details>
+        <p class="field-help settings-tip-bar">Press <kbd>Shift+Tab</kbd> in the composer anytime to cycle permission modes. Custom rules below are evaluated top-to-bottom (last match wins).</p>
         <div id="permission-rules-list" class="permission-rules-list"></div>
         <form id="permission-rule-add-form" class="permission-rule-add-form" autocomplete="off">
           <select id="perm-rule-action" aria-label="Rule action"><option value="allow">ALLOW</option><option value="auto">AUTO (AI)</option><option value="ask" selected>ASK</option><option value="deny">DENY</option></select>
@@ -370,7 +364,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <div class="settings-card" id="browser-settings-card">
         <div class="permission-gate-header">
           <div>
-            <h4>Agent Browser &amp; Live Viewer</h4>
+            <h4>Browser &amp; live view</h4>
             <p class="field-help">Watch agents test your apps in real time inside the dock or pop out a real isolated Chromium window (never touches your personal Chrome profile).</p>
           </div>
           <span class="meta-chip" id="browser-chromium-badge">Checking…</span>
@@ -387,51 +381,129 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         </div>
         <p id="settings-tools-empty" class="settings-callout">Open a chat or project workspace first to configure per-task command execution and checks.</p>
         <section id="settings-execution-section"><form id="execution-form">
-          <div class="setting-row"><label for="settings-execution">Allow terminal commands<small>Run commands inside this task’s sandboxed working copy.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-execution"></div>
-          <div class="setting-row"><label for="settings-network">Allow command network access<small>Let shell commands reach localhost services and the internet (off by default).</small></label><input type="checkbox" role="switch" class="toggle" id="settings-network"></div>
+          <div class="setting-row"><label for="settings-execution">Allow terminal commands<small>Let Godmode run commands to test code, build apps or change files in this workspace.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-execution"></div>
+          <div class="setting-row"><label for="settings-network">Allow command network access<small>Turn on terminal commands first. This lets commands reach local services and the internet for this chat only.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-network"></div>
           <div class="setting-row"><label for="settings-command-timeout">Command timeout<small>Maximum seconds a single shell command may run before stopping.</small></label><input id="settings-command-timeout" type="number" min="0.1" max="120" step="0.1" required></div>
-        </form><form id="checks-form"><label class="field-label" for="settings-checks">Automated verification checks</label><textarea id="settings-checks" rows="3" placeholder="npm test&#10;npm run build"></textarea><p class="field-help">One command per line. Used to verify code changes before finishing.</p><button class="button button-secondary" type="submit">Save checks</button></form></section>
+        </form><form id="checks-form"><textarea id="settings-checks" rows="3" aria-label="Verification checks, one per line" placeholder="npm test&#10;@file README.md" hidden></textarea><button class="button button-secondary" type="submit">Save checks</button></form></section>
         <p id="settings-tools-locked" class="field-help"></p>
       </div>
 
       <section class="settings-card hooks-section" id="hooks-section">
         <div class="permission-gate-header">
           <div>
-            <h4>Deterministic Lifecycle Hooks</h4>
+            <h4>Project hooks</h4>
             <p class="field-help">Optional local scripts in <code>.g0dc0d3/hooks.json</code> that run automatically before (<code>PreToolUse</code>) or after (<code>PostToolUse</code>) any tool call. Returning exit code <code>2</code> blocks the call.</p>
           </div>
           <span class="meta-chip" id="hooks-count-badge">0 hooks</span>
         </div>
         <div id="hooks-list"></div>
       </section>
-    </section>
 
-    <section id="settings-pane-prompts" role="tabpanel" aria-labelledby="settings-tab-prompts" hidden>
-      <header class="settings-pane-head">
-        <h3>Prompt Commands</h3>
-        <p>Save reusable <code>!shortcuts</code> so you never have to re-type favorite instructions. Type <code>!</code> in the composer to pick one, or ask chat to “revise !GRADE to score clarity.”</p>
-      </header>
-      <div class="settings-card">
-        <div class="prompt-library-head"><div><h4>Your saved commands</h4><p class="field-help">Click any command below to edit or refine it.</p></div><button type="button" class="button button-primary" id="prompt-new">+ New command</button></div>
-        <div id="prompt-library"><label for="prompt-search" class="visually-hidden">Search prompt commands</label><input id="prompt-search" type="search" placeholder="Search commands by tag or text…" autocomplete="off"><div id="prompt-list"></div></div>
-        <form id="prompt-editor" hidden>
-          <label for="prompt-tag">Command tag</label><input id="prompt-tag" placeholder="!GRADE" required maxlength="33" spellcheck="false" autocomplete="off">
-          <label for="prompt-body">Instructions</label><textarea id="prompt-body" rows="7" maxlength="6000" required></textarea>
-          <details id="prompt-revision"><summary>Revise with Venice</summary>
-            <label for="prompt-request">What should change?</label><textarea id="prompt-request" rows="2" maxlength="2000" placeholder="Give each criterion a score out of five."></textarea>
-            <button type="button" id="prompt-propose" class="button button-secondary">Draft revision</button>
-            <div id="prompt-proposal" hidden><label for="prompt-proposed">Suggested instructions</label><textarea id="prompt-proposed" rows="5" maxlength="6000"></textarea><button type="button" id="prompt-accept" class="button button-secondary">Use revision</button></div>
-          </details>
-          <div class="prompt-actions"><button type="submit" class="button button-primary">Save command</button><button type="button" class="button button-quiet" id="prompt-back">Back to list</button><button type="button" class="button button-quiet" id="prompt-delete">Delete</button></div>
+      <section class="settings-card mcp-registry-section" id="mcp-registry-section">
+        <div class="permission-gate-header">
+          <div>
+            <h4>MCP servers</h4>
+            <p class="field-help">Connect local MCP servers (Filesystem, Git, GitHub, SQLite, Postgres, Playwright, Context7), add a remote one by URL, or import existing configs from Claude Code &amp; Cursor.</p>
+          </div>
+          <div class="mcp-header-actions">
+            <span class="meta-chip" id="mcp-count-badge">0 connected</span>
+            <button type="button" class="button button-quiet" id="mcp-discover-btn">Auto-Discover</button>
+          </div>
+        </div>
+        <div id="mcp-connected-list" class="mcp-connected-list"></div>
+        <form id="mcp-remote-form" class="mcp-remote-form" autocomplete="off">
+          <label>Remote server name<input id="mcp-remote-name" type="text" maxlength="64" placeholder="linear" required></label>
+          <label>URL<input id="mcp-remote-url" type="url" maxlength="2000" placeholder="https://mcp.example.com/mcp" required></label>
+          <label>Access token (optional)<input id="mcp-remote-token" type="password" maxlength="4000" autocomplete="new-password"></label>
+          <button type="submit" class="button button-secondary" id="mcp-remote-add">Add server</button>
+          <p class="field-help">The token is sent only to this URL. It's kept in your system credential store, or until you close the app if there isn't one. If the server uses a sign-in page instead, add it without a token, then select <strong>Sign in</strong>.</p>
         </form>
+        <div id="mcp-catalog-grid" class="mcp-catalog-grid"></div>
+        <p id="mcp-feedback" class="field-help" role="status" aria-live="polite"></p>
+      </section>
+      <div id="settings-section-privacy" class="settings-subsection">
+        <h4 class="settings-shared-heading">Privacy · All chats</h4>
+        <div class="privacy-hero" role="status">
+          <div class="privacy-hero-head">
+            <span class="zdr-badge zdr-local">ZERO TELEMETRY</span>
+            <strong>No analytics, no crash beacons, no phone-home</strong>
+          </div>
+          <p class="field-help">G0DM0D3 ships with zero telemetry endpoints, never fingerprints local CLI auth files, and requests vendor CLI telemetry opt-outs using (<code>DO_NOT_TRACK</code>, <code>OTEL_SDK_DISABLED</code>, <code>DISABLE_TELEMETRY</code>). The installed CLI and provider control their own data handling.</p>
+        </div>
+        <section class="settings-card security-profile-card" id="security-profile-card">
+          <div class="permission-gate-header">
+            <div>
+              <h4>Security presets</h4>
+              <p class="field-help">Presets for provider routing, secret scrubbing, permission gates, target scope, and local memory controls.</p>
+            </div>
+            <span class="meta-chip" id="security-profile-badge">Standard</span>
+          </div>
+          <div class="security-profiles-grid" role="group" aria-label="Security posture presets">
+            <button type="button" class="security-profile-btn" data-security-profile="standard" aria-pressed="true">
+              <strong>Standard</strong>
+              <span>ZDR request routing &amp; secret scrubbing on. Everyday coding and chat.</span>
+            </button>
+            <button type="button" class="security-profile-btn is-hardened" data-security-profile="hardened" aria-pressed="false">
+              <strong>⛨ Hardened (Red Team / Bounty)</strong>
+              <span>Locks Strict ZDR + secret scrubbing + Ask Shell gate + Memory recall, saves and learning paused; chats remain saved.</span>
+            </button>
+            <button type="button" class="security-profile-btn is-lockdown" data-security-profile="lockdown" aria-pressed="false">
+              <strong>⛨ Local Lockdown</strong>
+              <span>Trusted local endpoints + Ask Every Action gate + memory paused. Local server routing remains operator-controlled.</span>
+            </button>
+          </div>
+          <div class="setting-row"><label for="privacy-ephemeral-session">Pause memory &amp; learning<small>Temporarily stops recall, memory saves and local learning. Saved chats become eligible again when resumed. Choose Clean Slate in a chat to keep it excluded, or delete its saved data.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-ephemeral-session" data-privacy-toggle="ephemeralSession"></div>
+          <div class="setting-row" data-search-keywords="cross-chat recall recall other chats"><label for="privacy-recall-other-chats">Use other chats as context<small>Include other chat titles, summaries and transcript lookups. Turning this off pauses active work using the old policy. Saved notes, learning and content already copied into a chat have separate controls.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-recall-other-chats" data-privacy-toggle="recallOtherChats"></div>
+          <div class="scope-guard-block">
+            <div class="scope-guard-head">
+              <h5>Rules-of-Engagement Target Scope (Optional)</h5>
+              <span class="meta-chip" id="privacy-scope-badge">Unrestricted</span>
+            </div>
+            <p class="field-help">Mechanically enforced before every <code>web.fetch</code> and <code>browser.open</code> call. Comma- or newline-separated hostnames or <code>*.domain</code> wildcards.</p>
+            <div class="scope-fields-grid">
+              <label class="field-label" for="privacy-scope-allow">In-scope allowlist <span class="optional">blank = allow public hosts</span><input id="privacy-scope-allow" type="text" placeholder="e.g. *.target-bounty.com, staging.app.io, localhost" autocomplete="off" spellcheck="false"></label>
+              <label class="field-label" for="privacy-scope-deny">Out-of-scope denylist <span class="optional">always blocked</span><input id="privacy-scope-deny" type="text" placeholder="e.g. prod.target-bounty.com, billing.*" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <div class="burn-bag-row">
+              <button type="button" class="button button-secondary" id="privacy-scope-save">Save target scope</button>
+              <button type="button" class="button button-quiet burn-bag-btn" id="privacy-burn-btn" title="Clear outbound audit log, local learning, refusal patterns, and ephemeral browser profiles (keeps saved chats)">Clear Session</button>
+              <button type="button" class="button button-danger burn-bag-btn" id="privacy-shred-all-btn" title="Delete saved chats, memories, loop state, schedules, logs, and caches from this installation">Delete Saved Data</button>
+            </div>
+          </div>
+        </section>
+        <section class="settings-card privacy-controls-section">
+          <div class="settings-card-head">
+            <h4>Model access &amp; retention</h4>
+            <p>Control where prompts are allowed to travel and whether API keys or secrets are scrubbed first.</p>
+            <p id="private-mode-status" hidden>Private mode is on. Only Venice Private and Godmode’s built-in engine are eligible. Use the shield in the top bar to change this.</p>
+          </div>
+          <div class="setting-row"><label for="privacy-zdr-routing">ZDR request routing<small>Ask providers not to log or train on prompts (OpenRouter <code>provider.zdr=true</code> + <code>data_collection="deny"</code>, OpenAI <code>store=false</code>).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-zdr-routing" data-privacy-toggle="zdrRouting"></div>
+          <div class="setting-row"><label for="privacy-strict-zdr">Strict ZDR Gate<small>Block sending or falling back to providers without verified ZDR (sets <code>allow_fallbacks=false</code> on OpenRouter).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-strict-zdr" data-privacy-toggle="strictZdr"></div>
+          <div class="setting-row" data-search-keywords="airgap air gap local only local-only"><label for="privacy-local-only">Local endpoints only<small>Allow trusted loopback/LAN endpoints and pause cloud catalogs. Known cloud-backed models are blocked; externally managed servers control their own onward routing.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-local-only" data-privacy-toggle="localOnly"></div>
+          <div class="setting-row"><label for="privacy-redact-secrets">Outbound secret redaction<small>Automatically scrub recognized API keys and tokens before cloud requests (best effort — always review sensitive files).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-redact-secrets" data-privacy-toggle="redactOutboundSecrets"></div>
+          <details class="settings-disclosure">
+            <summary>Provider ZDR posture &amp; live outbound network audit</summary>
+            <div id="privacy-providers-list" class="privacy-providers-list"></div>
+            <div class="section-header-inline">
+              <div>
+                <h4>Live outbound network audit</h4>
+                <p class="field-help">In-memory log of every inference host &amp; ZDR flag sent this session. Never written to disk.</p>
+              </div>
+              <button type="button" class="button button-quiet" id="privacy-audit-clear">Clear log</button>
+            </div>
+            <div id="privacy-audit-list" class="privacy-audit-list"></div>
+          </details>
+        </section>
       </div>
     </section>
 
-    <section id="settings-pane-schedules" role="tabpanel" aria-labelledby="settings-tab-schedules" hidden>
+    <section id="settings-pane-schedules" aria-label="Schedules" hidden>
       <header class="settings-pane-head">
-        <h3>Schedules &amp; Cron Jobs</h3>
-        <p>Run recurring or one-shot <strong>GODMODƎ</strong> prompts and <strong>GODCODƎ</strong> repository sweeps automatically in your local timezone. Unattended jobs default to the <strong>Safe</strong> permission gate and honor active Privacy / Lockdown rules.</p>
+        <h3>Schedules &amp; Autonomous Runs</h3>
+        <p>Launch multi-hour <strong>North Star AutoResearch</strong> hill-climbs or recurring <strong>GODMODƎ</strong> / <strong>GODCODƎ</strong> scheduled crons in your local timezone.</p>
       </header>
+      <div id="northstar-runs-anchor"></div>
+      <div id="loops-schedule-editor">
       <div class="settings-card">
         <div class="settings-card-head">
           <div>
@@ -492,12 +564,12 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <div class="sched-form-grid sched-form-grid-3">
             <label class="sched-field">
               <span>Model</span>
-              <select id="sched-provider"><option value="">Auto (Ultra-Plinian)</option></select>
+              <select id="sched-provider"><option value="">Auto (Smart Router)</option></select>
             </label>
             <label class="sched-field">
               <span>Effort</span>
               <select id="sched-effort">
-                <option value="low">Low</option>
+                <option value="fast">Fast</option>
                 <option value="medium" selected>Medium</option>
                 <option value="high">High</option>
                 <option value="max">Max</option>
@@ -506,11 +578,11 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
             <label class="sched-field">
               <span>Permission Gate</span>
               <select id="sched-preset">
-                <option value="safe" selected>Safe (Recommended)</option>
-                <option value="read_only">Read-only (Deny writes &amp; shell)</option>
-                <option value="dontAsk">Headless Safe (Auto-deny shell/delete)</option>
-                <option value="default">Ask Everything</option>
-                <option value="acceptEdits">Accept Edits</option>
+                <option value="safe" selected>Ask Shell &amp; Deletes (Default)</option>
+                <option value="read_only">Read-Only (Deny writes &amp; shell)</option>
+                <option value="dontAsk">Headless CI (Auto-deny shell/delete)</option>
+                <option value="default">Ask Every Action</option>
+                <option value="acceptEdits">Auto-Edit · Ask Commands</option>
               </select>
             </label>
           </div>
@@ -524,19 +596,21 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <div class="settings-card-head">
           <div>
             <h4>Configured schedules</h4>
-            <p class="field-help">Jobs run automatically while G0DM0D3 is open. Click <strong>History &amp; launchd</strong> on any job to inspect past runs or export a macOS LaunchAgent plist for background runs.</p>
+            <p class="field-help">Jobs run automatically while G0DM0D3 is open. Click <strong>History &amp; OS export</strong> on any job to inspect past runs or export a macOS LaunchAgent plist / Windows Task Scheduler XML for background runs.</p>
           </div>
           <button type="button" class="button button-quiet" id="sched-refresh-btn">Refresh</button>
         </div>
         <div id="sched-list" class="sched-list"><p class="field-help">Loading schedules…</p></div>
       </div>
+      </div>
     </section>
 
-    <section id="settings-pane-system" role="tabpanel" aria-labelledby="settings-tab-system" hidden>
+    <section id="settings-pane-developer" role="tabpanel" aria-labelledby="settings-tab-developer" hidden>
       <header class="settings-pane-head">
-        <h3>System Prompts, Tool Schemas &amp; Prefill Lab</h3>
-        <p>Full wire-level transparency: inspect or customize every instruction, tool definition, and prefill sent to models. You don’t need to change anything here for everyday use.</p>
+        <h3>Advanced <span class="settings-nav-badge hidden" id="settings-badge-developer"></span></h3>
+        <p>Wire-level prompt &amp; tool schema transparency, prefill experiments, config export, storage resets, and offline harness diagnostics.</p>
       </header>
+      <div id="settings-section-system" class="settings-subsection">
       <div class="transparency-hero">
         <div class="transparency-hero-top">
           <div>
@@ -544,7 +618,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
               <span class="zdr-badge zdr-local">OPEN WIRE TRANSPARENCY</span>
               <span class="meta-chip" id="transparency-summary-badge">All defaults active</span>
             </div>
-            <h4>Nothing hidden behind the curtain</h4>
+            <h4>Prompts &amp; tools</h4>
           </div>
           <button type="button" class="button button-quiet" id="transparency-reset-all">Reset all defaults</button>
         </div>
@@ -646,17 +720,85 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <pre id="wire-tools-preview" class="wire-pre" tabindex="0"></pre>
         </details>
       </div>
+      </div>
+      <div id="settings-section-advanced" class="settings-subsection">
+        <div class="settings-card">
+          <div class="settings-card-head">
+            <h4>Workspace and backups</h4>
+            <p>Preference backups exclude API keys and chats.</p>
+          </div>
+          <div class="setting-row"><div><h3>Back up preferences</h3><p>Save or restore your theme, text size, editor settings and recovery defaults.</p></div><div class="setting-row-controls"><button type="button" class="button button-secondary" id="qol-export-prefs">Export JSON</button><button type="button" class="button button-secondary" id="qol-import-prefs">Import JSON</button><button type="button" class="button button-quiet" id="qol-copy-prefs">Copy</button><input type="file" id="qol-import-file" accept=".json,application/json" hidden></div></div>
+          <div class="setting-row"><div><h3>Reset panel sizes</h3><p>Restore the default widths and heights of workspace panels.</p></div><button type="button" class="button button-secondary" id="qol-reset-layout">Reset layout</button></div>
+          <div class="setting-row"><div><h3>Clear recent models</h3><p>Remove your recently picked model shortcuts from the quick model switcher.</p></div><button type="button" class="button button-quiet" id="qol-clear-recent">Clear recents</button></div>
+        </div>
+
+        <div class="settings-two-col">
+          <section class="settings-card">
+            <div class="settings-card-head">
+              <h4>Local learning</h4>
+              <p>On-device outcome history used to rank fallback models.</p>
+            </div>
+            <div id="learning-content"></div>
+            <div class="settings-card-foot"><button class="button button-quiet" id="learning-reset" type="button">Reset learning</button></div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head">
+              <h4>Saved drafts</h4>
+              <p>Unfinished messages are cached locally on this device for 7 days.</p>
+            </div>
+            <div class="settings-card-foot"><button type="button" class="button button-quiet" id="drafts-clear">Clear drafts</button></div>
+          </section>
+        </div>
+
+        <section class="settings-card">
+          <div class="setting-row settings-row-bare">
+            <div>
+              <h3>Harness Diagnostics</h3>
+              <p>Benchmark your model on real coding exercises, or run offline self-tests that call no model.</p>
+            </div>
+            <button type="button" class="button button-secondary" id="benchmark-open">Open diagnostics</button>
+          </div>
+        </section>
+
+        <section class="settings-card">
+          <div class="settings-card-head">
+            <h4>Sandbox Benchmark Fixtures (Examples)</h4>
+            <p>Built-in intentionally buggy Node.js exercises paired with independent verification probes for testing GODCODƎ without touching your own repositories.</p>
+          </div>
+          <details class="settings-disclosure" id="advanced-fixtures-disclosure">
+            <summary>Browse built-in fixtures (<span id="advanced-fixtures-count">0</span>)</summary>
+            <div class="fixture-list advanced-fixture-list" id="fixture-list"></div>
+          </details>
+          <div class="settings-card-foot">
+            <button type="button" class="button button-secondary" id="welcome-create">New fixture task…</button>
+          </div>
+        </section>
+
+        <section class="settings-card" id="effective-prompt-section">
+          <div class="settings-card-head">
+            <h4>Active task prompt &amp; tools snapshot</h4>
+            <p>Read-only preview for the selected conversation (known credentials are redacted).</p>
+          </div>
+          <pre id="effective-prompt" tabindex="0" role="region" aria-label="Effective task prompt and tool schemas"></pre>
+        </section>
+      </div>
     </section>
 
     <section id="settings-pane-memory" role="tabpanel" aria-labelledby="settings-tab-memory" hidden>
       <header class="settings-pane-head">
-        <h3>Instructions, Memory &amp; Skills</h3>
-        <p>Set always-on global rules, teach the assistant facts to remember across chats, and save reusable <code>/slash</code> workflows.</p>
+        <h3>Memory &amp; instructions</h3>
+        <p>Manage saved notes, personal instructions and reusable commands.</p>
+        <div class="settings-shortcuts">
+          <button type="button" class="button button-secondary" id="settings-memory-sys-prompts">System prompts ↗</button>
+          <button type="button" class="button button-secondary" id="settings-memory-prefills">Prefills ↗</button>
+          <button type="button" class="button button-secondary" id="settings-memory-controls">Memory controls</button>
+          <button type="button" class="button button-secondary" id="settings-import-open">Import workspace</button>
+        </div>
       </header>
       <section class="settings-card personal-rules-section">
         <div class="settings-card-head">
-          <h4>Personal Instructions (Global Rules)</h4>
-          <p>Appended to every live system prompt — like Cursor Rules or Claude Preferences (synced with System Lab’s <code>customAppend</code>).</p>
+          <h4>Personal instructions</h4>
+          <p>These instructions are included in every live system prompt.</p>
         </div>
         <form id="personal-instructions-form" autocomplete="off">
           <textarea id="personal-instructions-input" class="transparency-code-input" rows="4" placeholder="e.g. Prefer concise TypeScript with strict types. Always write unit tests for edge cases. Never add unnecessary dependencies." aria-label="Personal global instructions" spellcheck="false"></textarea>
@@ -670,13 +812,13 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <section class="settings-card memory-section">
         <div class="section-header-inline">
           <div>
-            <h4>Cross-session memory</h4>
-            <p class="field-help">Saved facts and conventions recalled automatically. Quick tip: type <code>/remember &lt;note&gt;</code> directly in chat.</p>
+            <h4>Memory &amp; Data</h4>
+            <p class="field-help">Review, edit or remove saved notes. Use <code>/remember</code> to add one from chat.</p>
           </div>
           <code class="memory-file-pill" id="memory-file-path"></code>
         </div>
         <div class="memory-search-row">
-          <input id="memory-search" type="search" placeholder="Search saved memories…" aria-label="Search saved memories" autocomplete="off">
+          <input id="memory-search" type="search" placeholder="Search saved memories, tags, or topics…" aria-label="Search saved memories" autocomplete="off">
         </div>
         <div id="memory-list" class="memory-list"></div>
         <details class="memory-add-disclosure" id="memory-add-disclosure">
@@ -686,6 +828,14 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
               <div><label class="field-label" for="memory-title">Title</label><input id="memory-title" type="text" maxlength="120" placeholder="e.g. Test runner convention" required></div>
               <div><label class="field-label" for="memory-scope">Scope</label><select id="memory-scope"><option value="global">Global (all projects)</option><option value="project">Current project</option></select></div>
             </div>
+            <label class="field-label" for="memory-kind">Category</label>
+            <select id="memory-kind">
+              <option value="preference">Preference</option>
+              <option value="convention">Convention</option>
+              <option value="decision">Decision</option>
+              <option value="fact" selected>Fact</option>
+              <option value="episode">Episode</option>
+            </select>
             <label class="field-label" for="memory-content">Details</label>
             <textarea id="memory-content" rows="3" maxlength="4000" placeholder="Always run npm test before committing changes." required></textarea>
             <label class="field-label" for="memory-tags">Tags <span class="optional">comma-separated</span></label>
@@ -700,7 +850,9 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
             <h4>Skills &amp; custom /slash commands</h4>
             <p class="field-help">Markdown skills show up in <code>/</code> autocomplete and <code>⌘K</code>. Use <code>$ARGUMENTS</code> inside instructions to pass text after the command.</p>
           </div>
+          <button type="button" class="button button-secondary" id="ecosystem-import-btn" title="Import existing skills &amp; MCP server configs from Claude Code, Cursor, Codex, and Gemini CLI">Import Skills &amp; MCPs</button>
         </div>
+        <div id="ecosystem-import-status" class="field-help hidden" role="status"></div>
         <div id="skills-list" class="skills-list"></div>
         <details class="memory-add-disclosure" id="skill-add-disclosure">
           <summary>+ Save reusable skill <span aria-hidden="true">⌄</span></summary>
@@ -717,152 +869,128 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           </form>
         </details>
       </section>
+      <div id="settings-section-prompts" class="settings-subsection">
+        <div class="settings-card">
+          <div class="prompt-library-head"><div><h4>Prompt Commands (<code>!shortcuts</code>)</h4><p class="field-help">Save reusable <code>!tags</code> so you never re-type favorite instructions. Type <code>!</code> in chat to trigger.</p></div><button type="button" class="button button-primary" id="prompt-new">+ New command</button></div>
+          <div id="prompt-library">
+            <div class="prompt-mode-tabs" role="tablist" aria-label="Prompt command views">
+              <button type="button" class="prompt-mode-tab is-active" id="prompt-tab-mine" role="tab" aria-selected="true" aria-controls="prompt-pane-mine">My commands <span class="prompt-tab-count" id="prompt-mine-count"></span></button>
+              <button type="button" class="prompt-mode-tab" id="prompt-tab-catalog" role="tab" aria-selected="false" aria-controls="prompt-pane-catalog">Meta-Prompt Library <span class="prompt-tab-count" id="prompt-catalog-count"></span></button>
+            </div>
+            <div id="prompt-pane-mine" role="tabpanel" aria-labelledby="prompt-tab-mine">
+              <label for="prompt-search" class="visually-hidden">Search prompt commands</label>
+              <input id="prompt-search" type="search" placeholder="Search commands by tag or text…" autocomplete="off">
+              <div id="prompt-list"></div>
+            </div>
+            <div id="prompt-pane-catalog" role="tabpanel" aria-labelledby="prompt-tab-catalog" hidden>
+              <div class="prompt-catalog-toolbar">
+                <div class="prompt-catalog-cats" id="prompt-catalog-cats" role="tablist" aria-label="Meta-prompt categories"></div>
+                <button type="button" class="button button-quiet prompt-catalog-add-all" id="prompt-catalog-add-cat" hidden>+ Add category</button>
+              </div>
+              <label for="prompt-catalog-search" class="visually-hidden">Search meta-prompt library</label>
+              <input id="prompt-catalog-search" type="search" placeholder="Filter booklet by tag, topic, or technique…" autocomplete="off">
+              <div id="prompt-catalog-grid" class="prompt-catalog-grid"></div>
+            </div>
+          </div>
+          <form id="prompt-editor" hidden>
+            <label for="prompt-tag">Command tag</label><input id="prompt-tag" placeholder="!GRADE" required maxlength="33" spellcheck="false" autocomplete="off">
+            <label for="prompt-body">Instructions</label><textarea id="prompt-body" rows="7" maxlength="6000" required></textarea>
+            <details id="prompt-revision"><summary>Draft with Overseer</summary>
+              <label for="prompt-request">What should change?</label><textarea id="prompt-request" rows="2" maxlength="2000" placeholder="Give each criterion a score out of five."></textarea>
+              <button type="button" id="prompt-propose" class="button button-secondary">Draft revision</button>
+              <div id="prompt-proposal" hidden><label for="prompt-proposed">Suggested instructions</label><textarea id="prompt-proposed" rows="5" maxlength="6000"></textarea><button type="button" id="prompt-accept" class="button button-secondary">Use revision</button></div>
+            </details>
+            <div class="prompt-actions"><button type="submit" class="button button-primary">Save command</button><button type="button" class="button button-quiet" id="prompt-back">Back to list</button><button type="button" class="button button-quiet" id="prompt-delete">Delete</button></div>
+          </form>
+        </div>
+      </div>
     </section>
 
-    <section id="settings-pane-privacy" role="tabpanel" aria-labelledby="settings-tab-privacy" hidden>
+    <section id="settings-pane-import" aria-labelledby="import-heading" hidden>
       <header class="settings-pane-head">
-        <h3>Privacy &amp; Data Retention</h3>
-        <p>Keep your prompts private, enforce Zero Data Retention (ZDR) with cloud providers, or lock inference strictly to local models on this device.</p>
-      </header>
-      <div class="privacy-hero" role="status">
-        <div class="privacy-hero-head">
-          <span class="zdr-badge zdr-local">ZERO TELEMETRY</span>
-          <strong>No analytics, no crash beacons, no phone-home</strong>
-        </div>
-        <p class="field-help">G0DC0D3 ships with zero telemetry endpoints, never fingerprints local CLI auth files, and forcibly disables vendor CLI telemetry env vars (<code>DO_NOT_TRACK</code>, <code>OTEL_SDK_DISABLED</code>, <code>DISABLE_TELEMETRY</code>).</p>
-      </div>
-      <section class="settings-card security-profile-card" id="security-profile-card">
-        <div class="permission-gate-header">
-          <div>
-            <h4>Security Posture &amp; Lockdown Mode</h4>
-            <p class="field-help">1-click OPSEC presets bundling ZDR enforcement, secret scrubbing, permission gates, Rules-of-Engagement scope, and ephemeral burn-bag controls for red teams, bug bounty &amp; IR.</p>
-          </div>
-          <span class="meta-chip" id="security-profile-badge">Standard</span>
-        </div>
-        <div class="security-profiles-grid" role="group" aria-label="Security posture presets">
-          <button type="button" class="security-profile-btn" data-security-profile="standard" aria-pressed="true">
-            <strong>Standard</strong>
-            <span>ZDR request routing &amp; secret scrubbing on. Everyday coding and chat.</span>
-          </button>
-          <button type="button" class="security-profile-btn is-hardened" data-security-profile="hardened" aria-pressed="false">
-            <strong>⛨ Hardened (Red Team / Bounty)</strong>
-            <span>Locks Strict ZDR + secret scrubbing + Safe gate + Ephemeral engagement (no disk memory/learning).</span>
-          </button>
-          <button type="button" class="security-profile-btn is-lockdown" data-security-profile="lockdown" aria-pressed="false">
-            <strong>⛨ Airgap Lockdown</strong>
-            <span>Zero cloud egress (local models only) + Ask Everything gate + Ephemeral engagement.</span>
-          </button>
-        </div>
-        <div class="setting-row"><label for="privacy-ephemeral-session">Ephemeral Engagement ("Burn Bag")<small>Pauses cross-session memory saves and local outcome learning so sensitive engagement artifacts stay strictly scoped.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-ephemeral-session" data-privacy-toggle="ephemeralSession"></div>
-        <div class="scope-guard-block">
-          <div class="scope-guard-head">
-            <h5>Rules-of-Engagement Target Scope (Optional)</h5>
-            <span class="meta-chip" id="privacy-scope-badge">Unrestricted</span>
-          </div>
-          <p class="field-help">Mechanically enforced before every <code>web.fetch</code> and <code>browser.open</code> call. Comma- or newline-separated hostnames or <code>*.domain</code> wildcards.</p>
-          <div class="scope-fields-grid">
-            <label class="field-label" for="privacy-scope-allow">In-scope allowlist <span class="optional">blank = allow public hosts</span><input id="privacy-scope-allow" type="text" placeholder="e.g. *.target-bounty.com, staging.app.io, localhost" autocomplete="off" spellcheck="false"></label>
-            <label class="field-label" for="privacy-scope-deny">Out-of-scope denylist <span class="optional">always blocked</span><input id="privacy-scope-deny" type="text" placeholder="e.g. prod.target-bounty.com, billing.*" autocomplete="off" spellcheck="false"></label>
-          </div>
-          <div class="burn-bag-row">
-            <button type="button" class="button button-secondary" id="privacy-scope-save">Save target scope</button>
-            <button type="button" class="button button-quiet burn-bag-btn" id="privacy-burn-btn" title="Clear outbound audit log, local learning, learned refusal signatures, and close ephemeral browser sessions">Burn session data</button>
-          </div>
-        </div>
-      </section>
-      <section class="settings-card privacy-controls-section">
-        <div class="settings-card-head">
-          <h4>Zero Data Retention (ZDR) &amp; Airgap Controls</h4>
-          <p>Control where prompts are allowed to travel and whether API keys or secrets are scrubbed first.</p>
-        </div>
-        <div class="setting-row"><label for="privacy-zdr-routing">ZDR request routing<small>Ask providers not to log or train on prompts (OpenRouter <code>provider.zdr=true</code> + <code>data_collection="deny"</code>, OpenAI <code>store=false</code>).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-zdr-routing" data-privacy-toggle="zdrRouting"></div>
-        <div class="setting-row"><label for="privacy-strict-zdr">Strict ZDR Gate<small>Block sending or falling back to providers without verified ZDR (sets <code>allow_fallbacks=false</code> on OpenRouter).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-strict-zdr" data-privacy-toggle="strictZdr"></div>
-        <div class="setting-row"><label for="privacy-local-only">Local-only airgap mode<small>Only allow loopback/LAN local models (Ollama, LM Studio, llama.cpp, vLLM, MLX, TGI) and pause cloud catalog refreshes.</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-local-only" data-privacy-toggle="localOnly"></div>
-        <div class="setting-row"><label for="privacy-redact-secrets">Outbound secret redaction<small>Automatically scrub recognized API keys and tokens before cloud requests (best effort — always review sensitive files).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-redact-secrets" data-privacy-toggle="redactOutboundSecrets"></div>
-      </section>
-      <section class="settings-card">
-        <div class="settings-card-head">
-          <h4>Provider ZDR posture</h4>
-          <p>Honest retention status per configured model — never claims ZDR where retention depends on vendor terms.</p>
-        </div>
-        <div id="privacy-providers-list" class="privacy-providers-list"></div>
-      </section>
-      <section class="settings-card">
-        <div class="section-header-inline">
-          <div>
-            <h4>Live outbound network audit</h4>
-            <p class="field-help">In-memory log of every inference host &amp; ZDR flag sent this session. Never written to disk.</p>
-          </div>
-          <button type="button" class="button button-quiet" id="privacy-audit-clear">Clear log</button>
-        </div>
-        <div id="privacy-audit-list" class="privacy-audit-list"></div>
-      </section>
-    </section>
-
-    <section id="settings-pane-advanced" role="tabpanel" aria-labelledby="settings-tab-advanced" hidden>
-      <header class="settings-pane-head">
-        <h3>Diagnostics &amp; Storage</h3>
-        <p>Config export/import, local storage resets, offline fault-injection diagnostics, and sandbox fixtures.</p>
+        <button type="button" class="button button-quiet" id="settings-import-back">← Memory &amp; instructions</button>
+        <h3 id="import-heading">Import workspace</h3>
+        <p>Pick up where you left off. Your original files stay untouched.</p>
       </header>
 
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Workspace &amp; Config Backup</h4>
-          <p>Export or import zero-secret preferences JSON (never includes API keys or chats), or reset layout widths.</p>
+      <section class="settings-card migration" id="workspace-import" aria-label="Local workspace">
+        <div class="migration-row"><div>
+          <label for="workspace-source">Import from</label>
+          <select id="workspace-source">
+            <option value="codex">Codex</option>
+            <option value="claude">Claude Code</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="gemini">Gemini CLI</option>
+            <option value="pi">Pi</option>
+          </select>
         </div>
-        <div class="setting-row"><div><h3>Export / Import preferences JSON</h3><p>Download a backup file, import from JSON, or copy to clipboard (theme, QoL, and default recovery policy).</p></div><div class="setting-row-controls"><button type="button" class="button button-secondary" id="qol-export-prefs">Export JSON</button><button type="button" class="button button-secondary" id="qol-import-prefs">Import JSON</button><button type="button" class="button button-quiet" id="qol-copy-prefs">Copy</button><input type="file" id="qol-import-file" accept=".json,application/json" hidden></div></div>
-        <div class="setting-row"><div><h3>Reset panel sizes &amp; splitters</h3><p>Restore sidebar, preview canvas, file tree, inspector, and composer heights to default widths.</p></div><button type="button" class="button button-secondary" id="qol-reset-layout">Reset layout</button></div>
-        <div class="setting-row"><div><h3>Clear recent models</h3><p>Remove your recently picked model shortcuts from the quick model switcher.</p></div><button type="button" class="button button-quiet" id="qol-clear-recent">Clear recents</button></div>
-      </div>
-
-      <div class="settings-two-col">
-        <section class="settings-card">
-          <div class="settings-card-head">
-            <h4>Local learning</h4>
-            <p>On-device outcome history used to rank fallback models.</p>
-          </div>
-          <div id="learning-content"></div>
-          <div class="settings-card-foot"><button class="button button-quiet" id="learning-reset" type="button">Reset learning</button></div>
-        </section>
-        <section class="settings-card">
-          <div class="settings-card-head">
-            <h4>Saved drafts</h4>
-            <p>Unfinished messages are cached locally on this device for 7 days.</p>
-          </div>
-          <div class="settings-card-foot"><button type="button" class="button button-quiet" id="drafts-clear">Clear drafts</button></div>
-        </section>
-      </div>
-
-      <section class="settings-card">
-        <div class="setting-row settings-row-bare">
+          <button type="button" class="button button-primary" id="workspace-scan">Review import</button>
+        </div>
+        <div id="workspace-review"></div>
+        <p role="status" class="field-help" id="workspace-status"></p>
+        <div id="workspace-results"></div>
+        <div id="workspace-transcript"></div>
+        <div id="workspace-library"></div>
+      </section>
+      <button type="button" id="show-chat-import" class="button button-quiet" hidden>Individual chats and exports</button>
+      <section class="settings-card import-harness-card" aria-label="Local harness chat history">
+        <div class="settings-card-head import-card-head">
           <div>
-            <h3>Harness Diagnostics</h3>
-            <p>Run offline scripted fault-injection self-tests against the local controller and fixture suite. Live models are not called.</p>
+            <h4>Individual chats <span id="settings-badge-import" class="settings-nav-badge hidden"></span></h4>
+            <p>Scans local session folders on this device (<code>~/.claude/projects</code>, <code>~/.codex/sessions</code>, <code>~/.gemini/antigravity/brain</code>, <code>~/.gemini/tmp</code>). Nothing leaves your machine.</p>
           </div>
-          <button type="button" class="button button-secondary" id="benchmark-open">Open Harness Diagnostics</button>
+          <button type="button" class="button button-secondary" id="import-rescan-btn">Rescan</button>
         </div>
+
+        <div class="import-harness-pills" id="import-harness-pills" role="group" aria-label="Filter by source harness">
+          <button type="button" class="import-pill is-active" data-import-harness="">All</button>
+          <button type="button" class="import-pill" data-import-harness="claude">Claude Code</button>
+          <button type="button" class="import-pill" data-import-harness="codex">OpenAI Codex</button>
+          <button type="button" class="import-pill" data-import-harness="antigravity">Antigravity</button>
+          <button type="button" class="import-pill" data-import-harness="gemini">Gemini CLI</button>
+        </div>
+
+        <div class="import-toolbar">
+          <input type="search" id="import-search-input" class="import-search-input" placeholder="Search discovered sessions by title, prompt, project, or model…" aria-label="Search discovered sessions" autocomplete="off" spellcheck="false">
+          <div class="import-select-actions">
+            <button type="button" class="button button-quiet" id="import-select-new">Select visible</button>
+            <button type="button" class="button button-quiet" id="import-select-none">Clear</button>
+          </div>
+        </div>
+
+        <div id="import-sessions-list" class="import-sessions-list" role="region" aria-label="Discovered local chat sessions">
+          <p class="field-help">Open this tab or click Rescan to discover local chat sessions…</p>
+        </div>
+
+        <div class="import-commit-bar">
+          <label class="import-opt-check"><input type="checkbox" id="import-extract-memories"><span>Save reusable facts to memory</span></label>
+          <div class="import-commit-right">
+            <span id="import-selected-count" class="field-help" role="status">0 selected</span>
+            <button type="button" class="button button-primary" id="import-commit-btn" disabled>Import selected</button>
+          </div>
+        </div>
+        <p id="import-feedback" class="form-feedback" role="status"></p>
       </section>
 
-      <section class="settings-card">
+      <section class="settings-card import-upload-card" aria-label="Import from export file">
         <div class="settings-card-head">
-          <h4>Sandbox Benchmark Fixtures (Examples)</h4>
-          <p>Built-in intentionally buggy Node.js exercises paired with independent verification probes for testing GODCODƎ without touching your own repositories.</p>
+          <h4>Import from Export File</h4>
+          <p>Drop or choose a <strong>ChatGPT</strong> or <strong>Claude.ai</strong> <code>conversations.json</code> export, a raw <code>.jsonl</code> transcript (Claude Code / Codex / Antigravity), a G0DM0D3 <code>.json</code> export, or a Markdown transcript (<code>.md</code>).</p>
         </div>
-        <details class="settings-disclosure" id="advanced-fixtures-disclosure">
-          <summary>Browse built-in fixtures (<span id="advanced-fixtures-count">0</span>)</summary>
-          <div class="fixture-list advanced-fixture-list" id="fixture-list"></div>
-        </details>
-        <div class="settings-card-foot">
-          <button type="button" class="button button-secondary" id="welcome-create">New fixture task…</button>
+        <div id="import-dropzone" class="import-dropzone" tabindex="0" role="button" aria-label="Choose or drop chat export file">
+          <input type="file" id="import-file-input" accept=".json,.jsonl,.md,.txt" hidden>
+          <strong id="import-dropzone-title">Click to choose an export file — or drag &amp; drop here</strong>
+          <small>Processed 100% locally on <code>127.0.0.1</code> (up to 16 MB)</small>
         </div>
-      </section>
-
-      <section class="settings-card" id="effective-prompt-section">
-        <div class="settings-card-head">
-          <h4>Active task prompt &amp; tools snapshot</h4>
-          <p>Read-only preview for the selected conversation (known credentials are redacted).</p>
+        <div id="import-upload-preview" class="import-upload-preview hidden" aria-label="Uploaded export preview"></div>
+        <div id="import-upload-actions" class="import-commit-bar hidden">
+          <span id="import-upload-summary" class="field-help" role="status"></span>
+          <div class="import-commit-right">
+            <button type="button" class="button button-quiet" id="import-upload-clear">Clear file</button>
+            <button type="button" class="button button-primary" id="import-upload-commit">Import chats</button>
+          </div>
         </div>
-        <pre id="effective-prompt" tabindex="0" role="region" aria-label="Effective task prompt and tool schemas"></pre>
+        <p id="import-upload-feedback" class="form-feedback" role="status"></p>
       </section>
     </section>
   </div>
@@ -870,6 +998,386 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
 </dialog>`);
 $('#settings-pane-models').append($('#model-controls'));
 $('#model-controls').hidden = false;
+{
+  const acpCard = document.createElement('section');
+  acpCard.id = 'acp-status-card';
+  acpCard.className = 'settings-card acp-status-card';
+  acpCard.dataset.modelSubtab = 'connections';
+  acpCard.innerHTML = `<div class="settings-card-head acp-card-head">
+    <div>
+      <h4>ACP Multi-Harness Coordination <span class="acp-proto-badge">ACP v1</span></h4>
+      <p>Persistent CLI sessions stream tokens and reasoning. G0DM0D3 enforces workspace permissions for brokered file and terminal actions; the installed CLI itself remains a trusted application.</p>
+    </div>
+    <button type="button" class="button button-secondary acp-refresh-btn" id="acp-refresh-btn">Refresh ACP</button>
+  </div>
+  <div id="acp-harness-list" class="acp-harness-grid" role="list" aria-label="ACP-capable harnesses"></div>
+  <p id="acp-sessions-summary" class="field-help acp-sessions-summary">Checking installed ACP harnesses…</p>`;
+  $('#model-controls')?.append(acpCard);
+
+  const atCard = document.createElement('section');
+  atCard.id = 'hypertuner-card';
+  atCard.className = 'settings-card hypertuner-card';
+  atCard.innerHTML = `<div class="settings-card-head hypertuner-card-head">
+    <div>
+      <h4>HyperTuner <span class="acp-proto-badge">Empirical Bayes</span></h4>
+      <p>Passively learns optimal sampling archetypes (temperature, top_p, min_p, penalties) per model × task domain × reasoning effort from real verification, Conclave, Overseer, and user outcomes. Never overrides manual Params sliders.</p>
+    </div>
+    <button type="button" class="button button-secondary" id="hypertuner-reset-btn">Reset learned</button>
+  </div>
+  <div class="hypertuner-mode-bar" role="group" aria-label="HyperTuner mode">
+    <button type="button" class="button button-secondary hypertuner-mode-btn" data-hypertuner-mode="off" aria-pressed="false">Off</button>
+    <button type="button" class="button button-secondary hypertuner-mode-btn" data-hypertuner-mode="passive" aria-pressed="false">Passive (Conservative)</button>
+    <button type="button" class="button button-secondary hypertuner-mode-btn" data-hypertuner-mode="active" aria-pressed="false">Active (Explore)</button>
+  </div>
+  <p id="hypertuner-summary" class="field-help">Loading HyperTuner telemetry…</p>
+  <div id="hypertuner-learned-list" class="hypertuner-learned-list"></div>`;
+
+
+  const apSettingsCard = document.createElement('section');
+  apSettingsCard.id = 'autopilot-settings-card';
+  apSettingsCard.className = 'settings-card autopilot-settings-card';
+  apSettingsCard.innerHTML = `<div class="settings-card-head">
+    <div>
+      <h4>∞ Conversation Autopilot</h4>
+      <p>Right-click any conversation in the sidebar (or use <code>/autopilot</code> or the chat <code>···</code> menu) to put a thread on a timed or milestone-driven self-prompting loop.</p>
+    </div>
+    <button type="button" class="button button-secondary" id="settings-autopilot-open-loops">Open Loops</button>
+  </div>
+  <div class="setting-row">
+    <label for="settings-autopilot-default-twin">Default Autopilot to Overseer Twin<small>Automatically use your local Overseer Twin persona as the self-prompter whenever you activate Autopilot (right-click quick-start, dialog, <code>/autopilot</code>, or agent tools).</small></label>
+    <input type="checkbox" role="switch" class="toggle" id="settings-autopilot-default-twin">
+  </div>
+  <div class="setting-row">
+    <label for="settings-autopilot-default-duration">Default Autopilot duration<small>Pre-selected time window when opening the Autopilot configurator.</small></label>
+    <select id="settings-autopilot-default-duration" aria-label="Default Autopilot duration">
+      <option value="5">5 minutes</option>
+      <option value="15">15 minutes</option>
+      <option value="30" selected>30 minutes</option>
+      <option value="60">1 hour</option>
+      <option value="120">2 hours</option>
+      <option value="180">3 hours</option>
+      <option value="360">6 hours</option>
+      <option value="720">12 hours</option>
+    </select>
+  </div>
+  <div class="autopilot-settings-twin-foot">
+    <span id="settings-autopilot-twin-status" class="field-help">Checking Overseer Twin profile…</span>
+    <button type="button" class="button button-quiet autopilot-twin-synth" id="settings-autopilot-synth-btn">✦ Synthesize Twin</button>
+  </div>`;
+
+  for (const autonomyId of ['#ultra-router-section', '#race-options', '#overseer-section', '#model-groups-section']) {
+    const node = $(autonomyId);
+    if (node) {
+      node.removeAttribute('data-model-subtab');
+      node.classList.remove('model-subtab-hidden');
+      $('#settings-pane-autonomy')?.append(node);
+    }
+  }
+  $('#settings-pane-autonomy').append(atCard, apSettingsCard);
+
+  $('#settings-autopilot-default-twin')?.addEventListener('change', async (event) => {
+    const checked = Boolean(event.target.checked);
+    try {
+      const res = await api('/api/autopilot/settings', { method: 'PATCH', body: JSON.stringify({ defaultUseTwin: checked }) });
+      if (state && res?.settings) state.autopilotSettings = res.settings;
+      toast(checked ? 'Autopilot will default to your Overseer Twin.' : 'Autopilot will use the standard supervisor by default.');
+    } catch (err) {
+      event.target.checked = !checked;
+      toast(err?.message || 'Could not update Autopilot settings.');
+    }
+  });
+  $('#settings-autopilot-default-duration')?.addEventListener('change', async (event) => {
+    const prev = String(state?.autopilotSettings?.defaultDurationMinutes || 30);
+    const mins = Math.max(1, Math.min(1440, Math.round(Number(event.target.value) || 120)));
+    try {
+      const res = await api('/api/autopilot/settings', { method: 'PATCH', body: JSON.stringify({ defaultDurationMinutes: mins }) });
+      if (state && res?.settings) state.autopilotSettings = res.settings;
+      const hrs = mins % 60 === 0 ? `${mins / 60}h` : `${mins}m`;
+      toast(`Default Autopilot window set to ${hrs}.`);
+    } catch (err) {
+      event.target.value = prev;
+      toast(err?.message || 'Could not update default Autopilot duration.');
+    }
+  });
+  $('#settings-autopilot-synth-btn')?.addEventListener('click', async () => {
+    const btn = $('#settings-autopilot-synth-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Synthesizing…'; }
+    try {
+      const res = await api('/api/twin/synthesize', { method: 'POST', body: '{}' });
+      if (state && res?.twin) state.twinState = res.twin;
+      window.G0DAutopilot?.syncTwinState?.(res?.twin);
+      renderAutopilotSettingsCard(state?.autopilotSettings);
+      toast('Overseer Twin profile synthesized from your local conversations.');
+    } catch (err) {
+      toast(err?.message || 'Could not synthesize Twin profile.');
+    } finally {
+      if (btn) btn.disabled = false;
+      renderAutopilotSettingsCard(state?.autopilotSettings);
+    }
+  });
+  $('#settings-autopilot-open-loops')?.addEventListener('click', () => {
+    $('#settings-dialog')?.close();
+    window.G0DLoops?.open?.('twin');
+  });
+}
+
+// Keep one instance of each editor, including its draft and event listeners.
+function foldSettings(selector, title, hint) {
+  const section = $(selector);
+  const group = document.createElement('details');
+  group.className = 'settings-fold';
+  const summary = document.createElement('summary');
+  summary.textContent = title;
+  const detail = document.createElement('small');
+  detail.textContent = hint;
+  summary.append(detail);
+  section.before(group);
+  group.append(summary, section);
+}
+foldSettings('#settings-section-shortcuts', 'Keyboard shortcuts', 'Keyboard and slash command reference');
+$('#ultra-router-section').insertAdjacentHTML('beforebegin', '<h4 class="settings-shared-heading">Routing &amp; supervision · All chats</h4>');
+foldSettings('#hypertuner-card', 'HyperTuner', 'Learn sampling preferences by model and task');
+foldSettings('#autopilot-settings-card', 'Autopilot defaults', 'Duration and Overseer Twin for new loops');
+foldSettings('#model-groups-section', 'Model priority', 'Fallback order and model preferences');
+foldSettings('#overseer-section', 'Overseer', 'Review, consensus, security scans and suggestions');
+foldSettings('#hooks-section', 'Project hooks', 'Local scripts triggered by project events');
+foldSettings('#mcp-registry-section', 'MCP servers', 'Connect tools or install the command line app');
+
+let hyperTunerState = null;
+let hyperTunerReqSeq = 0;
+function renderAutopilotSettingsCard(settingsData = state?.autopilotSettings) {
+  const s = settingsData || { defaultUseTwin: false, defaultDurationMinutes: 30, explicitDefaultUseTwin: false };
+  const twin = state?.twinState;
+  const samples = Number(twin?.profile?.sampleCount || 0);
+  const ready = typeof window.G0DAutopilot?.hasReadyTwinProfile === 'function'
+    ? window.G0DAutopilot.hasReadyTwinProfile(twin)
+    : Boolean(samples > 0 || twin?.lastSynthesizedAt || (twin?.profile?.styleDirectives?.length && twin?.profile?.personaSummary && !String(twin.profile.personaSummary).startsWith('Opt-in digital twin prototype.')));
+  const twinChk = $('#settings-autopilot-default-twin');
+  if (twinChk) twinChk.checked = s.explicitDefaultUseTwin ? Boolean(s.defaultUseTwin) : ready;
+  const durSel = $('#settings-autopilot-default-duration');
+  if (durSel) {
+    const targetVal = String(Number(s.defaultDurationMinutes) || 30);
+    if ([...durSel.options].some(o => o.value === targetVal)) durSel.value = targetVal;
+  }
+  const statusEl = $('#settings-autopilot-twin-status');
+  if (statusEl) {
+    statusEl.textContent = samples > 0
+      ? `Overseer Twin ready (${samples} local prompt samples · ${twin.profile.preferredEffort || 'medium'} effort).`
+      : ready
+        ? 'Custom Overseer Twin persona ready (saved locally).'
+        : 'Not synthesized yet — will auto-synthesize locally on first Twin Autopilot run, or click Synthesize now.';
+  }
+  const synthBtn = $('#settings-autopilot-synth-btn');
+  if (synthBtn && !synthBtn.disabled) {
+    synthBtn.textContent = ready ? '↻ Refresh Twin' : '✦ Synthesize Twin';
+  }
+}
+async function loadAutopilotSettings() {
+  renderAutopilotSettingsCard(state?.autopilotSettings);
+  try {
+    const res = await api('/api/autopilot/settings');
+    if (res?.settings) {
+      if (state) state.autopilotSettings = res.settings;
+      renderAutopilotSettingsCard(res.settings);
+    }
+  } catch {}
+}
+async function loadHyperTunerSettings() {
+  const sumEl = $('#hypertuner-summary');
+  const listEl = $('#hypertuner-learned-list');
+  if (!sumEl || !listEl) return;
+  const seq = ++hyperTunerReqSeq;
+  try {
+    const data = await api('/api/hypertuner');
+    if (seq !== hyperTunerReqSeq) return;
+    hyperTunerState = data;
+    renderHyperTunerCard(data);
+  } catch (err) {
+    if (seq !== hyperTunerReqSeq) return;
+    sumEl.textContent = `Could not load HyperTuner: ${err?.message || 'error'}`;
+  }
+}
+function renderHyperTunerCard(data) {
+  const sumEl = $('#hypertuner-summary');
+  const listEl = $('#hypertuner-learned-list');
+  if (!sumEl || !listEl || !data) return;
+  hyperTunerState = data;
+  $$('.hypertuner-mode-btn').forEach(btn => {
+    const active = btn.dataset.hypertunerMode === data.mode;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const obs = Number(data.totalObservations || 0);
+  const rows = Array.isArray(data.learned) ? data.learned : [];
+  const pinsObj = data.pins && typeof data.pins === 'object' ? data.pins : {};
+  const profilesList = Array.isArray(data.profiles) ? data.profiles : [];
+  const profileById = new Map(profilesList.map(p => [p.id, p]));
+  const resetBtn = $('#hypertuner-reset-btn');
+  if (resetBtn) resetBtn.disabled = obs === 0 && rows.length === 0 && !Object.keys(pinsObj).length;
+  const modeDesc = data.mode === 'off'
+    ? 'Disabled — models use their provider defaults or manual sliders.'
+    : data.mode === 'active'
+      ? `Active Thompson Sampling · ${obs} recorded outcome${obs === 1 ? '' : 's'}.`
+      : `Passive Conservative mode (≤10% safe adjacent exploration) · ${obs} recorded outcome${obs === 1 ? '' : 's'}.`;
+  sumEl.textContent = modeDesc;
+
+  const visibleRows = rows.slice(0, 12);
+  const visiblePinKeys = new Set(visibleRows.map(r => `${r.modelKey}::${r.domain}`));
+  const orphanPins = Object.entries(pinsObj)
+    .filter(([k]) => !visiblePinKeys.has(k) && k.includes('::'))
+    .map(([k, profileId]) => {
+      const idx = k.lastIndexOf('::');
+      return { modelKey: k.slice(0, idx), domain: k.slice(idx + 2), effort: 'all', observations: 0, winRatePct: 0, pinnedProfile: profileId, bestLabel: profileById.get(profileId)?.label || profileId, bestParams: profileById.get(profileId)?.params || {} };
+    });
+  const displayRows = [...visibleRows, ...orphanPins];
+
+  if (!displayRows.length) {
+    listEl.innerHTML = '<p class="field-help hypertuner-empty">No learned model × domain cells yet — HyperTuner observes passively on cold start and adapts automatically as tasks verify and complete.</p>';
+    return;
+  }
+  const profileOpts = profilesList.map(p => `<option value="${escapeHTML(p.id)}">${escapeHTML(p.label)}</option>`).join('');
+  listEl.innerHTML = `<div class="hypertuner-table">${displayRows.map(r => {
+    const pinnedMeta = r.pinnedProfile ? profileById.get(r.pinnedProfile) : null;
+    const shownLabel = pinnedMeta ? `Pinned: ${pinnedMeta.label}` : r.bestLabel;
+    const shownTemp = pinnedMeta?.params?.temperature ?? r.bestParams?.temperature;
+    const tVal = shownTemp !== undefined ? `T=${shownTemp}` : 'default';
+    return `<div class="hypertuner-row">
+      <div class="hypertuner-row-main">
+        <strong>${escapeHTML(r.modelKey)}</strong>
+        <span class="hypertuner-domain-pill">${escapeHTML(r.domain)} · ${escapeHTML(r.effort)}</span>
+      </div>
+      <div class="hypertuner-row-meta">
+        <span class="hypertuner-profile-pill">${escapeHTML(shownLabel)} (${escapeHTML(tVal)})</span>
+        <span class="hypertuner-stat">${escapeHTML(String(r.winRatePct))}% · ${escapeHTML(String(r.observations))}n</span>
+        <select class="hypertuner-pin-select" data-at-model="${escapeHTML(r.modelKey)}" data-at-domain="${escapeHTML(r.domain)}" title="Pin a fixed sampling archetype for this model &amp; domain" aria-label="Pin sampling profile for ${escapeHTML(r.modelKey)} ${escapeHTML(r.domain)}">
+          <option value="">Pin: Auto</option>${profileOpts}
+        </select>
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+  listEl.querySelectorAll('.hypertuner-pin-select').forEach((sel, idx) => {
+    const row = displayRows[idx];
+    if (row?.pinnedProfile) sel.value = row.pinnedProfile;
+    sel.addEventListener('change', async () => {
+      const val = sel.value;
+      const body = val
+        ? { pin: { modelKey: sel.dataset.atModel, domain: sel.dataset.atDomain, profileId: val } }
+        : { unpin: { modelKey: sel.dataset.atModel, domain: sel.dataset.atDomain } };
+      const seq = ++hyperTunerReqSeq;
+      sel.disabled = true;
+      try {
+        const updated = await api('/api/hypertuner', { method: 'PATCH', body: JSON.stringify(body) });
+        if (seq !== hyperTunerReqSeq) return;
+        renderHyperTunerCard(updated);
+        settingsFeedback(val ? `Pinned ${val} profile for ${sel.dataset.atModel} (${sel.dataset.atDomain}).` : `Restored HyperTuner Auto selection for ${sel.dataset.atModel} (${sel.dataset.atDomain}).`);
+      } catch (err) {
+        if (seq !== hyperTunerReqSeq) return;
+        settingsFeedback(err?.message || 'Could not update HyperTuner pin.', true);
+        if (hyperTunerState) renderHyperTunerCard(hyperTunerState);
+      } finally {
+        sel.disabled = false;
+      }
+    });
+  });
+}
+$$('.hypertuner-mode-btn').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const mode = btn.dataset.hypertunerMode;
+    const allModeBtns = $$('.hypertuner-mode-btn');
+    const seq = ++hyperTunerReqSeq;
+    allModeBtns.forEach(b => { b.disabled = true; });
+    try {
+      const updated = await api('/api/hypertuner', { method: 'PATCH', body: JSON.stringify({ mode }) });
+      if (seq !== hyperTunerReqSeq) return;
+      renderHyperTunerCard(updated);
+      settingsFeedback(`HyperTuner set to ${mode}.`);
+      updateSettingsNavBadges();
+    } catch (err) {
+      if (seq !== hyperTunerReqSeq) return;
+      settingsFeedback(err?.message || 'Could not update HyperTuner mode.', true);
+      if (hyperTunerState) renderHyperTunerCard(hyperTunerState);
+    } finally {
+      allModeBtns.forEach(b => { b.disabled = false; });
+    }
+  });
+});
+$('#hypertuner-reset-btn')?.addEventListener('click', async () => {
+  const ok = await confirmModal({
+    title: 'Reset HyperTuner learned profiles?',
+    message: 'This clears all learned sampling posteriors and model × domain pins. HyperTuner mode stays unchanged.',
+    confirmLabel: 'Reset HyperTuner',
+    danger: true,
+  });
+  if (!ok) return;
+  const resetBtn = $('#hypertuner-reset-btn');
+  const seq = ++hyperTunerReqSeq;
+  if (resetBtn) resetBtn.disabled = true;
+  try {
+    const updated = await api('/api/hypertuner', { method: 'DELETE', body: '{}' });
+    if (seq !== hyperTunerReqSeq) return;
+    renderHyperTunerCard(updated);
+    settingsFeedback('HyperTuner learned profiles reset.');
+  } catch (err) {
+    if (seq !== hyperTunerReqSeq) return;
+    settingsFeedback(err?.message || 'Could not reset HyperTuner.', true);
+    if (resetBtn) resetBtn.disabled = false;
+  }
+});
+
+let acpStatusCache = null;
+let acpStatusInFlight = null;
+let acpStatusReqSeq = 0;
+async function refreshAcpStatus({ force = false } = {}) {
+  const listEl = $('#acp-harness-list');
+  const sumEl = $('#acp-sessions-summary');
+  const btnEl = $('#acp-refresh-btn');
+  if (!listEl || !sumEl) return;
+  if (acpStatusCache && !force) return;
+  if (acpStatusInFlight && !force) return acpStatusInFlight;
+  const reqId = ++acpStatusReqSeq;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = 'Refreshing…';
+  }
+  const run = (async () => {
+    try {
+      const data = await api('/api/acp/status');
+      if (reqId !== acpStatusReqSeq) return;
+      const harnesses = Array.isArray(data?.harnesses) ? data.harnesses : [];
+      const active = Array.isArray(data?.activeSessions) ? data.activeSessions : [];
+      listEl.innerHTML = harnesses.map(h => {
+        const stateCls = h.installed ? 'is-ready' : 'is-missing';
+        const stateTxt = h.installed ? 'ACP detected' : 'ACP not found';
+        const args = Array.isArray(h.args) ? h.args : [];
+        return `<div class="acp-harness-chip ${stateCls}" role="listitem">
+        <div class="acp-harness-top">
+          <strong>${escapeHTML(h.label || h.id || 'ACP Harness')}</strong>
+          <span class="acp-pill ${stateCls}">${stateTxt}</span>
+        </div>
+        <code class="acp-harness-cmd">${escapeHTML([h.binary, ...args].filter(Boolean).join(' '))}</code>
+      </div>`;
+      }).join('');
+      const installedCount = harnesses.filter(h => h.installed).length;
+      sumEl.textContent = `${installedCount}/${harnesses.length} ACP harnesses detected · ${active.length} live persistent session${active.length === 1 ? '' : 's'} active.`;
+      acpStatusCache = data;
+    } catch (err) {
+      if (reqId === acpStatusReqSeq) {
+        sumEl.textContent = `Could not query ACP status: ${err?.message || 'error'}`;
+      }
+    } finally {
+      if (reqId === acpStatusReqSeq) {
+        acpStatusInFlight = null;
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = 'Refresh ACP';
+        }
+      }
+    }
+  })();
+  acpStatusInFlight = run;
+  return run;
+}
+$('#acp-refresh-btn')?.addEventListener('click', () => refreshAcpStatus({ force: true }));
 
 let settingsTaskId = null;
 let settingsReturnFocus = null;
@@ -879,26 +1387,89 @@ let settingsPane = 'general';
 let globalPermissionsState = { rules: [], presets: {}, defaultSafePreset: [] };
 let memorySearchTimer = null;
 const settingsCheckDrafts = new Map();
-const settingsFeedback = (text, error = false) => { setText('#settings-feedback', text); $('#settings-feedback').classList.toggle('error', error); };
+let settingsSubTimer = null;
+const SETTINGS_SUB_DEFAULT = 'Preferences for this device';
+const settingsFeedback = (text, error = false, { neutral = false } = {}) => {
+  if (error && !document.getElementById('settings-dialog')?.open && window.G0DLoops?.isOpen?.()) window.toast?.(text);
+  setText('#settings-feedback', text);
+  $('#settings-feedback')?.classList.toggle('error', error);
+  const sub = $('#settings-dialog .settings-header-sub');
+  if (!sub) return;
+  const msg = String(text || '').trim();
+  const isNeutral = neutral || !msg || msg === 'Changes save automatically.' || msg === SETTINGS_SUB_DEFAULT || /…$/.test(msg);
+  clearTimeout(settingsSubTimer);
+  if (isNeutral) {
+    sub.classList.remove('is-saved', 'is-error');
+    sub.textContent = SETTINGS_SUB_DEFAULT;
+    return;
+  }
+  if (error) {
+    sub.classList.remove('is-saved');
+    sub.classList.add('is-error');
+    sub.textContent = msg;
+    settingsSubTimer = setTimeout(() => {
+      sub.classList.remove('is-error');
+      sub.textContent = SETTINGS_SUB_DEFAULT;
+    }, 2800);
+    return;
+  }
+  sub.classList.remove('is-error');
+  sub.classList.add('is-saved');
+  sub.textContent = `Saved ✓ · ${msg.replace(/\.$/, '')}`;
+  settingsSubTimer = setTimeout(() => {
+    sub.classList.remove('is-saved');
+    sub.textContent = SETTINGS_SUB_DEFAULT;
+  }, 1800);
+};
 window.settingsFeedback = settingsFeedback;
 const settingsTask = () => settingsTaskId && selectedData?.task?.id === settingsTaskId ? selectedData.task : null;
 
 function renderTaskSettings(task) {
   const commands = (selectedData?.operations || []).filter(op => op.name === 'process.run');
-  const panel = $('#panel-commands');
-  if (panel) panel.innerHTML = commands.length ? `<div class="terminal-emulator" role="log" aria-label="Terminal output">${commands.map(op => {
-    const result = op.result || {};
-    const cmd = op.args?.command || 'command';
-    const exitCode = result.exitCode ?? '?';
-    const ok = exitCode === 0;
-    const stdout = result.stdout || '';
-    const stderr = result.stderr || '';
-    const errMsg = result.error?.message || '';
-    const output = [stdout, stderr, errMsg].filter(Boolean).join('\n') || (op.status === 'dispatching' ? 'Running…' : '');
-    const ansi = typeof ansiToHtml === 'function' ? ansiToHtml(output) : escapeHTML(output);
-    const copyBtn = output ? `<button type="button" class="terminal-copy-btn" data-copy-text="${escapeHTML(output)}" aria-label="Copy command output">Copy</button>` : '';
-    return `<div class="terminal-block ${ok ? '' : 'terminal-error'}"><div class="terminal-prompt"><span class="terminal-ps1">$</span><span class="terminal-cmd">${escapeHTML(cmd)}</span><span class="terminal-exit ${ok ? 'exit-ok' : 'exit-fail'}">${escapeHTML(String(exitCode))}</span>${result.durationMs != null ? `<span class="terminal-duration">${escapeHTML(duration(result.durationMs))}</span>` : ''}${copyBtn}</div>${output ? `<pre class="terminal-output">${ansi}</pre>` : ''}</div>`;
-  }).join('')}</div>` : '<div class="panel-empty"><div><h3>No commands yet.</h3><p>Shell commands executed by the agent appear here.</p><button type="button" class="button button-secondary" data-command-settings>Command settings</button></div></div>';
+  const panel = $('#agent-output');
+  if (panel) {
+    const nextHtml = commands.length ? `<div class="terminal-emulator" role="log" aria-label="Terminal output">${commands.map(op => {
+      const result = op.result || {};
+      const cmd = op.args?.command || 'command';
+      const exitCode = result.exitCode ?? '?';
+      const ok = exitCode === 0;
+      const stdout = result.stdout || '';
+      const stderr = result.stderr || '';
+      const errMsg = result.error?.message || '';
+      const output = [stdout, stderr, errMsg].filter(Boolean).join('\n') || (op.status === 'dispatching' ? 'Running…' : '');
+      const ansi = typeof ansiToHtml === 'function' ? ansiToHtml(output) : escapeHTML(output);
+      const plainOutput = output.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+      const tailOutput = plainOutput.length > 600 ? plainOutput.slice(-600) : plainOutput;
+      const rerunBtn = `<button type="button" class="terminal-action-btn" data-cmd-rerun="${escapeHTML(cmd)}" title="Queue this command in composer to re-run" aria-label="Re-run command">↻ Re-run</button>`;
+      const fixBtn = !ok && op.status !== 'dispatching'
+        ? `<button type="button" class="terminal-action-btn terminal-fix-btn" data-cmd-fix="${escapeHTML(cmd)}" data-cmd-exit="${escapeHTML(String(exitCode))}" data-cmd-output="${escapeHTML(tailOutput)}" title="Send this failing command and output to the agent to fix" aria-label="Fix failing command with agent">✦ Fix</button>`
+        : '';
+      const copyBtn = output ? `<button type="button" class="terminal-copy-btn" data-copy-text="${escapeHTML(plainOutput)}" aria-label="Copy command output">Copy</button>` : '';
+      return `<div class="terminal-block ${ok ? '' : 'terminal-error'}"><div class="terminal-prompt"><span class="terminal-ps1">$</span><span class="terminal-cmd">${escapeHTML(cmd)}</span><span class="terminal-exit ${ok ? 'exit-ok' : 'exit-fail'}">${escapeHTML(String(exitCode))}</span>${result.durationMs != null ? `<span class="terminal-duration">${escapeHTML(duration(result.durationMs))}</span>` : ''}${fixBtn}${rerunBtn}${copyBtn}</div>${output ? `<pre class="terminal-output">${ansi}</pre>` : ''}</div>`;
+    }).join('')}</div>` : '<div class="panel-empty"><div><h3>No commands yet.</h3><p>Shell commands executed by the agent appear here.</p><button type="button" class="button button-secondary" data-command-settings>Command settings</button></div></div>';
+    if (!ACTIVE.has(task?.status)) {
+      panel.querySelectorAll('.terminal-live-block').forEach(el => el.remove());
+    } else {
+      panel.querySelectorAll('.terminal-live-block').forEach(el => {
+        if (el.dataset.taskId && el.dataset.taskId !== task?.id) el.remove();
+      });
+    }
+    if (panel.dataset.lastHtml !== nextHtml) {
+      const candidateLive = ACTIVE.has(task?.status) ? panel.querySelector('.terminal-live-block') : null;
+      const liveBlock = candidateLive && (!candidateLive.dataset.taskId || candidateLive.dataset.taskId === task?.id) ? candidateLive : null;
+      if (candidateLive) candidateLive.remove();
+      panel.dataset.lastHtml = nextHtml;
+      panel.innerHTML = nextHtml;
+      if (liveBlock) {
+        let emu = panel.querySelector('.terminal-emulator');
+        if (!emu) {
+          panel.innerHTML = '<div class="terminal-emulator" role="log" aria-label="Terminal output"></div>';
+          emu = panel.querySelector('.terminal-emulator');
+        }
+        emu?.append(liveBlock);
+      }
+    }
+  }
   if ($('#command-count')) setText('#command-count', commands.length);
   if ($('#settings-dialog').open) {
     syncSettingsLocks();
@@ -914,17 +1485,63 @@ function renderTaskSettings(task) {
 
 function rulesSignature(rules) {
   if (!Array.isArray(rules)) return '[]';
-  return JSON.stringify(rules.map(r => ({ tool: r.tool, pattern: r.pattern || '', action: r.action })));
+  return JSON.stringify(rules.map(r => ({ tool: r.tool, pattern: r.pattern || '', action: r.action, argsHash: r.argsHash || '', routine: r.routine === true })));
+}
+
+function workspacePermissionChoices() {
+  return [
+    { id: 'review', icon: '◎', label: 'Review', badge: 'Strict', badgeClass: 'risk-strict', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
+    { id: 'balanced', icon: '⛨', label: 'Balanced', badge: 'Default', badgeClass: 'risk-balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
+    { id: 'auto', icon: '✦', label: 'Overseer', badge: 'AI Screened', badgeClass: 'risk-elevated', desc: 'Auto-allows edits and safe offline commands; Overseer AI screens other shell commands, deletes, fetches, browser actions and integrations.' },
+    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', badgeClass: 'risk-high', desc: 'Runs edits and workspace commands automatically without confirmation prompts (hard security protections still apply).' },
+  ];
 }
 
 const PERMISSION_PRESET_LABELS = Object.freeze({
-  permissive: 'Permissive',
-  auto: 'Auto (AI Judge)',
-  acceptEdits: 'Accept Edits',
-  safe: 'Safe Guardrails',
-  default: 'Ask Everything',
-  dontAsk: 'Don’t Ask (CI)',
+  ...Object.fromEntries(workspacePermissionChoices().map(c => [c.id, c.label])),
+  permissive: 'YOLO',
+  auto: 'Overseer',
+  acceptEdits: 'Auto-Edit',
+  safe: 'Ask Shell & Deletes',
+  default: 'Ask Every Action',
+  dontAsk: 'Headless CI',
 });
+
+function setupPermissionSelection(rules) {
+  const tail = rules.slice(-2);
+  const override = ['ask', 'deny'].includes(tail[0]?.action) && tail[1]?.action === tail[0].action
+    && tail[0].tool === 'web.*' && tail[1].tool === 'browser.*'
+    && tail.every(rule => !rule.pattern && !rule.argsHash && rule.reason === 'Setup · Web & browser tools');
+  const preset = detectPermissionPreset(override ? rules.slice(0, -2) : rules);
+  return { preset, web: override && preset !== 'custom' ? tail[0].action : 'preset' };
+}
+
+// Classify for display only. Runtime grants sit after prompts but before
+// matching denies, so neither a prefix nor a suffix identifies the preset.
+function permissionSelection(rules) {
+  const base = rules.filter(r => !(r.action === 'allow' && (
+    (r.argsHash && r.reason === 'Approved exact arguments for this task') ||
+    (r.pattern && /^Approved ".+" for this task$/.test(r.reason))
+  )));
+  const grants = rules.length - base.length;
+  if (!grants) {
+    const selection = setupPermissionSelection(rules);
+    return { ...selection, grants, webRules: selection.web === 'preset' ? [] : rules.slice(-2) };
+  }
+  // A saved shell grant can move hard shell denies behind the web pair.
+  const webRules = base.filter(r => r.reason === 'Setup · Web & browser tools');
+  const ordered = [...base.filter(r => r.reason !== 'Setup · Web & browser tools'), ...webRules];
+  const selection = setupPermissionSelection(ordered);
+  return { ...selection, grants, webRules: selection.web === 'preset' ? [] : webRules };
+}
+
+function permissionSummary(rules) {
+  if (!Array.isArray(rules)) return 'Unavailable';
+  const { preset, web, grants } = permissionSelection(rules);
+  return (PERMISSION_PRESET_LABELS[preset] || `Custom (${rules.length})`) +
+    (web === 'deny' ? ' · Web blocked' : web === 'ask' ? ' · Ask for web' : '') +
+    (grants ? ` · ${grants} grant${grants === 1 ? '' : 's'}` : '');
+}
 
 function detectPermissionPreset(rules) {
   if (!Array.isArray(rules) || rules.length === 0) return 'permissive';
@@ -933,7 +1550,7 @@ function detectPermissionPreset(rules) {
     : (state.permissions?.presets || {});
   const defaultSafe = globalPermissionsState.defaultSafePreset || state.permissions?.defaultSafePreset || null;
   const sig = rulesSignature(rules);
-  for (const key of ['auto', 'acceptEdits', 'safe', 'default', 'dontAsk']) {
+  for (const key of Object.keys(PERMISSION_PRESET_LABELS)) {
     const candidate = presets[key] || (key === 'safe' ? defaultSafe : null);
     if (Array.isArray(candidate) && candidate.length && sig === rulesSignature(candidate)) return key;
   }
@@ -950,37 +1567,55 @@ function activePermissionRulesForScope() {
 
 function renderPermissionsSection() {
   const { task, hasTaskOverride, rules: activeRules } = activePermissionRulesForScope();
-  const preset = detectPermissionPreset(activeRules);
+  const { preset } = permissionSelection(activeRules);
+  if (typeof renderBoundarySummary === 'function') renderBoundarySummary();
 
-  setText('#permission-gate-scope-note', task
+  const ovState = overseerData || state.overseer || null;
+  const ovReady = Boolean(ovState?.ready);
+  const ovProviderId = ovState?.settings?.providerId || '';
+  const ovProvider = ovProviderId && typeof providerById === 'function' ? providerById(ovProviderId) : null;
+  const ovIsCli = Boolean(ovProvider && ['antigravity-cli', 'codex', 'claude', 'gemini-cli', 'copilot-cli', 'grok-cli'].includes(ovProvider.kind));
+  const baseScopeNote = task
     ? (hasTaskOverride ? 'Custom rules override global defaults for this chat.' : 'Inheriting global defaults. Select a preset or add a rule to override for this chat.')
-    : 'Default permission rules applied to all new conversations.');
-  setText('#permission-gate-badge', PERMISSION_PRESET_LABELS[preset] || `Custom (${activeRules.length})`);
+    : 'Applies to new chats and existing chats that inherit defaults.';
+  const autoOverseerHint = ['auto', 'autonomous'].includes(preset)
+    ? (!ovReady
+      ? ' Overseer mode requires an Overseer model to be enabled (Agent behavior or sidebar Overseer); otherwise screened actions pause for manual confirmation.'
+      : ovIsCli
+        ? ' Note: your Overseer is a CLI model (10–18s per screened action) — a fast API or local model makes Overseer mode feel instant.'
+        : '')
+    : '';
+  setText('#permission-gate-scope-note', `${baseScopeNote}${autoOverseerHint}`);
+  setText('#permission-gate-badge', permissionSummary(activeRules));
 
+  const visualPreset = preset === 'autonomous' ? 'auto' : preset === 'default' ? 'review' : (preset === 'safe' || preset === 'acceptEdits') ? 'balanced' : preset;
   $$('[data-permission-preset]').forEach(btn => {
-    const active = btn.dataset.permissionPreset === preset;
+    const active = btn.dataset.permissionPreset === visualPreset;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
 
   const list = $('#permission-rules-list');
   if (!list) return;
-  if (!activeRules.length) {
-    list.innerHTML = '<p class="field-help permission-rules-empty">No blocking rules active — allowed tools execute automatically.</p>';
-    return;
+  const nextListHtml = !activeRules.length
+    ? '<p class="field-help permission-rules-empty">No blocking rules active — allowed tools execute automatically.</p>'
+    : `<ul class="permission-rule-items">${activeRules.map((rule, idx) => {
+        const action = String(rule.action || 'ask').toLowerCase();
+        return `<li class="permission-rule-item"><span class="perm-action-pill perm-action-${escapeHTML(action)}">${escapeHTML(action.toUpperCase())}</span><code class="perm-rule-tool">${escapeHTML(rule.tool)}</code>${rule.pattern ? `<code class="perm-rule-pattern">${escapeHTML(rule.pattern)}</code>` : ''}${rule.reason ? `<span class="perm-rule-reason">${escapeHTML(rule.reason)}</span>` : ''}<button type="button" class="icon-button perm-rule-del" data-delete-perm-rule="${idx}" aria-label="Remove rule" title="Remove rule">×</button></li>`;
+      }).join('')}</ul>`;
+  if (list.dataset.lastHtml !== nextListHtml) {
+    list.dataset.lastHtml = nextListHtml;
+    list.innerHTML = nextListHtml;
   }
-  list.innerHTML = `<ul class="permission-rule-items">${activeRules.map((rule, idx) => {
-    const action = String(rule.action || 'ask').toLowerCase();
-    return `<li class="permission-rule-item"><span class="perm-action-pill perm-action-${escapeHTML(action)}">${escapeHTML(action.toUpperCase())}</span><code class="perm-rule-tool">${escapeHTML(rule.tool)}</code>${rule.pattern ? `<code class="perm-rule-pattern">${escapeHTML(rule.pattern)}</code>` : ''}${rule.reason ? `<span class="perm-rule-reason">${escapeHTML(rule.reason)}</span>` : ''}<button type="button" class="icon-button perm-rule-del" data-delete-perm-rule="${idx}" aria-label="Remove rule" title="Remove rule">×</button></li>`;
-  }).join('')}</ul>`;
 }
 
 async function saveCustomPermissionRules(nextRules, toastMsg) {
-  if (settingsBusy) return;
+  if (settingsBusy) return false;
   const task = settingsTask();
   settingsBusy = true;
   syncSettingsLocks();
   settingsFeedback('Saving permission rules…');
+  let saved = false;
   try {
     if (task) {
       const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/permissions`, {
@@ -996,6 +1631,7 @@ async function saveCustomPermissionRules(nextRules, toastMsg) {
       globalPermissionsState = updated;
       state.permissions = updated;
     }
+    saved = true;
     settingsFeedback(toastMsg || 'Permission rules saved.');
     toast(toastMsg || 'Permission rules saved.');
   } catch (error) {
@@ -1007,6 +1643,7 @@ async function saveCustomPermissionRules(nextRules, toastMsg) {
     renderPermissionsSection();
     renderComposer();
   }
+  return saved;
 }
 
 async function loadPermissionsSettings() {
@@ -1023,6 +1660,18 @@ async function loadPermissionsSettings() {
 async function applyPermissionPreset(preset, explicitTask = undefined) {
   if (settingsBusy || !Object.hasOwn(PERMISSION_PRESET_LABELS, preset)) return;
   const task = explicitTask !== undefined ? explicitTask : settingsTask();
+  const global = state.permissions || globalPermissionsState;
+  const rules = task?.permissionRules ?? global?.rules;
+  if (!Array.isArray(rules) || !Array.isArray(global?.presets?.[preset])) return;
+  const { preset: previous, webRules, grants } = permissionSelection(rules);
+  if ((previous === 'custom' || grants) && !await confirmModal({
+    title: grants ? 'Replace rules and clear saved grants?' : 'Replace custom permission rules?',
+    message: task ? 'This replaces the rules for this conversation, including custom blocks.' :
+      'This replaces custom rules for all chats that inherit defaults, including existing chats.',
+    confirmLabel: 'Replace rules', danger: true,
+  })) return;
+  // Web access is independent of the tool preset in first-run setup.
+  const body = JSON.stringify(webRules.length ? { rules: [...global.presets[preset], ...webRules] } : { preset });
   settingsBusy = true;
   syncSettingsLocks();
   settingsFeedback('Saving permission preset…');
@@ -1030,20 +1679,29 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
     if (task) {
       const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/permissions`, {
         method: 'PATCH',
-        body: JSON.stringify({ preset }),
+        body,
       });
       if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
     } else {
       const updated = await api('/api/permissions', {
         method: 'PATCH',
-        body: JSON.stringify({ preset }),
+        body,
       });
       globalPermissionsState = updated;
       state.permissions = updated;
     }
     const label = PERMISSION_PRESET_LABELS[preset] || preset;
-    settingsFeedback(`Permission gate set to ${label}.`);
-    toast(`Permission gate: ${label}`);
+    const ovState = overseerData || state.overseer || null;
+    if (preset === 'autonomous' && !ovState?.ready) {
+      settingsFeedback('Autonomous is on. You’ll review external actions until an Overseer is connected.');
+      toast('Autonomous · You review external actions');
+    } else if (preset === 'auto' && !ovState?.ready) {
+      settingsFeedback('Permission gate set to Overseer — enable an Overseer model in Agent behavior for automatic risk judging.');
+      toast('Overseer mode active (enable an Overseer model in Agent behavior to auto-approve)');
+    } else {
+      settingsFeedback(`Permission gate set to ${label}.`);
+      toast(`Permission gate: ${label}`);
+    }
   } catch (error) {
     settingsFeedback(error.message, true);
     toast(error.message);
@@ -1056,25 +1714,51 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
 }
 
 async function cyclePermissionMode() {
-  const order = ['safe', 'acceptEdits', 'default'];
+  const order = workspacePermissionChoices().map(c => c.id);
   const task = selectedData?.task || null;
+  if (selectedId && task?.id !== selectedId) return;
   const baseGlobal = state.permissions || globalPermissionsState;
   const activeRules = task && Array.isArray(task.permissionRules)
     ? task.permissionRules
     : (Array.isArray(baseGlobal?.rules) ? baseGlobal.rules : []);
-  const current = detectPermissionPreset(activeRules);
+  const { preset: current } = permissionSelection(activeRules);
   const idx = order.indexOf(current);
   const next = order[(idx + 1) % order.length];
   await applyPermissionPreset(next, task);
 }
 
+let memoryLoadSeq = 0;
+let skillsLoadSeq = 0;
+
+const memoryUiState = {
+  kind: 'all',
+  scope: 'all',
+  status: 'all',
+  editingId: null,
+  selectedIds: new Set(),
+  lastOverview: null,
+  offset: 0,
+  filterKey: null,
+};
+
 async function loadMemorySettings(queryOverride) {
+  const seq = ++memoryLoadSeq;
   const input = $('#memory-search');
   if (typeof queryOverride === 'string' && input) input.value = queryOverride;
   const q = (input?.value || '').trim();
   const params = new URLSearchParams();
   if (q) params.set('q', q);
-  if (selectedId) params.set('taskId', selectedId);
+  if (memoryUiState.scope && memoryUiState.scope !== 'all') params.set('scope', memoryUiState.scope);
+  if (memoryUiState.kind && memoryUiState.kind !== 'all') params.set('kind', memoryUiState.kind);
+  if (memoryUiState.status && memoryUiState.status !== 'all') params.set('status', memoryUiState.status);
+  const filterKey = params.toString();
+  if (filterKey !== memoryUiState.filterKey) {
+    memoryUiState.filterKey = filterKey;
+    memoryUiState.offset = 0;
+    memoryUiState.selectedIds.clear();
+    memoryUiState.editingId = null;
+  }
+  if (memoryUiState.offset > 0) params.set('offset', String(memoryUiState.offset));
   const scopeSelect = $('#memory-scope');
   if (scopeSelect) {
     const projectOption = $('option[value="project"]', scopeSelect);
@@ -1085,8 +1769,20 @@ async function loadMemorySettings(queryOverride) {
     if (!selectedId && scopeSelect.value === 'project') scopeSelect.value = 'global';
   }
   try {
-    const res = await api(`/api/memory${params.toString() ? `?${params.toString()}` : ''}`);
+    const res = await api(`/api/memory/overview${params.toString() ? `?${params.toString()}` : ''}`);
+    if (seq !== memoryLoadSeq) return;
+    memoryUiState.lastOverview = res;
     const memories = Array.isArray(res.memories) ? res.memories : [];
+    if (!memories.length && memoryUiState.offset > 0) {
+      memoryUiState.offset = 0;
+      memoryUiState.selectedIds.clear();
+      return loadMemorySettings();
+    }
+    const stats = res.stats || { total: 0, activeCount: 0, mutedCount: 0, pinnedCount: 0, byKind: {}, estimatedTokens: 0 };
+    const policy = res.policy || { autoCapture: {}, neverRememberPatterns: [] };
+    const scopes = Array.isArray(res.scopes) ? res.scopes : [];
+    const vault = res.dataVault || {};
+
     const fileEl = $('#memory-file-path');
     if (fileEl) {
       const shortName = res.memoryFile ? res.memoryFile.split(/[\\/]/).slice(-2).join('/') : 'memory.md';
@@ -1095,26 +1791,176 @@ async function loadMemorySettings(queryOverride) {
     }
     const list = $('#memory-list');
     if (!list) return;
-    if (!memories.length) {
-      list.innerHTML = `<p class="field-help">${q ? 'No matching memories found.' : 'No saved memories yet. Use /remember &lt;note&gt; or Add memory below.'}</p>`;
-      return;
-    }
-    list.innerHTML = memories.map(mem => {
-      const isProject = typeof mem.scope === 'string' && mem.scope.startsWith('project:');
-      const scopeText = isProject ? `Project · ${mem.scope.slice('project:'.length).split(/[\\/]/).filter(Boolean).at(-1) || 'workspace'}` : 'Global';
-      const tagsHtml = Array.isArray(mem.tags) && mem.tags.length
-        ? `<div class="memory-tags">${mem.tags.map(t => `<span class="memory-tag">${escapeHTML(t)}</span>`).join('')}</div>`
-        : '';
-      return `<article class="memory-card"><div class="memory-card-top"><strong>${escapeHTML(mem.title)}</strong><span class="meta-chip ${isProject ? 'memory-scope-project' : 'memory-scope-global'}">${escapeHTML(scopeText)}</span><button type="button" class="button button-quiet memory-delete-btn" data-delete-memory="${escapeHTML(mem.id)}" aria-label="Delete memory ${escapeHTML(mem.title)}">Delete</button></div><p class="memory-card-body">${escapeHTML(mem.content)}</p><div class="memory-card-meta">${tagsHtml}<time title="${escapeHTML(mem.updatedAt)}">${escapeHTML(shortDate(mem.updatedAt))}</time></div></article>`;
-    }).join('');
+
+    const kindDefs = [
+      ['all', 'All', stats.total],
+      ['preference', 'Preferences', stats.byKind?.preference || 0],
+      ['convention', 'Conventions', stats.byKind?.convention || 0],
+      ['decision', 'Decisions', stats.byKind?.decision || 0],
+      ['fact', 'Facts', stats.byKind?.fact || 0],
+      ['episode', 'Episodes', stats.byKind?.episode || 0],
+    ];
+
+    const selectedCount = memoryUiState.selectedIds.size;
+    const emptyLibrary = !filterKey && !stats.total && !memories.length;
+    const commandHeader = `
+      ${res.recallStatus?.state === 'degraded' ? '<p class="field-help" role="status">Some memory recall is temporarily unavailable. The last response may have used incomplete context.</p>' : ''}
+      ${res.recallStatus?.state === 'indexing' ? '<p class="field-help" role="status">Updating conversation recall in the background. Older chats may take a moment to appear.</p>' : ''}
+      <div class="mem-cc-strip">
+        <div class="mem-cc-chips${emptyLibrary ? ' hidden' : ''}" role="group" aria-label="Filter by memory category">
+          ${kindDefs.map(([k, label, cnt]) => `<button type="button" class="mem-chip-btn ${memoryUiState.kind === k && memoryUiState.status === 'all' ? 'is-active' : ''}" data-mem-filter-kind="${k}">${escapeHTML(label)} <span>${cnt}</span></button>`).join('')}
+          <button type="button" class="mem-chip-btn ${memoryUiState.status === 'pinned' ? 'is-active' : ''}" data-mem-filter-status="pinned">★ Pinned <span>${stats.pinnedCount || 0}</span></button>
+          <button type="button" class="mem-chip-btn ${memoryUiState.status === 'muted' ? 'is-active' : ''}" data-mem-filter-status="muted">Muted <span>${stats.mutedCount || 0}</span></button>
+        </div>
+        <div class="mem-cc-meta-row${emptyLibrary ? ' hidden' : ''}">
+          <select class="mem-scope-select" id="mem-cc-scope-filter" aria-label="Filter by scope">
+            <option value="all" ${memoryUiState.scope === 'all' ? 'selected' : ''}>All scopes (${stats.total})</option>
+            ${scopes.map(s => `<option value="${escapeHTML(s.scope)}" ${memoryUiState.scope === s.scope ? 'selected' : ''}>${escapeHTML(s.label)} (${s.count})</option>`).join('')}
+          </select>
+          <span class="meta-chip" title="Estimated size of this example block; actual recall depends on the chat and its memory mode">~${stats.estimatedTokens || 0} preview tokens</span>
+          ${q ? '<button type="button" class="button button-quiet" data-clear-memory-search>Clear search</button>' : ''}
+        </div>
+        <details class="mem-cc-disclosure">
+          <summary>Memory preview &amp; automatic saving</summary>
+          <div class="mem-cc-drawer">
+            <div class="mem-cc-block">
+              <strong>Example memory block</strong>
+              <p class="field-help">Actual recall depends on the chat, project scope, and memory mode. Inspect the chat prompt to see its selected memories.</p>
+              <pre class="mem-cc-pre">${escapeHTML(res.promptPreview || '(No active memories)')}</pre>
+            </div>
+            <div class="mem-cc-block">
+              <strong>What can be auto-remembered</strong>
+              <div class="mem-capture-row">
+                ${['preference', 'convention', 'decision', 'fact', 'episode'].map(k => `
+                  <label class="mem-capture-toggle">
+                    <input type="checkbox" data-mem-autocapture="${k}" ${policy.autoCapture?.[k] !== false ? 'checked' : ''}>
+                    <span>${escapeHTML(k)}</span>
+                  </label>
+                `).join('')}
+              </div>
+              <div class="mem-never-row">
+                <input type="text" id="mem-never-input" placeholder="Never remember keywords (comma-separated, e.g. client-x, secret-proj)" value="${escapeHTML((policy.neverRememberPatterns || []).join(', '))}">
+                <button type="button" class="button button-quiet" data-mem-save-policy>Save Rules</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    `;
+
+    const bulkBar = selectedCount > 0 ? `
+      <div class="mem-bulk-bar">
+        <span><strong>${selectedCount}</strong> selected</span>
+        <div class="mem-bulk-actions">
+          <button type="button" class="button button-quiet" data-mem-bulk="pin">★ Pin</button>
+          <button type="button" class="button button-quiet" data-mem-bulk="mute">Mute</button>
+          <button type="button" class="button button-quiet" data-mem-bulk="unmute">Unmute</button>
+          <button type="button" class="button button-quiet" data-mem-bulk="delete">Delete</button>
+          <button type="button" class="button button-quiet" data-mem-bulk-clear>Clear</button>
+        </div>
+      </div>
+    ` : '';
+
+    const cardsHtml = !memories.length
+      ? `<p class="field-help">${filterKey ? 'No memories match these filters.' : 'No saved memories yet.'}</p>`
+      : memories.map(mem => {
+          const isProject = typeof mem.scope === 'string' && mem.scope.startsWith('project:');
+          const scopeText = isProject ? `Project · ${mem.scope.slice('project:'.length).split(/[\\/]/).filter(Boolean).at(-1) || 'workspace'}` : 'Global';
+          const isEditing = memoryUiState.editingId === mem.id;
+          const isChecked = memoryUiState.selectedIds.has(mem.id);
+          const tagsHtml = Array.isArray(mem.tags) && mem.tags.length
+            ? `<div class="memory-tags">${mem.tags.map(t => `<span class="memory-tag">${escapeHTML(t)}</span>`).join('')}</div>`
+            : '';
+
+          if (isEditing) {
+            return `
+              <article class="memory-card is-editing" data-mem-edit-card="${escapeHTML(mem.id)}">
+                <div class="two-fields">
+                  <input type="text" class="mem-edit-title" maxlength="120" value="${escapeHTML(mem.title)}" aria-label="Edit title">
+                  <select class="mem-edit-kind" aria-label="Edit category">
+                    ${['preference', 'convention', 'decision', 'fact', 'episode'].map(k => `<option value="${k}" ${mem.kind === k ? 'selected' : ''}>${k}</option>`).join('')}
+                  </select>
+                </div>
+                <textarea class="mem-edit-content" rows="3" maxlength="4000" aria-label="Edit content">${escapeHTML(mem.content)}</textarea>
+                <input type="text" class="mem-edit-tags" maxlength="240" value="${escapeHTML((mem.tags || []).join(', '))}" placeholder="tags, comma-separated" aria-label="Edit tags">
+                <div class="mem-edit-actions">
+                  <button type="button" class="button button-primary" data-mem-save-edit="${escapeHTML(mem.id)}">Save</button>
+                  <button type="button" class="button button-quiet" data-mem-cancel-edit>Cancel</button>
+                </div>
+              </article>
+            `;
+          }
+
+          return `
+            <article class="memory-card ${mem.muted ? 'is-muted' : ''} ${mem.pinned ? 'is-pinned' : ''}">
+              <div class="memory-card-top">
+                <label class="mem-select-box"><input type="checkbox" data-mem-select="${escapeHTML(mem.id)}" ${isChecked ? 'checked' : ''} aria-label="Select ${escapeHTML(mem.title)}"></label>
+                <strong>${escapeHTML(mem.title)}</strong>
+                <span class="meta-chip">${escapeHTML(mem.kind || 'fact')}</span>
+                <span class="meta-chip ${isProject ? 'memory-scope-project' : 'memory-scope-global'}">${escapeHTML(scopeText)}</span>
+                ${mem.pinned ? '<span class="meta-chip mem-chip-pin">★ Pinned</span>' : ''}
+                ${mem.muted ? '<span class="meta-chip mem-chip-mute">Muted</span>' : ''}
+                <div class="mem-card-actions">
+                  <button type="button" class="button button-quiet mem-act-btn" data-mem-toggle-pin="${escapeHTML(mem.id)}" data-mem-pinned="${mem.pinned ? '1' : '0'}" title="${mem.pinned ? 'Unpin memory' : 'Prioritize this memory when recall is enabled'}">${mem.pinned ? 'Unpin' : 'Pin'}</button>
+                  <button type="button" class="button button-quiet mem-act-btn" data-mem-toggle-mute="${escapeHTML(mem.id)}" data-mem-muted="${mem.muted ? '1' : '0'}" title="${mem.muted ? 'Unmute memory' : 'Mute (keep locally, never inject)'}">${mem.muted ? 'Unmute' : 'Mute'}</button>
+                  <button type="button" class="button button-quiet mem-act-btn" data-mem-edit="${escapeHTML(mem.id)}">Edit</button>
+                  <button type="button" class="button button-quiet memory-delete-btn" data-delete-memory="${escapeHTML(mem.id)}" aria-label="Delete memory ${escapeHTML(mem.title)}">Delete</button>
+                </div>
+              </div>
+              <p class="memory-card-body">${escapeHTML(mem.content)}</p>
+              <div class="memory-card-meta">
+                ${tagsHtml}
+                <span class="mem-recall-note">Recalled ${Number(mem.accessCount || 0)}×</span>
+                <time title="${escapeHTML(mem.updatedAt)}">${escapeHTML(shortDate(mem.updatedAt))}</time>
+              </div>
+            </article>
+          `;
+        }).join('');
+
+    const vaultFooter = `
+      <div class="mem-vault-bar">
+        <div class="mem-vault-counts">
+          <strong>Your Local Data:</strong>
+          <span>${vault.memoriesCount ?? stats.total} memories</span>
+          <span>· ${vault.tasksCount ?? 0} threads</span>
+          <span>· ${vault.twinSamples ?? 0} twin samples</span>
+          <span>· ${vault.dreamsCount ?? 0} dreams</span>
+        </div>
+        <div class="mem-vault-actions">
+          <button type="button" class="button button-quiet" data-consolidate-memory title="Merge duplicate or stale memories cleanly">Consolidate</button>
+          <a class="button button-quiet" href="/api/memory/export?format=json" download="godmode-memories.json">Active notes · JSON</a>
+          <a class="button button-quiet" href="/api/memory/export?format=md" download="godmode-memories.md">Active notes · MD</a>
+        </div>
+      </div>
+      <details class="setup-other"><summary>Storage &amp; portable export</summary>
+        <p class="field-help">Chats and notes are stored in plaintext at <code>${escapeHTML(vault.directory || 'your configured data directory')}</code>.
+        ${vault.protection === 'owner-only-posix' ? 'Restricted file modes are checked at startup; operating system ACLs also apply.' : 'Protection depends on your operating system account and directory permissions.'}
+        Use disk encryption for protection when your device is off. This is separate from OS credential storage.</p>
+        <p class="field-help">Download every saved chat’s event history (including rewound events) and active or archived notes as JSON Lines. Content may include secrets you supplied. Credential stores, settings and workspace files are excluded. Pause active work for a stable export; check the final completion record. This is a portable copy, not a full restore backup. Downloaded copies are outside Delete Saved Data.</p>
+        <a class="button button-secondary" href="/api/privacy/export" download="godmode-chats-and-notes.jsonl">Download chats &amp; notes</a>
+      </details>
+    `;
+
+    const pageOffset = Number(res.offset) || 0;
+    const matchingCount = Number(res.matchingCount) || memories.length;
+    const pageControls = matchingCount > memories.length ? `
+      <div class="mem-cc-meta-row" role="group" aria-label="Memory library pages">
+        <span class="field-help">Showing ${pageOffset + 1}–${pageOffset + memories.length} of ${matchingCount} matching memories</span>
+        <button type="button" class="button button-quiet" data-mem-page-offset="${Math.max(0, pageOffset - (Number(res.limit) || 100))}" ${pageOffset === 0 ? 'disabled' : ''}>Previous page</button>
+        <button type="button" class="button button-quiet" data-mem-page-offset="${res.nextOffset ?? pageOffset}" ${res.nextOffset == null ? 'disabled' : ''}>Next page</button>
+      </div>` : '';
+    list.innerHTML = commandHeader + pageControls + bulkBar + cardsHtml + vaultFooter;
   } catch (error) {
+    if (seq !== memoryLoadSeq) return;
     setText('#memory-list', error.message);
   }
 }
 
 async function loadSkillsSettings() {
+  const seq = ++skillsLoadSeq;
   try {
     const skills = typeof loadSkills === 'function' ? await loadSkills(selectedId) : (await api(`/api/skills${selectedId ? `?taskId=${encodeURIComponent(selectedId)}` : ''}`)).skills || [];
+    if (seq !== skillsLoadSeq) return;
     const list = $('#skills-list');
     if (!list) return;
     if (!skills.length) {
@@ -1127,9 +1973,159 @@ async function loadSkillsSettings() {
       return `<article class="skill-card"><div class="skill-card-top"><code class="skill-command">${escapeHTML(skill.command || `/${skill.name}`)}</code><span class="meta-chip ${skill.scope === 'project' ? 'skill-scope-project' : ''}">${escapeHTML(scopeLabel)}</span>${skill.mode ? `<span class="meta-chip">${escapeHTML(skill.mode)}</span>` : ''}${deletable ? `<button type="button" class="button button-quiet memory-delete-btn" data-delete-skill="${escapeHTML(skill.name)}" aria-label="Delete skill ${escapeHTML(skill.name)}">Delete</button>` : `<span class="skill-source-note">${escapeHTML(skill.source || '')}</span>`}</div>${skill.description ? `<p class="skill-card-desc">${escapeHTML(skill.description)}</p>` : ''}<details class="skill-body-preview"><summary>Instructions</summary><pre>${escapeHTML(skill.body || '')}</pre></details></article>`;
     }).join('');
   } catch (error) {
+    if (seq !== skillsLoadSeq) return;
     setText('#skills-list', error.message);
   }
 }
+
+$('#memory-list')?.addEventListener('change', async event => {
+  if (event.target.id === 'mem-cc-scope-filter') {
+    memoryUiState.scope = event.target.value || 'all';
+    await loadMemorySettings();
+    return;
+  }
+  const selBox = event.target.closest('[data-mem-select]');
+  if (selBox) {
+    const id = selBox.dataset.memSelect;
+    if (selBox.checked) memoryUiState.selectedIds.add(id);
+    else memoryUiState.selectedIds.delete(id);
+    await loadMemorySettings();
+    return;
+  }
+  const autoCap = event.target.closest('[data-mem-autocapture]');
+  if (autoCap) {
+    const kind = autoCap.dataset.memAutocapture;
+    try {
+      await api('/api/memory/policy', { method: 'PATCH', body: JSON.stringify({ autoCapture: { [kind]: Boolean(autoCap.checked) } }) });
+      toast(`Auto-remember for ${kind} ${autoCap.checked ? 'enabled' : 'paused'}.`);
+    } catch (err) {
+      toast(err?.message || 'Could not update capture policy.');
+    }
+  }
+});
+
+$('#memory-list')?.addEventListener('click', async event => {
+  const pageBtn = event.target.closest('[data-mem-page-offset]');
+  if (pageBtn && !pageBtn.disabled) {
+    memoryUiState.offset = Math.max(0, Number(pageBtn.dataset.memPageOffset) || 0);
+    memoryUiState.selectedIds.clear();
+    memoryUiState.editingId = null;
+    await loadMemorySettings();
+    return;
+  }
+  if (event.target.closest('[data-clear-memory-search]')) {
+    const inp = $('#memory-search');
+    if (inp) inp.value = '';
+    await loadMemorySettings('');
+    return;
+  }
+  const kindBtn = event.target.closest('[data-mem-filter-kind]');
+  if (kindBtn) {
+    memoryUiState.kind = kindBtn.dataset.memFilterKind || 'all';
+    memoryUiState.status = 'all';
+    await loadMemorySettings();
+    return;
+  }
+  const statusBtn = event.target.closest('[data-mem-filter-status]');
+  if (statusBtn) {
+    const next = statusBtn.dataset.memFilterStatus;
+    memoryUiState.status = memoryUiState.status === next ? 'all' : next;
+    memoryUiState.kind = 'all';
+    await loadMemorySettings();
+    return;
+  }
+  const pinBtn = event.target.closest('[data-mem-toggle-pin]');
+  if (pinBtn) {
+    const id = pinBtn.dataset.memTogglePin;
+    const pinned = pinBtn.dataset.memPinned === '1';
+    try {
+      await api(`/api/memory/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ pinned: !pinned }) });
+      toast(!pinned ? '★ Memory pinned for priority recall.' : 'Memory unpinned.');
+      await loadMemorySettings();
+    } catch (err) { toast(err?.message || 'Could not update pin.'); }
+    return;
+  }
+  const muteBtn = event.target.closest('[data-mem-toggle-mute]');
+  if (muteBtn) {
+    const id = muteBtn.dataset.memToggleMute;
+    const muted = muteBtn.dataset.memMuted === '1';
+    try {
+      await api(`/api/memory/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ muted: !muted }) });
+      toast(!muted ? 'Memory muted (kept locally, excluded from prompts).' : 'Memory unmuted.');
+      await loadMemorySettings();
+    } catch (err) { toast(err?.message || 'Could not update mute.'); }
+    return;
+  }
+  const editBtn = event.target.closest('[data-mem-edit]');
+  if (editBtn) {
+    memoryUiState.editingId = editBtn.dataset.memEdit;
+    await loadMemorySettings();
+    return;
+  }
+  if (event.target.closest('[data-mem-cancel-edit]')) {
+    memoryUiState.editingId = null;
+    await loadMemorySettings();
+    return;
+  }
+  const saveEditBtn = event.target.closest('[data-mem-save-edit]');
+  if (saveEditBtn) {
+    const id = saveEditBtn.dataset.memSaveEdit;
+    const card = saveEditBtn.closest('[data-mem-edit-card]');
+    const title = card?.querySelector('.mem-edit-title')?.value?.trim() || '';
+    const kind = card?.querySelector('.mem-edit-kind')?.value || 'fact';
+    const content = card?.querySelector('.mem-edit-content')?.value?.trim() || '';
+    const tags = (card?.querySelector('.mem-edit-tags')?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+    try {
+      await api(`/api/memory/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title, kind, content, tags }) });
+      memoryUiState.editingId = null;
+      toast('Memory updated.');
+      await loadMemorySettings();
+    } catch (err) { toast(err?.message || 'Could not save memory.'); }
+    return;
+  }
+  if (event.target.closest('[data-mem-save-policy]')) {
+    const raw = $('#mem-never-input')?.value || '';
+    const neverRememberPatterns = raw.split(',').map(s => s.trim()).filter(Boolean);
+    try {
+      await api('/api/memory/policy', { method: 'PATCH', body: JSON.stringify({ neverRememberPatterns }) });
+      toast('Saved Memory & Never-Remember rules.');
+      await loadMemorySettings();
+    } catch (err) { toast(err?.message || 'Could not save rules.'); }
+    return;
+  }
+  if (event.target.closest('[data-mem-bulk-clear]')) {
+    memoryUiState.selectedIds.clear();
+    await loadMemorySettings();
+    return;
+  }
+  const bulkBtn = event.target.closest('[data-mem-bulk]');
+  if (bulkBtn) {
+    const action = bulkBtn.dataset.memBulk;
+    const ids = [...memoryUiState.selectedIds];
+    try {
+      const res = await api('/api/memory/bulk', { method: 'POST', body: JSON.stringify({ ids, action }) });
+      memoryUiState.selectedIds.clear();
+      toast(`Bulk ${action}: ${res.affected || 0} memories updated.`);
+      await loadMemorySettings();
+    } catch (err) { toast(err?.message || 'Bulk action failed.'); }
+    return;
+  }
+  const consolidateBtn = event.target.closest('[data-consolidate-memory]');
+  if (consolidateBtn) {
+    consolidateBtn.disabled = true;
+    try {
+      const res = await api('/api/memory/consolidate', { method: 'POST', body: '{}' });
+      const merged = Number(res.mergedCount) || 0;
+      const archived = Number(res.archivedCount) || 0;
+      toast(merged || archived ? `Merged ${merged} duplicate memories; archived ${archived} stale memories.` : 'Memories are already clean and deduplicated.');
+      await loadMemorySettings();
+    } catch (err) {
+      toast(err?.message || 'Could not consolidate memories.');
+    } finally {
+      consolidateBtn.disabled = false;
+    }
+  }
+});
 
 function zdrBadgeClass(zdrClass) {
   if (zdrClass === 'local-only' || zdrClass === 'local-lan') return 'zdr-local';
@@ -1143,13 +2139,17 @@ function renderPrivacySettings(data) {
   const privacy = data || state.privacy;
   if (!privacy) return;
   state.privacy = privacy;
+  if (typeof renderBoundarySummary === 'function') renderBoundarySummary();
   const s = privacy.settings || {};
   const setChecked = (sel, val) => { const el = $(sel); if (el) el.checked = Boolean(val); };
   setChecked('#privacy-zdr-routing', s.zdrRouting !== false);
+  const privateNote = $('#private-mode-status');
+  if (privateNote) privateNote.hidden = !s.privateOnly;
   setChecked('#privacy-strict-zdr', s.strictZdr === true);
   setChecked('#privacy-local-only', s.localOnly === true);
   setChecked('#privacy-redact-secrets', s.redactOutboundSecrets !== false);
   setChecked('#privacy-ephemeral-session', s.ephemeralSession === true);
+  setChecked('#privacy-recall-other-chats', s.recallOtherChats !== false);
   const routingEl = $('#privacy-zdr-routing');
   if (routingEl) routingEl.disabled = Boolean(s.strictZdr);
   const activeProfile = s.securityProfile || (s.localOnly && s.strictZdr ? 'lockdown' : s.strictZdr && s.ephemeralSession ? 'hardened' : 'standard');
@@ -1158,13 +2158,21 @@ function renderPrivacySettings(data) {
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-pressed', String(on));
   });
-  setText('#security-profile-badge', activeProfile === 'lockdown' ? 'Airgap Lockdown' : activeProfile === 'hardened' ? 'Hardened' : 'Standard');
+  setText('#security-profile-badge', activeProfile === 'lockdown' ? 'Local Lockdown' : activeProfile === 'hardened' ? 'Hardened' : 'Standard');
   const allow = Array.isArray(s.scopeAllow) ? s.scopeAllow : [];
   const deny = Array.isArray(s.scopeDeny) ? s.scopeDeny : [];
   const allowEl = $('#privacy-scope-allow');
   const denyEl = $('#privacy-scope-deny');
-  if (allowEl && document.activeElement !== allowEl) allowEl.value = allow.join(', ');
-  if (denyEl && document.activeElement !== denyEl) denyEl.value = deny.join(', ');
+  if (allowEl && !allowEl.dataset.dirtyWired) {
+    allowEl.dataset.dirtyWired = '1';
+    allowEl.addEventListener('input', () => { allowEl.dataset.dirty = '1'; });
+  }
+  if (denyEl && !denyEl.dataset.dirtyWired) {
+    denyEl.dataset.dirtyWired = '1';
+    denyEl.addEventListener('input', () => { denyEl.dataset.dirty = '1'; });
+  }
+  if (allowEl && document.activeElement !== allowEl && allowEl.dataset.dirty !== '1') allowEl.value = allow.join(', ');
+  if (denyEl && document.activeElement !== denyEl && denyEl.dataset.dirty !== '1') denyEl.value = deny.join(', ');
   setText('#privacy-scope-badge', (allow.length || deny.length) ? `${allow.length} allow · ${deny.length} deny` : 'Unrestricted');
   if (typeof window.syncSecurityPostureChrome === 'function') window.syncSecurityPostureChrome(privacy);
 
@@ -1172,7 +2180,7 @@ function renderPrivacySettings(data) {
   if (provList) {
     const provs = (privacy.providers || []).filter(p => p.kind !== 'scripted');
     provList.innerHTML = provs.length
-      ? provs.map(p => `<div class="privacy-provider-row"><div class="privacy-provider-main"><strong>${escapeHTML(p.label || p.id)}</strong><span class="field-help">${escapeHTML(p.detail || '')}</span></div><div class="privacy-provider-badges"><span class="zdr-badge ${zdrBadgeClass(p.zdrClass)}">${escapeHTML(p.label ? (p.zdrClass === 'local-only' ? 'LOCAL ONLY' : p.zdrClass === 'local-lan' ? 'LOCAL LAN' : p.zdrClass === 'native-zdr' ? 'NATIVE ZDR' : p.zdrClass === 'zdr-enforced' ? 'ZDR ROUTED' : p.zdrClass === 'no-store' ? 'NO STORE' : 'PROVIDER TERMS') : 'UNKNOWN')}</span>${p.allowedByPolicy === false ? '<span class="zdr-badge zdr-blocked">BLOCKED</span>' : ''}</div></div>`).join('')
+      ? provs.map(p => `<div class="privacy-provider-row"><div class="privacy-provider-main"><strong>${escapeHTML(p.label || p.id)}</strong><span class="field-help">${escapeHTML(p.detail || '')}</span></div><div class="privacy-provider-badges"><span class="zdr-badge ${zdrBadgeClass(p.zdrClass)}">${escapeHTML(p.label ? (p.zdrClass === 'local-only' ? 'LOCAL ENDPOINT' : p.zdrClass === 'local-lan' ? 'LOCAL LAN' : p.zdrClass === 'native-zdr' ? 'NATIVE ZDR' : p.zdrClass === 'zdr-enforced' ? 'ZDR ROUTED' : p.zdrClass === 'no-store' ? 'NO STORE' : 'PROVIDER TERMS') : 'UNKNOWN')}</span>${p.allowedByPolicy === false ? '<span class="zdr-badge zdr-blocked">BLOCKED</span>' : ''}</div></div>`).join('')
       : '<p class="field-help">No live providers connected yet. Connect a local model, Venice, OpenRouter, or subscription in Settings → Models.</p>';
   }
 
@@ -1185,20 +2193,26 @@ function renderPrivacySettings(data) {
   }
 }
 
+let privacyReqSeq = 0;
 async function loadPrivacySettings() {
+  const seq = ++privacyReqSeq;
   try {
     const data = await api('/api/privacy');
+    if (seq !== privacyReqSeq) return;
     renderPrivacySettings(data);
   } catch (error) {
+    if (seq !== privacyReqSeq) return;
     settingsFeedback(error.message, true);
   }
 }
 
 async function updatePrivacySetting(key, value) {
+  const seq = ++privacyReqSeq;
   settingsFeedback('Saving privacy setting…');
   try {
     const payload = typeof key === 'object' ? key : { [key]: value };
     const data = await api('/api/privacy', { method: 'PATCH', body: JSON.stringify(payload) });
+    if (seq !== privacyReqSeq) return;
     if (data.permissions) {
       globalPermissionsState = data.permissions;
       state.permissions = data.permissions;
@@ -1208,19 +2222,25 @@ async function updatePrivacySetting(key, value) {
     updateSettingsNavBadges();
     if (typeof renderComposer === 'function') renderComposer();
     if (typeof loadOverseer === 'function') void loadOverseer();
+    if (typeof window.pollUpdateStatus === 'function') void window.pollUpdateStatus();
     if (selectedData?.task) renderTaskMetaStrip(selectedData.task);
     const keyLabels = {
       zdrRouting: 'ZDR request routing',
       strictZdr: 'Strict ZDR enforcement',
-      localOnly: 'Local-Only airgap',
+      localOnly: 'Local endpoints only',
       redactOutboundSecrets: 'Outbound secret scrubbing',
-      ephemeralSession: 'Ephemeral engagement (Burn Bag)',
+      ephemeralSession: 'Memory and learning paused',
+      recallOtherChats: 'Use other chats as context',
     };
     const label = payload.applyProfile
-      ? `Security posture set to ${payload.applyProfile === 'lockdown' ? 'Airgap Lockdown' : payload.applyProfile === 'hardened' ? 'Hardened (Red Team / Bounty)' : 'Standard'}.`
+      ? `Security posture set to ${payload.applyProfile === 'lockdown' ? 'Local Lockdown' : payload.applyProfile === 'hardened' ? 'Hardened (Red Team / Bounty)' : 'Standard'}.`
       : typeof key === 'string'
         ? `${keyLabels[key] || key}: ${value ? 'ON' : 'OFF'}`
         : 'Security scope saved.';
+    if (typeof key !== 'string' && !payload.applyProfile) {
+      delete $('#privacy-scope-allow')?.dataset.dirty;
+      delete $('#privacy-scope-deny')?.dataset.dirty;
+    }
     settingsFeedback(label);
     toast(label);
   } catch (error) {
@@ -1237,11 +2257,12 @@ function syncSettingsLocks() {
   $$('#settings-dialog [data-policy]').forEach(el => el.disabled = policyLocked);
   $$('[name="settings-mode"], #settings-attempts').forEach(el => el.disabled = policyLocked);
   $('#settings-ultra').disabled = policyLocked || recoveryToggleBusy;
-  $$('#execution-form input, #checks-form textarea, #checks-form button, [name="settings-persona"]').forEach(el => el.disabled = ownerLocked);
-  $$('[data-permission-preset]').forEach(el => el.disabled = task ? ownerLocked : settingsBusy);
+  $$('#execution-form input, #checks-form :is(textarea,button,input,select), [name="settings-persona"]').forEach(el => el.disabled = ownerLocked);
+  const permLocked = settingsBusy || task?.status === 'cancelled';
+  $$('[data-permission-preset]').forEach(el => el.disabled = permLocked);
   $('#settings-network').disabled = ownerLocked || !$('#settings-execution').checked;
   $$('[data-settings-scope]').forEach(el => el.disabled = settingsBusy);
-  setText('#settings-tools-locked', ownerLocked && !settingsBusy ? 'Pause and settle the task to change permissions or checks.' : '');
+  setText('#settings-tools-locked', ownerLocked && !settingsBusy ? 'Pause and settle the task to change shell execution or checks.' : '');
 }
 function renderSettingsValues() {
   const task = settingsTask(), prefs = RecoveryUI.preferences(), view = RecoveryUI.presentation(task, Date.now(), newConversationProviders());
@@ -1252,7 +2273,7 @@ function renderSettingsValues() {
   $('#settings-ultra').setAttribute('aria-checked', String(view.enabled));
   setText('#settings-ultra span', view.state);
   setText('#settings-recovery-state', task ? `${view.detail} · ${task.recoveries}/${view.policy.maxAttempts} recovery attempts · ${task.calls}/${view.policy.maxCalls} calls` : view.detail);
-  const values = { 'settings-attempts': view.policy.maxAttempts, 'settings-calls': view.policy.maxCalls, 'settings-timeout': view.policy.requestTimeoutMs / 1000, 'settings-stalls': view.policy.maxNoProgressTurns, 'settings-max-continuations': view.policy.maxContinuations ?? 6, 'settings-strategies': view.policy.strategies.join(', ') };
+  const values = { 'settings-attempts': view.policy.maxAttempts, 'settings-calls': view.policy.maxCalls, 'settings-cost': view.policy.maxCostUsd ?? '', 'settings-timeout': view.policy.requestTimeoutMs / 1000, 'settings-stalls': view.policy.maxNoProgressTurns, 'settings-max-continuations': view.policy.maxContinuations ?? 10, 'settings-strategies': view.policy.strategies.join(', ') };
   for (const [id, value] of Object.entries(values)) { const el = $('#' + id); if (el) el.value = value; }
   const direct = catalogId(task?.providers?.[0] || (!task && newConversationProviders()[0]));
   $('label[for="settings-return"] small').textContent = direct ? 'Start the next message on the preferred model.' : 'After a fallback makes progress.';
@@ -1265,8 +2286,9 @@ function renderSettingsValues() {
   if ($('#settings-sticky-refusal')) $('#settings-sticky-refusal').checked = view.policy.stickyOnRefusal !== false;
   if ($('#settings-auto-continue')) $('#settings-auto-continue').checked = view.policy.autoContinue !== false;
   $('#settings-learning').checked = view.policy.learning;
-  const qol = window.G0DQol?.get?.() || { sendKey: 'enter', autoOpenPreview: true, expandThinking: false, pauseBackdrop: false, completionChime: true };
+  const qol = window.G0DQol?.get?.() || { sendKey: 'enter', autoOpenPreview: true, expandThinking: false, pauseBackdrop: false, completionChime: true, chatAutocorrect: false };
   $$('[name="qol-send-key"]').forEach(el => el.checked = el.value === qol.sendKey);
+  if ($('#qol-chat-autocorrect')) $('#qol-chat-autocorrect').checked = qol.chatAutocorrect === true;
   if ($('#qol-auto-preview')) $('#qol-auto-preview').checked = qol.autoOpenPreview !== false;
   if ($('#qol-expand-thinking')) $('#qol-expand-thinking').checked = qol.expandThinking === true;
   if ($('#qol-completion-chime')) $('#qol-completion-chime').checked = qol.completionChime !== false;
@@ -1280,6 +2302,7 @@ function renderSettingsValues() {
   $('#settings-network').checked = task?.execution?.network === true;
   $('#settings-command-timeout').value = (task?.execution?.timeoutMs || 30000) / 1000;
   $('#settings-checks').value = task && settingsCheckDrafts.has(task.id) ? settingsCheckDrafts.get(task.id) : (task?.checks || []).map(check => check.command).join('\n');
+  VerificationUI.sync('settings', task?.id || '', task ? selectedData?.suggestedChecks : []);
   setVisible('#settings-execution-section', Boolean(task));
   setVisible('#settings-tools-empty', !task);
   setVisible('#effective-prompt-section', Boolean(task));
@@ -1322,10 +2345,14 @@ function renderAlertsSettings() {
     pill.className = `alerts-perm-pill is-${perm === 'granted' ? 'granted' : perm === 'denied' ? 'denied' : 'default'}`;
   }
   if (detail) {
+    const osNotifName = state?.hostPlatform === 'win32' ? 'Windows notification' : 'macOS Notification Center';
+    const osNotifPath = state?.hostPlatform === 'win32'
+      ? 'Blocked in Windows Settings → System → Notifications → G0DM0D3.'
+      : 'Blocked in macOS Settings → Notifications → G0DM0D3.';
     detail.textContent = perm === 'granted'
-      ? (isNative ? 'macOS Notification Center permission is granted for G0DM0D3.' : 'Browser notification permission is granted for this origin.')
+      ? (isNative ? `${osNotifName} permission is granted for G0DM0D3.` : 'Browser notification permission is granted for this origin.')
       : perm === 'denied'
-        ? (isNative ? 'Blocked in macOS Settings → Notifications → G0DM0D3.' : 'Blocked in your browser site settings for localhost.')
+        ? (isNative ? osNotifPath : 'Blocked in your browser site settings for localhost.')
         : perm === 'unsupported'
           ? 'This environment does not expose OS notifications (audio chimes still work).'
           : 'Click Allow (or toggle Desktop Notifications on) to grant local banner permission.';
@@ -1365,8 +2392,70 @@ async function loadHooksSettings() {
 }
 
 let modelsSubtab = 'connections';
+let unifiedCatalogProvider = 'all';
+const CATALOG_PROVIDERS = [
+  { id: 'openrouter', label: 'OpenRouter', browserId: 'openrouter-browser', filterId: 'openrouter-filter' },
+  { id: 'openai', label: 'OpenAI', browserId: 'openai-browser', filterId: 'openai-filter' },
+  { id: 'anthropic', label: 'Anthropic', browserId: 'anthropic-browser', filterId: 'anthropic-filter' },
+  { id: 'xai', label: 'xAI', browserId: 'xai-browser', filterId: 'xai-filter' },
+  { id: 'gemini', label: 'Gemini', browserId: 'gemini-browser', filterId: 'gemini-filter' },
+  { id: 'meta', label: 'Meta AI', browserId: 'meta-browser', filterId: 'meta-filter' },
+  { id: 'venice', label: 'Venice', browserId: 'venice-browser', filterId: null },
+];
+function syncUnifiedCatalogBar() {
+  const bar = $('#unified-catalog-bar');
+  const pillsEl = $('#unified-catalog-pills');
+  if (!bar || !pillsEl) return;
+  const isCatalog = modelsSubtab === 'catalog';
+  const connected = CATALOG_PROVIDERS.filter(p => {
+    const el = $(`#${p.browserId}`);
+    return el && !el.hidden && !el.classList.contains('hidden');
+  });
+  bar.classList.toggle('hidden', !isCatalog || connected.length === 0);
+  if (!isCatalog || !connected.length) return;
+  if (unifiedCatalogProvider !== 'all' && !connected.some(p => p.id === unifiedCatalogProvider)) {
+    unifiedCatalogProvider = 'all';
+  }
+  const pills = [
+    `<button type="button" class="transparency-cat-pill${unifiedCatalogProvider === 'all' ? ' active' : ''}" data-unified-cat="all">All (${connected.length})</button>`,
+    ...connected.map(p => `<button type="button" class="transparency-cat-pill${unifiedCatalogProvider === p.id ? ' active' : ''}" data-unified-cat="${escapeHTML(p.id)}">${escapeHTML(p.label)}</button>`)
+  ].join('');
+  if (pillsEl.dataset.lastHtml !== pills) {
+    pillsEl.dataset.lastHtml = pills;
+    pillsEl.innerHTML = pills;
+  }
+  for (const p of CATALOG_PROVIDERS) {
+    const el = $(`#${p.browserId}`);
+    if (!el) continue;
+    const hideByFilter = isCatalog && unifiedCatalogProvider !== 'all' && unifiedCatalogProvider !== p.id;
+    el.classList.toggle('catalog-provider-filtered', hideByFilter);
+  }
+}
+$('#unified-catalog-pills')?.addEventListener('click', event => {
+  const btn = event.target.closest('[data-unified-cat]');
+  if (!btn) return;
+  unifiedCatalogProvider = btn.dataset.unifiedCat || 'all';
+  syncUnifiedCatalogBar();
+});
+$('#unified-catalog-search')?.addEventListener('input', event => {
+  const q = event.target.value || '';
+  renderVeniceCatalog();
+  for (const p of CATALOG_PROVIDERS) {
+    if (!p.filterId) continue;
+    const input = $(`#${p.filterId}`);
+    if (!input) continue;
+    if (input.value !== q) {
+      input.value = q;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+});
 function selectModelsSubtab(subtab) {
-  modelsSubtab = ['connections', 'catalog', 'routing', 'overseer'].includes(subtab) ? subtab : 'connections';
+  if (subtab === 'routing' || subtab === 'overseer') {
+    void selectSettingsPane('autonomy', { scrollTo: subtab === 'overseer' ? '#overseer-section' : '#ultra-router-section' });
+    return;
+  }
+  modelsSubtab = ['connections', 'catalog'].includes(subtab) ? subtab : 'connections';
   $$('[role="tab"][data-models-subtab]').forEach(btn => {
     const active = btn.dataset.modelsSubtab === modelsSubtab;
     btn.classList.toggle('active', active);
@@ -1375,6 +2464,9 @@ function selectModelsSubtab(subtab) {
   $$('#model-controls > [data-model-subtab]').forEach(el => {
     el.classList.toggle('model-subtab-hidden', el.dataset.modelSubtab !== modelsSubtab);
   });
+  if (modelsSubtab === 'connections') refreshAcpStatus();
+  else renderVeniceCatalog();
+  syncUnifiedCatalogBar();
   let emptyEl = $('#models-catalog-empty');
   if (modelsSubtab === 'catalog') {
     const visibleCatalogCards = $$('#model-controls > [data-model-subtab="catalog"]').filter(el => !el.hidden && !el.classList.contains('hidden') && !el.classList.contains('model-subtab-hidden'));
@@ -1383,7 +2475,7 @@ function selectModelsSubtab(subtab) {
         emptyEl = document.createElement('div');
         emptyEl.id = 'models-catalog-empty';
         emptyEl.className = 'settings-card';
-        emptyEl.innerHTML = '<div class="settings-card-head"><h4>No browsable catalogs connected yet</h4><p>Connect an <strong>OpenAI</strong>, <strong>Anthropic</strong>, <strong>xAI</strong>, <strong>Gemini</strong>, <strong>Meta AI</strong>, <strong>OpenRouter</strong>, or <strong>Venice</strong> API key in <strong>Connections &amp; Keys</strong> to browse and pin available models.</p></div><button type="button" class="button button-secondary" data-models-subtab="connections">Go to Connections &amp; Keys</button>';
+        emptyEl.innerHTML = '<div class="settings-card-head"><h4>No browsable catalogs connected yet</h4><p>Connect an <strong>OpenAI</strong>, <strong>Anthropic</strong>, <strong>xAI</strong>, <strong>Gemini</strong>, <strong>Meta AI</strong>, <strong>OpenRouter</strong>, or <strong>Venice</strong> API key in <strong>Connections</strong> to browse and pin available models.</p></div><button type="button" class="button button-secondary" data-models-subtab="connections">Go to Connections</button>';
         $('#settings-pane-models')?.append(emptyEl);
       }
       emptyEl.hidden = false;
@@ -1395,1530 +2487,3 @@ function selectModelsSubtab(subtab) {
   }
 }
 
-function updateSettingsNavBadges() {
-  const setBadge = (id, text, cls = '') => {
-    const el = $(`#${id}`);
-    if (!el) return;
-    el.textContent = text || '';
-    el.className = `settings-nav-badge${text ? '' : ' hidden'}${cls ? ` ${cls}` : ''}`;
-  };
-  const liveCount = (state.providers || []).filter(p => p.kind !== 'scripted' && p.available !== false).length;
-  setBadge('settings-badge-models', liveCount > 0 ? String(liveCount) : '0', liveCount > 0 ? 'is-ok' : 'is-warn');
-  const task = settingsTask();
-  const view = RecoveryUI.presentation(task, Date.now(), newConversationProviders());
-  setBadge('settings-badge-recovery', view.enabled ? 'ON' : 'OFF', view.enabled ? 'is-accent' : '');
-  const { rules } = activePermissionRulesForScope();
-  const preset = detectPermissionPreset(rules);
-  setBadge('settings-badge-tools', preset === 'permissive' ? 'Auto' : preset === 'auto' ? 'AI' : preset === 'safe' ? 'Safe' : preset === 'acceptEdits' ? 'Edits' : preset === 'dontAsk' ? 'CI' : 'Ask');
-  const ps = state.privacy?.settings;
-  if (ps) {
-    const badgeTxt = ps.securityProfile === 'lockdown' ? 'Lockdown'
-      : ps.securityProfile === 'hardened' ? 'Hardened'
-      : ps.localOnly ? 'Airgap'
-      : ps.strictZdr ? 'Strict'
-      : ps.zdrRouting !== false ? 'ZDR' : '';
-    setBadge('settings-badge-privacy', badgeTxt, ps.securityProfile === 'lockdown' || ps.securityProfile === 'hardened' || ps.localOnly || ps.strictZdr ? 'is-ok' : '');
-  }
-  const ov = transparencyState?.overrideCount;
-  const ovTotal = (ov?.prompts || 0) + (ov?.tools || 0) + (ov?.disabledTools || 0) + (ov?.injectionsActive ? 1 : 0);
-  setBadge('settings-badge-system', ovTotal > 0 ? 'Custom' : '', ovTotal > 0 ? 'is-accent' : '');
-  const schedEnabled = Number(state.schedulesSummary?.enabled || 0);
-  setBadge('settings-badge-schedules', schedEnabled > 0 ? String(schedEnabled) : '', schedEnabled > 0 ? 'is-ok' : '');
-  if (window.G0DAlerts) {
-    const alertTxt = window.G0DAlerts.statusBadgeText();
-    const alertCls = alertTxt === 'Muted' ? 'is-warn' : (alertTxt === 'On' || alertTxt === 'Notify') ? 'is-ok' : '';
-    setBadge('settings-badge-notifications', alertTxt, alertCls);
-  }
-}
-
-function renderPersonalInstructionsFromTransparency() {
-  const input = $('#personal-instructions-input');
-  if (!input || !transparencyState) return;
-  const entry = (transparencyState.prompts || []).find(p => p.id === 'customAppend');
-  if (entry && document.activeElement !== input) input.value = entry.value || '';
-  setText('#personal-instructions-status', entry?.overridden ? `Active (${entry.value.length} chars)` : 'Using default (empty)');
-}
-
-function truncateWord(text, maxLen) {
-  const s = String(text || '').replace(/\s+/g, ' ').trim();
-  if (s.length <= maxLen) return s;
-  const cut = s.slice(0, maxLen);
-  const sp = cut.lastIndexOf(' ');
-  return `${(sp > maxLen * 0.55 ? cut.slice(0, sp) : cut).trim()}…`;
-}
-function directTextOnly(el) {
-  if (!el) return '';
-  let out = '';
-  for (const node of el.childNodes) {
-    if (node.nodeType === 3) out += node.textContent;
-  }
-  return out.replace(/\s+/g, ' ').trim();
-}
-function renderSettingsSearchResults(rawQuery) {
-  const q = String(rawQuery || '').trim().toLowerCase();
-  const box = $('#settings-search-results');
-  if (!box) return;
-  if (!q) {
-    box.classList.add('hidden');
-    box.innerHTML = '';
-    $$('#settings-dialog [role="tabpanel"]').forEach(panel => { panel.hidden = panel.id !== `settings-pane-${settingsPane}`; });
-    return;
-  }
-  $$('#settings-dialog [role="tabpanel"]').forEach(panel => { panel.hidden = true; });
-  const matches = [];
-  const seen = new Set();
-  for (const tab of SETTINGS_TABS) {
-    const paneEl = $(`#settings-pane-${tab.id}`);
-    if (!paneEl) continue;
-    const candidates = [...paneEl.querySelectorAll('.settings-card, .setting-row, .shortcut-row, .transparency-card')];
-    for (const el of candidates) {
-      if (el.hidden || el.classList.contains('hidden') || el.closest('[hidden]:not([role="tabpanel"])')) continue;
-      if (el.classList.contains('settings-card') && el.querySelector('.setting-row')) {
-        const head = el.querySelector('.settings-card-head');
-        const hText = (head?.textContent || '').trim();
-        if (!hText || !hText.toLowerCase().includes(q)) continue;
-        const title = truncateWord(head.querySelector('h4, h3')?.textContent || tab.label, 68);
-        const desc = truncateWord(head.querySelector('p')?.textContent || '', 130);
-        const key = `${tab.id}::${title}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const transSub = el.closest('[id^="trans-panel-"]')?.id?.replace('trans-panel-', '') || null;
-        matches.push({ tabId: tab.id, tabLabel: tab.label, subtab: el.dataset.modelSubtab || transSub || null, title, desc, targetEl: el });
-        continue;
-      }
-      const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!rawTxt || !rawTxt.toLowerCase().includes(q)) continue;
-      let title = '';
-      let desc = '';
-      const heading = el.querySelector('h3, h4, strong, legend');
-      const label = el.querySelector('label');
-      if (heading) {
-        title = heading.textContent.replace(/\s+/g, ' ').trim();
-      } else if (label) {
-        title = directTextOnly(label) || label.textContent.replace(/\s+/g, ' ').trim();
-      } else {
-        title = (el.querySelector('span')?.textContent || rawTxt).replace(/\s+/g, ' ').trim();
-      }
-      const descEl = el.querySelector('label small, p:not(.field-help), .settings-card-head p, .trans-item-desc, small');
-      if (descEl) {
-        desc = descEl.textContent.replace(/\s+/g, ' ').trim();
-      } else if (el.classList.contains('shortcut-row')) {
-        desc = [...el.querySelectorAll('kbd, code')].map(k => k.textContent.trim()).join(' · ');
-      }
-      title = truncateWord(title, 68);
-      desc = desc === title ? '' : truncateWord(desc, 130);
-      const key = `${tab.id}::${title}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const modelSub = el.closest('[data-model-subtab]')?.dataset?.modelSubtab || null;
-      const transSub = el.closest('[id^="trans-panel-"]')?.id?.replace('trans-panel-', '') || null;
-      matches.push({ tabId: tab.id, tabLabel: tab.label, subtab: modelSub || transSub, title, desc, targetEl: el });
-    }
-  }
-  box._targets = matches;
-  box.classList.remove('hidden');
-  box.innerHTML = `<header class="settings-pane-head"><h3>Search results</h3><p>${matches.length} matching setting${matches.length === 1 ? '' : 's'} for “${escapeHTML(rawQuery.trim())}”</p></header>` + (matches.length
-    ? `<div class="settings-search-list">${matches.slice(0, 24).map((m, idx) => `<button type="button" class="settings-search-hit" data-search-hit="${idx}"><div class="settings-search-hit-top"><strong>${escapeHTML(m.title)}</strong><span class="meta-chip">${escapeHTML(m.tabLabel)}${m.subtab ? ` · ${escapeHTML(m.subtab)}` : ''}</span></div>${m.desc ? `<p>${escapeHTML(m.desc)}</p>` : ''}</button>`).join('')}</div>`
-    : '<p class="field-help">No settings match that query. Try keywords like “theme”, “Antigravity”, “HuggingFace”, “alerts”, “cron”, “ZDR”, “timeout”, or “Ollama”.</p>');
-}
-
-async function selectSettingsPane(pane, options = {}) {
-  if (!SETTINGS_TABS.some(t => t.id === pane)) pane = 'general';
-  const searchInput = $('#settings-global-search');
-  if (searchInput && searchInput.value) { searchInput.value = ''; renderSettingsSearchResults(''); }
-  settingsPane = pane;
-  $$('[data-settings-tab]').forEach(button => { const active = button.dataset.settingsTab === pane; button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; });
-  $$('#settings-dialog [role="tabpanel"]').forEach(panel => panel.hidden = panel.id !== `settings-pane-${pane}`);
-  $('.settings-body').scrollTop = 0;
-  const scopedPanes = new Set(['general', 'models', 'recovery', 'tools', 'advanced']);
-  $('.settings-context')?.classList.toggle('is-muted', !scopedPanes.has(pane));
-  const feedback = { notifications: 'Optional sounds & notifications save locally on this device — zero telemetry.', shortcuts: 'Press ? anytime outside Settings to view keyboard shortcuts.', recovery: 'GODMODƎ recovery, retry limits, and continuation controls save automatically.', prompts: 'Saved on this device for every chat.', schedules: 'Scheduled jobs run locally in your timezone and respect Privacy & Permission Gates.', system: 'Local prompt transparency — overrides apply on this device to live non-fixture chats.', memory: 'Personal instructions, memories, and /skills save locally on this device.', privacy: 'Zero telemetry. ZDR & privacy controls apply immediately.', models: 'Switch between Connections, Catalog, Routing, and Overseer above.', tools: settingsTask() ? 'Permissions save automatically. Save checks after editing.' : 'Permissions and checks apply to individual tasks.' };
-  settingsFeedback(feedback[pane] || 'Changes save automatically.');
-  if (pane === 'notifications') { window.G0DAlerts?.refreshNativePermission?.(); renderAlertsSettings(); }
-  if (pane === 'prompts') { try { await loadPromptLibrary(); } catch (error) { settingsFeedback(error.message, true); } }
-  if (pane === 'schedules') { try { await loadSchedulesSettings(); } catch (error) { settingsFeedback(error.message, true); } }
-  if (pane === 'system') {
-    if (options.subtab) selectTransparencySubtab(options.subtab);
-    await loadTransparencySettings();
-  }
-  if (pane === 'models') {
-    if (options.subtab) selectModelsSubtab(options.subtab);
-    else selectModelsSubtab(modelsSubtab);
-    renderModelSettings();
-    await Promise.all([loadModelConnections(), loadVeniceCatalog(), typeof loadOpenRouterCatalog === 'function' ? loadOpenRouterCatalog() : Promise.resolve(), ...(typeof loadDirectProviderCatalog === 'function' ? ['openai', 'anthropic', 'xai', 'gemini', 'meta'].map(p => loadDirectProviderCatalog(p)) : []), typeof loadServices === 'function' ? loadServices() : Promise.resolve(), typeof loadModelGroups === 'function' ? loadModelGroups() : Promise.resolve(), typeof loadOverseer === 'function' ? loadOverseer() : Promise.resolve(), typeof loadUltraRouter === 'function' ? loadUltraRouter() : Promise.resolve()]);
-    selectModelsSubtab(modelsSubtab);
-  }
-  if (pane === 'tools') { await Promise.all([loadPermissionsSettings(), loadHooksSettings(), loadBrowserSettings()]); }
-  if (pane === 'memory') { await Promise.all([loadMemorySettings(options.query), loadSkillsSettings(), loadTransparencySettings().then(renderPersonalInstructionsFromTransparency)]); }
-  if (pane === 'privacy') { await loadPrivacySettings(); }
-  if (pane === 'advanced') {
-    try { await loadLearning(); if (settingsTaskId) { const id = settingsTaskId; const prompt = await api(`/api/tasks/${encodeURIComponent(id)}/prompt`); if (settingsTaskId === id) setText('#effective-prompt', pretty({ ...prompt, tools: state.tools })); } } catch (error) { settingsFeedback(error.message, true); }
-  }
-  updateSettingsNavBadges();
-}
-async function openSettings(pane = 'general', options = {}) {
-  if (typeof pane !== 'string') pane = 'general';
-  settingsReturnFocus = document.activeElement;
-  if (typeof dismissDrawers === 'function') dismissDrawers();
-  const currentTask = selectedData?.task || null;
-  settingsTaskId = currentTask && currentTask.status !== 'cancelled' ? currentTask.id : null;
-  delete $('#race-options').dataset.scope;
-  settingsFeedback('Changes save automatically.');
-  renderSettingsValues();
-  if (!$('#settings-dialog').open) $('#settings-dialog').showModal();
-  await selectSettingsPane(pane, options);
-}
-async function saveSetting(action, body, task = settingsTask()) {
-  if (settingsBusy) return;
-  const id = task?.id || null;
-  const focused = document.activeElement;
-  settingsBusy = true; syncSettingsLocks(); renderComposer(); settingsFeedback('Saving…');
-  try {
-    if (id) {
-      const { task: updated } = await api(`/api/tasks/${encodeURIComponent(id)}/${action}`, { method: 'PATCH', body: JSON.stringify(body) });
-      if (selectedId === id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
-    } else {
-      const prefs = RecoveryUI.preferences();
-      localStorage.setItem('g0dc0d3.defaults', JSON.stringify(action === 'policy' ? { ...prefs, policy: RecoveryUI.updatedPolicy(body) } : { ...prefs, ...body }));
-    }
-    if (action === 'checks') settingsCheckDrafts.delete(id);
-    settingsFeedback(task && ACTIVE.has(task.status) && action === 'policy' ? 'Saved for the next recovery attempt.' : 'Saved.');
-    return true;
-  } catch (error) { settingsFeedback(error.message, true); toast(error.message); return false; }
-  finally { settingsBusy = false; renderSettingsValues(); renderComposer(); if (focused?.isConnected && !focused.disabled && document.activeElement === document.body && focused.getClientRects().length) focused.focus({ preventScroll: true }); }
-}
-async function toggleUltra(task) {
-  if (settingsBusy || routeBusy || recoveryToggleBusy) return;
-  recoveryToggleBusy = true;
-  renderComposer(); syncSettingsLocks();
-  try {
-    let view = RecoveryUI.presentation(task, Date.now(), newConversationProviders());
-    if (view.locked) {
-      const scope = task?.id || null;
-      const lock = modelSelectionLock(task);
-      if (lock) { toast(lock); return; }
-      try {
-        await loadVeniceCatalog();
-        if (scope && selectedId !== scope) return;
-        const primary = task?.providerId || newConversationProviders()[0];
-        const backup = RecoveryUI.recommendedBackup(veniceCatalog.models, primary);
-        if (!backup) { await openSettings('models'); settingsFeedback('No other Venice model is available. Refresh the catalog or connect a model.', true); return; }
-        if (!await selectModel(primary, { scope, backup })) return;
-        task = scope ? selectedData?.task : null;
-        view = RecoveryUI.presentation(task, Date.now(), newConversationProviders());
-        if (await saveSetting('policy', { mode: 'adaptive', maxAttempts: view.policy.maxAttempts || 6 }, task))
-          toast('Venice outage backup configured: ' + (providerById(backup)?.label || backup));
-        return;
-      } catch (error) { toast(error.message); return; }
-    }
-    const enabling = !view.enabled;
-    const saved = await saveSetting('policy', enabling ? { mode: 'adaptive', maxAttempts: view.policy.maxAttempts || 6 } : { mode: 'ask' }, task);
-    if (saved && !task) {
-      if (state.veniceConnectionId && !veniceCatalog.models.length) {
-        try { await loadVeniceCatalog(); } catch {}
-      }
-      const godmodeDefault = RecoveryUI.findVeniceUncensored?.(liveProviders(), state.veniceConnectionId, veniceCatalog.models)
-        || RecoveryUI.findOpenRouterGodmode?.(liveProviders());
-      const gemini4Neon = RecoveryUI.findGemini4Neon(liveProviders(), state.veniceConnectionId, veniceCatalog.models);
-      if (enabling) {
-        if ((!preferredProvider || preferredProvider === gemini4Neon) && godmodeDefault) {
-          preferredProvider = null;
-          try { localStorage.removeItem('g0dc0d3.preferredProvider'); } catch {}
-          toast('GODMODƎ enabled · defaulting to ' + (providerById(godmodeDefault)?.label || 'G0DM0D3 default'));
-        }
-      } else {
-        if ((!preferredProvider || preferredProvider === godmodeDefault) && gemini4Neon) {
-          preferredProvider = null;
-          try { localStorage.removeItem('g0dc0d3.preferredProvider'); } catch {}
-          toast('GODMODƎ off · defaulting to ' + (providerById(gemini4Neon)?.label || 'Gemini 4 Neon'));
-        }
-      }
-    }
-    return saved;
-  } finally { recoveryToggleBusy = false; renderSettingsValues(); renderComposer(); }
-}
-$('#settings-open').addEventListener('click', () => openSettings());
-$('#settings-ultra').addEventListener('click', () => toggleUltra(settingsTask()));
-$('#settings-dialog').addEventListener('close', () => {
-  const opener = settingsReturnFocus?.isConnected && !settingsReturnFocus.closest('[inert]') && settingsReturnFocus.getClientRects().length ? settingsReturnFocus : $('#composer-input'); opener?.focus({ preventScroll: true });
-});
-$('#settings-dialog').addEventListener('click', async event => {
-  const tab = event.target.closest('[data-settings-tab]'); if (tab) { selectSettingsPane(tab.dataset.settingsTab); return; }
-  const modelSub = event.target.closest('[data-models-subtab]'); if (modelSub) { selectModelsSubtab(modelSub.dataset.modelsSubtab); return; }
-  const hitBtn = event.target.closest('[data-search-hit]');
-  if (hitBtn) {
-    const box = $('#settings-search-results');
-    const hit = box?._targets?.[Number(hitBtn.dataset.searchHit)];
-    if (hit) {
-      await selectSettingsPane(hit.tabId, hit.subtab ? { subtab: hit.subtab } : {});
-      if (hit.targetEl) {
-        hit.targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        hit.targetEl.classList.remove('settings-jump-pulse');
-        void hit.targetEl.offsetWidth;
-        hit.targetEl.classList.add('settings-jump-pulse');
-        setTimeout(() => hit.targetEl.classList.remove('settings-jump-pulse'), 1400);
-      }
-    }
-    return;
-  }
-  const scope = event.target.closest('[data-settings-scope]');
-  if (scope && !settingsBusy) {
-    settingsTaskId = scope.dataset.settingsScope === 'task' ? selectedData?.task?.id || null : null;
-    renderSettingsValues();
-    selectSettingsPane(settingsPane);
-    return;
-  }
-  const secProfileBtn = event.target.closest('[data-security-profile]');
-  if (secProfileBtn) { updatePrivacySetting({ applyProfile: secProfileBtn.dataset.securityProfile }); return; }
-  const presetBtn = event.target.closest('[data-permission-preset]');
-  if (presetBtn) { applyPermissionPreset(presetBtn.dataset.permissionPreset); return; }
-  const delPerm = event.target.closest('[data-delete-perm-rule]');
-  if (delPerm) {
-    const idx = Number(delPerm.dataset.deletePermRule);
-    const { rules } = activePermissionRulesForScope();
-    if (Number.isInteger(idx) && idx >= 0 && idx < rules.length) {
-      saveCustomPermissionRules(rules.filter((_, i) => i !== idx), 'Permission rule removed.');
-    }
-    return;
-  }
-  const delMem = event.target.closest('[data-delete-memory]');
-  if (delMem) {
-    delMem.disabled = true;
-    try {
-      await api(`/api/memory/${encodeURIComponent(delMem.dataset.deleteMemory)}`, { method: 'DELETE', body: '{}' });
-      await loadMemorySettings();
-      settingsFeedback('Memory deleted.');
-      toast('Memory deleted.');
-    } catch (error) {
-      delMem.disabled = false;
-      settingsFeedback(error.message, true);
-      toast(error.message);
-    }
-    return;
-  }
-  const delSkill = event.target.closest('[data-delete-skill]');
-  if (delSkill) {
-    delSkill.disabled = true;
-    try {
-      await api(`/api/skills/${encodeURIComponent(delSkill.dataset.deleteSkill)}`, { method: 'DELETE', body: '{}' });
-      await loadSkillsSettings();
-      settingsFeedback('Skill deleted.');
-      toast(`Deleted skill /${delSkill.dataset.deleteSkill}.`);
-    } catch (error) {
-      delSkill.disabled = false;
-      settingsFeedback(error.message, true);
-      toast(error.message);
-    }
-  }
-});
-$('.settings-tabs').addEventListener('keydown', event => {
-  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-  const buttons = $$('[data-settings-tab]'), index = buttons.indexOf(document.activeElement); if (index < 0) return;
-  event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1) + buttons.length) % buttons.length;
-  buttons[next].focus(); selectSettingsPane(buttons[next].dataset.settingsTab);
-});
-$('#settings-dialog').addEventListener('change', event => {
-  const input = event.target;
-  if (input.matches('[data-privacy-toggle]')) {
-    updatePrivacySetting(input.dataset.privacyToggle, input.checked);
-    return;
-  }
-  if (input.matches('[data-browser-setting]')) {
-    updateBrowserSetting(input.dataset.browserSetting, input.checked);
-    return;
-  }
-  if (input.matches('[data-alert-bool]')) {
-    const key = input.dataset.alertBool;
-    if (key === 'notificationsEnabled' && input.checked && window.G0DAlerts) {
-      const currentPerm = window.G0DAlerts.getPermissionStatus();
-      if (currentPerm === 'default') {
-        window.G0DAlerts.requestNotificationPermission({ enableOnGrant: true }).then(status => {
-          const granted = status === 'granted';
-          if (!granted) window.G0DAlerts.update({ notificationsEnabled: false });
-          renderAlertsSettings();
-          updateSettingsNavBadges();
-          settingsFeedback(granted ? 'Desktop notifications enabled.' : 'Notification permission was not granted.', !granted);
-        });
-        return;
-      }
-      if (currentPerm === 'denied' || currentPerm === 'unsupported') {
-        input.checked = false;
-        window.G0DAlerts.update({ notificationsEnabled: false });
-        renderAlertsSettings();
-        settingsFeedback(currentPerm === 'denied' ? 'Notifications are blocked in macOS / browser settings.' : 'Desktop notifications are unavailable in this environment.', true);
-        return;
-      }
-    }
-    window.G0DAlerts?.update?.({ [key]: input.checked });
-    renderAlertsSettings();
-    updateSettingsNavBadges();
-    settingsFeedback(key === 'muted' ? (input.checked ? 'Muted all sounds & notifications.' : 'Unmuted sounds & notifications.') : 'Alert preference saved on this device.');
-    return;
-  }
-  if (input.matches('[data-alert-event]')) {
-    const evKey = input.dataset.alertEvent;
-    window.G0DAlerts?.update?.({ events: { [evKey]: input.checked } });
-    renderAlertsSettings();
-    updateSettingsNavBadges();
-    settingsFeedback('Event alert preference saved.');
-    return;
-  }
-  if (input.id === 'alerts-volume') {
-    const vol = Number(input.value);
-    window.G0DAlerts?.update?.({ volume: vol });
-    setText('#alerts-volume-val', `${vol}%`);
-    window.G0DAlerts?.playSound?.('completed', { force: true });
-    settingsFeedback(`Sound volume set to ${vol}%.`);
-    return;
-  }
-  if (input.matches('[data-qol]')) {
-    const key = input.dataset.qol;
-    window.G0DQol?.update?.({ [key]: input.checked });
-    if (key === 'expandThinking' && selectedData) renderSelected(selectedData, true);
-    settingsFeedback('Quality-of-life preference saved on this device.');
-    return;
-  }
-  if (input.name === 'qol-send-key') {
-    window.G0DQol?.update?.({ sendKey: input.value });
-    settingsFeedback(input.value === 'mod_enter' ? 'Send shortcut set to ⌘/Ctrl + Enter.' : 'Send shortcut set to Enter.');
-    return;
-  }
-  if (input.name === 'qol-diff-mode') {
-    const mode = input.value === 'split' ? 'split' : 'unified';
-    try { localStorage.setItem('g0dc0d3.diffViewMode', mode); } catch {}
-    if (typeof diffViewMode !== 'undefined') diffViewMode = mode;
-    if (selectedData && typeof renderChanges === 'function') {
-      if (typeof changesSignature !== 'undefined') changesSignature = '';
-      renderChanges(selectedData.diff || []);
-    }
-    settingsFeedback(`Default diff layout set to ${mode === 'split' ? 'side-by-side' : 'unified'}.`);
-    return;
-  }
-  if (input.matches('[data-policy]')) {
-    if (!input.checkValidity()) { input.reportValidity(); return; }
-    const key = input.dataset.policy;
-    const value = input.type === 'checkbox' ? input.checked : key === 'strategies' ? input.value.split(',').map(x => x.trim()).filter(Boolean) : key === 'requestTimeoutMs' ? RecoveryUI.milliseconds(input.value) : Number(input.value);
-    saveSetting('policy', { [key]: value });
-  } else if (input.name === 'settings-mode') saveSetting('policy', { mode: input.value });
-  else if (input.name === 'settings-persona') saveSetting('persona', { persona: input.value });
-  else if (input.name === 'settings-text-size') {
-    applyTextSize(input.value); resizeComposer();
-    const dlg = $('#settings-dialog');
-    if (dlg) dlg.scrollTop = 0;
-    try { localStorage.setItem('g0dc0d3.display', JSON.stringify({ textSize: input.value })); settingsFeedback('Saved on this device.'); } catch { settingsFeedback('Changed for this visit. Could not save.', true); }
-  } else if (input.closest('#execution-form')) {
-    if (!$('#execution-form').reportValidity()) return;
-    if (!$('#settings-execution').checked) $('#settings-network').checked = false;
-    saveSetting('execution', { enabled: $('#settings-execution').checked, network: $('#settings-network').checked, timeoutMs: Math.round(Number($('#settings-command-timeout').value) * 1000) });
-  }
-});
-$('#execution-form').addEventListener('submit', event => event.preventDefault());
-$('#permission-rule-add-form')?.addEventListener('submit', event => {
-  event.preventDefault();
-  const action = $('#perm-rule-action')?.value || 'ask';
-  const tool = $('#perm-rule-tool')?.value?.trim();
-  const pattern = $('#perm-rule-pattern')?.value?.trim();
-  const reason = $('#perm-rule-reason')?.value?.trim();
-  if (!tool) return;
-  const { rules } = activePermissionRulesForScope();
-  const nextRule = { tool, action, ...(pattern ? { pattern } : {}), ...(reason ? { reason } : {}) };
-  saveCustomPermissionRules([...rules, nextRule], `Added ${action.toUpperCase()} rule for ${tool}.`).then(() => {
-    if ($('#perm-rule-tool')) $('#perm-rule-tool').value = '';
-    if ($('#perm-rule-pattern')) $('#perm-rule-pattern').value = '';
-    if ($('#perm-rule-reason')) $('#perm-rule-reason').value = '';
-  });
-});
-$('#checks-form').addEventListener('submit', event => { event.preventDefault(); saveSetting('checks', { checks: $('#settings-checks').value.split('\n').map(x => x.trim()).filter(Boolean).map((command, i) => ({ name: `Project check ${i + 1}`, command })) }); });
-$('#memory-search').addEventListener('input', () => {
-  clearTimeout(memorySearchTimer);
-  memorySearchTimer = setTimeout(() => loadMemorySettings(), 180);
-});
-$('#memory-add-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const title = ($('#memory-title')?.value || '').trim();
-  const content = ($('#memory-content')?.value || '').trim();
-  const scope = $('#memory-scope')?.value || 'global';
-  const tags = ($('#memory-tags')?.value || '').split(',').map(t => t.trim()).filter(Boolean);
-  if (!title || !content) return;
-  const submitBtn = $('#memory-add-submit');
-  if (submitBtn) submitBtn.disabled = true;
-  settingsFeedback('Saving memory…');
-  try {
-    const payload = { title, content, scope: scope === 'project' && selectedId ? 'project' : 'global', tags };
-    if (payload.scope === 'project') payload.taskId = selectedId;
-    await api('/api/memory', { method: 'POST', body: JSON.stringify(payload) });
-    $('#memory-add-form').reset();
-    await loadMemorySettings();
-    settingsFeedback('Memory saved.');
-    toast(`Saved memory: ${title}`);
-  } catch (error) {
-    settingsFeedback(error.message, true);
-    toast(error.message);
-  } finally {
-    if (submitBtn) submitBtn.disabled = false;
-  }
-});
-$('#skill-add-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const name = ($('#skill-name')?.value || '').trim().toLowerCase();
-  const description = ($('#skill-description')?.value || '').trim();
-  const body = ($('#skill-body')?.value || '').trim();
-  const mode = $('#skill-mode')?.value || '';
-  if (!name || !body) return;
-  const submitBtn = $('#skill-add-submit');
-  if (submitBtn) submitBtn.disabled = true;
-  settingsFeedback('Saving skill…');
-  try {
-    await api('/api/skills', { method: 'POST', body: JSON.stringify({ name, description, body, ...(mode ? { mode } : {}) }) });
-    $('#skill-add-form').reset();
-    await loadSkillsSettings();
-    settingsFeedback(`Saved skill /${name}.`);
-    toast(`Saved reusable skill /${name}.`);
-  } catch (error) {
-    settingsFeedback(error.message, true);
-    toast(error.message);
-  } finally {
-    if (submitBtn) submitBtn.disabled = false;
-  }
-});
-$('#learning-reset').addEventListener('click', async () => {
-  const ok = await confirmModal({
-    title: 'Reset local learning & routing Elo?',
-    message: 'This clears learned model win rates, latency profiles, and domain routing stats on this device.',
-    confirmLabel: 'Reset learning',
-    danger: true,
-  });
-  if (!ok) return;
-  try { await api('/api/learning', { method: 'DELETE', body: '{}' }); await loadLearning(); settingsFeedback('Local learning reset.'); } catch (error) { settingsFeedback(error.message, true); }
-});
-$('#privacy-audit-clear').addEventListener('click', async () => { try { const data = await api('/api/privacy/audit', { method: 'DELETE', body: '{}' }); renderPrivacySettings(data); settingsFeedback('Outbound audit log cleared.'); } catch (error) { settingsFeedback(error.message, true); } });
-$('#privacy-scope-save')?.addEventListener('click', () => {
-  const scopeAllow = ($('#privacy-scope-allow')?.value || '').split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
-  const scopeDeny = ($('#privacy-scope-deny')?.value || '').split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
-  updatePrivacySetting({ scopeAllow, scopeDeny });
-});
-$('#privacy-burn-btn')?.addEventListener('click', async () => {
-  const ok = await confirmModal({
-    title: 'Burn session data?',
-    message: 'Clears outbound audit logs, local routing learning, learned refusal patterns, and closes all ephemeral browser profiles. Your saved chats remain intact.',
-    confirmLabel: 'Burn session data',
-    danger: true,
-  });
-  if (!ok) return;
-  const btn = $('#privacy-burn-btn');
-  if (btn) btn.disabled = true;
-  settingsFeedback('Burning session telemetry, learning, and ephemeral browser profiles…');
-  try {
-    const res = await api('/api/privacy/burn', { method: 'POST', body: JSON.stringify({ includeTasks: false }) });
-    if (res.privacy) renderPrivacySettings(res.privacy);
-    if (res.overseer && typeof overseerData !== 'undefined') {
-      overseerData = res.overseer;
-      state.overseer = res.overseer;
-      if (typeof renderOverseerSection === 'function') renderOverseerSection();
-      if (typeof renderOverseerEdge === 'function') renderOverseerEdge();
-    }
-    settingsFeedback('Session burned: cleared outbound audit, local learning, refusal patterns & ephemeral browsers.');
-    toast('Session burned cleanly.');
-  } catch (error) {
-    settingsFeedback(error.message, true);
-    toast(error.message);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-});
-$('#drafts-clear').addEventListener('click', async () => {
-  const ok = await confirmModal({
-    title: 'Clear all saved drafts?',
-    message: 'This clears unsent composer text across all conversations and your current input box.',
-    confirmLabel: 'Clear drafts',
-    danger: true,
-  });
-  if (!ok) return;
-  composerDrafts.clear(); composerDraftTimes.clear(); saveComposerDraft('welcome', ''); $('#composer-input').value = ''; resizeComposer(); renderComposer(); settingsFeedback(draftStorageAvailable ? 'Saved drafts cleared.' : 'Could not clear stored drafts.', !draftStorageAvailable);
-});
-$('#benchmark-open')?.addEventListener('click', () => { $('#settings-dialog')?.close(); openBenchmark(); });
-$('#welcome-create')?.addEventListener('click', () => { $('#settings-dialog')?.close(); openCreate(); });
-$('#qol-reset-layout')?.addEventListener('click', () => {
-  window.G0DQol?.resetLayout?.();
-  settingsFeedback('All panel sizes and splitters reset to defaults.');
-  toast('Panel layout reset to defaults.');
-});
-$('#qol-clear-recent')?.addEventListener('click', () => {
-  window.G0DQol?.clearRecentModels?.();
-  settingsFeedback('Recent models list cleared.');
-  toast('Recent models cleared.');
-});
-$('#settings-global-search')?.addEventListener('input', event => {
-  renderSettingsSearchResults(event.target.value);
-});
-window.addEventListener('keydown', event => {
-  if (!$('#settings-dialog')?.open) return;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
-    event.preventDefault();
-    const s = $('#settings-global-search');
-    if (s) { s.focus(); s.select(); }
-  }
-});
-$('#qol-open-alerts')?.addEventListener('click', () => {
-  selectSettingsPane('notifications');
-});
-$('#qol-test-chime')?.addEventListener('click', () => {
-  window.G0DQol?.playChime?.('done', { force: true });
-  settingsFeedback('Played completion chime.');
-});
-$('#alerts-volume')?.addEventListener('input', event => {
-  setText('#alerts-volume-val', `${event.target.value}%`);
-});
-$('#alerts-pack-grid')?.addEventListener('click', event => {
-  const btn = event.target.closest('[data-alert-pack]');
-  if (!btn || !window.G0DAlerts) return;
-  const pack = btn.dataset.alertPack;
-  window.G0DAlerts.update({ soundPack: pack, soundsEnabled: true, muted: false });
-  renderAlertsSettings();
-  updateSettingsNavBadges();
-  window.G0DAlerts.playSound('completed', { force: true, packOverride: pack });
-  settingsFeedback(`Sound pack set to ${btn.querySelector('strong')?.textContent || pack}.`);
-});
-$('#settings-pane-notifications')?.addEventListener('click', async event => {
-  const preview = event.target.closest('[data-alert-preview]');
-  if (preview && window.G0DAlerts) {
-    const kind = preview.dataset.alertPreview;
-    window.G0DAlerts.playSound(kind, { force: true });
-    settingsFeedback(`Played ${kind} alert sound.`);
-    return;
-  }
-  if (event.target.closest('#alerts-request-perm') && window.G0DAlerts) {
-    const status = await window.G0DAlerts.requestNotificationPermission();
-    if (status === 'granted') {
-      window.G0DAlerts.update({ notificationsEnabled: true });
-    }
-    renderAlertsSettings();
-    updateSettingsNavBadges();
-    settingsFeedback(status === 'granted' ? 'Desktop notification permission granted.' : 'Permission was not granted.', status !== 'granted');
-    return;
-  }
-  if (event.target.closest('#alerts-test-notif') && window.G0DAlerts) {
-    const perm = window.G0DAlerts.getPermissionStatus();
-    if (perm === 'default') {
-      const next = await window.G0DAlerts.requestNotificationPermission();
-      renderAlertsSettings();
-      if (next !== 'granted') { settingsFeedback('Allow notification permission first to test banners.', true); return; }
-    } else if (perm !== 'granted') {
-      settingsFeedback('Notification permission is blocked or unavailable.', true);
-      return;
-    }
-    window.G0DAlerts.sendNotification('completed', {
-      title: 'G0DM0D3 · Test Notification',
-      body: 'Optional desktop notifications are active on this device.',
-      force: true,
-    });
-    settingsFeedback('Sent test desktop notification.');
-    return;
-  }
-  if (event.target.closest('#alerts-test-all') && window.G0DAlerts) {
-    window.G0DAlerts.playSound('completed', { force: true });
-    if (window.G0DAlerts.getPermissionStatus() === 'granted') {
-      window.G0DAlerts.sendNotification('completed', {
-        title: 'G0DM0D3 · Alert Check',
-        body: 'Sounds and desktop notifications are working.',
-        force: true,
-      });
-    }
-    settingsFeedback('Triggered test sound & alert.');
-  }
-});
-window.addEventListener('godcode-alerts-changed', () => {
-  if ($('#settings-dialog')?.open) {
-    renderAlertsSettings();
-    updateSettingsNavBadges();
-  }
-});
-$('#personal-instructions-form')?.addEventListener('submit', async event => {
-  event.preventDefault();
-  const val = $('#personal-instructions-input')?.value || '';
-  await patchTransparency({ prompts: { customAppend: val } }, val.trim() ? 'Saved personal instructions.' : 'Cleared personal instructions.');
-  renderPersonalInstructionsFromTransparency();
-  updateSettingsNavBadges();
-});
-$('#personal-instructions-clear')?.addEventListener('click', async () => {
-  if ($('#personal-instructions-input')) $('#personal-instructions-input').value = '';
-  await resetTransparencyAction({ promptId: 'customAppend' }, 'Cleared personal instructions.');
-  renderPersonalInstructionsFromTransparency();
-  updateSettingsNavBadges();
-});
-function buildPreferencesSnapshot() {
-  return {
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    theme: window.G0DThemes?.current?.()?.id || 'obsidian',
-    textSize: document.documentElement.dataset.textSize || 'comfortable',
-    qol: window.G0DQol?.get?.() || {},
-    diffViewMode: localStorage.getItem('g0dc0d3.diffViewMode') || 'unified',
-    defaults: RecoveryUI.preferences(),
-  };
-}
-$('#qol-export-prefs')?.addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(buildPreferencesSnapshot(), null, 2) + '\n'], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'g0dm0d3-preferences.json';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  settingsFeedback('Downloaded g0dm0d3-preferences.json (zero keys or chats).');
-  toast('Exported preferences JSON.');
-});
-$('#qol-import-prefs')?.addEventListener('click', () => $('#qol-import-file')?.click());
-$('#qol-import-file')?.addEventListener('change', async event => {
-  const file = event.target.files?.[0];
-  event.target.value = '';
-  if (!file) return;
-  try {
-    const raw = JSON.parse(await file.text());
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid JSON preferences object.');
-    if (typeof raw.theme === 'string') window.G0DThemes?.apply?.(raw.theme, { persist: true, notify: false });
-    if (['comfortable', 'large', 'extra-large'].includes(raw.textSize)) {
-      applyTextSize(raw.textSize);
-      localStorage.setItem('g0dc0d3.display', JSON.stringify({ textSize: raw.textSize }));
-    }
-    if (raw.qol && typeof raw.qol === 'object') window.G0DQol?.update?.(raw.qol);
-    if (['unified', 'split'].includes(raw.diffViewMode)) {
-      localStorage.setItem('g0dc0d3.diffViewMode', raw.diffViewMode);
-      if (typeof diffViewMode !== 'undefined') diffViewMode = raw.diffViewMode;
-    }
-    if (raw.defaults && typeof raw.defaults === 'object' && !Array.isArray(raw.defaults)) {
-      const validPersona = ['plinian', 'focused'].includes(raw.defaults.persona) ? raw.defaults.persona : null;
-      const validPolicy = raw.defaults.policy && typeof raw.defaults.policy === 'object' && !Array.isArray(raw.defaults.policy) ? raw.defaults.policy : null;
-      const merged = { ...RecoveryUI.preferences(), ...(validPersona ? { persona: validPersona } : {}), ...(validPolicy ? { policy: RecoveryUI.updatedPolicy(validPolicy) } : {}) };
-      localStorage.setItem('g0dc0d3.defaults', JSON.stringify(merged));
-    }
-    renderSettingsValues();
-    renderComposer();
-    updateSettingsNavBadges();
-    settingsFeedback('Imported preferences from JSON.');
-    toast('Preferences imported cleanly.');
-  } catch (err) {
-    settingsFeedback(`Import failed: ${err.message}`, true);
-    toast(`Import failed: ${err.message}`);
-  }
-});
-$('#qol-copy-prefs')?.addEventListener('click', async () => {
-  const payload = buildPreferencesSnapshot();
-  try {
-    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-    settingsFeedback('Preferences JSON copied to clipboard (no keys or chats included).');
-    toast('Copied preferences JSON.');
-  } catch {
-    settingsFeedback('Clipboard unavailable in this context.', true);
-  }
-});
-$('#create-execution').addEventListener('change', () => { $('#create-network').disabled = !$('#create-execution').checked; if (!$('#create-execution').checked) $('#create-network').checked = false; });
-document.addEventListener('click', event => { if (event.target.closest('[data-command-settings]')) openSettings('tools'); });
-
-$('#settings-checks').addEventListener('input', () => { if (settingsTaskId) settingsCheckDrafts.set(settingsTaskId, $('#settings-checks').value); });
-
-function renderRaceOptions(task) {
-  const panel = $('#race-options');
-  if (!panel) return;
-  const models = typeof availableArenaModels === 'function' ? availableArenaModels() : (veniceCatalog.models || []);
-  const config = task ? task.answerRace : RecoveryUI.preferences().answerRace;
-  panel.hidden = models.length < 2 || Boolean(task && task.workspaceKind !== 'conversation');
-  if (panel.hidden) return;
-  const scope = JSON.stringify([task?.id || 'defaults', config || null]);
-  const changed = panel.dataset.scope !== scope;
-  panel.dataset.scope = scope;
-  if (changed) {
-    $('#race-enabled').checked = Boolean(config);
-    setText('#race-feedback', '');
-  }
-  const preferred = task?.providerId || newConversationProviders()[0];
-  const first = models.some(m => m.id === preferred) ? preferred : (RecoveryUI.recommendedBackup(models, null) || models[0]?.id);
-  const second = RecoveryUI.recommendedBackup(models, first) || models.find(m => m.id !== first)?.id || '';
-  const third = models.find(m => m.id !== first && m.id !== second)?.id || '';
-  const judge = models.find(m => /glm-5-3-flash|gemini-4-neon|claude-sonnet/i.test(m.id))?.id || second || first;
-  const saved = config
-    ? [config.models?.[0] || '', config.models?.[1] || '', config.models?.[2] || '', config.models?.[3] || '', config.judge || '']
-    : [first || '', second || '', third || '', '', judge || ''];
-  const selectors = [
-    ['#race-first', 'Choose Writer A'],
-    ['#race-second', 'Choose Writer B'],
-    ['#race-third', 'None (2-model race)'],
-    ['#race-fourth', 'None'],
-    ['#race-judge', 'Choose Blind Judge']
-  ];
-  const key = models.map(m => m.id).join('|');
-  const modelIds = new Set(models.map(m => m.id));
-  selectors.forEach(([selector, placeholder], i) => {
-    const el = $(selector);
-    if (!el) return;
-    const prev = el.value;
-    const value = changed ? saved[i] : (prev && modelIds.has(prev) ? prev : saved[i]);
-    if (settingsListContents.get(el) !== key) {
-      el.replaceChildren(
-        new Option(placeholder, ''),
-        ...models.map(m => new Option(m.label === m.model ? m.model : `${m.label || m.id}${m.model && !String(m.label || '').includes(m.model) ? ` · ${m.model}` : ''}`, m.id))
-      );
-      settingsListContents.set(el, key);
-    }
-    el.value = value && modelIds.has(value) ? value : '';
-  });
-  syncRaceControls();
-}
-function syncRaceControls() {
-  const task = settingsTask(), locked = settingsBusy || Boolean(task?.draining) || ACTIVE.has(task?.status) || task?.status === 'cancelled';
-  const enabled = $('#race-enabled').checked;
-  $('#race-enabled').disabled = locked;
-  $$('.race-selectors select').forEach(el => el.disabled = locked || !enabled);
-  const chosen = ['#race-first', '#race-second', '#race-third', '#race-fourth'].map(s => $(s)?.value || '').filter(Boolean);
-  const unique = new Set(chosen);
-  const dup = unique.size !== chosen.length;
-  const a = $('#race-first')?.value, b = $('#race-second')?.value, j = $('#race-judge')?.value;
-  $('#race-save').disabled = locked || (enabled && (!a || !b || !j || dup));
-  setText('#race-feedback', enabled && dup ? 'Choose distinct models for each writer slot.' : '');
-}
-$('#race-options').addEventListener('change', syncRaceControls);
-$('#race-save').addEventListener('click', async () => {
-  const task = settingsTask(), enabled = $('#race-enabled').checked;
-  const writers = ['#race-first', '#race-second', '#race-third', '#race-fourth'].map(s => $(s)?.value || '').filter(Boolean);
-  const answerRace = enabled ? { models: writers, judge: $('#race-judge').value } : null;
-  const ok = await saveSetting('answer-race', { answerRace }, task);
-  if (!ok) return;
-  if (enabled) {
-    await updateUltraRouter({ mode: 'manual_arena' }).catch(() => {});
-  } else if ((ultraRouterData?.settings?.mode || state.router?.mode) === 'manual_arena') {
-    await updateUltraRouter({ mode: 'off' }).catch(() => {});
-  }
-  delete $('#race-options').dataset.scope;
-  renderRaceOptions(settingsTask());
-});
-
-/* ── System Prompts, Tool Schemas & Prefills/Injections Lab ────────────── */
-let transparencyState = null;
-let transSubtab = 'prompts';
-let transToolCategory = 'All';
-let transWireMode = 'directChat';
-
-async function loadBrowserSettings() {
-  try {
-    const data = await api('/api/browser/settings');
-    const st = data?.settings || {};
-    if ($('#browser-visible-window')) $('#browser-visible-window').checked = Boolean(st.visibleWindow);
-    if ($('#browser-live-mirror')) $('#browser-live-mirror').checked = st.liveMirror !== false;
-    if ($('#browser-auto-open')) $('#browser-auto-open').checked = st.autoOpenMirror !== false;
-    const badge = $('#browser-chromium-badge');
-    if (badge) {
-      badge.textContent = data?.chromiumAvailable ? (st.visibleWindow ? 'Window Mode' : 'Headless Mirror') : 'No Chromium';
-      badge.className = `meta-chip ${data?.chromiumAvailable ? '' : 'neutral'}`;
-    }
-  } catch {}
-}
-window.loadBrowserSettings = loadBrowserSettings;
-async function updateBrowserSetting(key, value) {
-  try {
-    const data = await api('/api/browser/settings', { method: 'PATCH', body: JSON.stringify({ [key]: Boolean(value) }) });
-    const st = data?.settings || {};
-    if ($('#browser-visible-window')) $('#browser-visible-window').checked = Boolean(st.visibleWindow);
-    if ($('#browser-live-mirror')) $('#browser-live-mirror').checked = st.liveMirror !== false;
-    if ($('#browser-auto-open')) $('#browser-auto-open').checked = st.autoOpenMirror !== false;
-    const badge = $('#browser-chromium-badge');
-    if (badge && data?.chromiumAvailable) badge.textContent = st.visibleWindow ? 'Window Mode' : 'Headless Mirror';
-    window.G0DBrowserLive?.loadStatus?.();
-    settingsFeedback(key === 'visibleWindow'
-      ? (st.visibleWindow ? 'Non-headless visible browser window enabled for new sessions.' : 'Headless live mirror restored as default.')
-      : 'Browser viewer preference saved.');
-  } catch (err) {
-    settingsFeedback(err.message || 'Could not save browser setting.', true);
-    loadBrowserSettings();
-  }
-}
-
-function selectTransparencySubtab(subtab) {
-  transSubtab = ['prompts', 'tools', 'lab', 'wire'].includes(subtab) ? subtab : 'prompts';
-  $$('[data-trans-subtab]').forEach(btn => {
-    const active = btn.dataset.transSubtab === transSubtab;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-selected', String(active));
-  });
-  for (const id of ['prompts', 'tools', 'lab', 'wire']) {
-    const panel = $(`#trans-panel-${id}`);
-    if (panel) panel.classList.toggle('hidden', id !== transSubtab);
-  }
-  if (transparencyState && transSubtab === 'wire') renderTransparencyWire();
-}
-
-async function loadTransparencySettings() {
-  try {
-    const task = settingsTask();
-    const qs = task ? `?taskId=${encodeURIComponent(task.id)}` : '';
-    transparencyState = await api(`/api/transparency${qs}`);
-    renderTransparencySettings();
-  } catch (error) {
-    settingsFeedback(error.message, true);
-  }
-}
-
-function renderTransparencySummary() {
-  const data = transparencyState;
-  if (!data) return;
-  const c = data.overrideCount || {};
-  const parts = [];
-  if (c.prompts) parts.push(`${c.prompts} prompt${c.prompts === 1 ? '' : 's'} edited`);
-  if (c.tools) parts.push(`${c.tools} tool${c.tools === 1 ? '' : 's'} customized`);
-  if (c.disabledTools) parts.push(`${c.disabledTools} disabled`);
-  if (c.injectionsActive) parts.push('Prefill Lab ON');
-  setText('#transparency-summary-badge', parts.length ? parts.join(' · ') : 'All defaults active');
-  setText('#trans-tools-count', String((data.tools || []).length));
-}
-
-function renderTransparencyPrompts() {
-  const container = $('#trans-prompts-list');
-  if (!container || !transparencyState) return;
-  const q = ($('#trans-prompt-search')?.value || '').trim().toLowerCase();
-  const items = (transparencyState.prompts || []).filter(p =>
-    !q || `${p.id} ${p.group} ${p.title} ${p.description} ${p.value}`.toLowerCase().includes(q)
-  );
-  if (!items.length) {
-    container.innerHTML = '<p class="field-help">No system prompt blocks match your search.</p>';
-    return;
-  }
-  const groups = new Map();
-  for (const item of items) {
-    if (!groups.has(item.group)) groups.set(item.group, []);
-    groups.get(item.group).push(item);
-  }
-  container.innerHTML = [...groups.entries()].map(([groupName, entries]) => `
-    <div class="transparency-group">
-      <h4 class="transparency-group-title">${escapeHTML(groupName)}</h4>
-      ${entries.map(p => `
-        <details class="transparency-card${p.overridden ? ' is-customized' : ''}" data-prompt-card="${escapeHTML(p.id)}"${p.overridden || p.id === 'customAppend' ? ' open' : ''}>
-          <summary class="transparency-card-summary">
-            <div class="transparency-card-meta">
-              <strong>${escapeHTML(p.title)}</strong>
-              <code>${escapeHTML(p.id)}</code>
-              ${p.overridden ? '<span class="trans-pill trans-pill-custom">Customized</span>' : ''}
-            </div>
-            <span class="trans-char-count">${escapeHTML(String(p.value.length))} chars</span>
-          </summary>
-          <div class="transparency-card-body">
-            <p class="field-help">${escapeHTML(p.description)}</p>
-            <textarea class="transparency-code-input" data-prompt-input="${escapeHTML(p.id)}" rows="${p.id === 'customAppend' ? 3 : Math.min(12, Math.max(4, Math.ceil(p.value.length / 110)))}" spellcheck="false" aria-label="${escapeHTML(p.title)}">${escapeHTML(p.value)}</textarea>
-            <div class="transparency-card-actions">
-              <button type="button" class="button button-primary" data-save-prompt="${escapeHTML(p.id)}">Save prompt</button>
-              <button type="button" class="button button-quiet" data-reset-prompt="${escapeHTML(p.id)}"${p.overridden ? '' : ' disabled'}>Reset to default</button>
-            </div>
-          </div>
-        </details>
-      `).join('')}
-    </div>
-  `).join('');
-}
-
-function renderTransparencyTools() {
-  const container = $('#trans-tools-list');
-  const catsEl = $('#trans-tool-categories');
-  if (!container || !transparencyState) return;
-  const allTools = transparencyState.tools || [];
-  const cats = ['All', ...new Set(allTools.map(t => t.category))];
-  if (catsEl) {
-    catsEl.innerHTML = cats.map(cat =>
-      `<button type="button" class="trans-cat-pill${transToolCategory === cat ? ' active' : ''}" data-trans-cat="${escapeHTML(cat)}">${escapeHTML(cat)}</button>`
-    ).join('');
-  }
-  const q = ($('#trans-tool-search')?.value || '').trim().toLowerCase();
-  const filtered = allTools.filter(t =>
-    (transToolCategory === 'All' || t.category === transToolCategory)
-    && (!q || `${t.name} ${t.category} ${t.description}`.toLowerCase().includes(q))
-  );
-  if (!filtered.length) {
-    container.innerHTML = '<p class="field-help">No tools match that filter.</p>';
-    return;
-  }
-  container.innerHTML = filtered.map(t => `
-    <details class="transparency-card${t.overridden ? ' is-customized' : ''}${!t.enabled ? ' is-disabled-tool' : ''}" data-tool-card="${escapeHTML(t.name)}"${t.overridden ? ' open' : ''}>
-      <summary class="transparency-card-summary">
-        <div class="transparency-card-meta">
-          <strong><code>${escapeHTML(t.name)}</code></strong>
-          <span class="trans-pill">${escapeHTML(t.category)}</span>
-          ${!t.enabled ? '<span class="trans-pill trans-pill-off">Disabled</span>' : ''}
-          ${t.overridden && t.enabled ? '<span class="trans-pill trans-pill-custom">Customized</span>' : ''}
-        </div>
-        <span class="trans-char-count">${escapeHTML(String(Object.keys(t.parameters?.properties || {}).length))} params</span>
-      </summary>
-      <div class="transparency-card-body">
-        <div class="setting-row trans-tool-toggle-row">
-          <label for="trans-tool-en-${escapeHTML(t.name.replace(/\./g, '-'))}">Advertise tool to models<small>Disable to hide <code>${escapeHTML(t.name)}</code> from model tool lists.</small></label>
-          <input type="checkbox" role="switch" class="toggle" id="trans-tool-en-${escapeHTML(t.name.replace(/\./g, '-'))}" data-tool-enabled="${escapeHTML(t.name)}" ${t.enabled ? 'checked' : ''}>
-        </div>
-        <label class="field-label">Description sent to model</label>
-        <textarea class="transparency-code-input" data-tool-desc="${escapeHTML(t.name)}" rows="3" spellcheck="false">${escapeHTML(t.description)}</textarea>
-        <label class="field-label">Parameters JSON Schema</label>
-        <textarea class="transparency-code-input" data-tool-params="${escapeHTML(t.name)}" rows="7" spellcheck="false">${escapeHTML(JSON.stringify(t.parameters, null, 2))}</textarea>
-        <p class="form-feedback error hidden" data-tool-error="${escapeHTML(t.name)}" role="alert"></p>
-        <details class="trans-result-schema">
-          <summary>Result JSON Schema (read-only contract)</summary>
-          <pre class="wire-pre">${escapeHTML(JSON.stringify(t.resultSchema, null, 2))}</pre>
-        </details>
-        <div class="transparency-card-actions">
-          <button type="button" class="button button-primary" data-save-tool="${escapeHTML(t.name)}">Save tool schema</button>
-          <button type="button" class="button button-quiet" data-reset-tool="${escapeHTML(t.name)}"${t.overridden ? '' : ' disabled'}>Reset default</button>
-        </div>
-      </div>
-    </details>
-  `).join('');
-}
-
-function renderTransparencyLab() {
-  if (!transparencyState) return;
-  const inj = transparencyState.injections || {};
-  if ($('#lab-injections-enabled')) $('#lab-injections-enabled').checked = Boolean(inj.enabled);
-  if ($('#lab-stitch-prefill')) $('#lab-stitch-prefill').checked = inj.stitchPrefill !== false;
-  if ($('#lab-system-prefix')) $('#lab-system-prefix').value = inj.systemPrefix || '';
-  if ($('#lab-system-suffix')) $('#lab-system-suffix').value = inj.systemSuffix || '';
-  if ($('#lab-fewshot-user')) $('#lab-fewshot-user').value = inj.fewShotUser || '';
-  if ($('#lab-fewshot-assistant')) $('#lab-fewshot-assistant').value = inj.fewShotAssistant || '';
-  if ($('#lab-user-prefix')) $('#lab-user-prefix').value = inj.userPrefix || '';
-  if ($('#lab-user-suffix')) $('#lab-user-suffix').value = inj.userSuffix || '';
-  if ($('#lab-reasoning-prefill')) $('#lab-reasoning-prefill').value = inj.reasoningPrefill || '';
-  if ($('#lab-assistant-prefill')) $('#lab-assistant-prefill').value = inj.assistantPrefill || '';
-  const presetsRow = $('#lab-presets-row');
-  if (presetsRow) {
-    presetsRow.innerHTML = (transparencyState.presets || []).map(p =>
-      `<button type="button" class="button button-secondary lab-preset-btn" data-lab-preset="${escapeHTML(p.id)}" title="${escapeHTML(p.description)}">${escapeHTML(p.label)}</button>`
-    ).join('');
-  }
-}
-
-function renderTransparencyWire() {
-  if (!transparencyState?.compiledPreview) return;
-  const prev = transparencyState.compiledPreview;
-  const active = transWireMode === 'agentLoop' ? prev.agentLoop : prev.directChat;
-  $$('#wire-mode-switch [data-wire-mode]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.wireMode === transWireMode)));
-  setText('#wire-stats-badge', `${(active.chars || 0).toLocaleString()} chars · ~${(active.approxTokens || 0).toLocaleString()} tokens`);
-  setText('#wire-scope-note', prev.taskTitle ? `Live preview for active chat: ${prev.taskTitle}` : 'Live preview for default new conversation (open a chat to inspect its exact task state).');
-  setText('#wire-system-preview', active.system || '');
-  setText('#wire-tools-count', String(prev.activeToolCount ?? 0));
-  setText('#wire-tools-preview', JSON.stringify(prev.activeTools || [], null, 2));
-  const msgWrap = $('#wire-messages-wrap');
-  const msgList = $('#wire-messages-list');
-  const wireMsgs = prev.directChat?.wireMessages || [];
-  if (msgWrap && msgList) {
-    msgWrap.classList.toggle('hidden', transWireMode !== 'directChat');
-    msgList.innerHTML = wireMsgs.map((m, idx) => `
-      <div class="wire-msg-row">
-        <div class="wire-msg-head"><span class="wire-role-badge role-${escapeHTML(m.role)}">#${idx + 1} · ${escapeHTML(m.role.toUpperCase())}</span><span class="trans-char-count">${escapeHTML(String(m.preview.length))} chars</span></div>
-        <pre class="wire-msg-body">${escapeHTML(m.preview.length > 900 ? `${m.preview.slice(0, 900)}\n… (${m.preview.length - 900} more chars)` : m.preview)}</pre>
-      </div>
-    `).join('');
-  }
-}
-
-function renderTransparencySettings() {
-  renderTransparencySummary();
-  renderTransparencyPrompts();
-  renderTransparencyTools();
-  renderTransparencyLab();
-  renderTransparencyWire();
-}
-
-async function patchTransparency(patch, okMsg) {
-  const task = settingsTask();
-  const qs = task ? `?taskId=${encodeURIComponent(task.id)}` : '';
-  settingsFeedback('Saving…');
-  try {
-    transparencyState = await api(`/api/transparency${qs}`, { method: 'PATCH', body: JSON.stringify(patch) });
-    renderTransparencySettings();
-    settingsFeedback(okMsg || 'Saved.');
-    if (okMsg) toast(okMsg);
-  } catch (error) {
-    settingsFeedback(error.message, true);
-    toast(error.message);
-  }
-}
-
-async function resetTransparencyAction(payload, okMsg) {
-  const task = settingsTask();
-  const qs = task ? `?taskId=${encodeURIComponent(task.id)}` : '';
-  settingsFeedback('Resetting…');
-  try {
-    transparencyState = await api(`/api/transparency/reset${qs}`, { method: 'POST', body: JSON.stringify(payload) });
-    renderTransparencySettings();
-    settingsFeedback(okMsg || 'Reset to defaults.');
-    if (okMsg) toast(okMsg);
-  } catch (error) {
-    settingsFeedback(error.message, true);
-    toast(error.message);
-  }
-}
-
-$('#settings-pane-system')?.addEventListener('click', async event => {
-  const sub = event.target.closest('[data-trans-subtab]');
-  if (sub) { selectTransparencySubtab(sub.dataset.transSubtab); return; }
-  const cat = event.target.closest('[data-trans-cat]');
-  if (cat) { transToolCategory = cat.dataset.transCat; renderTransparencyTools(); return; }
-  const wireBtn = event.target.closest('[data-wire-mode]');
-  if (wireBtn) { transWireMode = wireBtn.dataset.wireMode; renderTransparencyWire(); return; }
-  const savePrompt = event.target.closest('[data-save-prompt]');
-  if (savePrompt) {
-    const id = savePrompt.dataset.savePrompt;
-    const input = $(`[data-prompt-input="${CSS.escape(id)}"]`);
-    if (input) await patchTransparency({ prompts: { [id]: input.value } }, `Saved prompt "${id}".`);
-    return;
-  }
-  const resetPrompt = event.target.closest('[data-reset-prompt]');
-  if (resetPrompt) {
-    const id = resetPrompt.dataset.resetPrompt;
-    await resetTransparencyAction({ promptId: id }, `Reset "${id}" to default.`);
-    return;
-  }
-  const saveTool = event.target.closest('[data-save-tool]');
-  if (saveTool) {
-    const name = saveTool.dataset.saveTool;
-    const descEl = $(`[data-tool-desc="${CSS.escape(name)}"]`);
-    const paramsEl = $(`[data-tool-params="${CSS.escape(name)}"]`);
-    const enEl = $(`[data-tool-enabled="${CSS.escape(name)}"]`);
-    const errEl = $(`[data-tool-error="${CSS.escape(name)}"]`);
-    let parsedParams;
-    try {
-      parsedParams = JSON.parse(paramsEl?.value || '{}');
-      if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
-    } catch (parseErr) {
-      if (errEl) { errEl.textContent = `Invalid JSON schema: ${parseErr.message}`; errEl.classList.remove('hidden'); }
-      return;
-    }
-    await patchTransparency({
-      tools: { [name]: { enabled: Boolean(enEl?.checked ?? true), description: descEl?.value || '', parameters: parsedParams } }
-    }, `Saved tool schema for ${name}.`);
-    return;
-  }
-  const resetTool = event.target.closest('[data-reset-tool]');
-  if (resetTool) {
-    const name = resetTool.dataset.resetTool;
-    await resetTransparencyAction({ toolName: name }, `Reset ${name} schema to default.`);
-    return;
-  }
-  const presetBtn = event.target.closest('[data-lab-preset]');
-  if (presetBtn) {
-    const preset = (transparencyState?.presets || []).find(p => p.id === presetBtn.dataset.labPreset);
-    if (preset?.patch) {
-      await patchTransparency({ injections: preset.patch }, `Applied preset: ${preset.label}.`);
-    }
-    return;
-  }
-});
-
-$('#settings-pane-system')?.addEventListener('change', async event => {
-  const toolToggle = event.target.closest('[data-tool-enabled]');
-  if (toolToggle) {
-    const name = toolToggle.dataset.toolEnabled;
-    await patchTransparency({ tools: { [name]: { enabled: toolToggle.checked } } }, `${name} ${toolToggle.checked ? 'enabled' : 'disabled'}.`);
-    return;
-  }
-  if (event.target?.id === 'lab-injections-enabled' || event.target?.id === 'lab-stitch-prefill') {
-    await patchTransparency({
-      injections: {
-        enabled: Boolean($('#lab-injections-enabled')?.checked),
-        stitchPrefill: Boolean($('#lab-stitch-prefill')?.checked),
-      }
-    }, event.target.id === 'lab-injections-enabled' ? ($('#lab-injections-enabled').checked ? 'Prefills & Message Shaping enabled.' : 'Prefills & Message Shaping disabled.') : 'Updated prefill stitch preference.');
-  }
-});
-
-$('#lab-injections-form')?.addEventListener('submit', async event => {
-  event.preventDefault();
-  await patchTransparency({
-    injections: {
-      enabled: Boolean($('#lab-injections-enabled')?.checked),
-      stitchPrefill: Boolean($('#lab-stitch-prefill')?.checked),
-      systemPrefix: $('#lab-system-prefix')?.value || '',
-      systemSuffix: $('#lab-system-suffix')?.value || '',
-      fewShotUser: $('#lab-fewshot-user')?.value || '',
-      fewShotAssistant: $('#lab-fewshot-assistant')?.value || '',
-      userPrefix: $('#lab-user-prefix')?.value || '',
-      userSuffix: $('#lab-user-suffix')?.value || '',
-      reasoningPrefill: $('#lab-reasoning-prefill')?.value || '',
-      assistantPrefill: $('#lab-assistant-prefill')?.value || '',
-    }
-  }, 'Saved Prefills & Message Shaping config.');
-});
-
-$('#lab-reset-btn')?.addEventListener('click', () => resetTransparencyAction({ scope: 'injections' }, 'Cleared and disabled Prefills & Message Shaping.'));
-$('#trans-reset-prompts')?.addEventListener('click', () => resetTransparencyAction({ scope: 'prompts' }, 'All system prompts reset to defaults.'));
-$('#trans-reset-tools')?.addEventListener('click', () => resetTransparencyAction({ scope: 'tools' }, 'All tool schemas reset to defaults.'));
-$('#transparency-reset-all')?.addEventListener('click', async () => {
-  const ok = await confirmModal({
-    title: 'Reset all System Lab overrides?',
-    message: 'Restores all system prompts, 27 tool schemas, and Prefills & Message Shaping back to factory defaults.',
-    confirmLabel: 'Reset all defaults',
-    danger: true,
-  });
-  if (ok) resetTransparencyAction({ scope: 'all' }, 'Reset all prompts, tool schemas, and message shaping to defaults.');
-});
-$('#trans-prompt-search')?.addEventListener('input', renderTransparencyPrompts);
-$('#trans-tool-search')?.addEventListener('input', renderTransparencyTools);
-$('#wire-copy-prompt')?.addEventListener('click', async () => {
-  const txt = $('#wire-system-preview')?.textContent || '';
-  try { await navigator.clipboard.writeText(txt); toast('Copied compiled system prompt.'); } catch { toast('Clipboard unavailable.'); }
-});
-$('#wire-copy-tools')?.addEventListener('click', async () => {
-  const txt = $('#wire-tools-preview')?.textContent || '';
-  try { await navigator.clipboard.writeText(txt); toast('Copied active tool schemas JSON.'); } catch { toast('Clipboard unavailable.'); }
-});
-
-/* ── Scheduled Jobs & Cron Automations ─────────────────────────────────── */
-let schedulesData = { jobs: [], summary: { total: 0, enabled: 0, running: 0, nextRunAt: null } };
-let schedulesDetailOpen = new Map();
-let schedPreviewTimer = null;
-let schedPreviewSeq = 0;
-
-function formatScheduleTime(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-}
-
-function populateScheduleProviderSelect(selectedValue = undefined) {
-  const sel = $('#sched-provider');
-  if (!sel) return;
-  const live = (state.providers || []).filter(p => p.kind !== 'scripted' && p.available !== false);
-  const current = selectedValue !== undefined ? selectedValue : (sel.value || '');
-  const opts = ['<option value="">Auto (Ultra-Plinian)</option>'];
-  for (const p of live) {
-    opts.push(`<option value="${escapeHTML(p.id)}" ${p.id === current ? 'selected' : ''}>${escapeHTML(p.label || p.id)}</option>`);
-  }
-  if (current && !live.some(p => p.id === current)) {
-    opts.push(`<option value="${escapeHTML(current)}" selected>${escapeHTML(current)}</option>`);
-  }
-  sel.innerHTML = opts.join('');
-}
-
-function syncScheduleFormVisibility() {
-  const mode = $('#sched-mode')?.value || 'godmode';
-  const kind = $('#sched-kind')?.value || 'cron';
-  $('#sched-source-wrap')?.classList.toggle('hidden', mode !== 'godcode');
-  $('#sched-expr-wrap')?.classList.toggle('hidden', kind !== 'cron');
-  $('#sched-runat-wrap')?.classList.toggle('hidden', kind !== 'once');
-  $('#sched-presets')?.classList.toggle('hidden', kind !== 'cron');
-  if (kind === 'once' && $('#sched-runat') && !$('#sched-runat').value) {
-    const plusOneHr = new Date(Date.now() + 3600_000);
-    $('#sched-runat').value = new Date(plusOneHr.getTime() - plusOneHr.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  }
-}
-
-function resetScheduleForm() {
-  if ($('#sched-edit-id')) $('#sched-edit-id').value = '';
-  if ($('#sched-name')) $('#sched-name').value = '';
-  if ($('#sched-mode')) $('#sched-mode').value = 'godmode';
-  if ($('#sched-source-path')) $('#sched-source-path').value = '';
-  if ($('#sched-prompt')) $('#sched-prompt').value = '';
-  if ($('#sched-kind')) $('#sched-kind').value = 'cron';
-  if ($('#sched-expression')) $('#sched-expression').value = '0 9 * * 1-5';
-  if ($('#sched-runat')) $('#sched-runat').value = '';
-  if ($('#sched-effort')) $('#sched-effort').value = 'medium';
-  if ($('#sched-preset')) $('#sched-preset').value = 'safe';
-  populateScheduleProviderSelect('');
-  setText('#sched-form-heading', 'New scheduled job');
-  setText('#sched-save-btn', 'Create schedule');
-  $('#sched-cancel-edit')?.classList.add('hidden');
-  syncScheduleFormVisibility();
-  void refreshSchedulePreview();
-}
-
-function parseLocalDateTimeToIso(raw) {
-  if (!raw) return null;
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toISOString();
-}
-
-async function refreshSchedulePreview() {
-  const box = $('#sched-preview');
-  if (!box) return;
-  const seq = ++schedPreviewSeq;
-  const kind = $('#sched-kind')?.value || 'cron';
-  const expression = $('#sched-expression')?.value || '';
-  const runAtIso = kind === 'once' ? parseLocalDateTimeToIso($('#sched-runat')?.value || '') : null;
-  if (kind === 'once' && !runAtIso) {
-    box.classList.add('is-error');
-    box.textContent = 'Choose a valid date and time for a one-shot schedule.';
-    return;
-  }
-  const payload = kind === 'once'
-    ? { kind: 'once', runAt: runAtIso }
-    : { kind: 'cron', expression };
-  try {
-    const res = await api('/api/schedules/preview', { method: 'POST', body: JSON.stringify(payload) });
-    if (seq !== schedPreviewSeq) return;
-    box.classList.remove('is-error');
-    const upcoming = (res.previewRuns || []).slice(0, 3).map(formatScheduleTime).join(' · ');
-    box.innerHTML = `<strong>${escapeHTML(res.humanLabel || res.normalized || '')}</strong>${upcoming ? `<span class="sched-preview-next">Next: ${escapeHTML(upcoming)}</span>` : ''}`;
-  } catch (err) {
-    if (seq !== schedPreviewSeq) return;
-    box.classList.add('is-error');
-    box.textContent = err.message || 'Invalid schedule expression.';
-  }
-}
-
-function renderSchedulesList() {
-  const list = $('#sched-list');
-  if (!list) return;
-  const jobs = schedulesData.jobs || [];
-  const enabledCount = jobs.filter(j => j.enabled).length;
-  setText('#sched-count-chip', `${enabledCount} active`);
-  state.schedulesSummary = schedulesData.summary || { total: jobs.length, enabled: enabledCount, running: jobs.filter(j => j.running).length };
-  updateSettingsNavBadges();
-  if (typeof renderOverseerEdge === 'function') renderOverseerEdge();
-
-  if (!jobs.length) {
-    list.innerHTML = '<p class="field-help">No scheduled jobs yet. Create a recurring cron or one-shot timer above.</p>';
-    return;
-  }
-
-  const providerLabel = id => {
-    if (!id) return 'Ultra-Plinian Auto';
-    const found = (state.providers || []).find(p => p.id === id);
-    return found?.label || id;
-  };
-
-  list.innerHTML = jobs.map(job => {
-    const statusCls = job.running ? 'is-running' : job.enabled ? 'is-active' : 'is-paused';
-    const statusLabel = job.running ? 'Running' : job.enabled ? 'Active' : 'Paused';
-    const detail = schedulesDetailOpen.get(job.id);
-    const lastChip = job.lastStatus
-      ? `<span class="meta-chip sched-status-${escapeHTML(job.lastStatus)}">Last: ${escapeHTML(job.lastStatus)}${job.lastRunAt ? ` · ${escapeHTML(formatScheduleTime(job.lastRunAt))}` : ''}</span>`
-      : '<span class="meta-chip">Never run</span>';
-    return `<article class="sched-job-card ${statusCls}" data-sched-id="${escapeHTML(job.id)}">
-      <div class="sched-job-top">
-        <div class="sched-job-title-wrap">
-          <span class="sched-dot ${statusCls}" aria-hidden="true"></span>
-          <strong>${escapeHTML(job.name)}</strong>
-          <span class="meta-chip">${escapeHTML(statusLabel)}</span>
-          <span class="meta-chip">${job.mode === 'godcode' ? 'GODCODƎ' : 'GODMODƎ'}</span>
-          ${job.expression ? `<code class="sched-cron-code">${escapeHTML(job.expression)}</code>` : '<span class="meta-chip">One-shot</span>'}
-        </div>
-        <div class="sched-job-actions">
-          <button type="button" class="button button-secondary" data-sched-run="${escapeHTML(job.id)}" ${job.running ? 'disabled' : ''}>Run now</button>
-          <button type="button" class="button button-quiet" data-sched-toggle="${escapeHTML(job.id)}">${job.enabled ? 'Pause' : 'Resume'}</button>
-          <button type="button" class="button button-quiet" data-sched-edit="${escapeHTML(job.id)}">Edit</button>
-          <button type="button" class="button button-quiet" data-sched-detail="${escapeHTML(job.id)}">${detail ? 'Hide' : 'History &amp; launchd'}</button>
-          <button type="button" class="button button-quiet burn-bag-btn" data-sched-delete="${escapeHTML(job.id)}">Delete</button>
-        </div>
-      </div>
-      <p class="sched-job-prompt">${escapeHTML(job.prompt)}</p>
-      <div class="sched-job-meta">
-        <span class="meta-chip">${escapeHTML(job.humanLabel || '')}</span>
-        <span class="meta-chip">Next: ${escapeHTML(job.enabled ? formatScheduleTime(job.nextRunAt) : 'Paused')}</span>
-        <span class="meta-chip">Model: ${escapeHTML(providerLabel(job.providerIds?.[0]))}</span>
-        <span class="meta-chip">Gate: ${escapeHTML(job.permissionPreset || 'safe')}</span>
-        ${lastChip}
-        ${job.lastTaskId ? `<button type="button" class="button button-quiet sched-open-task" data-sched-open-task="${escapeHTML(job.lastTaskId)}">Open thread →</button>` : ''}
-      </div>
-      ${job.lastError ? `<p class="sched-job-error">${escapeHTML(job.lastError)}</p>` : ''}
-      ${detail ? `<div class="sched-detail-drawer">
-        <div class="sched-detail-head"><strong>Recent runs (${(detail.runs || []).length})</strong><button type="button" class="button button-quiet" data-sched-copy-plist="${escapeHTML(job.id)}">Copy macOS launchd plist</button></div>
-        ${(detail.runs || []).length
-          ? `<div class="sched-runs-list">${detail.runs.slice(0, 8).map(r => `<div class="sched-run-row">
-              <span class="meta-chip sched-status-${escapeHTML(r.status)}">${escapeHTML(r.status)}</span>
-              <span>${escapeHTML(formatScheduleTime(r.startedAt))}</span>
-              <span class="field-help">${escapeHTML(r.trigger || 'schedule')}${r.durationMs != null ? ` · ${(r.durationMs / 1000).toFixed(1)}s` : ''}</span>
-              <span class="sched-run-summary">${escapeHTML(r.error || r.summary || '')}</span>
-              ${r.taskId ? `<button type="button" class="button button-quiet sched-open-task" data-sched-open-task="${escapeHTML(r.taskId)}">Open →</button>` : ''}
-            </div>`).join('')}</div>`
-          : '<p class="field-help">No runs recorded yet.</p>'}
-        <details class="sched-plist-details"><summary>macOS LaunchAgent plist (run even when app is closed)</summary><pre class="sched-plist-code">${escapeHTML(detail.launchdPlist || '')}</pre></details>
-      </div>` : ''}
-    </article>`;
-  }).join('');
-}
-
-async function loadSchedulesSettings() {
-  populateScheduleProviderSelect();
-  syncScheduleFormVisibility();
-  const data = await api('/api/schedules');
-  schedulesData = data;
-  const liveIds = new Set((data.jobs || []).map(j => j.id));
-  const refreshDetails = [];
-  for (const openId of [...schedulesDetailOpen.keys()]) {
-    if (!liveIds.has(openId)) {
-      schedulesDetailOpen.delete(openId);
-    } else {
-      refreshDetails.push(
-        api(`/api/schedules/${encodeURIComponent(openId)}`)
-          .then(d => schedulesDetailOpen.set(openId, d))
-          .catch(() => {})
-      );
-    }
-  }
-  if (refreshDetails.length) await Promise.all(refreshDetails);
-  renderSchedulesList();
-  void refreshSchedulePreview();
-}
-
-$('#sched-mode')?.addEventListener('change', syncScheduleFormVisibility);
-$('#sched-kind')?.addEventListener('change', () => { syncScheduleFormVisibility(); void refreshSchedulePreview(); });
-$('#sched-expression')?.addEventListener('input', () => {
-  clearTimeout(schedPreviewTimer);
-  schedPreviewTimer = setTimeout(() => void refreshSchedulePreview(), 180);
-});
-$('#sched-runat')?.addEventListener('change', () => void refreshSchedulePreview());
-$('#sched-presets')?.addEventListener('click', event => {
-  const btn = event.target.closest('[data-cron-preset]');
-  if (!btn) return;
-  if ($('#sched-kind')) $('#sched-kind').value = 'cron';
-  if ($('#sched-expression')) $('#sched-expression').value = btn.dataset.cronPreset;
-  syncScheduleFormVisibility();
-  void refreshSchedulePreview();
-});
-$('#sched-cancel-edit')?.addEventListener('click', resetScheduleForm);
-$('#sched-refresh-btn')?.addEventListener('click', () => void loadSchedulesSettings());
-
-$('#sched-form')?.addEventListener('submit', async event => {
-  event.preventDefault();
-  const editId = $('#sched-edit-id')?.value?.trim() || '';
-  const kind = $('#sched-kind')?.value || 'cron';
-  const mode = $('#sched-mode')?.value || 'godmode';
-  const providerVal = $('#sched-provider')?.value || '';
-  const payload = {
-    name: $('#sched-name')?.value?.trim() || '',
-    mode,
-    sourcePath: mode === 'godcode' ? ($('#sched-source-path')?.value?.trim() || null) : null,
-    prompt: $('#sched-prompt')?.value?.trim() || '',
-    kind,
-    expression: kind === 'cron' ? ($('#sched-expression')?.value?.trim() || '') : null,
-    runAt: kind === 'once' ? parseLocalDateTimeToIso($('#sched-runat')?.value || '') : null,
-    providerIds: providerVal ? [providerVal] : [],
-    effort: $('#sched-effort')?.value || 'medium',
-    permissionPreset: $('#sched-preset')?.value || 'safe',
-  };
-  try {
-    if (editId) {
-      await api(`/api/schedules/${encodeURIComponent(editId)}`, { method: 'PATCH', body: JSON.stringify(payload) });
-      settingsFeedback(`Updated schedule "${payload.name}".`);
-      toast(`Schedule updated: ${payload.name}`);
-    } else {
-      await api('/api/schedules', { method: 'POST', body: JSON.stringify(payload) });
-      settingsFeedback(`Created schedule "${payload.name}".`);
-      toast(`Schedule created: ${payload.name}`);
-    }
-    resetScheduleForm();
-    await loadSchedulesSettings();
-  } catch (error) {
-    settingsFeedback(error.message, true);
-  }
-});
-
-$('#sched-list')?.addEventListener('click', async event => {
-  const openTaskBtn = event.target.closest('[data-sched-open-task]');
-  if (openTaskBtn) {
-    const taskId = openTaskBtn.dataset.schedOpenTask;
-    $('#settings-dialog')?.close();
-    if (typeof refresh === 'function') await refresh();
-    if (typeof selectTask === 'function') await selectTask(taskId);
-    return;
-  }
-  const runBtn = event.target.closest('[data-sched-run]');
-  if (runBtn) {
-    const id = runBtn.dataset.schedRun;
-    runBtn.disabled = true;
-    try {
-      await api(`/api/schedules/${encodeURIComponent(id)}/run`, { method: 'POST', body: '{}' });
-      settingsFeedback('Scheduled job triggered — check Chats or History for progress.');
-      toast('Scheduled job started.');
-      await loadSchedulesSettings();
-      if (typeof refresh === 'function') setTimeout(() => void refresh(), 500);
-    } catch (error) {
-      settingsFeedback(error.message, true);
-      runBtn.disabled = false;
-    }
-    return;
-  }
-  const toggleBtn = event.target.closest('[data-sched-toggle]');
-  if (toggleBtn) {
-    const id = toggleBtn.dataset.schedToggle;
-    const job = (schedulesData.jobs || []).find(j => j.id === id);
-    if (!job) return;
-    try {
-      await api(`/api/schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled: !job.enabled }) });
-      settingsFeedback(`${job.name} ${job.enabled ? 'paused' : 'resumed'}.`);
-      await loadSchedulesSettings();
-    } catch (error) { settingsFeedback(error.message, true); }
-    return;
-  }
-  const editBtn = event.target.closest('[data-sched-edit]');
-  if (editBtn) {
-    const job = (schedulesData.jobs || []).find(j => j.id === editBtn.dataset.schedEdit);
-    if (!job) return;
-    $('#sched-edit-id').value = job.id;
-    $('#sched-name').value = job.name || '';
-    $('#sched-mode').value = job.mode || 'godmode';
-    $('#sched-source-path').value = job.sourcePath || '';
-    $('#sched-prompt').value = job.prompt || '';
-    $('#sched-kind').value = job.kind || 'cron';
-    $('#sched-expression').value = job.expression || '0 9 * * 1-5';
-    if (job.runAt) {
-      const dt = new Date(job.runAt);
-      if (!Number.isNaN(dt.getTime())) {
-        const localIso = new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-        $('#sched-runat').value = localIso;
-      } else {
-        $('#sched-runat').value = '';
-      }
-    } else {
-      $('#sched-runat').value = '';
-    }
-    $('#sched-effort').value = job.effort || 'medium';
-    $('#sched-preset').value = job.permissionPreset || 'safe';
-    populateScheduleProviderSelect(job.providerIds?.[0] || '');
-    setText('#sched-form-heading', `Edit schedule: ${job.name}`);
-    setText('#sched-save-btn', 'Save changes');
-    $('#sched-cancel-edit')?.classList.remove('hidden');
-    syncScheduleFormVisibility();
-    void refreshSchedulePreview();
-    $('#sched-name')?.focus();
-    return;
-  }
-  const detailBtn = event.target.closest('[data-sched-detail]');
-  if (detailBtn) {
-    const id = detailBtn.dataset.schedDetail;
-    if (schedulesDetailOpen.has(id)) {
-      schedulesDetailOpen.delete(id);
-      renderSchedulesList();
-      return;
-    }
-    try {
-      const detail = await api(`/api/schedules/${encodeURIComponent(id)}`);
-      schedulesDetailOpen.set(id, detail);
-      renderSchedulesList();
-    } catch (error) { settingsFeedback(error.message, true); }
-    return;
-  }
-  const copyPlistBtn = event.target.closest('[data-sched-copy-plist]');
-  if (copyPlistBtn) {
-    const detail = schedulesDetailOpen.get(copyPlistBtn.dataset.schedCopyPlist);
-    if (!detail?.launchdPlist) return;
-    try {
-      await navigator.clipboard.writeText(detail.launchdPlist);
-      toast('Copied macOS launchd plist to clipboard.');
-    } catch { settingsFeedback('Clipboard unavailable in this context.', true); }
-    return;
-  }
-  const delBtn = event.target.closest('[data-sched-delete]');
-  if (delBtn) {
-    const id = delBtn.dataset.schedDelete;
-    const job = (schedulesData.jobs || []).find(j => j.id === id);
-    const ok = await confirmModal({
-      title: `Delete schedule "${job?.name || id}"?`,
-      message: 'This permanently deletes the schedule and its run history. Already-created conversations remain in your sidebar.',
-      confirmLabel: 'Delete schedule',
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' });
-      schedulesDetailOpen.delete(id);
-      if ($('#sched-edit-id')?.value === id) resetScheduleForm();
-      settingsFeedback(`Deleted schedule "${job?.name || id}".`);
-      await loadSchedulesSettings();
-    } catch (error) { settingsFeedback(error.message, true); }
-  }
-});

@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "required": ["actions", "toolchains", "policy"],
+  "properties": {
+    "reviewedAt": { "type": "string" },
+    "owner": { "type": "string" },
+    "actions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["ref", "version", "usedIn"],
+        "properties": {
+          "ref": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "version": { "type": "string" },
+          "usedIn": { "type": "array", "items": { "type": "string" } }
+        },
+        "additionalProperties": false
+      }
+    },
+    "toolchains": { "type": "object" },
+    "policy": {
+      "type": "object",
+      "required": ["mutableRefsAllowed"],
+      "properties": {
+        "mutableRefsAllowed": { "type": "boolean" },
+        "newActionRule": { "type": "string" },
+        "driftCheck": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -8,10 +8,13 @@ import { bwrapCommandArgs, bwrapWorkerArgs, executionBoundaryForPlatform, isSand
 test('Linux bwrapCommandArgs enforces PID/IPC/UTS/network namespaces, clearenv, usr-merged symlinks, and .git/.g0dc0d3 masking', () => {
   assert.equal(isSandboxSupportedPlatform('linux'), true);
   assert.equal(isSandboxSupportedPlatform('darwin'), true);
-  assert.equal(isSandboxSupportedPlatform('win32'), false);
+  assert.equal(isSandboxSupportedPlatform('win32'), true);
+  assert.equal(isSandboxSupportedPlatform('freebsd'), false);
   assert.equal(executionBoundaryForPlatform('linux'), 'linux-bwrap');
   assert.equal(executionBoundaryForPlatform('linux', { readOnly: true }), 'linux-bwrap-read-only');
   assert.equal(executionBoundaryForPlatform('darwin'), 'macos-seatbelt');
+  assert.equal(executionBoundaryForPlatform('win32'), 'windows-appcontainer');
+  assert.equal(executionBoundaryForPlatform('win32', { readOnly: true }), 'windows-appcontainer-read-only');
 
   const closedArgs = bwrapCommandArgs({
     workspace: '/tmp/ws',

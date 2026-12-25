@@ -26,13 +26,13 @@ const ROUTER_CATALOG = [
   veniceSpec('venice-uncensored-1-2', 'Venice Uncensored 1.2', { maxCompletionTokens: 8192, supportsReasoning: false }),
 ];
 
-test('Semantic tool aliases use clean repo__read names while preserving legacy g0d_ hash decoding, and prompt v18 includes long-horizon discipline', () => {
+test('Semantic tool aliases use clean repo__read names while preserving legacy g0d_ hash decoding, and prompt v19 includes long-horizon discipline', () => {
   const aliases = toolAliases(TOOLS);
   assert.equal(aliases.forward.get('repo.read'), 'repo__read');
   assert.equal(aliases.forward.get('repo.patch'), 'repo__patch');
   assert.equal(aliases.forward.get('process.run'), 'process__run');
   assert.equal(aliases.reverse.get('repo__read'), 'repo.read');
-  assert.equal(PROMPT_VERSION, 'g0dc0d3-worker/18');
+  assert.equal(PROMPT_VERSION, 'g0dc0d3-worker/20');
 
   const prompt = compileInstructions({
     task: { workspaceKind: 'project', persona: 'plinian', execution: { enabled: true, network: false, timeoutMs: 30000 } },

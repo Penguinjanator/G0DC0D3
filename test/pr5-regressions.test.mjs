@@ -54,7 +54,7 @@ test('privacy applies to race writers, judge and catalog refresh; fork keeps con
     assert.equal(body.temperature, 0.314159265358979);
     return response('Violet Harbor is remembered.');
   });
-  app.runtime.updatePrivacy({ localOnly: true });
+  await app.runtime.updatePrivacy({ localOnly: true });
   const before = catalogCalls();
   const cached = await app.runtime.catalog.list(true);
   assert.equal(catalogCalls(), before);
@@ -62,7 +62,7 @@ test('privacy applies to race writers, judge and catalog refresh; fork keeps con
   await app.runtime.run(task.id);
   assert.equal(calls, 0);
   assert.equal(app.runtime.getPrivacy().audit.filter(entry => entry.blocked).length, 2);
-  app.runtime.updatePrivacy({ localOnly: false });
+  await app.runtime.updatePrivacy({ localOnly: false });
   app.runtime.resume(task.id);
   await app.runtime.run(task.id);
   assert.equal(calls, 3);
@@ -79,14 +79,15 @@ test('worktree preview matches redacted ZDR request; local-only blocks build and
   const { dir, app, api, originalFetch } = await harness(t);
   const repo = path.join(dir, 'repo');
   await mkdir(repo);
-  const git = (...args) => execFileSync('/usr/bin/git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo, stdio: 'pipe' });
+  const { resolveGitBinary, nullDevicePath } = await import('../src/win-native.mjs');
+  const git = (...args) => execFileSync(resolveGitBinary(), ['-c', `core.hooksPath=${nullDevicePath()}`, ...args], { cwd: repo, stdio: 'pipe' });
   git('init');
   await writeFile(path.join(repo, 'label.txt'), 'Old label\n');
   git('add', '.'); git('-c', 'user.name=Regression', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'fixture');
   const { task } = await api('/api/conversations', { objective: 'Improve a label.', providerIds: ['venice'] });
   const tree = await api(`/api/conversations/${task.id}/repository`, { repository: repo });
   assert.equal(tree.status, 200);
-  app.runtime.updatePrivacy({ strictZdr: true });
+  await app.runtime.updatePrivacy({ strictZdr: true });
   const request = { objective: 'Use New label. ' + secret, files: ['label.txt'], providerIds: ['router'] };
   const preview = await api(`/api/worktrees/${tree.id}/build-preview`, request);
   assert.equal(preview.status, 200);
@@ -108,10 +109,10 @@ test('worktree preview matches redacted ZDR request; local-only blocks build and
   assert.equal(deleted.status, 409);
   assert.equal((await api(`/api/tasks/${task.id}`)).status, 200);
   assert.equal(await readFile(path.join(repo, 'label.txt'), 'utf8'), 'Old label\n');
-  app.runtime.updatePrivacy({ localOnly: true });
+  await app.runtime.updatePrivacy({ localOnly: true });
   const blocked = await api(`/api/worktrees/${tree.id}/build`, request);
   assert.equal(blocked.status, 400);
-  assert.match(blocked.error, /local.only/i);
+  assert.match(blocked.error, /local endpoints only/i);
   assert.equal(calls, 1);
 });
 
@@ -128,11 +129,13 @@ test('once and always approvals bind every argument; wildcard rules stay bounded
   t.after(async () => { await runtime.close(); await rm(dir, { recursive: true, force: true }); });
   const task = await runtime.createTask({ objective: 'Write note.', workspace: ws, providers: ['stub'], permissionRules: [{ tool: 'repo.write', action: 'ask' }] });
   await runtime.run(task.id);
-  runtime.resolveApproval(task.id, { decision: 'once', resume: false });
+  const firstPending = runtime.getTask(task.id).pendingApproval;
+  runtime.resolveApproval(task.id, { decision: 'once', approvalId: firstPending.id, argsHash: firstPending.argsHash, resume: false });
   content = 'changed'; runtime.resume(task.id); await runtime.run(task.id);
-  assert.equal(runtime.getTask(task.id).pendingApproval.args.content, 'changed');
-  await assert.rejects(readFile(path.join(ws, 'note.txt')));
-  const approved = runtime.resolveApproval(task.id, { decision: 'always', resume: false });
+  const secondPending = runtime.getTask(task.id).pendingApproval;
+  assert.equal(secondPending.args.content, 'changed');
+  assert.equal(await readFile(path.join(ws, 'note.txt'), 'utf8'), 'original', 'only the exact approved write ran');
+  const approved = runtime.resolveApproval(task.id, { decision: 'always', approvalId: secondPending.id, argsHash: secondPending.argsHash, resume: false });
   const rules = approved.task.permissionRules;
   assert.equal(evaluatePermission(rules, 'repo.write', { expectedHash: null, content: 'changed', path: 'note.txt' }).action, 'allow');
   assert.equal(evaluatePermission(rules, 'repo.write', { expectedHash: null, content: 'different', path: 'note.txt' }).action, 'ask');

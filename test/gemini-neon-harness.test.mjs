@@ -68,6 +68,9 @@ test('Gemini 4 Neon harness: 1M context hydration, Effort -> reasoning_effort, s
     baseUrl,
     model: 'google/gemini-4-neon',
     credential: 'test-key',
+    // The loopback HTTP server is only a deterministic test transport; this
+    // fixture models the OpenRouter/frontier provider named by the id above.
+    tier: 'frontier',
     allowPrivateHttp: true,
   });
 

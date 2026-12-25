@@ -4,12 +4,13 @@
   const STORAGE_KEY = 'g0dc0d3.alerts.v1';
   const LEGACY_QOL_KEY = 'g0dc0d3.qol.v1';
 
+  const IS_WIN = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent || '');
   const SOUND_PACKS = Object.freeze([
     { id: 'glass', label: 'Crystal Glass', hint: 'Clean harmonic chime' },
-    { id: 'synth', label: 'Plinian Synth', hint: 'Warm polyphonic chord' },
+    { id: 'synth', label: 'Warm Synth', hint: 'Warm polyphonic chord' },
     { id: 'minimal', label: 'Studio Tap', hint: 'Soft, low-profile pulse' },
     { id: 'retro', label: 'Retro 8-bit', hint: 'Crisp chiptune arpeggio' },
-    { id: 'system', label: 'macOS System', hint: 'Native macOS NSSound (falls back in browser)' },
+    { id: 'system', label: IS_WIN ? 'Windows System' : 'System Sound', hint: IS_WIN ? 'Native Windows SystemSounds (falls back in browser)' : 'Native OS sound (falls back in browser)' },
   ]);
   const PACK_IDS = new Set(SOUND_PACKS.map(p => p.id));
 
@@ -47,7 +48,7 @@
       urgent: false,
     },
     conclave: {
-      label: 'Conclave squad or Arena finished',
+      label: 'Conclave squad or race finished',
       hint: 'Alert when a multi-agent squad or Diff Race finishes.',
       sampleTitle: 'Conclave finished',
       sampleBody: 'All parallel agents finished reporting results.',
@@ -219,16 +220,22 @@
     if (hasNativeBridge()) postNative({ action: 'permissionStatus' });
   }
 
+  let nativeRequestPending = false;
+
   async function requestNotificationPermission({ enableOnGrant = false } = {}) {
     if (hasNativeBridge()) {
       if (enableOnGrant) pendingEnableOnGrant = true;
+      nativeRequestPending = true;
       return new Promise(resolve => {
         let settled = false;
+        let timer = null;
         const onEvent = ev => {
           if (settled) return;
           // Ignore background permissionStatus probes while waiting for explicit requestPermission dialog
           if (ev?.detail?.source && ev.detail.source !== 'request') return;
           settled = true;
+          nativeRequestPending = false;
+          if (timer) { clearTimeout(timer); timer = null; }
           window.removeEventListener('godcode-alerts-permission', onEvent);
           const status = ev?.detail?.status || nativePermission || 'default';
           nativePermission = status;
@@ -243,10 +250,13 @@
         };
         window.addEventListener('godcode-alerts-permission', onEvent);
         postNative({ action: 'requestPermission' });
-        setTimeout(() => {
+        timer = setTimeout(() => {
           if (settled) return;
           settled = true;
+          nativeRequestPending = false;
+          pendingEnableOnGrant = false;
           window.removeEventListener('godcode-alerts-permission', onEvent);
+          emitChange();
           resolve(nativePermission || 'default');
         }, 30000);
       });
@@ -277,21 +287,49 @@
     }
   }
 
+  let audioUnlockAttached = false;
+  let pendingForcedSound = null;
+
+  function attachUnlockListeners() {
+    if (audioUnlockAttached || typeof window === 'undefined') return;
+    audioUnlockAttached = true;
+    window.addEventListener('pointerdown', tryUnlockAudio, { passive: true });
+    window.addEventListener('keydown', tryUnlockAudio, { passive: true });
+  }
+
+  function detachUnlockListeners() {
+    if (!audioUnlockAttached || typeof window === 'undefined') return;
+    audioUnlockAttached = false;
+    window.removeEventListener('pointerdown', tryUnlockAudio);
+    window.removeEventListener('keydown', tryUnlockAudio);
+  }
+
   function tryUnlockAudio() {
     try {
       const ctx = getAudioContext();
       if (!ctx) return;
+      if (!ctx.__g0dStateHooked) {
+        ctx.__g0dStateHooked = true;
+        ctx.onstatechange = () => {
+          if (ctx.state === 'running') {
+            detachUnlockListeners();
+            if (pendingForcedSound) {
+              const p = pendingForcedSound;
+              pendingForcedSound = null;
+              try { scheduleOscillators(ctx, p.notes, p.vol); } catch {}
+            }
+          } else {
+            attachUnlockListeners();
+          }
+        };
+      }
       if (ctx.state === 'running') {
-        window.removeEventListener('pointerdown', tryUnlockAudio);
-        window.removeEventListener('keydown', tryUnlockAudio);
+        detachUnlockListeners();
         return;
       }
-      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      if (typeof ctx.resume === 'function') {
         Promise.resolve(ctx.resume()).then(() => {
-          if (ctx.state === 'running') {
-            window.removeEventListener('pointerdown', tryUnlockAudio);
-            window.removeEventListener('keydown', tryUnlockAudio);
-          }
+          if (ctx.state === 'running') detachUnlockListeners();
         }).catch(() => {});
       }
     } catch {}
@@ -311,9 +349,9 @@
   }
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('pointerdown', tryUnlockAudio, { passive: true });
-    window.addEventListener('keydown', tryUnlockAudio, { passive: true });
+    attachUnlockListeners();
     window.addEventListener('godcode-alerts-permission', ev => {
+      if (nativeRequestPending && (!ev?.detail?.source || ev.detail.source === 'request')) return;
       const status = ev?.detail?.status;
       if (typeof status === 'string') {
         nativePermission = status;
@@ -397,6 +435,7 @@
     const eventKind = canonicalKind(kind);
     if (!force) {
       if (prefs.muted || !prefs.soundsEnabled) return false;
+      if (window.G0DDictation?.isActive?.()) return false;
       if (prefs.events[eventKind] === false) return false;
       if (prefs.onlySoundWhenUnfocused && isAppFocused()) return false;
     }
@@ -414,12 +453,17 @@
     try {
       const effectivePack = RECIPES[pack] ? pack : 'glass';
       const notes = RECIPES[effectivePack][eventKind] || RECIPES.glass.completed;
-      if (ctx.state === 'suspended') {
-        // Avoid queuing oscillators on a suspended context (causes loud simultaneous bursts on next gesture)
+      if (ctx.state !== 'running') {
+        // Never stack pending resume().then() callbacks for background chimes (causes bursts on next gesture);
+        // only coalesce the latest user-initiated test click (force: true).
+        attachUnlockListeners();
+        if (force) pendingForcedSound = { notes, vol };
         if (typeof ctx.resume === 'function') {
           Promise.resolve(ctx.resume()).then(() => {
-            if (ctx.state === 'running') {
-              try { scheduleOscillators(ctx, notes, vol); } catch {}
+            if (ctx.state === 'running' && pendingForcedSound) {
+              const p = pendingForcedSound;
+              pendingForcedSound = null;
+              try { scheduleOscillators(ctx, p.notes, p.vol); } catch {}
             }
           }).catch(() => {});
         }
@@ -490,7 +534,7 @@
     return postNative({ action: 'bounce', critical });
   }
 
-  function shouldDedupe(dedupeKey, cooldownMs = 3000) {
+  function shouldDedupe(dedupeKey, cooldownMs = 60000) {
     if (!dedupeKey) return false;
     const now = Date.now();
     const prev = recentDedupe.get(dedupeKey);
@@ -498,7 +542,7 @@
     recentDedupe.set(dedupeKey, now);
     if (recentDedupe.size > 120) {
       for (const [k, ts] of recentDedupe) {
-        if (now - ts > 30000) recentDedupe.delete(k);
+        if (now - ts > 60000) recentDedupe.delete(k);
       }
     }
     return false;
@@ -540,11 +584,12 @@
       const cur = {
         status: String(task.status || ''),
         pendingApproval: Boolean(task.pendingApproval),
+        pendingApprovalId: String(task.pendingApprovalId || task.pendingApproval?.id || ''),
         title: String(task.title || 'Conversation'),
       };
 
       if (seededTasks && prev) {
-        if (!prev.pendingApproval && cur.pendingApproval && cur.status !== 'cancelled') {
+        if (cur.pendingApproval && cur.status !== 'cancelled' && (!prev.pendingApproval || (cur.pendingApprovalId && cur.pendingApprovalId !== prev.pendingApprovalId))) {
           const toolName = task.pendingApprovalTool || task.pendingApproval?.tool || '';
           const tool = toolName ? ` (${toolName})` : '';
           triggered.push({ kind: 'approval', taskId: task.id });
@@ -623,8 +668,8 @@
         const first = seenScheduleRunIds.values().next().value;
         seenScheduleRunIds.delete(first);
       }
-      const failed = r.status === 'failed' || r.status === 'error';
-      const title = failed ? 'Scheduled job failed' : 'Scheduled job finished';
+      const failed = ['failed', 'error', 'blocked', 'interrupted'].includes(r.status);
+      const title = r.status === 'blocked' ? 'Scheduled job blocked' : failed ? 'Scheduled job failed' : 'Scheduled job finished';
       const body = r.jobName ? `${r.jobName} (${r.status || 'completed'})` : 'A scheduled automation completed.';
       notifyEvent(failed ? 'error' : 'schedule', {
         title,

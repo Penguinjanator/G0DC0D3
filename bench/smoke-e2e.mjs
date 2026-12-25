@@ -14,14 +14,14 @@ import { fileURLToPath } from 'node:url';
 import { Store } from '../src/store.mjs';
 import { Broker, sha256 } from '../src/broker.mjs';
 import { Runtime, normalizePolicy, buildContext } from '../src/runtime.mjs';
-import { compileInstructions } from '../src/prompts.mjs';
+import { compileInstructions, taskContextData } from '../src/prompts.mjs';
 import { gitInit, gitCommit, gitLog } from '../src/git.mjs';
 import { detectProjectChecks } from '../src/workspaces.mjs';
 import { createApp } from '../src/server.mjs';
 import { createScriptedProviders } from './scripted.mjs';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
-const cliPath = path.join(projectRoot, 'src', 'cli.mjs');
+const cliPath = path.join(projectRoot, 'bin', 'godmode.mjs');
 
 function parseArgs(argv) {
   const keep = argv.includes('--keep');
@@ -222,7 +222,7 @@ async function stageCoreTools(rootDir) {
 
 /* ── Stage 2: Dynamic Real-Repo Prompt vs Fixture Prompt ───── */
 async function stagePrompts() {
-  const realPrompt = compileInstructions({
+  const realContext = {
     task: { workspaceKind: 'project', execution: { enabled: true, network: false, timeoutMs: 30000 }, persona: 'plinian' },
     files: [
       { path: 'package.json', content: '{"name":"smoke-app"}' },
@@ -230,10 +230,12 @@ async function stagePrompts() {
       { path: 'AGENTS.md', content: 'Smoke rule: always preserve public exports.' }
     ],
     tools: [{ name: 'repo.read' }, { name: 'repo.patch' }, { name: 'repo.glob' }]
-  });
+  };
+  const realPrompt = compileInstructions(realContext);
   assert.ok(realPrompt.includes('Node.js (package.json)'), 'expected Node.js stack detection');
   assert.ok(realPrompt.includes('TypeScript (tsconfig.json)'), 'expected TypeScript stack detection');
-  assert.ok(realPrompt.includes('Smoke rule: always preserve public exports.'), 'expected AGENTS.md injection');
+  assert.ok(!realPrompt.includes('Smoke rule: always preserve public exports.'), 'repository text must not enter controller instructions');
+  assert.ok(taskContextData(realContext).projectGuidance.includes('Smoke rule: always preserve public exports.'), 'repository guidance must remain available as reference data');
   assert.ok(!realPrompt.includes('sealed sandbox'), 'fixture-only sealed sandbox leaked into real-repo prompt');
   assert.ok(!realPrompt.includes('write ALL files in your first response'), 'fixture-only preamble leaked into real-repo prompt');
 
@@ -261,7 +263,7 @@ async function stagePrompts() {
   ];
   const ctx = buildContext({
     task: { id: 'p-at', objective: 'Review @z-focus.js please.', constraints: [], policy: normalizePolicy({}), calls: 0, recoveries: 0, providers: ['p'], providerId: 'p', strategy: 'continue' },
-    history: [], files: ctxFiles, snapshotHash: '0'.repeat(64), learning: null, byteLimit: 28000
+    history: [], files: ctxFiles, snapshotHash: '0'.repeat(64), learning: null, byteLimit: 36000
   });
   assert.deepEqual(ctx.manifest.prioritizedFiles, ['z-focus.js']);
   assert.ok(ctx.manifest.includedFiles.includes('z-focus.js'), 'expected @file prioritized in buildContext');
@@ -424,7 +426,7 @@ async function stageHttpServer(rootDir) {
     const staticPaths = [
       ['/', 'text/html', 'plan-ready-banner'],
       ['/app.js', 'text/javascript', 'approvePlanAndBuild'],
-      ['/workspace.css', 'text/css', '.plan-ready-banner'],
+      ['/responsive-polish.css', 'text/css', '.plan-ready-banner'],
       ['/message-format.js', 'text/javascript', 'md-task-item'],
       ['/styles.css', 'text/css', '--violet']
     ];
@@ -619,7 +621,10 @@ async function stageCli(rootDir) {
   await fs.mkdir(dir, { recursive: true });
 
   const help = await runCli(['help']);
-  assert.ok(help.stdout.includes('G0DC0D3') && help.stdout.includes('Workflows:'));
+  assert.match(help.stdout, /^GODMODƎ v\d+\./);
+  assert.match(help.stdout, /godmode "fix failing tests"/);
+  assert.match(help.stdout, /godmode install \[--gm\]/);
+  assert.doesNotMatch(help.stdout, /\bg0d\b/);
 
   const fix = await runCli(['fixtures']);
   const fixList = JSON.parse(fix.stdout);
@@ -632,7 +637,7 @@ async function stageCli(rootDir) {
   assert.equal(runTask.blocker?.code, 'PLAN_READY');
   assert.equal(runTask.workflow, 'quick');
 
-  const chat = await runCli(['chat', '--data', path.join(dir, 'chat-data'), '--workflow', 'quick'], {
+  const chat = await runCli(['chat', '--no-source', '--data', path.join(dir, 'chat-data'), '--workflow', 'quick'], {
     stdin: '/help\n/plan\n/build\n/status\n/quit\n'
   });
   assert.ok(chat.stdout.includes('/compact'));

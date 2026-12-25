@@ -1,0 +1,54 @@
+{
+  "$schema": "./toolchain-pins.schema.json",
+  "reviewedAt": "2026-12-10",
+  "owner": "BT6 maintainers (issue #53)",
+  "actions": {
+    "actions/checkout": {
+      "ref": "11d5960a326750d5838078e36cf38b85af677262",
+      "version": "v4.2.2",
+      "usedIn": ["ci.yml", "release.yml"]
+    },
+    "actions/setup-node": {
+      "ref": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+      "version": "v4.1.0",
+      "usedIn": ["ci.yml", "release.yml"]
+    },
+    "actions/upload-artifact": {
+      "ref": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "version": "v4.6.1",
+      "usedIn": ["release.yml"]
+    },
+    "actions/download-artifact": {
+      "ref": "d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "version": "v4.2.1",
+      "usedIn": ["release.yml"]
+    },
+    "actions/setup-dotnet": {
+      "ref": "67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
+      "version": "v4.1.0",
+      "usedIn": ["release.yml"]
+    },
+    "actions/attest-build-provenance": {
+      "ref": "e8998f949152b193b063cb0ec769d69d929409be",
+      "version": "v2.2.0",
+      "usedIn": ["release.yml"]
+    }
+  },
+  "toolchains": {
+    "node": {
+      "major": 22,
+      "observedVersions": {
+        "linux-x64": "v22.23.5",
+        "windows-x64": "v22.23.5",
+        "ubuntu-latest": "runner-managed (major 22)",
+        "macos-latest": "runner-managed (major 22)"
+      },
+      "note": "Pinned by major per repo runtime floor (>=22.13, node:sqlite). CI runners resolve the latest 22.x; observed 22.23.5 on hosted runners and in the shipped v0.4.0 tarball."
+    }
+  },
+  "policy": {
+    "mutableRefsAllowed": false,
+    "newActionRule": "Every new `uses:` must reference a reviewed full 40-hex SHA with a version comment, plus an entry here.",
+    "driftCheck": "ci/check-toolchain-pins.mjs compares workflow refs against this file; a full-SHA pin missing from the inventory fails."
+  }
+}

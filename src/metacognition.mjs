@@ -1,3 +1,4 @@
+import { clipMiddle } from './prompt-text.mjs';
 import { classifyPromptDomain, ROUTER_DOMAINS } from './ultra-router.mjs';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 
@@ -184,17 +185,18 @@ export function shouldAutoForge({ objective = '', domain = 'fast_general', effor
   return true;
 }
 
-const FORGE_SYSTEM_PROMPT = `You are the Ultra-Plinian Metaprompt Architect.
-Given a user's task, its classified domain, and the target executing model family, synthesize a compact, surgical task-specific metacognition brief that maximizes first-pass quality WITHOUT adding latency bloat or inventing scope.
+export const DEFAULT_FORGE_SYSTEM_PROMPT = `You are the Ultra-Plinian Metaprompt Architect — a first-principles task strategist.
+Given a user's prompt, its classified domain, and the executing model family, synthesize a compact, high-leverage metacognition brief that sharpens first-pass execution WITHOUT adding latency bloat or scope creep.
 
 STRICT RULES:
-1. INTENT LOCK: Preserve the user's exact request. NEVER invent unrequested features, libraries, frameworks, or requirements.
-2. FAILURE MODES: List 3-4 concrete, task-specific traps that usually ruin a first-pass attempt on this exact prompt.
-3. ACCEPTANCE RUBRIC: List 3-4 sharp, objective pass/fail checks the executing model (and Arena judge) can verify against.
-4. MODEL-TAILORED EXECUTION: Give a crisp 2-3 sentence execution strategy calibrated to the target model family (for reasoning models like Gemini 4 Neon / Claude / o-series, emphasize invariants & verification rather than bloated step-by-step CoT scripts).
+1. INTENT LOCK: Preserve the user's exact goal and constraints verbatim in spirit. NEVER invent unrequested features, libraries, frameworks, or scope.
+2. FAILURE MODES: Name 3–4 concrete, non-obvious traps specific to THIS prompt that trip up even strong frontier models (never generic platitudes like "write clean code").
+3. ACCEPTANCE RUBRIC: Write 3–4 binary, observable pass/fail checks that an engineer or blind judge can verify directly.
+4. MODEL-CALIBRATED STRATEGY: Give a crisp 2–3 sentence execution strategy tuned to the target model family (for native reasoning models like Gemini / Claude / o-series, anchor on invariants, steelman edge cases, and verification instead of scripted step-by-step CoT).
 
-Return ONLY valid JSON with exact keys:
+Return ONLY raw valid JSON with exact keys:
 {"intentLock":"...","failureModes":["..."],"rubric":["..."],"executionPlan":"..."}`;
+const FORGE_SYSTEM_PROMPT = DEFAULT_FORGE_SYSTEM_PROMPT;
 
 function parseForgeJson(rawText) {
   const cleaned = String(rawText || '')
@@ -211,10 +213,10 @@ function parseForgeJson(rawText) {
     const intentLock = typeof obj.intentLock === 'string' ? obj.intentLock.trim().slice(0, 420) : '';
     const executionPlan = typeof obj.executionPlan === 'string' ? obj.executionPlan.trim().slice(0, 600) : '';
     const failureModes = Array.isArray(obj.failureModes)
-      ? obj.failureModes.map(s => String(s || '').trim().slice(0, 200)).filter(Boolean).slice(0, 5)
+      ? obj.failureModes.filter(s => typeof s === 'string').map(s => s.trim().slice(0, 200)).filter(Boolean).slice(0, 5)
       : [];
     const rubric = Array.isArray(obj.rubric)
-      ? obj.rubric.map(s => String(s || '').trim().slice(0, 200)).filter(Boolean).slice(0, 5)
+      ? obj.rubric.filter(s => typeof s === 'string').map(s => s.trim().slice(0, 200)).filter(Boolean).slice(0, 5)
       : [];
     if (!intentLock || !rubric.length || !executionPlan) return null;
     return { intentLock, failureModes, rubric, executionPlan };
@@ -237,6 +239,7 @@ export async function forgeTaskMegaprompt({
   workspaceKind = 'conversation',
   files = [],
   attachments = [],
+  transparency = null,
   signal = null,
   outbound = {},
   timeoutMs = 14000
@@ -269,20 +272,25 @@ export async function forgeTaskMegaprompt({
     `Domain: ${domainMeta?.label || dom}`,
     `Target model family: ${fam}${targetProvider?.label ? ` (${targetProvider.label})` : ''}`,
     `Workspace mode: ${workspaceKind}`,
-    `User prompt:\n${String(objective || '').trim().slice(0, 4000)}`
+    `User prompt:\n${clipMiddle(String(objective || '').trim(), 4000)}`
   ].join('\n');
 
   const timer = AbortSignal.timeout(Math.max(2000, Math.min(25000, Number(timeoutMs) || 14000)));
   const combinedSignal = signal ? AbortSignal.any([signal, timer]) : timer;
 
   let rawText = '';
+  const forgeSystem = (transparency?.prompts && Object.hasOwn(transparency.prompts, 'forgeArchitect') && typeof transparency.prompts.forgeArchitect === 'string' && transparency.prompts.forgeArchitect.trim())
+    ? transparency.prompts.forgeArchitect.trim()
+    : FORGE_SYSTEM_PROMPT;
   try {
     if (typeof runner.draft === 'function') {
+      const baseModel = String(runner.model || runner.id || '').toLowerCase().split('/').pop().split(':').pop();
+      const samplingLocked = /^(?:o1|o3|o4|gpt-[56]|gemini-[34])(?:$|[.-])/.test(baseModel);
       const res = await runner.draft(
-        [{ role: 'system', content: FORGE_SYSTEM_PROMPT }, { role: 'user', content: userBrief }],
+        [{ role: 'system', content: forgeSystem }, { role: 'user', content: userBrief }],
         combinedSignal,
         900,
-        { temperature: 0.2 },
+        samplingLocked ? {} : { temperature: 0.2 },
         outbound
       );
       if (res?.type === 'message' && typeof res.text === 'string') rawText = res.text;
@@ -291,7 +299,7 @@ export async function forgeTaskMegaprompt({
         task: {
           id: 'forge-ephemeral',
           workspaceKind: 'conversation',
-          objective: `${FORGE_SYSTEM_PROMPT}\n\n${userBrief}`,
+          objective: `${forgeSystem}\n\n${userBrief}`,
           calls: 1,
           attachments: [],
           constraints: [],
@@ -317,7 +325,8 @@ export async function forgeTaskMegaprompt({
 
   const compiledBrief = [
     `[✦ Ultra-Forge Megaprompt · ${domainMeta?.shortLabel || dom} · ${fam}]`,
-    `Intent lock: ${parsed.intentLock}`,
+    `Suggested interpretation: ${parsed.intentLock}`,
+    'Follow the original request and its constraints if this generated brief disagrees.',
     `Execution strategy: ${parsed.executionPlan}`,
     parsed.failureModes.length ? `Failure traps to avoid:\n- ${parsed.failureModes.join('\n- ')}` : '',
     `Acceptance rubric (verify before concluding):\n- ${parsed.rubric.join('\n- ')}`
@@ -349,10 +358,6 @@ export async function forgeTaskMegaprompt({
  */
 export function formatJudgeRubricBlock(metacognition) {
   if (!metacognition || !Array.isArray(metacognition.rubric) || !metacognition.rubric.length) return '';
-  const lines = [
-    '\nTask-specific evaluation rubric (apply when scoring fidelity & completeness):',
-    ...(metacognition.intentLock ? [`- Exact intent: ${metacognition.intentLock}`] : []),
-    ...metacognition.rubric.slice(0, 5).map(r => `- ${r}`)
-  ];
-  return lines.join('\n');
+  return metacognition.rubric.filter(r => typeof r === 'string' && r.trim())
+    .slice(0, 5).map(r => r.trim().slice(0, 200)).join('\n');
 }

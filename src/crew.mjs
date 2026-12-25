@@ -1,15 +1,15 @@
+import { isArtifactCheck } from './artifact-checks.mjs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { snapshotWorkspace, sha256, stableJson, scopedPath } from './broker.mjs';
+import { snapshotWorkspace, scopedPath } from './broker.mjs';
+import { contractHash, fault, parseReview, verifiedCandidate } from './conclave-contract.mjs';
 import { diagnoseIncident, providerIdentity } from './routing.mjs';
 
 const working = new Set(['preparing', 'running', 'verifying', 'applying']);
 const locked = new Set([...working, 'paused', 'ready']);
 const activeTask = new Set(['running', 'recovering', 'verifying']);
-const fault = (code, message) => Object.assign(new Error(message), { code });
 const snapshot = workspace => snapshotWorkspace(workspace, { expectedRoot: workspace });
-const contractHash = task => sha256(stableJson({ objective: task.objective, constraints: task.constraints, followups: task.followups || [], contractVersion: task.contractVersion, checks: task.checks, checksContractVersion: task.checksContractVersion, acceptance: task.acceptance, execution: task.execution, providers: task.providers, persona: task.persona, policy: task.policy }));
 const problem = error => ({ code: error.code || 'CREW_ERROR', message: error.message });
 
 /** One task owns the contract and budget. Members only work on disposable copies. */
@@ -17,8 +17,15 @@ export class CrewController {
   constructor(runtime) {
     this.runtime = runtime; this.store = runtime.store; this.jobs = new Map(); this.closed = false;
     for (const crew of this.store.listCrews()) if (working.has(crew.status)) {
-      crew.status = 'paused'; crew.error = { code: 'CREW_RESTART', message: 'Crew interrupted. Resume continues with the original budget and deadline.' };
-      this.store.putCrew(crew, 'crew.paused');
+      if (crew.status === 'applying' && crew.candidate) {
+        crew.status = 'ready';
+        crew.error = { code: 'CREW_RESTART', message: 'Adoption was interrupted before completion. Review and apply the verified candidate again.' };
+        this.store.putCrew(crew, 'crew.ready');
+      } else {
+        crew.status = 'paused';
+        crew.error = { code: 'CREW_RESTART', message: 'Crew interrupted. Resume continues with the original budget and deadline.' };
+        this.store.putCrew(crew, 'crew.paused');
+      }
     }
   }
   record(parentId) { return this.store.latestCrew(parentId); }
@@ -43,16 +50,9 @@ export class CrewController {
   finishReview(id, response) {
     const task = this.runtime.getTask(id);
     if (!this.workerCurrent(task)) throw fault('STALE_RUN', 'Review no longer belongs to an active crew.');
-    let review;
-    try {
-      if (typeof response.text !== 'string' || response.text.length > 10000 || response.finish !== 'done') throw new Error();
-      review = JSON.parse(response.text);
-      if (!review || Object.keys(review).some(key => !['verdict', 'findings'].includes(key)) || !['approve', 'changes_requested'].includes(review.verdict) || !Array.isArray(review.findings) || review.findings.length > 6) throw new Error();
-      if (review.verdict === 'approve' && review.findings.length || review.verdict === 'changes_requested' && !review.findings.length) throw new Error();
-      for (const finding of review.findings) if (!finding || Object.keys(finding).some(key => !['path','detail'].includes(key)) || typeof finding.path !== 'string' || finding.path.length > 400 || typeof finding.detail !== 'string' || !finding.detail.trim() || finding.detail.length > 1200) throw new Error();
-    } catch { throw fault('INVALID_REVIEW', 'Return a JSON verdict with approve and no findings, or changes_requested with 1–6 {path, detail} findings.'); }
+    const review = parseReview(response);
     return this.store.updateTask(id, current => {
-      current.crewReview = { ...review, snapshotHash: current.initialSnapshot.snapshotHash, authority: 'model-authored advisory evidence' };
+      current.crewReview = { ...review, snapshotHash: current.initialSnapshot?.snapshotHash || current.lastSnapshotHash || '', authority: 'model-authored advisory evidence' };
       current.status = 'completed'; current.completionKind = 'reviewed'; current.completedAt = new Date().toISOString(); current.blocker = null;
       return current;
     }, 'crew.reviewed', { verdict: review.verdict, findings: review.findings });
@@ -61,7 +61,7 @@ export class CrewController {
     const crew = this.record(parentId); if (!crew) return null;
     const workers = ['solver','challenger','verifier'].map(role => {
       const task = crew.members[role] && this.store.getTask(crew.members[role]);
-      return { role, taskId: task?.id || null, status: task?.status || 'pending', providerId: role === 'verifier' ? null : task?.providerId || null, calls: task?.calls || 0,
+      return { role, taskId: task?.id || null, status: task?.status || 'pending', providerId: role === 'verifier' ? null : task?.providerId || crew.assignments?.[role] || null, calls: task?.calls || 0,
         summary: role === 'challenger' && task?.crewReview ? (task.crewReview.verdict === 'approve' ? 'No findings' : `${task.crewReview.findings.length} findings${crew.revisionDone ? ' · repair checked separately' : ''}`) : role === 'verifier' && task?.verification ? `${task.verification.checks?.filter(check => check.status === 'pass').length || 0} checks passed` : task?.blocker?.message || null };
     });
     const { id, status, phase, calls, maxCalls, recoveries, maxRecoveries, deadlineAt, error } = crew;
@@ -79,6 +79,8 @@ export class CrewController {
   }
   _assertParent(crew) {
     const parent = this.runtime.getTask(crew.parentId);
+    if (parent.planMode === true) throw fault('PLAN_MODE_ACTIVE', 'Exit Plan Mode on the parent task before running or adopting crew edits.');
+    if (parent.workspaceMode === 'live_ro') throw fault('WORKSPACE_READ_ONLY', 'Cannot run or adopt a crew on a read-only live workspace.');
     if (parent.crewMember || parent.status === 'cancelled' || parent.epoch !== crew.parentEpoch || parent.workspace !== crew.originalWorkspace || contractHash(parent) !== crew.parentContractHash || parent.pendingMessages?.length) throw fault('CREW_STALE_PARENT', 'The task contract or workspace changed. Start a new crew from the current task.');
     if (this.runtime.runs.has(parent.id) || this.runtime.broker.locks.has(parent.id) || this.runtime.sourceChanges.busy(parent.id) || this.runtime.getOperations(parent.id).some(op => !['succeeded','failed'].includes(op.status))) throw fault('CREW_BUSY', 'Parent task effects must settle before crew work.');
     return parent;
@@ -93,6 +95,8 @@ export class CrewController {
   _canStart(parent) {
     if (this.closed || this.runtime.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     if (parent.crewMember) throw fault('CREW_MEMBER', 'Start a crew from its parent conversation.');
+    if (parent.planMode === true) throw fault('PLAN_MODE_ACTIVE', 'Exit Plan Mode on the parent task before starting a crew.');
+    if (parent.workspaceMode === 'live_ro') throw fault('WORKSPACE_READ_ONLY', 'Cannot run or adopt a crew on a read-only live workspace.');
     this.assertIdle(parent.id);
     if (activeTask.has(parent.status) || parent.status === 'cancelled' || this.runtime.runs.has(parent.id) || this.runtime.broker.locks.has(parent.id) || this.runtime.sourceChanges.busy(parent.id)) throw fault('CREW_BUSY', 'Pause and settle the task before starting a crew.');
     if (parent.pendingMessages?.length) throw fault('PENDING_MESSAGES', 'Apply or remove queued instructions before starting a crew.');
@@ -100,17 +104,46 @@ export class CrewController {
     const ownerChecks = parent.checks?.length && parent.checksContractVersion === parent.contractVersion;
     const registered = !parent.followups?.length && (parent.fixtureId || parent.acceptance?.checkType);
     if (!ownerChecks && !registered) throw fault('CREW_CHECKS_REQUIRED', 'Add checks for the current task before using a crew.');
-    if (ownerChecks && !parent.execution?.enabled) throw fault('EXECUTION_DISABLED', 'Enable the task command grant to run its configured checks.');
+    if (ownerChecks && !parent.execution?.enabled && !parent.checks.every(isArtifactCheck)) throw fault('EXECUTION_DISABLED', 'Enable the task command grant to run its configured checks.');
+  }
+  eligibleModels(parent) {
+    const allowed = this.runtime._privacyFilteredProviders();
+    return parent.providers.map(id => allowed.get(id))
+      .filter(p => p && p.available !== false && !p.closed && p.kind !== 'scripted' &&
+        p.capabilities?.tools !== false && p.supportsFunctionCalling !== false)
+      .map(p => ({ id: p.id, label: p.label || p.model || p.id }));
+  }
+  options(parentId) {
+    const parent = this.runtime.getTask(parentId);
+    const models = this.eligibleModels(parent);
+    const maxCalls = Math.min(12, Math.max(0, parent.policy.maxCalls - parent.calls));
+    let reason = '';
+    try { this._canStart(parent); } catch (err) { reason = err.message; }
+    if (!reason && maxCalls < 3) reason = 'At least 3 chat calls must remain.';
+    if (!reason && !models.length) reason = 'Choose a tool-capable model for this task first.';
+    return { models, maxCalls, reason, contract: contractHash(parent), title: parent.title };
   }
   async start(parentId, options = {}) {
-    if (Object.keys(options).some(key => !['maxCalls','timeoutMs'].includes(key))) throw fault('INVALID_CREW', 'Crew accepts maxCalls and timeoutMs only.');
+    if (!options || typeof options !== 'object' || Array.isArray(options) ||
+        Object.keys(options).some(key => !['maxCalls','timeoutMs','assignments','contract'].includes(key))) throw fault('INVALID_CREW', 'Unexpected crew options.');
     const parent = this.runtime.getTask(parentId); this._canStart(parent);
+    let assignments = null;
+    if (options.assignments !== undefined || options.contract !== undefined) {
+      const setup = this.options(parentId);
+      if (options.contract !== setup.contract) throw fault('CREW_STALE_PARENT', 'Task changed. Refresh the crew setup.');
+      const selected = options.assignments;
+      if (!selected || typeof selected !== 'object' || Array.isArray(selected) || Object.keys(selected).length !== 2 ||
+          !['solver', 'challenger'].every(role => setup.models.some(p => p.id === selected[role]))) {
+        throw fault('INVALID_CREW', 'Select an available task model for both builder and reviewer. Verification uses the task checks.');
+      }
+      assignments = { solver: selected.solver, challenger: selected.challenger };
+    }
     const requested = options.maxCalls ?? 12, timeoutMs = options.timeoutMs ?? 600000;
     if (!Number.isInteger(requested) || requested < 3 || requested > 30 || !Number.isInteger(timeoutMs) || timeoutMs < 20 || timeoutMs > 600000) throw fault('INVALID_CREW', 'Crew limits are 3–30 calls and 20–600000 ms.');
     const maxCalls = Math.min(requested, parent.policy.maxCalls - parent.calls);
     if (maxCalls < 3) throw fault('CREW_BUDGET', 'A crew needs at least three remaining task calls.');
     const crew = { id: randomUUID(), parentId, parentEpoch: parent.epoch, contractVersion: parent.contractVersion, parentContractHash: contractHash(parent), originalWorkspace: parent.workspace,
-      status: 'preparing', phase: 'solver', members: {}, calls: 0, recoveries: 0, maxCalls, maxRecoveries: Math.max(0, parent.policy.maxAttempts - parent.recoveries),
+      status: 'preparing', phase: 'solver', assignments, members: {}, calls: 0, recoveries: 0, maxCalls, maxRecoveries: Math.max(0, parent.policy.maxAttempts - parent.recoveries),
       deadlineAt: Date.now() + timeoutMs, createdAt: new Date().toISOString(), baseSnapshot: null, candidate: null, error: null };
     this.store.putCrew(crew, 'crew.started');
     this._launch(crew);
@@ -137,7 +170,28 @@ export class CrewController {
       const current = this.store.getCrew(crew.id);
       await Promise.allSettled(Object.values(current.members).map(id => this.runtime.runs.get(id)?.promise).filter(Boolean));
       if (this.jobs.get(crew.parentId) === entry) this.jobs.delete(crew.parentId);
+      const settled = this.store.getCrew(crew.id);
+      if (settled && ['cancelled', 'failed'].includes(settled.status)) {
+        this._cleanupDisposableDirs(settled).catch(() => {});
+      }
     });
+  }
+  async _cleanupDisposableDirs(crew, { preservePath = null } = {}) {
+    if (!crew?.id) return;
+    const baseDir = path.join(this.store.dataDir, 'crews', crew.id);
+    const keepReal = preservePath ? await fs.realpath(preservePath).catch(() => path.resolve(preservePath)) : null;
+    let entries;
+    try { entries = await fs.readdir(baseDir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const full = path.join(baseDir, ent.name);
+      const fullReal = await fs.realpath(full).catch(() => full);
+      if (keepReal && fullReal === keepReal) continue;
+      if (/^(?:solver|challenger|verifier|adopted)-/.test(ent.name)) {
+        await fs.rm(full, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+    if (!keepReal) await fs.rmdir(baseDir).catch(() => {});
   }
   async wait(parentId) { await this.jobs.get(parentId)?.promise; return this.summary(parentId); }
   async inspect(parentId) {
@@ -161,6 +215,7 @@ export class CrewController {
   _stop(parentId, status, error = null) {
     const crew = this.record(parentId); if (!crew || ['applied','cancelled','failed'].includes(crew.status)) return this.summary(parentId);
     if (crew.status === 'applying') throw fault('CREW_BUSY', 'Candidate adoption is settling.');
+    if (status === 'paused' && !working.has(crew.status)) return this.summary(parentId);
     this._update(crew.id, { status, error }, `crew.${status}`);
     const job = this.jobs.get(parentId);
     if (job?.timer) clearTimeout(job.timer);
@@ -168,23 +223,67 @@ export class CrewController {
     for (const id of Object.values(crew.members)) {
       const task = this.store.getTask(id);
       if (task && !['completed','cancelled'].includes(task.status)) this.runtime.pause(id);
+      if (status === 'cancelled') this.runtime._cleanupTaskSubagents?.(id)?.catch?.(() => {});
+    }
+    if (status === 'cancelled' && !job) {
+      this._cleanupDisposableDirs(this.store.getCrew(crew.id)).catch(() => {});
     }
     return this.summary(parentId);
   }
-  pause(parentId) { return this._stop(parentId, 'paused'); }
+  // A worker button is tied to the exact role and attempt the owner inspected.
+  // Keep the old whole-crew controls for callers without a worker selection.
+  _target(crew, selection, paused) {
+    if (!crew) throw fault('CREW_STATE', 'No crew to control.');
+    const role = crew.phase === 'revision' ? 'solver' : crew.phase;
+    const id = crew.members[role];
+    const task = id && this.store.getTask(id);
+    if (!['solver', 'challenger'].includes(role) || !task || selection.crewId !== crew.id ||
+        selection.workerId !== id || selection.epoch !== task.epoch ||
+        (paused ? task.status !== 'paused' : !activeTask.has(task.status))) {
+      throw fault('CREW_STATE', 'This worker has changed. Reopen it to continue.');
+    }
+    return task;
+  }
+  pause(parentId, selection = null) {
+    if (selection) this._target(this.record(parentId), selection, false);
+    return this._stop(parentId, 'paused');
+  }
   cancel(parentId) { return this._stop(parentId, 'cancelled'); }
-  async resume(parentId) {
+  async resume(parentId, selection = null) {
     if (this.closed || this.runtime.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     const crew = this.record(parentId);
     if (!crew || crew.status !== 'paused') throw fault('CREW_STATE', 'Only a paused crew can resume.');
     if (this.jobs.has(parentId)) throw fault('RUN_DRAINING', 'Crew workers are still settling.');
     this._assertParent(crew);
-    if (Date.now() >= crew.deadlineAt) { this._update(crew.id, { status: 'failed', error: { code: 'CREW_DEADLINE', message: 'The original crew deadline expired.' } }, 'crew.failed'); throw fault('CREW_DEADLINE', 'The original crew deadline expired.'); }
+    if (Date.now() >= crew.deadlineAt) {
+      this._update(crew.id, { status: 'failed', error: { code: 'CREW_DEADLINE', message: 'The original crew deadline expired.' } }, 'crew.failed');
+      this._cleanupDisposableDirs(this.store.getCrew(crew.id)).catch(() => {});
+      throw fault('CREW_DEADLINE', 'The original crew deadline expired.');
+    }
     if (crew.baseSnapshot && (await snapshot(crew.originalWorkspace)).snapshotHash !== crew.baseSnapshot.snapshotHash) throw fault('CREW_STALE_PARENT', 'Parent files changed while the crew was paused.');
     if (this.closed || this.runtime.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     if (this.jobs.has(parentId)) throw fault('RUN_DRAINING', 'Crew workers are still settling.');
     this._assertParent(this.store.getCrew(crew.id));
     if (this.record(parentId)?.id !== crew.id || this.store.getCrew(crew.id).status !== 'paused') throw fault('CREW_STATE', 'Crew changed while resuming.');
+    if (selection) {
+      const worker = this._target(crew, selection, true);
+      const target = selection.providerId;
+      if (target !== undefined) {
+        if (!crew.assignments || crew.calls >= crew.maxCalls || worker.calls >= worker.policy.maxCalls ||
+            this.unresolved(parentId).length || this.runtime.runs.has(worker.id) || target === worker.providerId) {
+          throw fault('CREW_STATE', 'This worker cannot be reassigned right now.');
+        }
+        const model = this.eligibleModels(this.runtime.getTask(parentId)).find(p => p.id === target);
+        if (!model) throw fault('INVALID_CREW', 'Select an available model already allowed for this project.');
+        const role = worker.crewMember.role;
+        this.store.transaction(() => {
+          this.runtime.setProviders(worker.id, [target]);
+          this.store.putCrew({ ...crew, assignments: { ...crew.assignments, [role]: target } });
+          this.store.appendEvent(parentId, 'conclave.delegated', { conclaveRunId: crew.id, role, workerId: worker.id,
+            targetName: model.label, message: 'Continued with the same workspace, permissions and remaining budget.' });
+        });
+      }
+    }
     this._update(crew.id, { status: 'running', error: null }, 'crew.resumed'); this._launch(this.store.getCrew(crew.id));
     return this.summary(parentId);
   }
@@ -215,15 +314,21 @@ export class CrewController {
     try {
       crew = this._live(crewId, signal);
       const parent = this._assertParent(crew), remaining = crew.maxCalls - crew.calls;
-      const providers = role === 'challenger' && parent.providers.length > 1 ? [...parent.providers.slice(1), parent.providers[0]] : parent.providers;
+      const pin = crew.assignments?.[role];
+      if (pin) {
+        const provider = this.runtime._privacyFilteredProviders().get(pin);
+        if (!provider || provider.available === false || provider.closed) throw fault('PROVIDER_UNAVAILABLE', 'Assigned crew model is unavailable.');
+      }
+      const providers = pin ? [pin] : role === 'challenger' && parent.providers.length > 1 ? [...parent.providers.slice(1), parent.providers[0]] : parent.providers;
       const maxCalls = role === 'solver' ? Math.max(2, crew.maxCalls - 3) : role === 'challenger' ? Math.max(1, Math.min(3, remaining)) : 1;
+      const effectivePermissionRules = this.runtime._effectivePermissionRules(parent);
       return await this.runtime.createTask({ title: `${role[0].toUpperCase() + role.slice(1)} · ${parent.title}`, objective: parent.objective, constraints: parent.constraints, workspace, workspaceKind: parent.workspaceKind, providers,
         fixtureId: parent.fixtureId, scenario: parent.scenario, acceptance: parent.acceptance, persona: parent.persona, checks: parent.checks,
-        ...(parent.permissionRules !== undefined ? { permissionRules: parent.permissionRules } : {}),
+        ...(effectivePermissionRules.length ? { permissionRules: effectivePermissionRules } : {}),
         ...(parent.effort !== undefined ? { effort: parent.effort } : {}),
         ...(parent.generation !== undefined ? { generation: parent.generation } : {}),
         execution: role === 'challenger' ? { enabled: false, network: false, timeoutMs: parent.execution.timeoutMs } : parent.execution,
-        policy: { ...parent.policy, maxCalls, requestTimeoutMs: Math.max(10, Math.min(parent.policy.requestTimeoutMs, crew.deadlineAt - Date.now())) },
+        policy: { ...parent.policy, ...(pin ? { autoSwitch: false } : {}), maxCalls, requestTimeoutMs: Math.max(10, Math.min(parent.policy.requestTimeoutMs, crew.deadlineAt - Date.now())) },
         crewMember: { runId: crew.id, parentId: parent.id, role },
         crewContract: { followups: parent.followups || [], contractVersion: parent.contractVersion, checksContractVersion: parent.checksContractVersion, originalAcceptance: parent.originalAcceptance } });
     } catch (err) {
@@ -240,8 +345,12 @@ export class CrewController {
     }
     this._live(crewId, signal); task = this.runtime.getTask(taskId);
     if (this.runtime.getOperations(taskId).some(op => !['succeeded','failed'].includes(op.status))) throw fault('OUTCOME_UNKNOWN', 'Crew worker has unresolved tool effects. Inspect its recorded operations before continuing.');
-    if (task.blocker && !['CALL_BUDGET','CREW_BUDGET','UNREGISTERED_ACCEPTANCE','RECOVERY_LIMIT'].includes(task.blocker.code) && !diagnoseIncident(task.blocker).route) throw fault(task.blocker.code, task.blocker.message);
+    const allowedHandoff = ['CALL_BUDGET', 'CREW_BUDGET', 'UNREGISTERED_ACCEPTANCE', 'RECOVERY_LIMIT'];
+    if (task.blocker && !allowedHandoff.includes(task.blocker.code) && !diagnoseIncident(task.blocker).route) throw fault(task.blocker.code, task.blocker.message);
     if (task.status === 'failed' || task.status === 'cancelled') throw fault(task.blocker?.code || 'CREW_WORKER_FAILED', task.blocker?.message || 'Crew worker failed.');
+    if ((task.status === 'paused' || task.status === 'blocked') && !allowedHandoff.includes(task.blocker?.code)) {
+      throw fault(task.blocker?.code || 'CREW_WORKER_STOPPED', task.blocker?.message || `Crew worker stopped (${task.status}).`);
+    }
     return task;
   }
   async _drive(id, signal) {
@@ -288,6 +397,17 @@ export class CrewController {
     }
     this._update(id, { phase: 'verifier', status: 'verifying' }, 'crew.phase');
     const captured = await snapshot(solver.workspace); this._live(id, signal);
+    // If an interrupted verifier workspace was dirtied by a previous aborted check, recreate a clean copy.
+    const existingVerifierId = this.store.getCrew(id)?.members?.verifier;
+    if (existingVerifierId) {
+      const existingVerifier = this.store.getTask(existingVerifierId);
+      const existingSnap = existingVerifier?.workspace ? await snapshot(existingVerifier.workspace).catch(() => null) : null;
+      if (!existingSnap || existingSnap.snapshotHash !== captured.snapshotHash) {
+        const curCrew = this.store.getCrew(id);
+        delete curCrew.members.verifier;
+        this.store.putCrew(curCrew);
+      }
+    }
     const verifier = await this._member(id, 'verifier', solver.workspace, captured, signal);
     const checking = this.store.updateTask(verifier.id, task => { task.status = 'verifying'; task.epoch += 1; task.verification = null; return task; });
     // Verification uses the existing command journal, even though it makes no model call.
@@ -295,7 +415,7 @@ export class CrewController {
     this._live(id, signal);
     if (this.runtime.getOperations(verifier.id).some(op => !['succeeded','failed'].includes(op.status))) throw fault('OUTCOME_UNKNOWN', 'Verifier command effects are unresolved.');
     const verified = await snapshot(verifier.workspace); this._live(id, signal);
-    if (verification.status !== 'pass' || !verification.checks?.length || verification.checks.some(check => check.status !== 'pass') || verification.snapshotHash !== verified.snapshotHash || verified.snapshotHash !== captured.snapshotHash) {
+    if (!verifiedCandidate({ verification, snapshotHash: verified.snapshotHash }) || verified.snapshotHash !== captured.snapshotHash) {
       this.store.updateTask(verifier.id, task => { task.status = 'blocked'; task.blocker = { code: 'CREW_VERIFICATION_FAILED', message: 'Candidate did not pass the unchanged current checks.' }; return task; });
       throw fault(verification.code || 'CREW_VERIFICATION_FAILED', 'The verifier could not certify this candidate. Original task files are preserved.');
     }
@@ -303,7 +423,7 @@ export class CrewController {
     crew = this._live(id, signal);
     if ((await snapshot(crew.originalWorkspace)).snapshotHash !== crew.baseSnapshot.snapshotHash) throw fault('CREW_STALE_PARENT', 'Parent files changed during crew work.');
     this._live(id, signal);
-    if (this.runtime.getTask(crew.parentId).policy.learning !== false) {
+    if (this.runtime.getTask(crew.parentId).policy.learning !== false && this.runtime.getPrivacy?.()?.settings?.ephemeralSession !== true) {
       const finalSolver = this.runtime.getTask(solver.id), observations = [];
       for (const [providerId, contribution] of Object.entries(finalSolver.routing?.contributions || {})) {
         const provider = this.runtime.providers.get(providerId);
@@ -315,10 +435,16 @@ export class CrewController {
     }
     this._update(id, { status: 'ready', phase: 'done', error: null, candidate: { taskId: verifier.id, snapshotHash: verified.snapshotHash, verification }, finishedAt: new Date().toISOString() }, 'crew.ready');
   }
+  _assertVerified(crew) {
+    if (!verifiedCandidate(crew.candidate) || this.unresolved(crew.parentId).length) {
+      throw fault('CREW_UNVERIFIED', 'Resolve outstanding operations and verify all checks before adopting this candidate.');
+    }
+  }
   async candidate(parentId) {
     const crew = this.record(parentId);
     if (!crew || crew.status !== 'ready' || !crew.candidate) throw fault('CREW_STATE', 'No verified crew candidate is ready.');
     this._assertParent(crew);
+    this._assertVerified(crew);
     const task = this.runtime.getTask(crew.candidate.taskId);
     const [base, current] = await Promise.all([snapshot(crew.originalWorkspace), snapshot(task.workspace)]);
     this._assertParent(crew);
@@ -355,9 +481,12 @@ export class CrewController {
         this._assertParent(crew);
         if (base.snapshotHash !== crew.baseSnapshot.snapshotHash) throw fault('CREW_STALE_PARENT', 'Parent files changed before adoption.');
         if (current.snapshotHash !== input.snapshotHash || adopted.snapshotHash !== input.snapshotHash) throw fault('CREW_STALE_CANDIDATE', 'Candidate or copied files changed during adoption.');
+        this._assertVerified(this.store.getCrew(crew.id));
         // One SQLite transaction moves the task pointer. Original and reviewed
         // workspaces remain intact; no partial multi-file merge can be exposed.
-        return this.store.adoptCrew(crew.id, workspace, crew.candidate.verification);
+        const adoptedTask = this.store.adoptCrew(crew.id, workspace, crew.candidate.verification);
+        this._cleanupDisposableDirs(this.store.getCrew(crew.id), { preservePath: workspace }).catch(() => {});
+        return adoptedTask;
       } catch (error) {
         if (workspace) await fs.rm(workspace, { recursive: true, force: true }).catch(() => {});
         this._update(crew.id, { status: 'ready', error: problem(error) }, 'crew.apply_failed');

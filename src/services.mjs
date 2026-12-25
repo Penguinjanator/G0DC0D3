@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { cliEnvironment } from './providers.mjs';
 import { classifyProviderZdr, checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
+import { findWindowsExecutableSync, killProcessTree, resolveGitBinary, resolveSpawnTarget } from './win-native.mjs';
 
 /**
  * Unified Connected Coding & AI Services Inspector.
@@ -30,12 +31,13 @@ const API_SERVICES = Object.freeze([
 ]);
 
 async function findBinary(candidates) {
+  const mode = process.platform === 'win32' ? constants.R_OK : constants.X_OK;
   for (const bin of candidates) {
     if (!bin) continue;
     try {
       const st = await fs.stat(bin);
       if (!st.isFile()) continue;
-      await fs.access(bin, constants.X_OK);
+      await fs.access(bin, mode);
       return bin;
     } catch {}
   }
@@ -44,28 +46,50 @@ async function findBinary(candidates) {
 
 function runProbe(binary, args, env, timeoutMs = 3500) {
   return new Promise(resolve => {
-    const child = spawn(binary, args, {
-      cwd: tmpdir(),
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32'
-    });
-    let output = '', bytes = 0, timedOut = false, failed = false, closed = false, terminating = false, killTimer;
+    let target;
+    try {
+      target = resolveSpawnTarget(binary, args, { env });
+    } catch {
+      resolve({ code: -1, output: '', timedOut: false });
+      return;
+    }
+    let child;
+    try {
+      child = spawn(target.command, target.args, {
+        cwd: tmpdir(),
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        ...(target.options || {}),
+      });
+    } catch {
+      resolve({ code: -1, output: '', timedOut: false });
+      return;
+    }
+    let output = '', bytes = 0, timedOut = false, failed = false, settled = false, terminating = false, killTimer;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      resolve({ code: failed || timedOut ? -1 : code, output: failed || timedOut ? '' : output, timedOut });
+    };
     const kill = () => {
-      if (closed || terminating || !Number.isInteger(child.pid)) return;
+      if (settled || terminating || !Number.isInteger(child.pid)) return;
       terminating = true;
       try {
         if (process.platform !== 'win32') process.kill(-child.pid, 'SIGTERM');
-        else child.kill('SIGTERM');
+        else killProcessTree(child.pid, 'SIGTERM');
       } catch {}
       killTimer = setTimeout(() => {
         try {
           if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
-          else child.kill('SIGKILL');
+          else killProcessTree(child.pid, 'SIGKILL');
         } catch {}
       }, 100);
     };
-    const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; kill(); if (!Number.isInteger(child.pid)) finish(-1); }, timeoutMs);
     const onData = chunk => {
       bytes += chunk.length;
       if (bytes > 32768) { failed = true; kill(); return; }
@@ -73,13 +97,8 @@ function runProbe(binary, args, env, timeoutMs = 3500) {
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
-    child.on('error', () => { failed = true; });
-    child.on('close', code => {
-      closed = true;
-      clearTimeout(timer);
-      clearTimeout(killTimer);
-      resolve({ code: failed || timedOut ? -1 : code, output: failed || timedOut ? '' : output, timedOut });
-    });
+    child.on('error', () => { failed = true; finish(-1); });
+    child.on('close', code => finish(code));
   });
 }
 
@@ -106,10 +125,9 @@ export function createServiceStatus({
       // 1. GitHub CLI (`gh`)
       const ghBin = await findBinary([
         environment.G0D_GH_BINARY && path.isAbsolute(environment.G0D_GH_BINARY) ? environment.G0D_GH_BINARY : null,
-        '/opt/homebrew/bin/gh',
-        '/usr/local/bin/gh',
-        '/usr/bin/gh',
-        path.join(home, '.local/bin/gh')
+        ...(process.platform === 'win32'
+          ? [findWindowsExecutableSync('gh', { env: environment, home })]
+          : ['/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh', path.join(home, '.local/bin/gh')])
       ]);
       let ghInfo = {
         id: 'github-cli',
@@ -122,7 +140,9 @@ export function createServiceStatus({
         statusLabel: ghBin ? 'Installed' : 'Not installed',
         version: null,
         account: null,
-        detail: ghBin ? 'GitHub CLI is installed. Account access is checked when you run a GitHub command; this scan does not contact GitHub.' : 'Install GitHub CLI (brew install gh) for PRs and issues.',
+        detail: ghBin
+          ? 'GitHub CLI is installed. Account access is checked when you run a GitHub command; this scan does not contact GitHub.'
+          : (process.platform === 'win32' ? 'Install GitHub CLI (winget install GitHub.cli) for PRs and issues.' : 'Install GitHub CLI (brew install gh) for PRs and issues.'),
         hint: 'gh auth login'
       };
       if (ghBin) {
@@ -131,12 +151,7 @@ export function createServiceStatus({
       }
 
       // 2. Git (`git`)
-      const gitBin = await findBinary([
-        environment.G0D_GIT_BINARY && path.isAbsolute(environment.G0D_GIT_BINARY) ? environment.G0D_GIT_BINARY : null,
-        '/opt/homebrew/bin/git',
-        '/usr/local/bin/git',
-        '/usr/bin/git'
-      ]);
+      const gitBin = resolveGitBinary(environment);
       let gitVersion = null;
       if (gitBin) {
         const verRes = await runProbe(gitBin, ['--version'], env, probeTimeoutMs);
@@ -154,16 +169,15 @@ export function createServiceStatus({
         version: gitVersion,
         account: null,
         detail: gitBin ? 'Worktrees, checkpoints, diffs, undo, and commits ready.' : 'Install Git to enable worktrees, checkpoints, and commits.',
-        hint: 'xcode-select --install'
+        hint: process.platform === 'win32' ? 'winget install Git.Git' : 'xcode-select --install'
       };
 
       // 3. Ollama local binary
       const ollamaBin = await findBinary([
         environment.G0D_OLLAMA_BINARY && path.isAbsolute(environment.G0D_OLLAMA_BINARY) ? environment.G0D_OLLAMA_BINARY : null,
-        '/opt/homebrew/bin/ollama',
-        '/usr/local/bin/ollama',
-        '/usr/bin/ollama',
-        '/Applications/Ollama.app/Contents/Resources/ollama'
+        ...(process.platform === 'win32'
+          ? [findWindowsExecutableSync('ollama', { env: environment, home })]
+          : ['/opt/homebrew/bin/ollama', '/usr/local/bin/ollama', '/usr/bin/ollama', '/Applications/Ollama.app/Contents/Resources/ollama'])
       ]);
       let ollamaVersion = null;
       if (ollamaBin) {
@@ -203,7 +217,7 @@ export function createServiceStatus({
                 ? 'signin'
                 : 'missing';
         const statusLabel = blocked
-          ? (privacy.localOnly ? 'Blocked (Local-Only)' : 'Blocked (Strict ZDR)')
+          ? (privacy.localOnly ? 'Blocked (Local-Only)' : privacy.privateOnly ? 'Blocked (Private)' : 'Blocked (Strict ZDR)')
           : status === 'connected'
             ? 'Connected'
             : status === 'ready'
@@ -236,7 +250,7 @@ export function createServiceStatus({
       });
 
       // 2. Local Inference Engines (Ollama / LM Studio / MLX / vLLM)
-      const localProviders = allLiveProviders.filter(p => classifyProviderZdr(p).localOnly && p.available !== false);
+      const localProviders = allLiveProviders.filter(p => classifyProviderZdr(p).localOnly && p.available !== false && checkProviderPrivacyAllowed(p, privacy).allowed);
       const localService = {
         id: 'local-inference',
         name: 'Local Models (Ollama / MLX)',
@@ -256,7 +270,7 @@ export function createServiceStatus({
             : 'Not detected',
         zdr: { zdrClass: 'local-only', label: 'LOCAL ONLY', strictZdrEligible: true, localOnly: true },
         detail: localProviders.length > 0
-          ? `100% on-device loopback: ${localProviders.map(p => p.model || p.id).slice(0, 3).join(', ')}${localProviders.length > 3 ? ` +${localProviders.length - 3} more` : ''}.`
+          ? `Local endpoints: ${localProviders.map(p => p.model || p.id).slice(0, 3).join(', ')}${localProviders.length > 3 ? ` +${localProviders.length - 3} more` : ''}.`
           : 'Connect Ollama, LM Studio, MLX, or vLLM on 127.0.0.1 for on-device inference.',
         hint: 'ollama pull qwen2.5-coder:32b'
       };
@@ -271,9 +285,10 @@ export function createServiceStatus({
         });
         const matched = allForService.filter(p => p.available !== false);
         const pausedByUser = matched.length === 0 && allForService.length > 0 && allForService.every(p => p.disabledByUser);
-        const zdr = classifyProviderZdr({ baseUrl: svc.baseUrl, kind: 'http' });
-        const privacyCheck = checkProviderPrivacyAllowed({ id: svc.id, label: svc.name, baseUrl: svc.baseUrl, kind: 'http' }, privacy);
-        const blocked = matched.length > 0 && !privacyCheck.allowed;
+        const eligible = matched.filter(p => checkProviderPrivacyAllowed(p, privacy).allowed);
+        const zdr = classifyProviderZdr(eligible.length && eligible.every(p => classifyProviderZdr(p).zdrClass === classifyProviderZdr(eligible[0]).zdrClass)
+          ? eligible[0] : { baseUrl: svc.baseUrl, kind: 'http' });
+        const blocked = matched.length > 0 && !eligible.length;
         return {
           id: svc.id,
           name: svc.name,
@@ -287,9 +302,9 @@ export function createServiceStatus({
           models: (matched.length ? matched : allForService).map(p => p.model || p.label || p.id),
           status: blocked ? 'blocked' : matched.length > 0 ? 'connected' : pausedByUser ? 'paused' : 'unconfigured',
           statusLabel: blocked
-            ? (privacy.localOnly ? 'Blocked (Local-Only)' : 'Blocked (Strict ZDR)')
+            ? (privacy.localOnly ? 'Blocked (Local-Only)' : privacy.privateOnly ? 'Blocked (Private)' : 'Blocked (Strict ZDR)')
             : matched.length > 0
-              ? `Active · ${matched.length} ${matched.length === 1 ? 'model' : 'models'}`
+              ? `Active · ${eligible.length} ${eligible.length === 1 ? 'model' : 'models'}`
               : pausedByUser
                 ? 'Disabled'
                 : 'Not connected',

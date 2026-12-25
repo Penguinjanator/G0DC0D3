@@ -5,6 +5,35 @@ import test from 'node:test';
 
 const load = (name) => readFile(new URL('../public/' + name, import.meta.url), 'utf8');
 
+test('local server scan preserves the entered URL and refresh flag without URLSearchParams.size', async () => {
+  for (const missingSize of [false, true]) {
+    class BrowserSearchParams extends URLSearchParams {}
+    if (missingSize) Object.defineProperty(BrowserSearchParams.prototype, 'size', { value: undefined });
+    const requests = [];
+    const listeners = new Map();
+    const view = { contains: () => true };
+    const serverUrl = 'http://127.0.0.1:8080/v1?key=a&mode=b';
+    const document = {
+      activeElement: null,
+      body: { append() {} },
+      createElement: () => ({ append() {} }),
+      getElementById: id => id === 'loops-view' ? view : id === 'loops-custom-local-url' ? { value: serverUrl } : null,
+      addEventListener: (type, listener) => listeners.set(type, listener),
+    };
+    vm.runInNewContext(await load('loops.js'), {
+      document, URLSearchParams: BrowserSearchParams,
+      window: { api: async url => { requests.push(url); return { discoveredModels: [] }; } },
+    });
+    const button = { dataset: { loopsAction: 'scan-custom-url' } };
+    await listeners.get('click')({ target: { closest: selector => selector === '[data-loops-action]' ? button : null } });
+    assert.equal(requests.length, 1);
+    const request = new URL(requests[0], 'http://localhost');
+    assert.equal(request.pathname, '/api/dreams/hardware');
+    assert.equal(request.searchParams.get('baseUrl'), serverUrl);
+    assert.equal(request.searchParams.get('refresh'), '1');
+  }
+});
+
 test('Mac dictation replaces the selection, updates interim text and leaves the result in the draft', async () => {
   const calls = [];
   const window = new EventTarget();
@@ -88,7 +117,7 @@ test('Markdown previews keep links, inline code and fenced source; CSV keeps quo
   assert.match(pane.innerHTML, /<h3>Notes<\/h3>/);
   assert.match(pane.innerHTML, /<a href="https:\/\/example.com"/);
   assert.match(pane.innerHTML, /<code>code<\/code>/);
-  assert.match(pane.innerHTML, /<pre><code>const x = 1;/);
+  assert.match(pane.innerHTML, /<pre\b[^>]*><code>const x = 1;/);
   context.renderDocumentPreview(pane, 'rows.csv', 'name,value\r\n"one,two","a""b"\r\n');
   assert.match(pane.innerHTML, /<td>one,two<\/td><td>a&quot;b<\/td>/);
 });
@@ -135,7 +164,7 @@ test('Ultra-Plinian shows the selected route and respects the runtime timeout ra
     blocker:{code:'NO_ELIGIBLE_FALLBACK'},outcome:{kind:'declined',detail:'Only one model was selected.'}});
   assert.equal(stopped.state,'Stopped');
   assert.match(stopped.detail,/Only one/);
-  assert.equal(ui.presentation({providerId:main,providers:[main],status:'queued',policy:{mode:'adaptive'}}).locked,true);
+  assert.equal(ui.presentation({providerId:main,providers:[main],status:'queued',policy:{mode:'adaptive'}}).enabled,true);
   const two = {providerId:main,providers:[main,other],status:'queued',policy:{mode:'ask',requestTimeoutMs:600000}};
   assert.equal(ui.presentation(two).enabled,false);
   assert.equal(ui.presentation(two).policy.requestTimeoutMs,600000);
@@ -145,7 +174,7 @@ test('Ultra-Plinian shows the selected route and respects the runtime timeout ra
 });
 
 test('prompt shortcuts expand only an exact leading tag, preserve arguments and respect the composer limit', async () => {
-  const editor = vm.createContext({$:()=>({addEventListener(){}})});
+  const editor = vm.createContext({ $: () => ({ addEventListener() {} }), document: { addEventListener() {} } });
   vm.runInContext(await load('prompt-commands.js'),editor);
   vm.runInContext("promptLibrary=[{tag:'!GRADE',prompt:'Score clarity.'},{tag:'!SOCRATIC+',prompt:'Ask one question.'}]",editor);
   const expand=vm.runInContext('expandPromptCommand',editor);
@@ -162,8 +191,8 @@ test('chat tables distinguish escaped pipes from separators and optional borders
   for (const [line, expected] of [
     [String.raw`one | tail\|`, ['one', 'tail|']],
     [String.raw`| x || z |`, ['x', '', 'z']],
-    [String.raw`a\\|b`, [String.raw`a\\`, 'b']],
-    [String.raw`a\\\|b | c`, [String.raw`a\\|b`, 'c']],
+    [String.raw`a\\|b`, ['a\\', 'b']],
+    [String.raw`a\\\|b | c`, [String.raw`a\|b`, 'c']],
   ]) {
     const html = render([header, '| --- | --- |', line].join('\n'));
     assert.deepEqual(cells(html, 'th'), ['A|B', 'C']);
@@ -210,7 +239,7 @@ test('JSON previews have a keyboard-accessible region named for the file', async
   assert.equal(pane.preview.textContent, 'const n = 1;');
 });
 
-test('Venice defaults pick an available same-account backup and preserve explicit choices and Off', async () => {
+test('Venice uses only an explicitly selected backup and respects Off', async () => {
   const ui = vm.runInNewContext((await load('recovery.js')) + '\nRecoveryUI');
   const main = 'venice-catalog:deepseek-v4-1-flash-1017';
   const glm = 'venice-catalog:z-ai-glm-5-3-flash';
@@ -218,17 +247,17 @@ test('Venice defaults pick an available same-account backup and preserve explici
   const models = [main, glm, qwen].map(id => ({id, model:id.slice('venice-catalog:'.length)}));
   const accounts = [{id:'venice-glm'},{id:'openrouter-coder'}];
   const route = backup => Array.from(ui.initialChatRoute(accounts,main,'venice-glm',backup,models));
-  assert.deepEqual(route(null),[main,glm]);
+  assert.deepEqual(route(null),[main]);
   assert.equal(ui.presentation(null,0,route(null)).enabled,true);
   assert.deepEqual(route({primary:main,id:qwen}),[main,qwen]);
   assert.deepEqual(route({primary:main,id:null}),[main]);
-  assert.deepEqual(route({primary:main,id:'venice-catalog:removed'}),[main,glm]);
+  assert.deepEqual(route({primary:main,id:'venice-catalog:removed'}),[main]);
   assert.equal(ui.recommendedBackup(models,glm),qwen);
   assert.equal(ui.recommendedBackup([{id:main}],main),null);
   assert.equal(ui.recommendedBackup([{id:'openrouter-coder'}],main),null);
   assert.equal(ui.recommendedBackup([{id:glm,available:false}],main),null);
   assert.equal(ui.presentation({providers:route(null),providerId:main,policy:{mode:'ask'},status:'completed'}).enabled,false);
-  assert.match(ui.presentation({providers:[main],providerId:main,policy:{mode:'adaptive'},status:'completed'}).detail,/set up.*backup/i);
+  assert.match(ui.presentation({providers:[main],providerId:main,policy:{mode:'adaptive'},status:'completed'}).detail,/retry this model only/i);
   assert.deepEqual(Array.from(ui.initialChatRoute(accounts,main,null,null,models)),[]);
 });
 

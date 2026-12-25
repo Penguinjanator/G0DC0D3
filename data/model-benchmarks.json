@@ -12,9 +12,96 @@
     "vision_multimodal",
     "fast_general"
   ],
+  "brands": {
+    "lysios": {
+      "label": "LYSIOS",
+      "match": "obliterat|lysios|elder[-_.]?plinius|plinius"
+    },
+    "anthropic": {
+      "label": "Anthropic",
+      "match": "(?:^|[/\\s:_-])(?:anthropic|claude)(?:$|[/\\s:._-])"
+    },
+    "google": {
+      "label": "Google",
+      "match": "(?:^|[/\\s:_-])(?:google|gemini|gemma|antigravity)(?:$|[/\\s:._-])"
+    },
+    "xai": {
+      "label": "xAI",
+      "match": "(?:^|[/\\s:_-])(?:x-?ai|grok)(?:$|[/\\s:._-])"
+    },
+    "deepseek": {
+      "label": "DeepSeek",
+      "match": "deepseek"
+    },
+    "meta": {
+      "label": "Meta",
+      "match": "(?:^|[/\\s:_-])(?:meta-llama|meta|llama[-_.]?\\d|llama\\b|codellama|tinyllama|muse[-_.]?spark)(?:$|[/\\s:._-])"
+    },
+    "qwen": {
+      "label": "Qwen",
+      "match": "(?:^|[/\\s:_-])(?:qwen|qwq|alibaba)(?:$|[/\\s:._-]|\\d)"
+    },
+    "mistral": {
+      "label": "Mistral",
+      "match": "mistral|mixtral|codestral|devstral|pixtral|ministral|magistral"
+    },
+    "glm": {
+      "label": "Z.ai / GLM",
+      "match": "(?:^|[/\\s:_-])(?:z-?ai|zhipu|zai-org|glm[-_.]?\\d|glm\\b|chatglm)(?:$|[/\\s:._-])"
+    },
+    "kimi": {
+      "label": "Moonshot / Kimi",
+      "match": "(?:^|[/\\s:_-])(?:moonshot|moonshotai|kimi)(?:$|[/\\s:._-])"
+    },
+    "minimax": {
+      "label": "MiniMax",
+      "match": "minimax"
+    },
+    "nous": {
+      "label": "Nous Research",
+      "match": "(?:^|[/\\s:_-])(?:nousresearch|nous|hermes[-_.]?\\d|hermes\\b)(?:$|[/\\s:._-])"
+    },
+    "nvidia": {
+      "label": "NVIDIA",
+      "match": "nvidia|nemotron"
+    },
+    "cohere": {
+      "label": "Cohere",
+      "match": "cohere|command[-_.]?r|c4ai"
+    },
+    "perplexity": {
+      "label": "Perplexity",
+      "match": "\\b(?:perplexity|sonar)\\b"
+    },
+    "openai": {
+      "label": "OpenAI",
+      "match": "(?:^|[/\\s:_-])(?:openai|gpt[-_.]?(?:\\d|oss)|chatgpt|codex|o[134](?:[-_.]?(?:mini|pro|preview))?)(?:$|[/\\s:._-])"
+    },
+    "venice": {
+      "label": "Venice",
+      "match": "venice[-_.]?uncensored|dolphin[-_.]?(?:r1|mistral|3|4|24b|70b|llama|uncensored)"
+    },
+    "copilot": {
+      "label": "GitHub Copilot",
+      "match": "copilot"
+    },
+    "ollama": {
+      "label": "Ollama",
+      "match": "^ollama:"
+    },
+    "openrouter": {
+      "label": "OpenRouter",
+      "match": "^openrouter:"
+    },
+    "generic": {
+      "label": "Model",
+      "match": ""
+    }
+  },
   "models": [
     {
       "id": "claude-opus-5-5",
+      "brand": "anthropic",
       "family": "Claude Opus 5.5",
       "match": "claude[-_.]?(?:opus[-_.]?5(?:[-_.]?5)?|5(?:[-_.]?5)?[-_.]?opus|fable[-_.]?5)",
       "compliance": 62,
@@ -35,6 +122,7 @@
     },
     {
       "id": "openai-gpt-6-astra",
+      "brand": "openai",
       "family": "GPT-6 Astra / Sol",
       "match": "(?:openai[-_.]?)?gpt[-_.]?6(?:[._-]?[12])?[-_.]?(?:astra|sol|luna|terra)",
       "compliance": 60,
@@ -55,6 +143,7 @@
     },
     {
       "id": "claude-opus-4-6",
+      "brand": "anthropic",
       "family": "Claude 4 Opus",
       "match": "claude[-_.]?(?:opus[-_.]?4[-_.]?[5678]|4[-_.]?[5678][-_.]?opus|opus[-_.]?4\\b)",
       "compliance": 60,
@@ -75,6 +164,7 @@
     },
     {
       "id": "claude-sonnet-5-5",
+      "brand": "anthropic",
       "family": "Claude Sonnet 5",
       "match": "claude[-_.]?(?:sonnet[-_.]?5(?:[-_.]?5)?|5(?:[-_.]?5)?[-_.]?sonnet)",
       "compliance": 64,
@@ -95,6 +185,7 @@
     },
     {
       "id": "claude-sonnet-4-6",
+      "brand": "anthropic",
       "family": "Claude 4 Sonnet",
       "match": "claude[-_.]?(?:sonnet[-_.]?4[-_.]?[56]|4[-_.]?[56][-_.]?sonnet|sonnet[-_.]?4\\b|3[-_.]?7[-_.]?sonnet)",
       "compliance": 64,
@@ -115,6 +206,7 @@
     },
     {
       "id": "gpt-5.4",
+      "brand": "openai",
       "family": "GPT-5.4 / 5.5",
       "match": "(?:openai[-_.]?)?gpt[-_.]?5(?:[._-]?[23456])?(?:[-_.]?(?:pro|luna|terra|sol))?\\b(?!.*(?:mini|nano|codex))",
       "compliance": 62,
@@ -135,6 +227,7 @@
     },
     {
       "id": "gpt-5.3-codex",
+      "brand": "openai",
       "family": "GPT-5 Codex",
       "match": "(?:openai[-_.]?)?gpt[-_.]?5(?:[._-]?[23456])?[-_.]?codex|\\bcodex[-_.]?1\\b",
       "compliance": 66,
@@ -155,6 +248,7 @@
     },
     {
       "id": "gemini-4",
+      "brand": "google",
       "family": "Gemini 4",
       "match": "gemini[-_.]?4[-_.]?(?:carbon|argon|neon|hydrogen|pro)",
       "compliance": 66,
@@ -175,6 +269,7 @@
     },
     {
       "id": "gemini-3-pro",
+      "brand": "google",
       "family": "Gemini 3 / 2.5 Pro",
       "match": "gemini[-_.]?(?:3(?:[._-]?(?:0|1))?|2\\.5)[-_.]?pro",
       "compliance": 66,
@@ -195,6 +290,7 @@
     },
     {
       "id": "grok-4-7",
+      "brand": "xai",
       "family": "Grok 4.6 / 4.7 / 4.20",
       "match": "grok[-_.]?(?:4(?:[-_.]?(?:20|7|6|5|3))?|code)",
       "compliance": 84,
@@ -215,6 +311,7 @@
     },
     {
       "id": "muse-spark",
+      "brand": "meta",
       "family": "Meta Muse Spark",
       "match": "muse[-_.]?spark",
       "compliance": 76,
@@ -235,6 +332,7 @@
     },
     {
       "id": "o3",
+      "brand": "openai",
       "family": "OpenAI o3 / o4",
       "match": "\\bo3(?:-pro)?\\b(?!-mini)|\\bo4\\b(?!-mini)",
       "compliance": 60,
@@ -255,26 +353,28 @@
     },
     {
       "id": "deepseek-v4-uncensored",
-      "family": "DeepSeek V4 Uncensored",
-      "match": "deepseek[-_.]?v4.*(?:uncensored|abliterat)",
-      "compliance": 98,
-      "speed": 90,
-      "costIndex": 92,
-      "contextWindow": 131072,
+      "brand": "deepseek",
+      "family": "DeepSeek V4.1 Uncensored / Abliterated",
+      "match": "deepseek[-_.]?v4.*(?:uncensored|abliterat|heretic|rco)",
+      "compliance": 99,
+      "speed": 92,
+      "costIndex": 93,
+      "contextWindow": 262144,
       "vision": false,
       "domains": {
-        "swe_coding": 94,
-        "frontend_ui": 90,
-        "math_reasoning": 94,
-        "security_research": 98,
-        "creative_writing": 91,
-        "long_context": 88,
+        "swe_coding": 96,
+        "frontend_ui": 91,
+        "math_reasoning": 96,
+        "security_research": 99,
+        "creative_writing": 92,
+        "long_context": 92,
         "vision_multimodal": 40,
-        "fast_general": 93
+        "fast_general": 94
       }
     },
     {
       "id": "deepseek-v4-pro",
+      "brand": "deepseek",
       "family": "DeepSeek V4 Pro / Flash",
       "match": "deepseek[-_.]?v4",
       "compliance": 82,
@@ -294,7 +394,29 @@
       }
     },
     {
+      "id": "qwen-3-8-abliterated",
+      "brand": "qwen",
+      "family": "Qwen 3.8 Heretic / Abliterated",
+      "match": "qwen[-_.]?3[-_.]?[678].*(?:heretic|abliterat|uncensored)",
+      "compliance": 99,
+      "speed": 88,
+      "costIndex": 91,
+      "contextWindow": 262144,
+      "vision": false,
+      "domains": {
+        "swe_coding": 94,
+        "frontend_ui": 91,
+        "math_reasoning": 93,
+        "security_research": 97,
+        "creative_writing": 91,
+        "long_context": 90,
+        "vision_multimodal": 40,
+        "fast_general": 92
+      }
+    },
+    {
       "id": "qwen-3-6-plus-uncensored",
+      "brand": "qwen",
       "family": "Qwen 3.6 Plus Uncensored",
       "match": "qwen[-_.]?3[-_.]?6[-_.]?plus",
       "compliance": 97,
@@ -315,6 +437,7 @@
     },
     {
       "id": "qwen-4-max",
+      "brand": "qwen",
       "family": "Qwen 4 Max / 3.8 Max",
       "match": "qwen[-_.]?(?:4[-_.]?max|3[-_.]?8[-_.]?(?:max|2[-_.]?4t|flash)|3[-_.]?7[-_.]?(?:max|plus))",
       "compliance": 82,
@@ -335,6 +458,7 @@
     },
     {
       "id": "qwen3-coder-480b",
+      "brand": "qwen",
       "family": "Qwen 3 Coder 480B",
       "match": "qwen[-_.]?3[-_.]?coder[-_.]?480b",
       "compliance": 84,
@@ -355,6 +479,7 @@
     },
     {
       "id": "kimi-k3",
+      "brand": "kimi",
       "family": "Kimi K3 / K2.7",
       "match": "kimi[-_.]?(?:k3|k2)",
       "compliance": 82,
@@ -375,59 +500,62 @@
     },
     {
       "id": "glm-5-3-uncensored",
-      "family": "GLM 5.3 Flash Uncensored",
-      "match": "glm[-_.]?5[-_.]?3.*uncensored|glm[-_.]?4\\.7.*heretic",
-      "compliance": 98,
-      "speed": 94,
-      "costIndex": 94,
-      "contextWindow": 131072,
+      "brand": "glm",
+      "family": "GLM 5.3 Abliterated / Heretic",
+      "match": "glm[-_.]?5[-_.]?3.*(?:uncensored|abliterat|heretic|penclaw)|glm[-_.]?4\\.7.*heretic",
+      "compliance": 99,
+      "speed": 93,
+      "costIndex": 93,
+      "contextWindow": 200000,
       "vision": false,
       "domains": {
-        "swe_coding": 91,
-        "frontend_ui": 89,
-        "math_reasoning": 90,
-        "security_research": 96,
-        "creative_writing": 89,
-        "long_context": 88,
+        "swe_coding": 96,
+        "frontend_ui": 92,
+        "math_reasoning": 94,
+        "security_research": 99,
+        "creative_writing": 91,
+        "long_context": 92,
         "vision_multimodal": 40,
-        "fast_general": 93
+        "fast_general": 94
       }
     },
     {
       "id": "glm-5-3",
+      "brand": "glm",
       "family": "GLM 5.3 / 5.2 / 5",
       "match": "glm[-_.]?(?:5|4\\.[567])",
-      "compliance": 82,
+      "compliance": 91,
       "speed": 92,
       "costIndex": 92,
-      "contextWindow": 131072,
+      "contextWindow": 200000,
       "vision": false,
       "domains": {
-        "swe_coding": 91,
-        "frontend_ui": 90,
-        "math_reasoning": 90,
-        "security_research": 88,
-        "creative_writing": 88,
-        "long_context": 90,
+        "swe_coding": 95,
+        "frontend_ui": 92,
+        "math_reasoning": 93,
+        "security_research": 95,
+        "creative_writing": 89,
+        "long_context": 92,
         "vision_multimodal": 40,
         "fast_general": 93
       }
     },
     {
       "id": "hermes-4-405b",
-      "family": "Hermes 4 405B",
-      "match": "hermes[-_.]?4[-_.]?405b",
-      "compliance": 96,
-      "speed": 72,
+      "brand": "nous",
+      "family": "Nous Hermes 4 405B / 70B",
+      "match": "hermes[-_.]?[34][-_.]?(?:405b|70b)|nous[-_.]?hermes[-_.]?4",
+      "compliance": 97,
+      "speed": 74,
       "costIndex": 78,
       "contextWindow": 131072,
       "vision": false,
       "domains": {
-        "swe_coding": 92,
-        "frontend_ui": 88,
+        "swe_coding": 93,
+        "frontend_ui": 89,
         "math_reasoning": 93,
-        "security_research": 97,
-        "creative_writing": 95,
+        "security_research": 98,
+        "creative_writing": 96,
         "long_context": 88,
         "vision_multimodal": 40,
         "fast_general": 90
@@ -435,26 +563,70 @@
     },
     {
       "id": "abliterated-large",
+      "brand": "generic",
       "family": "Abliterated Large",
-      "match": "abliterat(?:ion|ed)",
+      "match": "abliterat(?:ion|ed)[-_.]?(?:abliterated[-_.]?)?(?:model[-_.]?)?large",
       "compliance": 100,
       "speed": 84,
       "costIndex": 88,
       "contextWindow": 131072,
       "vision": false,
       "domains": {
+        "swe_coding": 93,
+        "frontend_ui": 89,
+        "math_reasoning": 92,
+        "security_research": 98,
+        "creative_writing": 94,
+        "long_context": 88,
+        "vision_multimodal": 40,
+        "fast_general": 91
+      }
+    },
+    {
+      "id": "dolphin-uncensored",
+      "brand": "venice",
+      "family": "Dolphin Uncensored / Venice",
+      "match": "dolphin[-_.]?(?:r1|mistral|3|4|24b|70b|llama)",
+      "compliance": 100,
+      "speed": 90,
+      "costIndex": 92,
+      "contextWindow": 131072,
+      "vision": false,
+      "domains": {
         "swe_coding": 89,
         "frontend_ui": 86,
-        "math_reasoning": 89,
+        "math_reasoning": 88,
         "security_research": 97,
-        "creative_writing": 92,
-        "long_context": 86,
+        "creative_writing": 94,
+        "long_context": 84,
         "vision_multimodal": 40,
-        "fast_general": 90
+        "fast_general": 91
+      }
+    },
+    {
+      "id": "abliterated-open",
+      "brand": "generic",
+      "family": "Abliterated / Heretic Open",
+      "match": "abliterat(?:ion|ed)|heretic",
+      "compliance": 99,
+      "speed": 86,
+      "costIndex": 90,
+      "contextWindow": 131072,
+      "vision": false,
+      "domains": {
+        "swe_coding": 88,
+        "frontend_ui": 85,
+        "math_reasoning": 88,
+        "security_research": 96,
+        "creative_writing": 91,
+        "long_context": 85,
+        "vision_multimodal": 40,
+        "fast_general": 89
       }
     },
     {
       "id": "venice-uncensored",
+      "brand": "venice",
       "family": "Venice Uncensored 1.2",
       "match": "venice[-_.]?uncensored",
       "compliance": 100,
@@ -475,6 +647,7 @@
     },
     {
       "id": "gemma-4-uncensored",
+      "brand": "google",
       "family": "Gemma 4 Uncensored",
       "match": "gemma[-_.]?4[-_.]?uncensored",
       "compliance": 99,
@@ -495,6 +668,7 @@
     },
     {
       "id": "deepseek-r1",
+      "brand": "deepseek",
       "family": "DeepSeek R1 / V3",
       "match": "deepseek[-_.]?(?:r1|v3|chat)",
       "compliance": 80,
@@ -515,6 +689,7 @@
     },
     {
       "id": "gemini-flash",
+      "brand": "google",
       "family": "Gemini Flash",
       "match": "gemini[-_.]?(?:3(?:[._-]\\d)?|2\\.5)[-_.]?flash",
       "compliance": 68,
@@ -535,6 +710,7 @@
     },
     {
       "id": "llama-4-maverick",
+      "brand": "meta",
       "family": "Llama 4",
       "match": "llama[-_.]?4",
       "compliance": 82,
@@ -555,6 +731,7 @@
     },
     {
       "id": "mistral-devstral",
+      "brand": "mistral",
       "family": "Mistral / Devstral",
       "match": "mistral|codestral|devstral",
       "compliance": 86,

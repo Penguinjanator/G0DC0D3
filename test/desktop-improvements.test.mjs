@@ -9,16 +9,8 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 
 test('retained self-build improvements preserve their desktop behaviors', () => {
   const measured = JSON.parse(execFileSync(process.execPath, ['scripts/desktop-rubric.mjs'], { cwd: root, encoding: 'utf8' }));
-  const retained = [
-    'csv-literal-quotes', 'csv-bom', 'json-bom', 'inline-backticks',
-    'strikethrough', 'task-lists', 'table-after-paragraph',
-    'literal-html', 'code-is-literal', 'quoted-csv', 'unfinished-json',
-    'escaped-table-pipe', 'ordinary-links',
-  ];
-  for (const id of retained) {
-    const result = measured.results.find(item => item.id === id);
-    assert.equal(result?.pass, true, id + ': ' + (result?.detail || 'missing result'));
-  }
+  assert.equal(measured.passed, measured.total, JSON.stringify(measured.results.filter(item => !item.pass)));
+
 });
 
 test('unmatched inline-code delimiters complete within the rendering budget', () => {

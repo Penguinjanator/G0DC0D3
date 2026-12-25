@@ -116,7 +116,7 @@ test('LOCAL LAN provider posture keeps outbound secret redaction enabled', () =>
 
   const loopback = classifyProviderZdr({ id: 'local:loopback', kind: 'http', tier: 'local', baseUrl: 'http://127.0.0.1:11434/v1' });
   assert.equal(loopback.zdrClass, 'local-only');
-  assert.equal(loopback.skipSecretRedaction, true);
+  assert.equal(loopback.skipSecretRedaction, false);
 });
 
 test('extractTextToolCalls ignores fenced code blocks and emits unique call IDs across turns', () => {
@@ -205,7 +205,8 @@ test('Runtime._compactHybrid uses working outboundOptions and setEffort clears s
   const dataDir = await mkdtemp(path.join(tmpdir(), 'g0d-rt-hardening-'));
   const ws = path.join(dataDir, 'ws');
   await mkdir(ws, { recursive: true });
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  let rt;
+  t.after(async () => { rt?.close(); await rm(dataDir, { recursive: true, force: true }); });
 
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     choices: [{
@@ -230,8 +231,7 @@ test('Runtime._compactHybrid uses working outboundOptions and setEffort clears s
     protocol: 'openai-chat',
     apiKey: 'sk-test-dummy-key-12345',
   });
-  const rt = new Runtime({ dataDir, providers: new Map([[prov.id, prov]]) });
-  t.after(() => rt.close());
+  rt = new Runtime({ dataDir, providers: new Map([[prov.id, prov]]) });
 
   const task = await rt.createTask({ workspace: ws, objective: 'Long chat', workspaceKind: 'conversation', providers: ['mock-http'] });
   rt.store.appendEvent(task.id, 'model.response', {
@@ -333,9 +333,8 @@ test('applyMessageInjections never emits consecutive same-role messages', () => 
 
 test('Store.transaction supports nested savepoints with isolated inner rollback', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'g0d-store-tx-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const store = new Store(dir);
-  t.after(() => store.close());
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
 
   store.transaction(() => {
     store.setLocalState('outer_key', { ok: true });
@@ -357,7 +356,8 @@ test('buildContext attaches transparency after byte-budgeting without exhausting
   const dataDir = await mkdtemp(path.join(tmpdir(), 'g0d-ctx-budget-'));
   const ws = path.join(dataDir, 'ws');
   await mkdir(ws, { recursive: true });
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  let rt;
+  t.after(async () => { rt?.close(); await rm(dataDir, { recursive: true, force: true }); });
 
   const prov = new HttpProvider({
     id: 'mock-budget',
@@ -367,8 +367,7 @@ test('buildContext attaches transparency after byte-budgeting without exhausting
     protocol: 'openai-chat',
     apiKey: 'sk-test-dummy-key-12345',
   });
-  const rt = new Runtime({ dataDir, providers: new Map([[prov.id, prov]]) });
-  t.after(() => rt.close());
+  rt = new Runtime({ dataDir, providers: new Map([[prov.id, prov]]) });
 
   const task = await rt.createTask({ workspace: ws, objective: 'Check budget', workspaceKind: 'conversation', providers: ['mock-budget'] });
   for (let i = 0; i < 6; i++) {
@@ -384,7 +383,12 @@ test('buildContext attaches transparency after byte-budgeting without exhausting
 
 test('Server handles conversation workflow param, validates /api/tasks/race, and closes promptly with active SSE', async t => {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'g0d-srv-pass2-'));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  let app;
+  let closed = false;
+  t.after(async () => {
+    if (!closed && app) await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
   const mockProv = new HttpProvider({
     id: 'mock-conv',
     label: 'Mock Conv',
@@ -393,10 +397,8 @@ test('Server handles conversation workflow param, validates /api/tasks/race, and
     protocol: 'openai-chat',
     apiKey: 'sk-test-dummy-key-12345',
   });
-  const app = await createApp({ dataDir, auth: false, providers: new Map([[mockProv.id, mockProv]]) });
+  app = await createApp({ dataDir, auth: false, providers: new Map([[mockProv.id, mockProv]]) });
   const base = await app.listen(0);
-  let closed = false;
-  t.after(async () => { if (!closed) await app.close(); });
 
   const convRes = await fetch(`${base}/api/conversations`, {
     method: 'POST',
@@ -427,9 +429,8 @@ test('Server handles conversation workflow param, validates /api/tasks/race, and
 
 test('Safe permissions default protects user tasks while blocking piped remote shell and allowing untrustedExternalContent schema', async t => {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'g0d-safe-def-'));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const rt = new Runtime({ dataDir });
-  t.after(() => rt.close());
+  t.after(async () => { rt.close(); await rm(dataDir, { recursive: true, force: true }); });
 
   const globalPerms = rt.getGlobalPermissions();
   assert.deepEqual(globalPerms.rules, [...DEFAULT_SAFE_PRESET]);

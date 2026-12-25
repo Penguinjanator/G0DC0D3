@@ -75,6 +75,33 @@ test('a standalone server accepts a session key without persisting it across res
     assert.deepEqual(response.registered, ['venice:alpha']);
     assert.ok(!JSON.stringify(response).includes('synthetic-session-key'));
     assert.ok(process.env.VENICE_API_KEY === original);
+    const check = (extra = {}, auth = true) => fetch(url + '/api/providers/check', {
+      method: 'POST', headers: { ...(auth ? { authorization: 'Bearer ' + token } : {}), 'content-type': 'application/json', 'x-g0d-request': '1' },
+      body: JSON.stringify({ id: 'venice:alpha', model: 'alpha', ...extra }),
+    });
+    const provider = app.runtime.providers.get('venice:alpha');
+    const requests = [];
+    provider.draft = async (messages, signal, limit, parameters, options) => {
+      requests.push({ messages, limit, parameters, signal, options });
+      return { type: 'message', text: 'private fixture reply' };
+    };
+    assert.equal((await check({}, false)).ok, false);
+    assert.equal((await check({ model: 'stale' })).status, 403);
+    assert.equal((await check({ id: 'unknown' })).status, 403);
+    assert.equal(requests.length, 0);
+    const checked = await check({ messages: [{ content: 'untrusted input' }], url: 'https://example.invalid' });
+    assert.deepEqual(await checked.json(), { ok: true, detail: 'Reply received' });
+    assert.deepEqual(requests[0].messages, [{ role: 'user', content: 'Reply with OK.' }]);
+    assert.equal(requests[0].limit, 128);
+    assert.equal(typeof requests[0].options.onOutbound, 'function');
+    provider.draft = async () => ({ type: 'error', httpStatus: 401, message: 'sensitive error' });
+    assert.deepEqual(await (await check()).json(), { ok: false, detail: 'Check the API key and model access' });
+    provider.draft = async () => {
+      await app.runtime.updatePrivacy({ localOnly: true });
+      return { type: 'message', text: 'late reply' };
+    };
+    assert.equal((await (await check()).json()).ok, false, 'ignore stale results after privacy change');
+    assert.equal((await check()).status, 403);
     await app.close();
     app = await createApp({ dataDir, providers: new Map() });
     assert.equal(app.runtime.providers.has('venice:alpha'), false);

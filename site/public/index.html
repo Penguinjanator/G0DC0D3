@@ -3,21 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>G0DM0D3 — Local AI Workspace with G0DC0D3 Built In</title>
-  <meta name="description" content="Download G0DM0D3 for macOS and Linux — the local-first AI workspace with the G0DC0D3 coding agent harness built in. Zero npm dependencies, zero telemetry, sandboxed execution, and verifiable GitHub Releases.">
-  <meta property="og:title" content="G0DM0D3 — Local AI Workspace with G0DC0D3 Built In">
-  <meta property="og:description" content="Download G0DM0D3 for macOS &amp; Linux. Local-first chat, prompt transparency, and the G0DC0D3 coding harness built right in. Zero telemetry, zero npm dependencies.">
+  <title>G0DM0D3 &amp; G0DC0D3 — Local-First AI Workspace &amp; Sandboxed Coding Harness</title>
+  <meta name="description" content="A local-first AI workspace for macOS, Windows and Linux. Connect local models, cloud APIs and coding agents. Review their changes before applying them.">
+  <meta property="og:title" content="G0DM0D3 &amp; G0DC0D3 — Local-First AI Workspace &amp; Coding Harness">
+  <meta property="og:description" content="A local-first AI workspace for macOS, Windows and Linux. Connect local models, cloud APIs and coding agents. Review their changes before applying them.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://godcode.gg/">
-  <meta property="og:image" content="https://godcode.gg/assets/godmode-dark.png">
+  <meta property="og:image" content="https://godcode.gg/assets/godmode-dark.png?v=731cef30">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="G0DM0D3 — Local AI Workspace with G0DC0D3 Built In">
-  <meta name="twitter:description" content="Download G0DM0D3 for macOS &amp; Linux. Local-first chat, The Conclave multi-agent stage, prompt transparency, and G0DC0D3 built right in.">
-  <meta name="twitter:image" content="https://godcode.gg/assets/godmode-dark.png">
+  <meta name="twitter:title" content="G0DM0D3 &amp; G0DC0D3 — Local-First AI Workspace &amp; Coding Harness">
+  <meta name="twitter:description" content="A local-first AI workspace for macOS, Windows and Linux. Connect local models, cloud APIs and coding agents. Review their changes before applying them.">
+  <meta name="twitter:image" content="https://godcode.gg/assets/godmode-dark.png?v=731cef30">
   <link rel="icon" type="image/svg+xml" href="./assets/lysios-mark-reverse-white.svg">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
   <header class="topbar">
     <div class="container topbar-inner">
       <a class="brand" href="#top" aria-label="G0DM0D3 Home">
@@ -26,10 +28,13 @@
         <span class="wordmark">GODMODƎ</span>
       </a>
       <nav class="nav" aria-label="Primary navigation">
+        <a href="#modes">Modes</a>
+        <a href="#architecture">Architecture</a>
         <a href="#features">Features</a>
+        <a href="#compare">Privacy</a>
         <a href="#downloads">Downloads</a>
         <a href="#verify">Verify</a>
-        <a href="https://github.com/elder-plinius/G0DC0D3" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="nav-github" href="https://github.com/elder-plinius/G0DC0D3" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Toggle light and dark theme" title="Toggle theme">
           <span id="theme-icon" aria-hidden="true">☀</span>
         </button>
@@ -38,36 +43,344 @@
   </header>
 
   <main id="top">
+    <!-- Hero -->
     <section class="hero">
       <div class="container hero-inner">
-        <div class="release-pill" id="release-pill">
+        <a class="release-pill" id="release-pill" href="#downloads">
           <span class="pill-dot" aria-hidden="true"></span>
-          <span id="release-badge-text">v0.2.0 · Open Source (AGPL-3.0) · Zero Telemetry · 0 npm Dependencies</span>
-        </div>
+          <span id="release-badge-text">Open source · No telemetry</span>
+        </a>
 
-        <h1 class="hero-title">
-          Meet <span class="wordmark accent">GODMODƎ</span>.<br>
-          <span class="wordmark">GODCODƎ</span> built in.<br>
-          <span class="hero-muted">100% on your machine.</span>
-        </h1>
-
-        <p class="hero-sub">
-          One local-first desktop app for macOS and Linux — multi-model chat, prompt transparency,
-          and the <strong class="wordmark">GODCODƎ</strong> sandboxed coding harness built right in.
-          Bring your own API keys, subscriptions, or local models, with verifiable builds straight from public source.
-        </p>
+        <h1 class="hero-title wordmark">GODMODƎ</h1>
+        <p class="hero-sub">Bring your models into one workspace. Draft a patch with a local model, ask another agent to review it, then run your own tests.</p>
 
         <div class="hero-cta">
           <a class="btn btn-primary" id="primary-download-btn" href="#downloads">
-            <span id="primary-download-label">Download for macOS / Linux</span>
-            <span class="btn-sub" id="primary-download-sub">Self-contained · Node 22 bundled</span>
+            <span id="primary-download-label">Download Godmode</span>
+            <span class="btn-sub" id="primary-download-sub">macOS · Windows · Linux</span>
           </a>
-          <a class="btn btn-secondary" href="#downloads">All downloads &amp; checksums</a>
-          <a class="btn btn-ghost" href="https://github.com/elder-plinius/G0DC0D3" target="_blank" rel="noopener noreferrer">View source ↗</a>
+          <a class="btn btn-secondary" href="#source">Run from source</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive 5-View Product Showcase -->
+    <section class="showcase" aria-label="Workspace previews">
+      <div class="container">
+        <div class="showcase-tabs" role="tablist" aria-label="Workspace views">
+          <button type="button" class="showcase-tab active" role="tab" id="view-dark" aria-controls="workspace-preview" aria-selected="true" data-shot="dark">Obsidian</button>
+          <button type="button" class="showcase-tab" role="tab" id="view-light" aria-controls="workspace-preview" aria-selected="false" data-shot="light">Bone</button>
+          <button type="button" class="showcase-tab" role="tab" id="view-conclave" aria-controls="workspace-preview" aria-selected="false" data-shot="conclave">Conclave</button>
+          <button type="button" class="showcase-tab" role="tab" id="view-local" aria-controls="workspace-preview" aria-selected="false" data-shot="local">Local models</button>
+          <button type="button" class="showcase-tab" role="tab" id="view-lab" aria-controls="workspace-preview" aria-selected="false" data-shot="lab">System Lab</button>
         </div>
 
-        <div class="source-quick" role="region" aria-label="Run from source">
-          <span class="source-quick-label">Or run from source (Node 22.13+):</span>
+        <figure class="showcase-frame" id="workspace-preview" role="tabpanel" aria-labelledby="view-dark">
+          <div class="window-chrome" aria-hidden="true">
+            <div class="window-dots"><span></span><span></span><span></span></div>
+            <div class="window-bar" id="showcase-bar">GODMODƎ · Obsidian</div>
+            <div class="window-pill">LOCAL RUNTIME</div>
+          </div>
+          <div class="showcase-stage">
+            <img id="showcase-img" src="./assets/godmode-dark.png?v=731cef30" alt="Obsidian home with Obliteratus Kimi, Tokyo weather, world clocks and the Moon tracker" width="2384" height="1432" fetchpriority="high">
+          </div>
+          <figcaption class="showcase-foot">
+            <div class="showcase-caption-copy" id="showcase-caption">
+              <strong>Make it yours.</strong> Choose your model, permissions and memory for each chat. Pin a world clock or an offline Moon tracker above the composer.
+            </div>
+            <div class="showcase-pills" id="showcase-pills">
+              <span>Home widgets</span>
+              <span>Smart Router</span>
+            </div>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Two Surfaces, One Engine -->
+    <section class="modes" id="modes">
+      <div class="container">
+        <div class="section-head section-head-center">
+          <span class="eyebrow">Two modes</span>
+          <h2>From a question to a pull request.</h2>
+          <p>Start in chat. Attach a project to keep working in the same conversation.</p>
+        </div>
+
+        <div class="modes-grid">
+          <article class="mode-card mode-godmode">
+            <div class="mode-card-top">
+              <span class="mode-badge mode-badge-violet wordmark">GODMODƎ</span>
+              <span class="mode-kind">Chat &amp; research</span>
+            </div>
+            <h3>Choose who answers.</h3>
+            <p>Run a model on your laptop, connect a provider or ask several models to tackle the same question.</p>
+            <ul class="check-list">
+              <li><strong>Smart Router</strong> picks one model for a new chat. Conclave Race asks several writers and a judge.</li>
+              <li><strong>Split View</strong> keeps independent conversations side by side.</li>
+              <li><strong>Clean Slate</strong> leaves out saved memories and other chats.</li>
+              <li><strong>Home widgets</strong> put clocks, focus timers and the Moon phase within reach.</li>
+            </ul>
+          </article>
+
+          <article class="mode-card mode-godcode">
+            <div class="mode-card-top">
+              <span class="mode-badge mode-badge-gold wordmark">GODCODƎ</span>
+              <span class="mode-kind">Code &amp; review</span>
+            </div>
+            <h3>Decide what ships.</h3>
+            <p>Give a coding crew a project copy. One agent builds the change, another reviews it, and you decide what to apply.</p>
+            <ul class="check-list">
+              <li><strong>Plan mode</strong> lets you discuss an approach before editing.</li>
+              <li><strong>Diff review</strong> shows exactly which files changed.</li>
+              <li><strong>Verification</strong> runs saved checks separately from accepting edits.</li>
+              <li><strong>Recovery</strong> pauses for review when the outcome of a step is unclear.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Visual Architecture Diagram -->
+    <section class="architecture" id="architecture">
+      <div class="container">
+        <div class="section-head section-head-center">
+          <span class="eyebrow">Architecture</span>
+          <h2>Where your work happens.</h2>
+          <p>Godmode runs on your machine. A remote model receives the context you send. Connected apps and web tools can make their own network requests.</p>
+        </div>
+
+        <div class="arch-card">
+          <svg class="arch-svg" viewBox="0 0 980 340" role="img" aria-label="The local app connects to your chosen cloud API, installed CLI or local model.">
+            <!-- Local Boundary Box -->
+            <rect class="arch-zone" x="16" y="18" width="636" height="304" rx="18"/>
+            <text class="arch-zone-label" x="36" y="46">YOUR MACHINE · LOCAL WORKSPACE</text>
+
+            <!-- Desktop UI Node -->
+            <rect class="arch-box arch-box-ui" x="36" y="70" width="168" height="228" rx="14"/>
+            <text class="arch-title" x="120" y="106" text-anchor="middle">Desktop / Web UI</text>
+            <text class="arch-sub" x="120" y="128" text-anchor="middle">Mac · Windows · Web</text>
+            <rect class="arch-chip" x="54" y="148" width="132" height="28" rx="7"/>
+            <text class="arch-chip-text" x="120" y="166" text-anchor="middle">GODMODƎ Chat</text>
+            <rect class="arch-chip" x="54" y="184" width="132" height="28" rx="7"/>
+            <text class="arch-chip-text" x="120" y="202" text-anchor="middle">GODCODƎ IDE</text>
+            <rect class="arch-chip" x="54" y="220" width="132" height="28" rx="7"/>
+            <text class="arch-chip-text" x="120" y="238" text-anchor="middle">✦ Conclave Stage</text>
+            <rect class="arch-chip" x="54" y="256" width="132" height="28" rx="7"/>
+            <text class="arch-chip-text" x="120" y="274" text-anchor="middle">Live Browser &amp; Viz</text>
+
+            <!-- Arrow UI -> Engine -->
+            <line class="arch-arrow" x1="204" y1="184" x2="248" y2="184"/>
+            <polygon class="arch-arrow-head" points="252,184 242,178 242,190"/>
+
+            <!-- Core Engine Node -->
+            <rect class="arch-box arch-box-core" x="252" y="70" width="380" height="228" rx="14"/>
+            <text class="arch-title" x="442" y="104" text-anchor="middle">Local Engine (Node 22 · 0 npm deps)</text>
+            <text class="arch-sub" x="442" y="124" text-anchor="middle">Session auth · OS credentials · Strict CSP</text>
+
+            <!-- 6 Engine Subsystems (2x3) -->
+            <rect class="arch-subbox" x="270" y="142" width="166" height="44" rx="9"/>
+            <text class="arch-sub-title" x="353" y="161" text-anchor="middle">Memory &amp; summaries</text>
+            <text class="arch-sub-meta" x="353" y="177" text-anchor="middle">SQLite · Local search</text>
+
+            <rect class="arch-subbox" x="448" y="142" width="166" height="44" rx="9"/>
+            <text class="arch-sub-title" x="531" y="161" text-anchor="middle">Subagents &amp; Conclave</text>
+            <text class="arch-sub-meta" x="531" y="177" text-anchor="middle">Worktrees · Steer · Adopt</text>
+
+            <rect class="arch-subbox" x="270" y="196" width="166" height="44" rx="9"/>
+            <text class="arch-sub-title" x="353" y="215" text-anchor="middle">HyperTuner + Router</text>
+            <text class="arch-sub-meta" x="353" y="231" text-anchor="middle">Domain Elo · Failover</text>
+
+            <rect class="arch-subbox" x="448" y="196" width="166" height="44" rx="9"/>
+            <text class="arch-sub-title" x="531" y="215" text-anchor="middle">OS Sandbox + Git</text>
+            <text class="arch-sub-meta" x="531" y="231" text-anchor="middle">Workspace isolation</text>
+
+            <rect class="arch-subbox" x="270" y="250" width="166" height="36" rx="9"/>
+            <text class="arch-sub-title" x="353" y="272" text-anchor="middle">System Lab</text>
+
+            <rect class="arch-subbox" x="448" y="250" width="166" height="36" rx="9"/>
+            <text class="arch-sub-title" x="531" y="272" text-anchor="middle">Privacy controls</text>
+
+            <!-- Direct Arrows Engine -> Backends -->
+            <path class="arch-arrow" d="M 632 126 C 674 126, 678 88, 720 88"/>
+            <polygon class="arch-arrow-head" points="724,88 714,82 714,94"/>
+
+            <line class="arch-arrow" x1="632" y1="184" x2="720" y2="184"/>
+            <polygon class="arch-arrow-head" points="724,184 714,178 714,190"/>
+
+            <path class="arch-arrow arch-arrow-local" d="M 632 242 C 674 242, 678 278, 720 278"/>
+            <polygon class="arch-arrow-head arch-arrow-head-local" points="724,278 714,272 714,284"/>
+
+            <!-- Direct Backends Column -->
+            <rect class="arch-box arch-box-out" x="724" y="44" width="238" height="82" rx="13"/>
+            <text class="arch-title" x="843" y="72" text-anchor="middle">Cloud APIs</text>
+            <text class="arch-sub" x="843" y="93" text-anchor="middle">OpenRouter · Venice · Anthropic</text>
+            <text class="arch-sub" x="843" y="110" text-anchor="middle">OpenAI · Gemini · xAI · Nous</text>
+
+            <rect class="arch-box arch-box-out" x="724" y="143" width="238" height="82" rx="13"/>
+            <text class="arch-title" x="843" y="171" text-anchor="middle">CLI &amp; ACP v1 Harnesses</text>
+            <text class="arch-sub" x="843" y="192" text-anchor="middle">Antigravity · Claude Code</text>
+            <text class="arch-sub" x="843" y="209" text-anchor="middle">Codex · Gemini · Copilot</text>
+
+            <rect class="arch-box arch-box-local" x="724" y="242" width="238" height="80" rx="13"/>
+            <text class="arch-title" x="843" y="270" text-anchor="middle">Local models</text>
+            <text class="arch-sub" x="843" y="291" text-anchor="middle">Ollama · LM Studio · MLX</text>
+            <text class="arch-sub" x="843" y="308" text-anchor="middle">vLLM · llama.cpp · GGUF</text>
+          </svg>
+
+          <div class="arch-legend">
+            <span><i class="legend-dot dot-violet" aria-hidden="true"></i> Connect your own provider</span>
+            <span><i class="legend-dot dot-green" aria-hidden="true"></i> Run a model on this device</span>
+            <span><i class="legend-dot dot-gold" aria-hidden="true"></i> Link installed coding agents</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bento Capabilities -->
+    <section class="features" id="features">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Capabilities</span>
+          <h2>Put your agents to work.</h2>
+
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card bento-wide">
+            <div class="bento-icon icon-violet" aria-hidden="true">✦</div>
+            <div class="bento-body">
+              <h3>Conclave</h3>
+              <p>Pair a writer with a reviewer or assign a lead and specialists. Follow each conversation, pause a worker or hand off the next step. Open Harnesses to message Codex, Claude Code or Antigravity.</p>
+              <div class="pill-row">
+                <span>Pair Review</span>
+                <span>Lead &amp; Team</span>
+                <span>Independent Audit</span>
+                <span>Draft &amp; Review</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon icon-gold" aria-hidden="true">☾</div>
+            <h3>Loops</h3>
+            <p>Give Autopilot a time limit, ask Overseer Twin to review progress or schedule a recurring task.</p>
+
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon icon-green" aria-hidden="true">⏚</div>
+            <h3>Memory</h3>
+            <p>Recall a decision from yesterday or start fresh. Pause learning, review saved notes or export your chats.</p>
+
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon icon-violet" aria-hidden="true">◎</div>
+            <h3>Overwatch</h3>
+            <p>Run a read-only sweep of your workspace, tool history and configuration. Inspect findings before deciding what to change.</p>
+
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon icon-gold" aria-hidden="true">◈</div>
+            <h3>Live Browser</h3>
+            <p>Watch the agent test a site. Take over for a sign-in, then hand the browser back. Preview builds at desktop, tablet and mobile widths.</p>
+
+          </article>
+
+          <article class="bento-card bento-full">
+            <div class="bento-icon icon-green" aria-hidden="true">≡</div>
+            <div class="bento-body">
+              <h3>System Lab</h3>
+              <p>See which tools a model can use, adjust prompt blocks and inspect redacted requests. When a provider retries, compare the attempts.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="compare" id="compare">
+      <div class="container">
+        <div class="section-head section-head-center">
+          <span class="eyebrow">Privacy</span>
+          <h2>Choose what leaves your device.</h2>
+          <p>Use the shield in the top bar to change routing. Memory is a separate choice.</p>
+        </div>
+        <div class="compare-wrap">
+          <table class="compare-table">
+            <thead><tr><th scope="col">Setting</th><th scope="col">What changes</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Clean Slate</th><td>Keeps your current chat. Excludes saved memories and other chats from its context.</td></tr>
+              <tr><th scope="row">Private mode</th><td>Limits inference to the built-in engine and eligible Venice Private models. Blocks external web tools, connected AI apps and shell networking. Venice still receives prompts you route there.</td></tr>
+              <tr><th scope="row">Private mode + Local Only</th><td>Uses only the built-in engine. Download a model before going offline.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Downloads -->
+    <section class="downloads" id="downloads">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Install</span>
+          <h2>Download <span class="wordmark">GODMODƎ</span></h2>
+          <p id="downloads-status"><span id="download-note">Choose a file on GitHub</span> · <a id="releases-page-link" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">Latest release on GitHub ↗</a></p>
+        </div>
+
+        <div class="download-grid">
+          <article class="dl-card" data-platform="macos">
+            <div class="dl-card-head">
+              <h3>macOS</h3>
+              <span class="dl-tag">12 or later</span>
+            </div>
+            <p>Open the disk image and drag G0DM0D3 into Applications.</p>
+            <div class="dl-btn-row">
+              <a class="btn btn-secondary dl-btn" data-asset="macos-arm64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">Apple Silicon · .dmg<span class="btn-sub" data-size="macos-arm64"></span></a>
+              <a class="btn btn-secondary dl-btn" data-asset="macos-x64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">Intel · .dmg<span class="btn-sub" data-size="macos-x64"></span></a>
+            </div>
+          </article>
+
+          <article class="dl-card" data-platform="windows">
+            <div class="dl-card-head">
+              <h3>Windows</h3>
+              <span class="dl-tag">10 or 11 · x64</span>
+            </div>
+            <p>Extract the ZIP, keep the folder together and open G0DM0D3.exe.</p>
+            <div class="dl-btn-row">
+              <a class="btn btn-secondary dl-btn" data-asset="windows-x64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">Windows x64 · .zip<span class="btn-sub" data-size="windows-x64"></span></a>
+            </div>
+          </article>
+
+          <article class="dl-card" data-platform="linux-deb">
+            <div class="dl-card-head">
+              <h3>Linux · Debian / Ubuntu</h3>
+              <span class="dl-tag">Debian package</span>
+            </div>
+            <p>Install the package for your processor. Use bubblewrap for sandboxed commands.</p>
+            <div class="dl-btn-row">
+              <a class="btn btn-secondary dl-btn" data-asset="linux-deb-x64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">x64 · .deb<span class="btn-sub" data-size="linux-deb-x64"></span></a>
+              <a class="btn btn-secondary dl-btn" data-asset="linux-deb-arm64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">ARM64 · .deb<span class="btn-sub" data-size="linux-deb-arm64"></span></a>
+            </div>
+          </article>
+
+          <article class="dl-card" data-platform="linux-tar">
+            <div class="dl-card-head">
+              <h3>Linux · Portable</h3>
+              <span class="dl-tag">Compressed archive</span>
+            </div>
+            <p>Extract the archive and run <code>./bin/g0dm0d3</code> from the extracted folder.</p>
+            <div class="dl-btn-row">
+              <a class="btn btn-secondary dl-btn" data-asset="linux-tar-x64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">x64 · .tar.gz<span class="btn-sub" data-size="linux-tar-x64"></span></a>
+              <a class="btn btn-secondary dl-btn" data-asset="linux-tar-arm64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">ARM64 · .tar.gz<span class="btn-sub" data-size="linux-tar-arm64"></span></a>
+            </div>
+          </article>
+        </div>
+        <div class="callout">
+          <strong>Updating on Mac?</strong> Check the release notes for signing status. For an ad-hoc build, quit the running app, replace it in Applications and reopen that copy. These builds lack Apple notarization.
+        </div>
+        <div class="source-quick" id="source" role="region" aria-label="Run from source">
+          <span class="source-quick-label">Run from source with Git and Node 22.13+</span>
           <div class="code-line">
             <code id="source-cmd">git clone https://github.com/elder-plinius/G0DC0D3.git &amp;&amp; cd G0DC0D3 &amp;&amp; npm start</code>
             <button type="button" class="copy-btn" data-copy-target="source-cmd">Copy</button>
@@ -76,166 +389,39 @@
       </div>
     </section>
 
-    <section class="showcase" aria-label="Workspace previews">
-      <div class="container">
-        <div class="showcase-tabs" role="tablist" aria-label="Workspace views">
-          <button type="button" class="showcase-tab active" role="tab" aria-selected="true" data-shot="dark">
-            <span class="wordmark">GODMODƎ</span> · Dark Workspace
-          </button>
-          <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-shot="light">
-            <span class="wordmark">GODCODƎ</span> · Light Coding Mode
-          </button>
-          <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-shot="lab">
-            System Lab · Prompt Transparency
-          </button>
-        </div>
-
-        <figure class="showcase-frame">
-          <img id="showcase-img" src="./assets/godmode-dark.png" alt="G0DM0D3 dark workspace showing multi-model chat and controls" width="1440" height="900">
-          <figcaption id="showcase-caption">
-            <strong class="wordmark">GODMODƎ</strong> <strong>Workspace</strong> — Multi-model chat, The Conclave multi-agent stage, Ultra-Plinian routing &amp; arena, and sticky fallback waterfalls.
-          </figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <section class="features" id="features">
-      <div class="container">
-        <div class="section-head">
-          <h2>Built for builders who inspect the wire.</h2>
-          <p>No mystery cloud proxies, no hidden prompt wrappers, no telemetry. Everything runs locally on <code>127.0.0.1</code>.</p>
-        </div>
-
-        <div class="feature-grid">
-          <article class="card">
-            <h3>Zero Dependencies, Zero Telemetry</h3>
-            <p>Pure Node 22 (<code>node:sqlite</code>) + native macOS Swift wrapper. Prebuilt installers bundle Node 22 so you never fight runtime versions. Your chats, memories, and diffs stay on disk.</p>
-          </article>
-
-          <article class="card">
-            <h3>Every Model, Your Keys</h3>
-            <p>Full 300+ live OpenRouter catalog, Venice, Anthropic, OpenAI, Google Gemini, Nous, local Ollama / LM Studio / vLLM / MLX, plus existing Claude, Codex, Gemini, and Copilot CLI logins. Keys stay in macOS Keychain or Linux <code>libsecret</code>.</p>
-          </article>
-
-          <article class="card">
-            <h3>G0DM0D3 Recovery &amp; Ultra-Plinian</h3>
-            <p>Automatic sticky fallback waterfalls, domain-aware routing, parallel answer racing, and local self-optimization — so a rate limit, timeout, or false-positive decline never kills a long build.</p>
-          </article>
-
-          <article class="card">
-            <h3>OS-Sandboxed Coding &amp; Browser</h3>
-            <p>Scoped macOS Seatbelt and Linux <code>bubblewrap</code> command execution with explicit network grants, Git checkpoint rewind, Plan/Build mode, ephemeral headless Chromium testing, and offline Live Preview.</p>
-          </article>
-
-          <article class="card">
-            <h3>Full Prompt &amp; Privacy Transparency</h3>
-            <p>Inspect and customize every system prompt block, view live wire traces, enforce Strict Zero Data Retention (OpenRouter <code>zdr=true</code>, OpenAI <code>store=false</code>), or flip on 100% Local-Only airgap mode.</p>
-          </article>
-
-          <article class="card">
-            <h3>Verifiable Open-Source Builds</h3>
-            <p>Every macOS <code>.dmg</code> and Linux <code>.deb</code> / <code>.tar.gz</code> is built automatically in public GitHub Actions with <code>SHA256SUMS.txt</code> and GitHub Sigstore SLSA build provenance attestations. Never <code>curl | sh</code>.</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="downloads" id="downloads">
-      <div class="container">
-        <div class="section-head">
-          <h2>Download <span class="wordmark">GODMODƎ</span></h2>
-          <p id="downloads-status">Includes the <span class="wordmark">GODCODƎ</span> coding harness · Direct immutable builds from GitHub Releases · <a id="releases-page-link" href="https://github.com/elder-plinius/G0DC0D3/releases" target="_blank" rel="noopener noreferrer">View all releases ↗</a></p>
-        </div>
-
-        <div class="download-grid">
-          <article class="dl-card" data-platform="macos-arm64">
-            <div class="dl-card-head">
-              <div>
-                <h3>macOS · Apple Silicon</h3>
-                <span class="dl-tag">M1 / M2 / M3 / M4 (arm64)</span>
-              </div>
-              <span class="dl-badge" data-size="macos-arm64">.dmg</span>
-            </div>
-            <p>Native Swift app with bundled Node 22 runtime, Hardened Runtime, Keychain storage, and Seatbelt sandboxing.</p>
-            <a class="btn btn-primary dl-btn" data-asset="macos-arm64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">Download macOS (Apple Silicon)</a>
-          </article>
-
-          <article class="dl-card" data-platform="macos-x64">
-            <div class="dl-card-head">
-              <div>
-                <h3>macOS · Intel</h3>
-                <span class="dl-tag">x86_64</span>
-              </div>
-              <span class="dl-badge" data-size="macos-x64">.dmg</span>
-            </div>
-            <p>Self-contained Intel macOS app bundle with bundled Node 22 runtime and full local workspace tooling.</p>
-            <a class="btn btn-secondary dl-btn" data-asset="macos-x64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">Download macOS (Intel)</a>
-          </article>
-
-          <article class="dl-card" data-platform="linux-deb">
-            <div class="dl-card-head">
-              <div>
-                <h3>Linux · Debian / Ubuntu</h3>
-                <span class="dl-tag">Recommends bubblewrap &amp; libsecret</span>
-              </div>
-              <span class="dl-badge" data-size="linux-deb-x64">.deb</span>
-            </div>
-            <p>Installs the <code>g0dm0d3</code> command, bundled Node 22, and desktop launcher with automatic sandbox recommendations.</p>
-            <div class="dl-btn-row">
-              <a class="btn btn-primary dl-btn" data-asset="linux-deb-x64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">Download .deb (x64)</a>
-              <a class="btn btn-secondary dl-btn" data-asset="linux-deb-arm64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">.deb (arm64)</a>
-            </div>
-          </article>
-
-          <article class="dl-card" data-platform="linux-tar">
-            <div class="dl-card-head">
-              <div>
-                <h3>Linux · Portable Archive</h3>
-                <span class="dl-tag">Fedora / Arch / Nix / Any Distro</span>
-              </div>
-              <span class="dl-badge" data-size="linux-tar-x64">.tar.gz</span>
-            </div>
-            <p>Extract anywhere and run <code>./bin/g0dm0d3</code> or <code>./bin/g0dm0d3 cli</code>. Zero system Node install required.</p>
-            <div class="dl-btn-row">
-              <a class="btn btn-secondary dl-btn" data-asset="linux-tar-x64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">Download .tar.gz (x64)</a>
-              <a class="btn btn-secondary dl-btn" data-asset="linux-tar-arm64" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">.tar.gz (arm64)</a>
-            </div>
-          </article>
-        </div>
-
-        <div class="callout">
-          <strong>macOS first launch note:</strong> Early pre-notarization community builds may trigger a macOS Gatekeeper prompt on first open — control-click <code>G0DM0D3.app</code> → <em>Open</em> (or build locally from source with <code>npm run desktop:build</code>). Every prebuilt binary can be verified cryptographically below.
-        </div>
-      </div>
-    </section>
-
+    <!-- Cryptographic Verification -->
     <section class="verify" id="verify">
       <div class="container">
         <div class="verify-card">
           <div class="verify-head">
             <div>
+              <span class="eyebrow">Supply-Chain Proof</span>
               <h2>Verify your download</h2>
-              <p>Check both the SHA-256 hash and the GitHub Sigstore SLSA build provenance proving your binary was compiled verbatim from public source in GitHub Actions.</p>
+              <p>Run these commands from your downloads folder. Compare the hash with the release manifest. Use the GitHub CLI to verify which workflow built it.</p>
             </div>
             <a class="btn btn-secondary" id="checksums-link" href="https://github.com/elder-plinius/G0DC0D3/releases/latest" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt ↗</a>
           </div>
 
+          <label class="verify-file" hidden>Downloaded file
+            <select id="verify-file"></select>
+          </label>
           <div class="verify-blocks">
             <div class="verify-block">
               <div class="verify-block-head">
                 <span>1. Verify SHA-256 checksum</span>
-                <button type="button" class="copy-btn" data-copy-target="verify-sha-cmd">Copy</button>
+                <button type="button" class="copy-btn" hidden data-copy-target="verify-sha-cmd">Copy</button>
               </div>
-              <pre><code id="verify-sha-cmd">shasum -a 256 -c SHA256SUMS.txt --ignore-missing   # macOS
-sha256sum -c SHA256SUMS.txt --ignore-missing       # Linux</code></pre>
+              <pre><code id="verify-sha-cmd">shasum -a 256 downloaded-file     # macOS
+sha256sum downloaded-file         # Linux
+Get-FileHash downloaded-file      # Windows PowerShell</code></pre>
             </div>
 
             <div class="verify-block">
               <div class="verify-block-head">
-                <span>2. Verify GitHub Sigstore SLSA build provenance</span>
-                <button type="button" class="copy-btn" data-copy-target="verify-attest-cmd">Copy</button>
+                <span>2. Check build provenance</span>
+                <button type="button" class="copy-btn" hidden data-copy-target="verify-attest-cmd">Copy</button>
               </div>
-              <pre><code id="verify-attest-cmd">gh attestation verify G0DM0D3-0.2.0-macos-arm64.dmg --repo elder-plinius/G0DC0D3</code></pre>
+              <pre><code id="verify-attest-cmd">gh attestation verify downloaded-file --repo elder-plinius/G0DC0D3</code></pre>
             </div>
           </div>
 
@@ -246,6 +432,38 @@ sha256sum -c SHA256SUMS.txt --ignore-missing       # Linux</code></pre>
         </div>
       </div>
     </section>
+
+    <!-- Quick FAQ -->
+    <section class="faq" id="faq">
+      <div class="container">
+        <div class="section-head section-head-center">
+          <span class="eyebrow">FAQ</span>
+          <h2>Quick answers</h2>
+        </div>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Does Godmode collect telemetry?</summary>
+            <p>Godmode has no built-in analytics or crash reporting. Providers, installed tools and external services have their own policies. You can turn off update checks in Settings.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What do I need to install?</summary>
+            <p>Desktop downloads include Node.js. On Windows, use the WebView2 Runtime. On Linux, install bubblewrap for sandboxed commands and libsecret-tools for credential storage.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Can I use my existing coding agents?</summary>
+            <p>Connect a signed-in CLI under Models &amp; connections. Open Conclave → Harnesses or type <code>/harness</code> to draft a message. You choose what to share before sending.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How do shell permissions work?</summary>
+            <p>Workspace commands use Seatbelt on macOS, bubblewrap on Linux or AppContainer on Windows. Command network access is a separate grant. Installed CLI adapters are trusted processes that can also use tools outside this sandbox.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Can I work offline?</summary>
+            <p>Download a compatible model first. Select the built-in engine, then enable Private mode and Local Only. The Moon widget works offline. Weather and market feeds need a connection.</p>
+          </details>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="footer">
@@ -253,7 +471,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing       # Linux</code></pre>
       <div class="footer-brand">
         <span class="wordmark">GODMODƎ</span>
         <span class="footer-sep">·</span>
-        <span>Includes <span class="wordmark">GODCODƎ</span> · Dual-licensed GNU AGPL-3.0 / Commercial · Experimental research software provided AS IS.</span>
+        <span>Includes <span class="wordmark">GODCODƎ</span> · Dual-licensed GNU AGPL-3.0 / Commercial · Local research software provided AS IS.</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/elder-plinius/G0DC0D3" target="_blank" rel="noopener noreferrer">GitHub</a>

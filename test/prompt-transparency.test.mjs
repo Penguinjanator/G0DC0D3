@@ -16,7 +16,7 @@ import {
 import { compileInstructions } from '../src/prompts.mjs';
 import { TOOLS } from '../src/tool-schema.mjs';
 import { createApp } from '../src/server.mjs';
-import { HttpProvider } from '../src/providers.mjs';
+import { HttpProvider, catalogMessages } from '../src/providers.mjs';
 import { effectiveTurnTimeoutMs } from '../src/runtime.mjs';
 
 test('transparency config normalizes prompt overrides, tool schema edits, and lab injections', () => {
@@ -141,13 +141,16 @@ test('transparency HTTP API persists overrides and injects them into live OpenAI
   });
   await new Promise(resolve => mockUpstream.listen(0, '127.0.0.1', resolve));
   const upstreamPort = mockUpstream.address().port;
-  t.after(() => new Promise(resolve => mockUpstream.close(resolve)));
-
   const dataDir = mkdtempSync(join(tmpdir(), 'g0d-trans-test-'));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  let app;
+  t.after(async () => {
+    delete process.env.G0D_MOCK_TRANS_KEY;
+    await app?.close?.();
+    await new Promise(resolve => mockUpstream.close(resolve));
+    rmSync(dataDir, { recursive: true, force: true });
+  });
 
   process.env.G0D_MOCK_TRANS_KEY = 'test-key';
-  t.after(() => { delete process.env.G0D_MOCK_TRANS_KEY; });
   const mockProvider = new HttpProvider({
     id: 'mock-live',
     label: 'Mock OpenAI Chat',
@@ -157,13 +160,12 @@ test('transparency HTTP API persists overrides and injects them into live OpenAI
     apiKeyEnv: 'G0D_MOCK_TRANS_KEY',
     timeoutMs: 10000,
   });
-  const app = await createApp({
+  app = await createApp({
     dataDir,
     providers: new Map([[mockProvider.id, mockProvider]]),
     auth: false,
   });
   const baseUrl = await app.listen(0);
-  t.after(() => app.close());
 
   const reqJson = async (method, path, body) => {
     const r = await fetch(`${baseUrl}${path}`, {
@@ -229,6 +231,19 @@ test('transparency HTTP API persists overrides and injects them into live OpenAI
   const replyEv = finalDetail.data.events.find(e => e.type === 'model.response');
   assert.equal(replyEv?.data?.response?.text, 'Answer: 42.');
 
+  // Missing or misspelled scopes must never default to a full reset.
+  for (const body of [{}, { injections: true }, { scope: 'prefill' }]) {
+    const invalid = await reqJson('POST', '/api/transparency/reset', body);
+    assert.equal(invalid.status, 400);
+  }
+  const unchanged = await reqJson('GET', '/api/transparency');
+  assert.deepEqual(unchanged.data.overrideCount, patched.data.overrideCount);
+  const scoped = await reqJson('POST', '/api/transparency/reset', { scope: 'injections' });
+  assert.equal(scoped.status, 200);
+  assert.equal(scoped.data.overrideCount.injectionsActive, false);
+  assert.deepEqual(scoped.data.prompts, patched.data.prompts);
+  assert.deepEqual(scoped.data.tools, patched.data.tools);
+
   // 4. Reset all back to defaults
   const reset = await reqJson('POST', '/api/transparency/reset', { scope: 'all' });
   assert.equal(reset.status, 200);
@@ -239,11 +254,14 @@ test('transparency HTTP API persists overrides and injects them into live OpenAI
 
 test('macOS security hardening: HTTP headers, session brute-force rate limit, 0700/0600 storage, hardened runtime & Keychain', async (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'g0d-sec-test-'));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  let app;
+  t.after(async () => {
+    await app?.close?.();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
 
-  const app = await createApp({ dataDir, auth: true });
+  app = await createApp({ dataDir, auth: true });
   const baseUrl = await app.listen(0);
-  t.after(() => app.close());
 
   // 1. Defense-in-depth HTTP headers
   const health = await fetch(`${baseUrl}/api/health`);
@@ -274,9 +292,11 @@ test('macOS security hardening: HTTP headers, session brute-force rate limit, 07
   assert.equal(throttled.status, 429);
   assert.equal(throttled.headers.get('retry-after'), '60');
 
-  // 3. Storage permissions: 0700 dataDir, 0600 SQLite database
-  assert.equal(statSync(dataDir).mode & 0o077, 0);
-  assert.equal(statSync(join(dataDir, 'state.sqlite')).mode & 0o177, 0);
+  // 3. Storage permissions: 0700 dataDir, 0600 SQLite database (POSIX mode bits)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(dataDir).mode & 0o077, 0);
+    assert.equal(statSync(join(dataDir, 'state.sqlite')).mode & 0o177, 0);
+  }
 
   // 4. Native macOS hardening static checks (entitlements, Keychain, WKWebView, build script)
   const entitlements = readFileSync(new URL('../native/G0DM0D3.entitlements', import.meta.url), 'utf8');
@@ -291,8 +311,12 @@ test('macOS security hardening: HTTP headers, session brute-force rate limit, 07
   assert.ok(buildScript.includes('codesign --verify --deep --strict'));
 
   const keychainSwift = readFileSync(new URL('../native/ProviderKeychain.swift', import.meta.url), 'utf8');
-  assert.ok(keychainSwift.includes('kSecAttrAccessibleWhenUnlockedThisDeviceOnly'));
-  assert.ok(keychainSwift.includes('kSecAttrSynchronizable'));
+  assert.ok(keychainSwift.includes('SecItemAdd'));
+  assert.ok(keychainSwift.includes('SecItemCopyMatching'));
+  assert.ok(!keychainSwift.includes('AES.GCM.seal'), 'new writes must not use the legacy device-derived vault');
+  assert.ok(keychainSwift.includes('HKDF<SHA256>'));
+  assert.ok(keychainSwift.includes('IOPlatformUUID'));
+  assert.ok(keychainSwift.includes('O_NOFOLLOW') && keychainSwift.includes('0o077'));
 
   const mainSwift = readFileSync(new URL('../native/main.swift', import.meta.url), 'utf8');
   assert.ok(mainSwift.includes('javaScriptCanOpenWindowsAutomatically = false'));
@@ -302,10 +326,10 @@ test('macOS security hardening: HTTP headers, session brute-force rate limit, 07
 });
 
 test('high and max effort scale turn timeouts and HttpProvider output token budgets cleanly', async (t) => {
-  // Effort-aware turn timeout boosts normal timeouts while preserving small test timeouts
-  assert.equal(effectiveTurnTimeoutMs({ effort: 'fast', policy: { requestTimeoutMs: 120000 } }), 120000);
-  assert.equal(effectiveTurnTimeoutMs({ effort: 'high', policy: { requestTimeoutMs: 120000 } }), 360000);
-  assert.equal(effectiveTurnTimeoutMs({ effort: 'max', policy: { requestTimeoutMs: 120000 } }), 600000);
+  // Effort-aware patience extends automatic defaults; explicit owner ceilings are tested separately.
+  assert.equal(effectiveTurnTimeoutMs({ effort: 'fast', policy: { requestTimeoutMs: 120000, explicitRequestTimeout: false } }), 120000);
+  assert.equal(effectiveTurnTimeoutMs({ effort: 'high', policy: { requestTimeoutMs: 120000, explicitRequestTimeout: false } }), 360000);
+  assert.equal(effectiveTurnTimeoutMs({ effort: 'max', policy: { requestTimeoutMs: 120000, explicitRequestTimeout: false } }), 600000);
   assert.equal(effectiveTurnTimeoutMs({ effort: 'max', policy: { requestTimeoutMs: 30 } }), 30);
 
   // Verify HttpProvider raises max_tokens for high/max effort within ceiling
@@ -349,4 +373,50 @@ test('high and max effort scale turn timeouts and HttpProvider output token budg
     }, { turnTimeoutMs: 600000 });
   }
   assert.deepEqual(seenMaxTokens, [8000, 32768, 64000]);
+});
+
+test('Prompt Management 2.0: prefix-cache stability, memory dedup, Direct Chat memory & fast-mode trimming, and 5 specialist catalog blocks', async () => {
+  const { taskContextData } = await import('../src/prompts.mjs');
+  const { buildCatalogSystemPrompt } = await import('../src/prompt-transparency.mjs');
+
+  // 1. All 5 specialist prompts are registered & editable in SYSTEM_PROMPT_CATALOG (19 blocks total)
+  const specialistIds = ['conclaveSynthesizer', 'raceJudge', 'compactor', 'forgeArchitect', 'visualizer'];
+  const catalogIds = new Set(SYSTEM_PROMPT_CATALOG.map(p => p.id));
+  for (const id of specialistIds) assert.ok(catalogIds.has(id), `Expected ${id} in SYSTEM_PROMPT_CATALOG`);
+  assert.equal(SYSTEM_PROMPT_CATALOG.length, 19);
+
+  // 2. Prefix-cache-first ordering: adding files keeps >= 80% of compileInstructions() byte-identical from index 0
+  const baseTask = { id: 't-pm2', objective: 'Refactor auth handler', workspaceKind: 'project', persona: 'plinian', effort: 'high', execution: { enabled: true, network: false } };
+  const p1 = compileInstructions({ task: baseTask, files: [{ path: 'package.json', content: '{}' }], tools: TOOLS });
+  const p2 = compileInstructions({ task: baseTask, files: [{ path: 'package.json', content: '{}' }, { path: 'src/auth.mjs', content: 'export const x = 1;' }], tools: TOOLS });
+  let common = 0;
+  while (common < p1.length && common < p2.length && p1[common] === p2[common]) common++;
+  const cachePrefixPct = (common / p1.length) * 100;
+  assert.ok(cachePrefixPct >= 80, `Expected >= 80% byte-identical system prompt prefix after file creation, got ${cachePrefixPct.toFixed(1)}%`);
+
+  // 3. Persistent memories appear once as reference data, including Direct Chat.
+  const sampleMem = [{ id: 'm1', scope: 'global', kind: 'preference', title: 'Test runner', content: 'Always use node:test', tags: ['test'] }];
+  const agentSys = compileInstructions({ task: baseTask, files: [], tools: [], memories: sampleMem });
+  assert.doesNotMatch(agentSys, /## Persistent Memory|Always use node:test/);
+  const tcd = taskContextData({ task: baseTask, files: [], history: [], tools: [], memories: sampleMem });
+  assert.match(tcd.persistentMemories, /Always use node:test/);
+  assert.equal((JSON.stringify(tcd).match(/Always use node:test/g) || []).length, 1);
+
+  const directSys = buildCatalogSystemPrompt({
+    task: { id: 't-dc', objective: 'hi frne!', workspaceKind: 'conversation', persona: 'plinian', effort: 'fast' },
+    tools: TOOLS,
+    memories: sampleMem,
+  }, { enableTools: true });
+  assert.doesNotMatch(directSys, /Always use node:test/);
+  const directData = catalogMessages({ task: baseTask, history: [], memories: sampleMem }).filter(m => m.role === 'user');
+  assert.match(JSON.stringify(directData), /Always use node:test/, 'Direct Chat receives persistent memories as data');
+  assert.doesNotMatch(directSys, /Tool Playbook:/, 'Fast casual greeting must omit verbose Tool Playbook while keeping toolsHeader');
+  assert.doesNotMatch(directSys, /Live Preview Canvas/, 'Non-visual greeting must not include Live Preview Canvas');
+
+  const fastBrowseSys = buildCatalogSystemPrompt({
+    task: { id: 't-fb', objective: 'Open https://example.com and click login', workspaceKind: 'conversation', persona: 'plinian', effort: 'fast' },
+    tools: TOOLS,
+    memories: [],
+  }, { enableTools: true });
+  assert.match(fastBrowseSys, /Tool Playbook:/, 'Fast mode with URL/browser intent must retain Tool Playbook');
 });

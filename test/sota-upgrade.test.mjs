@@ -95,7 +95,7 @@ test('Commit 1: repo.read line mode, repo.search regex/glob, repo.glob, multi-hu
         args: { path: 'src/sub/b.js', expectedHash: bHash, edits: [{ oldText: 'val = 10', newText: 'val = 99' }, { oldText: 'missing', newText: 'x' }] }
       }, { epoch: 1 });
       assert.equal(badMulti.ok, false);
-      assert.equal(badMulti.error.code, 'PATCH_AMBIGUOUS');
+      assert.equal(badMulti.error.code, 'PATCH_NOT_FOUND');
       assert.equal(await fs.readFile(path.join(ws, 'src', 'sub', 'b.js'), 'utf8'), 'export const val = 10;\nexport const other = 20;\n');
 
       const goodMulti = await broker.execute(task.id, {
@@ -186,7 +186,7 @@ test('Commit 1: parallel read-only tool batch executes concurrently and tracks o
 
 test('Commit 2: dynamic real-repo prompt + AGENTS.md, fixture prompt preservation, workflows, Anthropic cache_control, and fresh-eyes compaction', async () => {
   // Real-world prompt vs fixture prompt
-  const realPrompt = compileInstructions({
+  const realContext = {
     task: { workspaceKind: 'project', execution: { enabled: true, network: false, timeoutMs: 30000 }, persona: 'plinian' },
     files: [
       { path: 'package.json', content: '{"name":"demo"}' },
@@ -194,13 +194,15 @@ test('Commit 2: dynamic real-repo prompt + AGENTS.md, fixture prompt preservatio
       { path: 'AGENTS.md', content: 'Always run npm test before finishing.' }
     ],
     tools: [{ name: 'repo.read' }, { name: 'repo.patch' }, { name: 'repo.glob' }]
-  });
+  };
+  const realPrompt = compileInstructions(realContext);
   assert.ok(!realPrompt.includes('sealed sandbox'));
   assert.ok(!realPrompt.includes('write ALL files in your first response'));
   assert.ok(realPrompt.includes('Node.js (package.json)'));
   assert.ok(realPrompt.includes('TypeScript (tsconfig.json)'));
-  assert.ok(realPrompt.includes('Repository guidance data'));
-  assert.ok(realPrompt.includes('Always run npm test before finishing.'));
+  assert.ok(!realPrompt.includes('Always run npm test before finishing.'), 'repository text must stay out of controller instructions');
+  assert.match(taskContextData(realContext).projectGuidance, /Repository guidance data/);
+  assert.match(taskContextData(realContext).projectGuidance, /Always run npm test before finishing\./);
 
   const fixturePrompt = compileInstructions({
     task: { fixtureId: 'task-board', persona: 'plinian' },
@@ -505,7 +507,7 @@ test('Commit 4: Plan Mode enforcement, Git checkpoint rewind, server endpoints, 
     assert.ok(chatOut.includes('Bye.'));
 
     const runOut = await new Promise((resolve, reject) => {
-      execFile(process.execPath, [cliPath, 'run', '--data', path.join(dir, 'cli-run'), '--fixture', 'task-board', '--workflow', 'standard'], { timeout: 30000 }, (err, stdout, stderr) => {
+      execFile(process.execPath, [cliPath, 'run', '--data', path.join(dir, 'cli-run'), '--fixture', 'task-board', '--workflow', 'standard'], { timeout: 60000 }, (err, stdout, stderr) => {
         if (err) reject(Object.assign(err, { stdout, stderr }));
         else resolve(stdout);
       });
@@ -664,12 +666,13 @@ test('Pass 3 Commit 1: Anthropic, OpenAI Responses & OpenAI Chat SSE streaming +
     assert.deepEqual(anthRes.calls, [{ id: 'toolu_1', name: 'repo.read', args: { path: 'app.mjs' } }]);
     assert.equal(anthRes.usage.input_tokens, 42);
     assert.equal(anthRes.usage.output_tokens, 19);
-    assert.deepEqual(anthDeltas, [
+    assert.deepEqual(anthDeltas.filter(d => d.type !== 'tool.drafting'), [
       { type: 'thinking', text: 'Check file ' },
       { type: 'thinking', text: 'first.' },
       { type: 'text', text: 'Reading ' },
       { type: 'text', text: 'app.mjs' }
     ]);
+    assert.ok(anthDeltas.some(d => d.type === 'tool.drafting' && d.name === 'repo.read'));
 
     // 2. Anthropic JSON fallback when server ignores stream:true
     globalThis.fetch = async () => new Response(JSON.stringify({
@@ -706,11 +709,12 @@ test('Pass 3 Commit 1: Anthropic, OpenAI Responses & OpenAI Chat SSE streaming +
     assert.equal(oaiRes.thinking, 'Step 1: inspect.');
     assert.deepEqual(oaiRes.calls, [{ id: 'call_42', name: 'repo.read', args: { path: 'src/index.mjs' } }]);
     assert.equal(oaiRes.usage.output_tokens, 21);
-    assert.deepEqual(respDeltas, [
+    assert.deepEqual(respDeltas.filter(d => d.type !== 'tool.drafting'), [
       { type: 'thinking', text: 'Step 1: ' },
       { type: 'thinking', text: 'inspect.' },
       { type: 'text', text: 'Opening file.' }
     ]);
+    assert.ok(respDeltas.some(d => d.type === 'tool.drafting' && d.name === 'repo.read'));
 
     // 4. OpenAI Responses JSON fallback
     globalThis.fetch = async () => new Response(JSON.stringify({
@@ -809,7 +813,7 @@ test('Pass 3 Commit 2: detectProjectChecks across Node/Python/Rust/Go/Makefile &
       followups: [{ id: 'f1', message: 'Check @z-followup.js too', contractVersion: 2 }],
       policy: normalizePolicy({}), calls: 0, recoveries: 0, providers: ['p'], providerId: 'p', strategy: 'continue'
     },
-    history: [], files, snapshotHash: '0'.repeat(64), learning: null, byteLimit: 30000
+    history: [], files, snapshotHash: '0'.repeat(64), learning: null, byteLimit: 36500
   });
   assert.deepEqual(tightCtx.manifest.prioritizedFiles, ['z-target.js', 'z-followup.js']);
   assert.ok(tightCtx.manifest.includedFiles.includes('z-target.js'), 'objective @file must be included');

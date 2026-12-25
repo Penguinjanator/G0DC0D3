@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { HttpProvider } from '../src/providers.mjs';
 import { loadProviderReferences } from '../src/provider-references.mjs';
+import { checkWindowsPrivatePath } from '../src/win-native.mjs';
 
 const patch = 'diff --git a/name.txt b/name.txt\n--- a/name.txt\n+++ b/name.txt\n@@ -1 +1 @@\n-old\n+new\n';
 
@@ -35,8 +36,11 @@ test('patch proposals accept a single fenced diff with surrounding explanation',
 });
 
 test('models selected through a saved credential reference get three minutes for a patch', async t => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'godcode-patch-timeout-'));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'godcode-patch-timeout-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const dataDir = path.join(scratch, 'private');
+  if (process.platform === 'win32') await checkWindowsPrivatePath(dataDir, { directory: true });
+  else await mkdir(dataDir, { mode: 0o700 });
   const credential = path.join(dataDir, 'provider.env');
   await writeFile(credential, 'VENICE_API_KEY=synthetic-test-key\n', { mode: 0o600 });
   await writeFile(path.join(dataDir, 'provider-references.json'), JSON.stringify({

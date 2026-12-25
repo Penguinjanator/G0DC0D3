@@ -1,7 +1,130 @@
-import { promises as fs, constants } from 'node:fs';
+import { promises as fs, readFileSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
+import { networkLocked, checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
+
+const MASTER_BENCHMARKS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'model-benchmarks.json');
+
+function loadMasterBrandRegistry() {
+  try {
+    const raw = JSON.parse(readFileSync(MASTER_BENCHMARKS_FILE, 'utf8'));
+    const brands = raw?.brands && typeof raw.brands === 'object' ? raw.brands : {};
+    const modelMatchers = (Array.isArray(raw?.models) ? raw.models : [])
+      .filter(m => m?.match && m?.brand && m.brand !== 'generic')
+      .map(m => {
+        try { return { id: m.id, brand: m.brand, regex: new RegExp(m.match, 'i') }; } catch { return null; }
+      })
+      .filter(Boolean);
+    const AGGREGATOR_BRANDS = new Set(['venice', 'ollama', 'openrouter', 'generic']);
+    const familyMatchers = [];
+    const aggregatorMatchers = [];
+    for (const [id, info] of Object.entries(brands)) {
+      if (!info?.match) continue;
+      let regex = null;
+      try { regex = new RegExp(info.match, 'i'); } catch {}
+      if (!regex) continue;
+      const item = { id, label: info.label || id, regex };
+      if (AGGREGATOR_BRANDS.has(id)) aggregatorMatchers.push(item);
+      else familyMatchers.push(item);
+    }
+    return { brands: Object.freeze(brands), modelMatchers, familyMatchers, aggregatorMatchers };
+  } catch {
+    return { brands: Object.freeze({ generic: { label: 'Model', match: '' } }), modelMatchers: [], familyMatchers: [], aggregatorMatchers: [] };
+  }
+}
+
+const MASTER_REGISTRY = loadMasterBrandRegistry();
+export const MODEL_BRANDS = MASTER_REGISTRY.brands;
+
+const KIND_BRAND_FALLBACK = Object.freeze({
+  claude: 'anthropic',
+  codex: 'openai',
+  'antigravity-cli': 'google',
+  'grok-cli': 'xai',
+  'gemini-cli': 'google',
+  'copilot-cli': 'copilot',
+  ollama: 'ollama'
+});
+
+const PREFIX_BRAND_FALLBACK = Object.freeze({
+  anthropic: 'anthropic',
+  claude: 'anthropic',
+  openai: 'openai',
+  codex: 'openai',
+  gemini: 'google',
+  google: 'google',
+  antigravity: 'google',
+  xai: 'xai',
+  meta: 'meta',
+  deepseek: 'deepseek',
+  qwen: 'qwen',
+  mistral: 'mistral',
+  glm: 'glm',
+  kimi: 'kimi',
+  minimax: 'minimax',
+  nous: 'nous',
+  nvidia: 'nvidia',
+  cohere: 'cohere',
+  perplexity: 'perplexity',
+  copilot: 'copilot',
+  venice: 'venice',
+  'venice-catalog': 'venice',
+  ollama: 'ollama',
+  openrouter: 'openrouter'
+});
+
+export function resolveModelBrand(input) {
+  if (!input) return 'generic';
+  const obj = typeof input === 'string' ? { id: input, model: input, label: input } : input;
+  const explicit = obj?.meta?.brand || obj?.brand;
+  if (explicit && Object.hasOwn(MODEL_BRANDS, explicit) && explicit !== 'generic') return explicit;
+
+  const rawId = String(obj?.id || '').trim();
+  const rawModel = String(obj?.model || '').trim();
+  const rawLabel = String(obj?.label || obj?.name || '').trim();
+  const strippedId = rawId.replace(/^(?:openrouter|venice-catalog|venice|ollama|local|cli|openai|anthropic|gemini|xai|meta|nous):/i, '');
+  const strippedLabel = rawLabel.replace(/\s*[·|-]\s*(?:openrouter|venice(?:\s+catalog)?|ollama|lm\s*studio|llama\.?cpp|vllm|mlx(?:\s*\([^)]*\))?|hf\s*tgi|tgi|sglang|jan|hf\s+local\s+gpu|local\s+gpu|local|api|cli)\s*$/i, '');
+  const modelText = `${rawModel} ${strippedId} ${strippedLabel}`.trim();
+
+  // Explicit vendor namespace (e.g. `meta-llama/...`, `deepseek/...`) wins before broad model regexes like `\bo3\b`.
+  if (rawModel.includes('/')) {
+    const vendorSlug = rawModel.split('/')[0].trim();
+    if (vendorSlug) {
+      for (const entry of MASTER_REGISTRY.familyMatchers) {
+        if (entry.regex.test(vendorSlug)) return entry.id;
+      }
+    }
+  }
+
+  // Prioritize explicit LYSIOS / Obliteratus models over base-architecture tokens (e.g. llama, qwen)
+  if (/obliterat|lysios|elder[-_.]?plinius|plinius/i.test(modelText)) return 'lysios';
+  if (modelText) {
+    for (const entry of MASTER_REGISTRY.modelMatchers) {
+      if (entry.regex.test(modelText)) return entry.brand;
+    }
+    for (const entry of MASTER_REGISTRY.familyMatchers) {
+      if (entry.regex.test(modelText)) return entry.id;
+    }
+    for (const entry of MASTER_REGISTRY.aggregatorMatchers) {
+      if (entry.regex.test(modelText)) return entry.id;
+    }
+  }
+
+  const fullText = `${rawId} ${rawModel} ${rawLabel}`.trim();
+  const prefix = rawId.includes(':') ? rawId.split(':')[0].toLowerCase() : '';
+  if (prefix && Object.hasOwn(PREFIX_BRAND_FALLBACK, prefix)) return PREFIX_BRAND_FALLBACK[prefix];
+  if (obj?.kind && Object.hasOwn(KIND_BRAND_FALLBACK, obj.kind)) return KIND_BRAND_FALLBACK[obj.kind];
+  if (fullText) {
+    for (const entry of MASTER_REGISTRY.familyMatchers) {
+      if (entry.regex.test(fullText)) return entry.id;
+    }
+    for (const entry of MASTER_REGISTRY.aggregatorMatchers) {
+      if (entry.regex.test(fullText)) return entry.id;
+    }
+  }
+  return 'generic';
+}
 
 /**
  * G0DC0D3 Estimated Model Catalog & Live OpenRouter Pricing.
@@ -112,7 +235,7 @@ export const MODEL_CATALOG = Object.freeze([
   },
   {
     id: 'gpt-5.3-codex',
-    match: /gpt[-_.]?5(?:\.3|\.2)?[-_.]?codex|\bcodex[-_.]?1\b/i,
+    match: /gpt[-_.]?5(?:\.\d+)?[-_.]?codex|\bcodex[-_.]?1\b/i,
     family: 'GPT-5 Codex',
     coding: 98, reasoning: 95, size: 'frontier', speed: 'balanced', tokPerSec: 80,
     contextWindow: 400000, maxOutput: 128000,
@@ -122,7 +245,7 @@ export const MODEL_CATALOG = Object.freeze([
   },
   {
     id: 'gemini-3-pro',
-    match: /gemini[-_.]?3(?:\.0)?[-_.]?pro/i,
+    match: /gemini[-_.]?3(?:\.\d+)?[-_.]?pro/i,
     family: 'Gemini 3 Pro',
     coding: 97, reasoning: 97, size: 'frontier', speed: 'balanced', tokPerSec: 85,
     contextWindow: 1000000, maxOutput: 65536,
@@ -294,7 +417,7 @@ export const MODEL_CATALOG = Object.freeze([
   },
   {
     id: 'gemini-flash',
-    match: /gemini[-_.]?(?:2\.5|3)[-_.]?flash/i,
+    match: /gemini[-_.]?(?:2\.5|3(?:\.\d+)?|4(?:\.\d+)?)[-_.]?flash/i,
     family: 'Gemini Flash',
     coding: 86, reasoning: 85, size: 'medium', speed: 'fast', tokPerSec: 180,
     contextWindow: 1000000, maxOutput: 65536,
@@ -304,7 +427,7 @@ export const MODEL_CATALOG = Object.freeze([
   },
   {
     id: 'o4-mini',
-    match: /o3[-_.]?mini|o4[-_.]?mini|gpt[-_.]?5[-_.]?mini/i,
+    match: /o3[-_.]?mini|o4[-_.]?mini|gpt[-_.]?5(?:\.\d+)?[-_.]?(?:mini|nano)/i,
     family: 'OpenAI Mini Reasoning',
     coding: 87, reasoning: 89, size: 'medium', speed: 'fast', tokPerSec: 130,
     contextWindow: 200000, maxOutput: 100000,
@@ -543,7 +666,7 @@ export function resolveCatalogEntry(provider, liveMap = null) {
   const tags = new Set(matched?.tags || []);
 
   // CLI subscription bridges default to frontier coding capability if no explicit model matched
-  const isSubscription = ['claude', 'codex', 'antigravity-cli', 'gemini-cli', 'copilot-cli'].includes(provider?.kind);
+  const isSubscription = ['claude', 'codex', 'antigravity-cli', 'gemini-cli', 'copilot-cli', 'grok-cli'].includes(provider?.kind);
   if (isSubscription) {
     tags.add('coding');
     if (!matched) {
@@ -569,8 +692,11 @@ export function resolveCatalogEntry(provider, liveMap = null) {
   }
 
   const intelligence = Math.round(coding * 0.65 + reasoning * 0.35);
+  const brand = resolveModelBrand(provider);
   return {
     family: matched?.family || provider?.model || provider?.label || provider?.id || 'Model',
+    brand,
+    brandLabel: MODEL_BRANDS[brand]?.label || 'Model',
     coding,
     reasoning,
     intelligence,
@@ -644,8 +770,33 @@ export async function createModelCatalog({ dataDir, fetchImpl = globalThis.fetch
       await fs.writeFile(tmp, JSON.stringify({ version: 1, updatedAt: timestamp, entries }) + '\n', { mode: 0o600, flag: 'wx' });
       await fs.rename(tmp, filename);
     } finally {
-      await fs.rm(tmp, { force: true });
+      await fs.rm(tmp, { force: true }).catch(() => {});
     }
+  }
+
+  async function readBoundedCatalogJson(response, maxBytes = 12 * 1024 * 1024) {
+    if (response?.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+          total += buf.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw Object.assign(new Error('OpenRouter catalog response exceeded maximum allowed size.'), { code: 'CATALOG_TOO_LARGE', status: 502 });
+          }
+          chunks.push(buf);
+        }
+        return JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
+      } finally {
+        try { reader.releaseLock(); } catch {}
+      }
+    }
+    return response.json();
   }
 
   async function doRefresh({ privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound } = {}) {
@@ -686,9 +837,10 @@ export async function createModelCatalog({ dataDir, fetchImpl = globalThis.fetch
         signal: controller.signal
       });
       if (!response.ok) {
+        await response.body?.cancel?.().catch(() => {});
         throw Object.assign(new Error(`OpenRouter catalog returned HTTP ${response.status}.`), { code: 'CATALOG_HTTP_ERROR', status: 502 });
       }
-      const payload = await response.json();
+      const payload = await readBoundedCatalogJson(response);
       const rows = Array.isArray(payload?.data) ? payload.data : [];
       const entries = [];
       for (const row of rows) {
@@ -745,7 +897,7 @@ export async function createModelCatalog({ dataDir, fetchImpl = globalThis.fetch
       return doRefresh(opts);
     },
     async ensureFresh({ privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, force = false } = {}) {
-      if (privacy?.localOnly) {
+      if (networkLocked(privacy)) {
         return {
           entries: liveEntries.slice(),
           updatedAt,

@@ -21,10 +21,40 @@ case "$arch" in
     ;;
 esac
 
-node_bin="${G0D_NODE_BINARY:-$(command -v node || true)}"
+host_arch="$(uname -m)"
+case "$host_arch" in
+  x86_64|x64|amd64) host_arch="x64" ;;
+  arm64|aarch64) host_arch="arm64" ;;
+esac
+
+if [ -n "${G0D_NODE_BINARY:-}" ]; then
+  node_bin="$G0D_NODE_BINARY"
+elif [ "$host_arch" = "$arch" ]; then
+  node_bin="$(command -v node || true)"
+else
+  echo "Cross-packaging Linux ${arch} from ${host_arch} requires G0D_NODE_BINARY pointing to a Linux ${arch} Node binary." >&2
+  exit 1
+fi
 if [ -z "$node_bin" ] || [ ! -x "$node_bin" ]; then
   echo "G0D_NODE_BINARY (or node in PATH) is required to package Linux bundles." >&2
   exit 1
+fi
+if command -v file >/dev/null 2>&1; then
+  node_desc="$(file -L "$node_bin" 2>/dev/null || true)"
+  case "$arch" in
+    x64)
+      case "$node_desc" in
+        *ELF*x86-64*|*ELF*x86_64*|*ELF*AMD64*) ;;
+        *) echo "Bundled Node binary ($node_bin) does not match Linux x64 ELF: $node_desc" >&2; exit 1 ;;
+      esac
+      ;;
+    arm64)
+      case "$node_desc" in
+        *ELF*aarch64*|*ELF*ARM*a?arch64*|*ELF*arm64*) ;;
+        *) echo "Bundled Node binary ($node_bin) does not match Linux arm64 ELF: $node_desc" >&2; exit 1 ;;
+      esac
+      ;;
+  esac
 fi
 
 out_dir="${G0D_RELEASE_DIR:-$root/dist/release}"
@@ -44,8 +74,41 @@ chmod 755 "$bundle/bin/node"
 
 rt="$bundle/runtime"
 cp package.json LICENSE THIRD_PARTY_LICENSES.md "$rt/"
-cp -R src public data fixtures "$rt/"
-cp bench/scripted.mjs "$rt/bench/"
+build_commit="$(git rev-parse --short=7 HEAD 2>/dev/null || echo 'unknown')"
+node -e "const fs=require('node:fs'),p=process.argv[1],v=process.argv[2],c=process.argv[3],j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=v;j.buildCommit=c;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');" "$rt/package.json" "$version" "$build_commit"
+cp -R src public data bin "$rt/"
+chmod 755 "$rt/bin/godmode.mjs"
+cat > "$bundle/bin/godmode" <<'G0DCLI'
+#!/bin/sh
+set -eu
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+dir="$(cd "$(dirname "$self")" && pwd)"
+exec "$dir/node" "$dir/../runtime/bin/godmode.mjs" "$@"
+G0DCLI
+chmod 755 "$bundle/bin/godmode"
+cat > "$rt/bin/godmode" <<'G0DRTCLI'
+#!/bin/sh
+set -eu
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+dir="$(cd "$(dirname "$self")" && pwd)"
+exec "$dir/../../bin/node" "$dir/godmode.mjs" "$@"
+G0DRTCLI
+chmod 755 "$rt/bin/godmode"
+node scripts/stage-examples.mjs "$rt"
 
 # Launcher script (works from both extracted tarball and /opt/g0dm0d3 .deb install)
 cat > "$bundle/bin/g0dm0d3" <<'LAUNCHER'

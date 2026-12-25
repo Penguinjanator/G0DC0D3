@@ -1,11 +1,23 @@
 import { promises as fs, constants } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readBoundedFile, sha256, stableJson } from './broker.mjs';
+import { MAX_TEXT_FILE_BYTES, readBoundedFile, sha256, stableJson } from './broker.mjs';
 import { publishablePath } from './workspaces.mjs';
+import { pathsEqual } from './win-native.mjs';
 
 const fail = (code, message) => Object.assign(new Error(message), { code, status: 409 });
-const overlap = (a, b) => a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep);
+export function requireInitialFiles(task) {
+  if (!Array.isArray(task.initialSnapshot?.files)) {
+    throw fail('MISSING_BASELINE', 'The starting snapshot is missing. Open a fresh project to compare changes.');
+  }
+  return task.initialSnapshot.files;
+}
+const caseInsensitiveFs = process.platform === 'darwin' || process.platform === 'win32';
+const normPath = p => caseInsensitiveFs ? String(p || '').toLowerCase() : String(p || '');
+const overlap = (a, b) => {
+  const na = normPath(a), nb = normPath(b);
+  return na === nb || na.startsWith(nb + path.sep) || nb.startsWith(na + path.sep);
+};
 const hash = content => content === null ? null : sha256(content);
 const identity = stat => ({ dev: stat.dev, ino: stat.ino, birthtimeMs: stat.birthtimeMs });
 const same = (a, b) => stableJson(a) === stableJson(b);
@@ -34,7 +46,11 @@ export class SourceChanges {
       this.store.putSourceApplication(record, 'source.interrupted');
     }
   }
-  busy(id) { return [...this.jobs.values()].some(job => job.taskId === id); }
+  busy(id) {
+    const task = this.store.getTask(id);
+    const roots = task ? [task.workspace, task.sourcePath, ...(Array.isArray(task.extraDirectories) ? task.extraDirectories.map(g => g?.path) : [])].filter(Boolean) : [];
+    return [...this.jobs.values()].some(job => job.taskId === id || roots.some(root => overlap(job.root, root)));
+  }
   summaries(id) { return this.store.getSourceApplicationSummaries(id).slice(-10).map(applicationSummary); }
   assertSettled(id, expected) {
     this.runtime.crew?.assertIdle(id);
@@ -46,7 +62,13 @@ export class SourceChanges {
     if (!task.sourcePath || !task.importManifest?.sourceIdentity) throw fail('SOURCE_IDENTITY_MISSING', 'This task has no recorded source-directory identity. Import the project again, or use the exported patch.');
     if (overlap(task.sourcePath, task.workspace) || overlap(task.sourcePath, this.store.dataDir)) throw fail('SOURCE_PATH_DENIED', 'Source application cannot target the task workspace or runtime storage.');
     if (expected && (task.epoch !== expected.epoch || task.contractVersion !== expected.contractVersion)) throw fail('SOURCE_PREVIEW_STALE', 'The task requirements changed. Preview the changes again.');
-    for (const other of this.runtime.listTasks()) if (overlap(other.workspace, task.sourcePath) && (!['completed', 'cancelled'].includes(other.status) || this.runtime.getOperations(other.id).some(operation => !['succeeded', 'failed'].includes(operation.status)))) throw fail('SOURCE_BUSY', 'Another unfinished task owns part of this source directory.');
+    for (const other of this.store.listTaskSummaries()) {
+      const otherOwnsSource = overlap(other.workspace, task.sourcePath)
+        || (Array.isArray(other.extraDirectories) && other.extraDirectories.some(grant => grant?.path && overlap(grant.path, task.sourcePath)));
+      if (!other.crewMember && otherOwnsSource && (!['completed', 'cancelled'].includes(other.status) || this.runtime.getOperations(other.id).some(operation => !['succeeded', 'failed'].includes(operation.status)))) {
+        throw fail('SOURCE_BUSY', 'Another unfinished task owns part of this source directory.');
+      }
+    }
     return task;
   }
   locked(id, fn) {
@@ -62,7 +84,7 @@ export class SourceChanges {
   }
   async root(task) {
     const root = task.sourcePath, stat = await fs.lstat(root);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(root) !== root || !same(identity(stat), task.importManifest.sourceIdentity)) throw fail('SOURCE_IDENTITY_CHANGED', 'The original project directory was replaced or redirected. Re-import it before applying.');
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !pathsEqual(await fs.realpath(root), root) || !same(identity(stat), task.importManifest.sourceIdentity)) throw fail('SOURCE_IDENTITY_CHANGED', 'The original project directory was replaced or redirected. Re-import it before applying.');
     return root;
   }
   async observe(task, relative) {
@@ -72,23 +94,23 @@ export class SourceChanges {
     for (const part of parts.slice(0, -1)) {
       current = path.join(current, part);
       const stat = missing ? null : await fs.lstat(current).catch(cause => { if (cause.code === 'ENOENT') return null; throw cause; });
-      if (stat && (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(current) !== current)) throw fail('SOURCE_PATH_DENIED', `A source parent is not a plain directory: ${relative}`);
+      if (stat && (!stat.isDirectory() || stat.isSymbolicLink() || !pathsEqual(await fs.realpath(current), current))) throw fail('SOURCE_PATH_DENIED', `A source parent is not a plain directory: ${relative}`);
       missing ||= !stat; parents.push({ path: path.relative(root, current), identity: stat ? identity(stat) : null });
     }
     const target = path.join(root, relative);
     const stat = missing ? null : await fs.lstat(target).catch(cause => { if (cause.code === 'ENOENT') return null; throw cause; });
     if (!stat) return { content: null, hash: null, mode: null, identity: null, parents };
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || await fs.realpath(target) !== target) throw fail('SOURCE_PATH_DENIED', `Only unlinked regular source files can be applied: ${relative}`);
-    const bytes = await readBoundedFile(target, 256 * 1024, 'SOURCE_FILE_LIMIT', { expectedIdentity: stat });
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || !pathsEqual(await fs.realpath(target), target)) throw fail('SOURCE_PATH_DENIED', `Only unlinked regular source files can be applied: ${relative}`);
+    const bytes = await readBoundedFile(target, MAX_TEXT_FILE_BYTES, 'SOURCE_FILE_LIMIT', { expectedIdentity: stat });
     let content;
     try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw fail('SOURCE_TEXT_ONLY', `Source is not UTF-8 text: ${relative}`); }
     if (bytes.includes(0)) throw fail('SOURCE_TEXT_ONLY', `Source is binary: ${relative}`);
     await this.root(task);
-    if (await fs.realpath(target) !== target) throw fail('SOURCE_IDENTITY_CHANGED', 'Source path changed during capture.');
+    if (!pathsEqual(await fs.realpath(target), target)) throw fail('SOURCE_IDENTITY_CHANGED', 'Source path changed during capture.');
     return { content, hash: sha256(bytes), mode: stat.mode & 0o777, identity: identity(stat), parents };
   }
   base(task) {
-    const files = new Map(task.initialSnapshot.files.map(file => [file.path, file.content]));
+    const files = new Map(requireInitialFiles(task).map(file => [file.path, file.content]));
     for (const application of this.store.getSourceApplications(task.id)) for (const file of application.files) {
       if (file.state === 'applied') { if (file.after === null) files.delete(file.path); else files.set(file.path, file.after); }
       if (file.state === 'undone') { if (file.before === null) files.delete(file.path); else files.set(file.path, file.before); }
@@ -133,7 +155,7 @@ export class SourceChanges {
     this.assertSettled(task.id, task);
     const content = undo ? file.before : file.after;
     record.createdDirectories ||= {};
-    const expected = { ...file.observed, parents: file.observed.parents.map(parent => ({ ...parent, identity: parent.identity || record.createdDirectories[parent.path] || null })) };
+    const expected = { ...file.observed, parents: file.observed.parents.map(parent => ({ ...parent, identity: parent.identity || (Object.hasOwn(record.createdDirectories, parent.path) ? record.createdDirectories[parent.path] : null) })) };
     let observed = await this.observe(task, file.path);
     if (!same(observed, expected)) throw fail('SOURCE_CONFLICT', `Source changed before writing: ${file.path}`);
     const root = task.sourcePath, target = path.join(root, file.path);
@@ -145,7 +167,7 @@ export class SourceChanges {
       await fs.mkdir(path.join(root, parent.path), { mode: 0o755 });
       const created = await fs.lstat(path.join(root, parent.path));
       if (!created.isDirectory() || created.isSymbolicLink()) throw fail('SOURCE_PATH_DENIED', 'A newly created parent directory was redirected.');
-      record.createdDirectories[parent.path] = identity(created);
+      Object.defineProperty(record.createdDirectories, parent.path, { value: identity(created), enumerable: true, configurable: true, writable: true });
       this.store.putSourceApplication(record);
     }
     const ready = await this.observe(task, file.path);
@@ -163,8 +185,10 @@ export class SourceChanges {
       if (content === null) await fs.unlink(target);
       else if (expected.hash === null) await fs.link(temporary, target); // Exclusive new-file creation; never overwrite a new owner file.
       else await fs.rename(temporary, target);
-      const directory = await fs.open(path.dirname(target), constants.O_RDONLY);
-      try { await directory.sync(); } finally { await directory.close(); }
+      if (process.platform !== 'win32') {
+        const directory = await fs.open(path.dirname(target), constants.O_RDONLY);
+        try { await directory.sync(); } finally { await directory.close(); }
+      }
     } finally { await fs.unlink(temporary).catch(cause => { if (cause.code !== 'ENOENT') throw cause; }); }
   }
   apply(id, previewId, paths) { return this.locked(id, async task => {
@@ -175,6 +199,7 @@ export class SourceChanges {
       if (!same(requested, previous.files.map(file => file.path))) throw fail('SOURCE_SELECTION_MISMATCH', 'This preview already has a recorded selection. Review again to apply a different batch.');
       return applicationSummary(previous);
     }
+    requireInitialFiles(task);
     const plan = this.plans.get(previewId);
     if (!plan || plan.taskId !== id || plan.expiresAt < Date.now()) throw fail('SOURCE_PREVIEW_EXPIRED', 'Preview expired or the runtime restarted. Preview again before applying.');
     const previewPaths = plan.files.map(file => file.path), selected = new Set(selectedPaths(paths, previewPaths));
@@ -185,7 +210,16 @@ export class SourceChanges {
     if ((await this.runtime.snapshotTask(id)).snapshotHash !== plan.snapshotHash) throw fail('SOURCE_PREVIEW_STALE', 'The task files changed. Preview again.');
     const files = await this.validateFiles(task, batch);
     this.assertSettled(id, plan);
-    const record = { ...plan, previewPaths, status: 'applying', files: files.map(file => ({ ...file, originalMode: file.observed.mode ?? 0o644 })), startedAt: new Date().toISOString() };
+    const recordFiles = [];
+    for (const file of files) {
+      let defaultMode = 0o644;
+      if (file.observed.mode === null && file.after !== null) {
+        const wsStat = await fs.lstat(path.join(task.workspace, file.path)).catch(() => null);
+        if (wsStat?.isFile() && (wsStat.mode & 0o111)) defaultMode = 0o755;
+      }
+      recordFiles.push({ ...file, originalMode: file.observed.mode ?? defaultMode });
+    }
+    const record = { ...plan, previewPaths, status: 'applying', files: recordFiles, startedAt: new Date().toISOString() };
     delete record.expiresAt;
     this.store.putSourceApplication(record, 'source.apply_started'); // Exact backups committed before any effect.
     this.plans.delete(previewId);

@@ -123,7 +123,11 @@ test('readLocalCodexConfig reads top-level model, reasoning effort, and service 
 test('CLI connections expose full model lineup, support PATCH settings/models, persist across restart, and cleanly disconnect all children', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-cli-multi-'));
   const home = path.join(dir, 'home');
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let cur;
+  t.after(async () => {
+    await cur?.app?.close?.();
+    await rm(dir, { recursive: true, force: true });
+  });
   await mkdir(path.join(home, '.codex'), { recursive: true });
   await writeFile(
     path.join(home, '.codex', 'config.toml'),
@@ -156,8 +160,7 @@ test('CLI connections expose full model lineup, support PATCH settings/models, p
     return { app, api };
   };
 
-  let cur = await start();
-  t.after(() => cur.app?.close());
+  cur = await start();
 
   // Connect Codex with consent
   const connRes = await cur.api('/api/providers/connections', 'POST', { id: 'codex-cli', consentVersion: 1 });
@@ -209,7 +212,11 @@ test('CLI connections expose full model lineup, support PATCH settings/models, p
 
 test('Direct OpenAI and Anthropic catalogs fetch live /v1/models, filter non-chat models, respect localOnly, and fall back gracefully', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-direct-cat-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let app;
+  t.after(async () => {
+    await app?.close?.();
+    await rm(dir, { recursive: true, force: true });
+  });
 
   let mode = 'ok';
   const calls = [];
@@ -240,13 +247,12 @@ test('Direct OpenAI and Anthropic catalogs fetch live /v1/models, filter non-cha
     return new Response('not found', { status: 404 });
   };
 
-  const app = await createApp({
+  app = await createApp({
     dataDir: dir,
     auth: false,
     providers: new Map(),
     fetchProviderCatalog,
   });
-  t.after(() => app.close());
   const url = await app.listen(0);
   const api = async (route, method = 'GET', body, expected = 200) => {
     const res = await fetch(url + route, {
@@ -330,7 +336,7 @@ test('HttpProvider forwards generation parameters properly to openai-responses (
   assert.equal(sent[0].body.max_tokens, undefined);
   assert.equal(sent[0].body.temperature, 0.6);
   assert.equal(sent[0].body.top_p, 0.9);
-  assert.deepEqual(sent[0].body.reasoning, { effort: 'high' });
+  assert.deepEqual(sent[0].body.reasoning, { effort: 'high', summary: 'auto' });
 
   const ant = new HttpProvider({
     id: 'anthropic:claude-opus-4-6',
@@ -345,8 +351,14 @@ test('HttpProvider forwards generation parameters properly to openai-responses (
     tools: [],
   });
   assert.equal(sent[1].body.max_tokens, 1024);
-  assert.equal(sent[1].body.temperature, 0.4);
-  assert.equal(sent[1].body.top_p, 0.85);
+  assert.equal(sent[1].body.temperature, undefined, 'adaptive thinking does not accept custom sampling');
+  assert.equal(sent[1].body.top_p, undefined);
+  assert.equal(sent[1].body.thinking.type, 'adaptive');
+  assert.equal(sent[1].body.output_config.effort, 'medium');
+  const legacy = new HttpProvider({ id: 'legacy-claude', protocol: 'anthropic', model: 'claude-sonnet-4-5', baseUrl: 'https://api.anthropic.com/v1' });
+  await legacy.turn({ task: { objective: 'hi', effort: 'medium', generation: { temperature: 0.4, top_p: 0.85, max_tokens: 1024 } }, history: [], tools: [] });
+  assert.equal(sent[2].body.temperature, 0.4);
+  assert.equal(sent[2].body.top_p, 0.85);
 });
 
 test('readLocalCodexModelsCache syncs live Codex models (gpt-6.2-astra, gpt-5.6-sol, etc.), skips hidden models, and parses large config.toml with priority tier', async t => {
@@ -380,7 +392,11 @@ test('readLocalCodexModelsCache syncs live Codex models (gpt-6.2-astra, gpt-5.6-
 
 test('Direct xAI (Grok), Gemini, and Meta AI (Muse / Llama) API keys auto-detect and expose live catalogs', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-xai-gem-meta-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let app;
+  t.after(async () => {
+    await app?.close?.();
+    await rm(dir, { recursive: true, force: true });
+  });
   const fetchProviderCatalog = async (url) => {
     if (url.startsWith('https://api.x.ai/v1/models')) {
       return Response.json({ data: [{ id: 'grok-4.7' }, { id: 'grok-code-fast-1' }, { id: 'grok-2-image-1212' }] });
@@ -393,8 +409,7 @@ test('Direct xAI (Grok), Gemini, and Meta AI (Muse / Llama) API keys auto-detect
     }
     return new Response('not found', { status: 404 });
   };
-  const app = await createApp({ dataDir: dir, auth: false, providers: new Map(), fetchProviderCatalog });
-  t.after(() => app.close());
+  app = await createApp({ dataDir: dir, auth: false, providers: new Map(), fetchProviderCatalog });
   const url = await app.listen(0);
   const api = async (route, method = 'GET', body) => {
     const res = await fetch(url + route, {
@@ -427,7 +442,11 @@ test('Direct xAI (Grok), Gemini, and Meta AI (Muse / Llama) API keys auto-detect
 
 test('Multi-provider Conclave dispatches 4 parallel specialist agents across Claude, Codex, OpenRouter, and Venice simultaneously', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-conclave-4way-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let app;
+  t.after(async () => {
+    await app?.close?.();
+    await rm(dir, { recursive: true, force: true });
+  });
   const wsDir = path.join(dir, 'ws');
   await mkdir(wsDir, { recursive: true });
   await writeFile(path.join(wsDir, 'app.js'), 'export const VERSION = "0.2.0";\n');
@@ -495,13 +514,12 @@ test('Multi-provider Conclave dispatches 4 parallel specialist agents across Cla
     ['venice:venice-uncensored-1-2', veniceDirect],
   ]);
 
-  const app = await createApp({
+  app = await createApp({
     dataDir: path.join(dir, 'data'),
     auth: false,
     providers,
     fetchCatalog: async () => Response.json({ data: [{ id: 'venice-uncensored-1-2', type: 'text', model_spec: { maxCompletionTokens: 16384 } }] }),
   });
-  t.after(() => app.close());
   await app.catalog?.list?.();
 
   // Register custom Conclave agents for all 4 engines
@@ -551,9 +569,12 @@ test('Hardened & Lockdown security profiles enforce Strict ZDR / Airgap, Rules-o
 
   // Integration check: PATCH /api/privacy applyProfile hardened & lockdown + POST /api/privacy/burn
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-lockdown-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const app = await createApp({ dataDir: dir, auth: false, providers: new Map() });
-  t.after(() => app.close());
+  let app;
+  t.after(async () => {
+    await app?.close?.();
+    await rm(dir, { recursive: true, force: true });
+  });
+  app = await createApp({ dataDir: dir, auth: false, providers: new Map() });
   const url = await app.listen(0);
   const api = async (route, method = 'GET', body) => {
     const res = await fetch(url + route, {

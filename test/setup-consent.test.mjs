@@ -70,7 +70,7 @@ test('setup discovers signed-in CLIs without enabling or invoking inference; con
   assert.equal(saved.connections['codex-cli'].consent.scope, 'inference');
   assert.equal(saved.connections['codex-cli'].consent.version, 1);
   assert.ok(Number.isFinite(Date.parse(saved.connections['codex-cli'].consent.acceptedAt)));
-  assert.equal((await stat(path.join(f.dataDir,'cli-connections.json'))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal((await stat(path.join(f.dataDir,'cli-connections.json'))).mode & 0o777, 0o600);
   await request('/api/setup', {version:1,status:'completed'});
   ({app,request} = await f.start());
   assert.equal((await request('/api/state')).setup.status, 'completed');
@@ -111,4 +111,31 @@ test('an unrelated Gemini MCP auth marker is not presented as a model login', as
     environment:{...f.cliDiscovery.environment,G0D_GEMINI_BINARY:gemini}});
   const record=(await connections.status()).connections.find(c=>c.id==='gemini-cli');
   assert.equal(record.installed,true); assert.equal(record.ready,false); assert.equal(record.authenticated,false);
+});
+
+test('Conclave lists installations before a project exists without probing accounts or granting access', async t => {
+  const f = await fixture(t);
+  const { app, request } = await f.start();
+  const first = await request('/api/conclave/harnesses');
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.harnesses.map(h => h.name), ['Codex', 'Claude Code', 'Antigravity']);
+  assert.equal(first.harnesses.find(h => h.id === 'claude-code').status, 'detected');
+  assert.equal(first.harnesses.find(h => h.id === 'codex-cli').status, 'detected');
+  assert.equal(JSON.stringify(first).includes(f.dir), false);
+  assert.equal(await readFile(f.log, 'utf8'), '');
+  assert.equal(app.runtime.providers.size, 0);
+  await mkdir(path.join(f.home, '.lmstudio/bin'), { recursive: true });
+  await writeFile(path.join(f.home, '.lmstudio/bin/lms'), 'fixture', { mode: 0o755 });
+  const second = await request('/api/conclave/harnesses');
+  assert.ok(second.otherTools.includes('LM Studio'));
+  assert.equal(await readFile(f.log, 'utf8'), '');
+  const result = await request('/api/providers/connections', { id: 'codex-cli', consentVersion: CLI_INFERENCE_CONSENT.version });
+  assert.equal(result.status, 200);
+  const codex = async () => (await request('/api/conclave/harnesses')).harnesses.find(h => h.id === 'codex-cli').status;
+  assert.equal(await codex(), 'ready');
+  app.runtime.updatePrivacy({ localOnly: true });
+  assert.equal(await codex(), 'restricted');
+  app.runtime.updatePrivacy({ localOnly: false });
+  app.runtime.providers.forEach(p => { p.available = false; });
+  assert.equal(await codex(), 'unavailable');
 });

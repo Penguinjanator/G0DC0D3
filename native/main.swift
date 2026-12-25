@@ -4,13 +4,64 @@ import Quartz
 import Darwin
 import UserNotifications
 
+// Subclass WKWebView so dropping a macOS Finder folder onto the window attaches it as a project
+// while non-directory drops (images, PDFs, text files) pass straight through to HTML5 drag-and-drop.
+final class GodModeWebView: WKWebView {
+    var onFolderDrag: ((Bool) -> Void)?
+    var onFolderDrop: ((String) -> Void)?
+
+    private func droppedDirectoryPath(from sender: NSDraggingInfo) -> String? {
+        let pb = sender.draggingPasteboard
+        let opts: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        guard let urls = pb.readObjects(forClasses: [NSURL.self], options: opts) as? [URL], !urls.isEmpty else {
+            return nil
+        }
+        var isDir: ObjCBool = false
+        for url in urls where url.isFileURL {
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                return url.path
+            }
+        }
+        return nil
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if droppedDirectoryPath(from: sender) != nil {
+            onFolderDrag?(true)
+            return .copy
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if droppedDirectoryPath(from: sender) != nil {
+            return .copy
+        }
+        return super.draggingUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onFolderDrag?(false)
+        super.draggingExited(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onFolderDrag?(false)
+        if let dirPath = droppedDirectoryPath(from: sender) {
+            onFolderDrop?(dirPath)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+}
+
 // A small native window around the portable localhost runtime.
 // This developer build is ad-hoc signed (not notarized) and requires Node 22.13+.
 final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     private let dictation = Dictation()
     private var previewWindow: NSPanel?
     private var window: NSWindow!
-    private var webView: WKWebView!
+    private var webView: GodModeWebView!
     private var loadingView: NSView!
     private var loadingTitle: NSTextField!
     private var loadingDetail: NSTextField!
@@ -65,6 +116,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         menu.addItem(appMenuItem)
         let appMenu = NSMenu(title: "G0DM0D3")
         appMenu.addItem(withTitle: "About G0DM0D3", action: #selector(showAbout), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesMenu), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettingsMenu), keyEquivalent: ",")
         appMenu.addItem(.separator())
@@ -95,7 +147,10 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Actual Size", action: #selector(zoomReset), keyEquivalent: "0")
-        viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "+")
+        viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "=")
+        let zoomInShift = viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "+")
+        zoomInShift.keyEquivalentModifierMask = [.command, .shift]
+        zoomInShift.isAlternate = true
         viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut), keyEquivalent: "-")
         viewMenu.addItem(.separator())
         let fsItem = viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
@@ -121,20 +176,34 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                           backing: .buffered, defer: false)
         window.title = "G0DM0D3"
         window.minSize = NSSize(width: 760, height: 600)
-        window.appearance = nil
-        window.backgroundColor = NSColor.windowBackgroundColor
+        let defaultDarkBg = NSColor(srgbRed: 0.082, green: 0.082, blue: 0.098, alpha: 1)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = defaultDarkBg
         window.isReleasedWhenClosed = false
-        window.center()
+        if !window.setFrameUsingName("G0DM0D3MainWindow") {
+            window.center()
+        }
+        window.setFrameAutosaveName("G0DM0D3MainWindow")
 
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(self, name: "dictation")
         configuration.userContentController.add(self, name: "chooseRepository")
+        configuration.userContentController.add(self, name: "openCode")
         configuration.userContentController.add(self, name: "quickLook")
         configuration.userContentController.add(self, name: "setAppearance")
         configuration.userContentController.add(self, name: "alerts")
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        configuration.userContentController.add(self, name: "appUpdater")
+        webView = GodModeWebView(frame: .zero, configuration: configuration)
+        webView.allowsMagnification = true
+        webView.pageZoom = Self.loadSavedZoom()
+        webView.onFolderDrag = { [weak self] active in
+            self?.emit("godcode-folder-drag", ["active": active])
+        }
+        webView.onFolderDrop = { [weak self] dirPath in
+            self?.emit("godcode-folder-drop", ["path": dirPath])
+        }
         if #available(macOS 13.3, *) {
             webView.isInspectable = (environment["G0D_DEVTOOLS"] == "1")
         }
@@ -170,10 +239,25 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         mark.imageScaling = .scaleProportionallyUpOrDown
         mark.widthAnchor.constraint(equalToConstant: 64).isActive = true
         mark.heightAnchor.constraint(equalToConstant: 64).isActive = true
-        let wordmark = NSTextField(labelWithString: "GODMODƎ")
-        wordmark.setAccessibilityLabel("GodMode")
-        wordmark.font = NSFont(name: "GodModeDisplay-Bold", size: 32) ?? .systemFont(ofSize: 32, weight: .bold)
-        wordmark.textColor = .labelColor
+        let wordmark: NSView
+        if let wmURL = Bundle.main.url(forResource: "wordmark-godmode", withExtension: "png"),
+           let wmImage = NSImage(contentsOf: wmURL) {
+            wmImage.isTemplate = true
+            let wmView = NSImageView(image: wmImage)
+            wmView.imageScaling = .scaleProportionallyUpOrDown
+            wmView.contentTintColor = .labelColor
+            wmView.setAccessibilityLabel("GodMode")
+            wmView.translatesAutoresizingMaskIntoConstraints = false
+            wmView.heightAnchor.constraint(equalToConstant: 27.4).isActive = true
+            wmView.widthAnchor.constraint(equalToConstant: 167.0).isActive = true
+            wordmark = wmView
+        } else {
+            let wmLabel = NSTextField(labelWithString: "GODMODƎ")
+            wmLabel.setAccessibilityLabel("GodMode")
+            wmLabel.font = NSFont(name: "GodModeDisplay-Bold", size: 32) ?? .systemFont(ofSize: 32, weight: .bold)
+            wmLabel.textColor = .labelColor
+            wordmark = wmLabel
+        }
         loadingTitle = NSTextField(labelWithString: "Connecting to the local runtime")
         loadingTitle.font = NSFont.systemFont(ofSize: 15, weight: .medium)
         loadingDetail = NSTextField(wrappingLabelWithString: "Your tasks stay in the portable Node runtime. This window is a native macOS client.")
@@ -235,14 +319,39 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             panel.beginSheetModal(for: window) { result in
                 if result == .OK, let folder = panel.url?.path { self.emit("godcode-repository", folder) }
             }
-        } else if message.name == "quickLook", let item = message.body as? [String:String], let root = item["root"], let name = item["file"] {
+        } else if ["quickLook", "openCode"].contains(message.name), let item = message.body as? [String:String], let root = item["root"], let name = item["file"] {
             let data = environment["G0D_DATA_DIR"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.urls(for:.applicationSupportDirectory, in:.userDomainMask)[0].appendingPathComponent("G0DC0D3")
-            let parent = data.appendingPathComponent("git-worktrees").resolvingSymlinksInPath().standardizedFileURL
+            let parent = data.appendingPathComponent(message.name == "openCode" ? "workspaces" : "git-worktrees").resolvingSymlinksInPath().standardizedFileURL
             let folder = URL(fileURLWithPath: root).resolvingSymlinksInPath().standardizedFileURL
             guard UUID(uuidString:folder.lastPathComponent) != nil, folder.deletingLastPathComponent().path == parent.path else { return }
             let file = folder.appendingPathComponent(name).resolvingSymlinksInPath().standardizedFileURL
             guard file.path.hasPrefix(folder.path + "/"), file.path == folder.path + "/" + name,
                   (try? file.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile) == true else { return }
+            if message.name == "openCode" {
+                guard let line = Int(item["line"] ?? ""), line > 0 else { return }
+                // Only approved editor bundles. Never ask Launch Services to execute a workspace file.
+                let editors = ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "com.apple.dt.Xcode", "com.apple.TextEdit"]
+                guard let editor = editors.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first else {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                    return
+                }
+                let ask = NSAlert()
+                ask.messageText = "Open copy in " + editor.deletingPathExtension().lastPathComponent + "?"
+                ask.informativeText = file.path + "\nThe editor runs outside the Godmode sandbox."
+                ask.addButton(withTitle: "Open")
+                ask.addButton(withTitle: "Cancel")
+                ask.beginSheetModal(for: window) { response in
+                    guard response == .alertFirstButtonReturn else { return }
+                    let config = NSWorkspace.OpenConfiguration()
+                    if let id = Bundle(url: editor)?.bundleIdentifier, editors.prefix(2).contains(id) {
+                        config.arguments = ["--goto", file.path + ":" + String(line)]
+                    }
+                    NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: config) { _, error in
+                        if error != nil { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    }
+                }
+                return
+            }
             let panel = previewWindow ?? NSPanel(contentRect:NSRect(x:0,y:0,width:760,height:560), styleMask:[.titled,.closable,.resizable], backing:.buffered, defer:false)
             panel.title = file.lastPathComponent
             panel.isReleasedWhenClosed = false
@@ -255,11 +364,31 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             panel.makeKeyAndOrderFront(nil)
         } else if message.name == "alerts", let body = message.body as? [String: Any], let action = body["action"] as? String {
             handleAlertMessage(action: action, body: body)
-        } else if message.name == "dictation", let body = message.body as? [String:String], let id = body["id"] {
-            switch body["action"] {
+        } else if message.name == "appUpdater", let body = message.body as? [String: Any], let action = body["action"] as? String {
+            if action == "quitForUpdate" {
+                quitting = true
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+        } else if message.name == "dictation", let body = message.body as? [String: Any], let id = body["id"] as? String {
+            let action = body["action"] as? String ?? ""
+            let onDeviceOnly = (body["onDeviceOnly"] as? Bool) ?? false
+            let captureWavOnly = (body["captureWavOnly"] as? Bool) ?? false
+            switch action {
             case "start":
-                dictation.start { text, final, error in
-                    self.emit("godcode-dictation", ["id":id, "text":text, "final":final, "error":error ?? ""] as [String:Any])
+                if captureWavOnly {
+                    dictation.startWavCapture(onLevel: { level in
+                        self.emit("godcode-dictation-level", ["id": id, "level": level] as [String: Any])
+                    }, onPartial: { partialWav in
+                        self.emit("godcode-dictation", ["id": id, "text": "", "wavBase64": partialWav, "final": false, "error": ""] as [String: Any])
+                    }) { wavBase64, error in
+                        self.emit("godcode-dictation", ["id": id, "text": "", "wavBase64": wavBase64 ?? "", "final": true, "error": error ?? ""] as [String: Any])
+                    }
+                } else {
+                    dictation.start(onDeviceOnly: onDeviceOnly, onLevel: { level in
+                        self.emit("godcode-dictation-level", ["id": id, "level": level] as [String: Any])
+                    }) { text, final, error in
+                        self.emit("godcode-dictation", ["id":id, "text":text, "final":final, "error":error ?? ""] as [String:Any])
+                    }
                 }
             case "stop":
                 if !dictation.finish() { emit("godcode-dictation", ["id":id, "text":"", "final":true] as [String:Any]) }
@@ -377,11 +506,29 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         }
         completionHandler()
     }
-    private enum Probe { case healthy, absent, legacy, incompatible }
+    private func configuredDataDir() -> URL {
+        let defaultData = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("G0DC0D3")
+        return environment["G0D_DATA_DIR"].map { URL(fileURLWithPath: $0) } ?? defaultData
+    }
+
+    private func activeStoreOwnerPid(in dataDir: URL, excluding excludedPid: pid_t = 0) -> pid_t? {
+        let lockURL = dataDir.appendingPathComponent("owner.lock")
+        guard let raw = try? Data(contentsOf: lockURL),
+              let json = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let pidNum = json["pid"] as? NSNumber else { return nil }
+        let pid = pid_t(pidNum.int32Value)
+        guard pid > 0, pid != excludedPid else { return nil }
+        if kill(pid, 0) == 0 || errno == EPERM { return pid }
+        return nil
+    }
+
+    private enum Probe { case healthy, absent, versionMismatch(String), legacy, incompatible }
     private func probe(_ completion: @escaping (Probe) -> Void) {
         var request = URLRequest(url: rootURL.appendingPathComponent("api/health"))
         request.timeoutInterval = 1.5
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        // Snapshot launcher state on the main thread. launchURL checks the session PID before use.
+        let ownsChild = runtimeProcess?.isRunning == true
         URLSession.shared.dataTask(with: request) { data, response, error in
             let result: Probe
             if error != nil { result = .absent }
@@ -389,10 +536,15 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                     let data = data,
                     let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                     json["app"] as? String == "g0dc0d3" {
-                if json["veniceCatalog"] as? Bool == true && json["authRequired"] as? Bool == true {
+                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.8"
+                let serverVer = json["version"] as? String ?? ""
+                let hasModernApi = json["veniceCatalog"] as? Bool == true && json["authRequired"] as? Bool == true && json["acp"] as? Bool == true
+                if hasModernApi && (ownsChild || serverVer == bundleVer || serverVer.isEmpty) {
                     DispatchQueue.main.async { self.sessionRequired = true }
                     result = .healthy
-                } else if json["desktopWorktrees"] == nil {
+                } else if !serverVer.isEmpty && serverVer != bundleVer {
+                    result = .versionMismatch(serverVer)
+                } else if json["desktopWorktrees"] == nil || json["acp"] == nil {
                     result = .legacy
                 } else { result = .incompatible }
             }
@@ -403,6 +555,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     private func connect() {
         connectionEpoch += 1
+        webViewReady = false
         let epoch = connectionEpoch
         loadingView.isHidden = false
         webView.isHidden = true
@@ -414,11 +567,25 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             guard let self = self, self.connectionEpoch == epoch, !self.quitting else { return }
             switch result {
             case .healthy: self.openWorkspace()
-            case .legacy where self.environment["G0D_PORT"] == nil && self.port == 4317:
+            case .versionMismatch(let runningVersion):
+                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.8"
+                self.showError(
+                    "Another G0DM0D3 version (\(runningVersion)) is running",
+                    "Quit G0DM0D3 \(runningVersion) before opening G0DM0D3 \(bundleVer), then click Retry. Existing chats and settings stay intact."
+                )
+            case .legacy where self.environment["G0D_PORT"] == nil && self.port == 4317 && self.activeStoreOwnerPid(in: self.configuredDataDir()) == nil:
                 self.port = 4327
                 self.connect()
             case .legacy, .incompatible: self.showError("Port \(self.port) is occupied", "The service on this port needs a different runtime. If the previous desktop app is open, quit it and retry, or choose another G0D_PORT.")
             case .absent:
+                let dataDir = self.configuredDataDir()
+                if let ownerPid = self.activeStoreOwnerPid(in: dataDir) {
+                    self.showError(
+                        "Another G0DM0D3 instance is running",
+                        "Process \(ownerPid) is currently using \(dataDir.path). Quit the other G0DM0D3 app or runtime, then click Retry."
+                    )
+                    return
+                }
                 self.loadingTitle.stringValue = "Starting local Node.js runtime"
                 self.loadingDetail.stringValue = "Locating Node.js 22.13+ and initializing local SQLite store…"
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -442,7 +609,12 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     private func nodeExecutable() throws -> URL {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates = [environment["G0D_NODE_BINARY"], Bundle.main.resourceURL?.appendingPathComponent("node").path,
+        let bundledNode = Bundle.main.resourceURL?.appendingPathComponent("node").path
+        let hasBundledNode = bundledNode.map { FileManager.default.fileExists(atPath: $0) } ?? false
+        if hasBundledNode && !nativeBundleHasValidSignature() {
+            throw NSError(domain: "G0DC0D3", code: 7, userInfo: [NSLocalizedDescriptionKey: "The app's signed resources could not be verified. Reinstall a trusted release."])
+        }
+        let candidates = hasBundledNode ? [bundledNode!] : [environment["G0D_NODE_BINARY"],
                           "\(home)/.local/bin/node", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
             .compactMap { $0 } + (environment["PATH"] ?? "").split(separator: ":").map { "\($0)/node" }
         var probeEnv = environment
@@ -456,7 +628,16 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             check.environment = probeEnv
             check.standardOutput = FileHandle.nullDevice
             check.standardError = FileHandle.nullDevice
-            do { try check.run(); check.waitUntilExit(); if check.terminationStatus == 0 { return check.executableURL! } } catch { continue }
+            do {
+                let probeDone = DispatchSemaphore(value: 0)
+                check.terminationHandler = { _ in probeDone.signal() }
+                try check.run()
+                if probeDone.wait(timeout: .now() + 5.0) == .timedOut {
+                    check.terminate()
+                    continue
+                }
+                if check.terminationStatus == 0 { return check.executableURL! }
+            } catch { continue }
         }
         throw NSError(domain: "G0DC0D3", code: 1, userInfo: [NSLocalizedDescriptionKey: "Node.js 22.13 or newer with node:sqlite is required. Install a supported Node version, or launch with G0D_NODE_BINARY pointing to its executable. No model credentials are bundled with this app."])
     }
@@ -466,7 +647,12 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         let bundled = Bundle.main.resourceURL?.appendingPathComponent("runtime")
         let adjacent = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
         var runtime: URL
-        if let explicit = environment["G0D_PROJECT_DIR"], !explicit.isEmpty {
+        if let bundled = bundled, FileManager.default.fileExists(atPath: Bundle.main.resourceURL!.appendingPathComponent("node").path) {
+            guard FileManager.default.fileExists(atPath: bundled.appendingPathComponent("src/server.mjs").path), nativeBundleHasValidSignature() else {
+                throw NSError(domain: "G0DC0D3", code: 7, userInfo: [NSLocalizedDescriptionKey: "The bundled runtime could not be verified. Reinstall a trusted release."])
+            }
+            runtime = bundled
+        } else if let explicit = environment["G0D_PROJECT_DIR"], !explicit.isEmpty {
             runtime = URL(fileURLWithPath: explicit)
         } else if let bundled = bundled, FileManager.default.fileExists(atPath: bundled.appendingPathComponent("src/server.mjs").path) {
             runtime = bundled
@@ -486,11 +672,17 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             UserDefaults.standard.set(selected.path, forKey: "runtimeProject")
         }
         let entry = runtime.appendingPathComponent("src/server.mjs")
-        let defaultData = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("G0DC0D3")
-        let data = environment["G0D_DATA_DIR"].map { URL(fileURLWithPath: $0) } ?? defaultData
+        let data = configuredDataDir()
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let log = data.appendingPathComponent("native-runtime.log")
         if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: log.path),
+           let logSize = attrs[.size] as? UInt64, logSize > 5 * 1024 * 1024 {
+            let rotated = data.appendingPathComponent("native-runtime.log.prev")
+            try? FileManager.default.removeItem(at: rotated)
+            try? FileManager.default.moveItem(at: log, to: rotated)
+            FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
         runtimeLog = try FileHandle(forWritingTo: log)
         try runtimeLog?.seekToEnd()
         var processEnvironment = environment
@@ -502,6 +694,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         processEnvironment["DISABLE_TELEMETRY"] = "1"
         processEnvironment["G0D_DATA_DIR"] = data.path
         processEnvironment["G0D_PORT"] = String(port)
+        processEnvironment["G0D_APP_BUNDLE"] = Bundle.main.bundlePath
+        processEnvironment["G0D_NATIVE_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         processEnvironment["TMPDIR"] = NSTemporaryDirectory()
         if processEnvironment["G0D_CODEX_BINARY"] == nil {
             let candidates = ["/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "/Applications/Codex.app/Contents/Resources/codex", "/Applications/ChatGPT.app/Contents/Resources/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
@@ -520,17 +714,34 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         process.standardError = runtimeLog
         process.terminationHandler = { [weak self] process in
             DispatchQueue.main.async {
-                guard let self = self, !self.quitting else { return }
-                self.connectionEpoch += 1
+                guard let self = self, self.runtimeProcess === process else { return }
+                try? self.runtimeLog?.close()
+                self.runtimeLog = nil
                 self.runtimeStdinPipe = nil
+                self.runtimeProcess = nil
+                guard !self.quitting else { return }
+                self.connectionEpoch += 1
+                if process.terminationStatus != 0, let ownerPid = self.activeStoreOwnerPid(in: data, excluding: process.processIdentifier) {
+                    self.showError(
+                        "Another G0DM0D3 instance is running",
+                        "Process \(ownerPid) is currently using \(data.path). Quit the other G0DM0D3 app or runtime, then click Retry."
+                    )
+                    return
+                }
                 self.showError("The local runtime stopped", "Exit status \(process.terminationStatus). Its diagnostic log is at \(log.path). Retry to restart from the saved task state.")
             }
         }
-        try process.run()
+        do {
+            try process.run()
+        } catch {
+            try? runtimeLog?.close()
+            runtimeLog = nil
+            throw error
+        }
         runtimeStdinPipe = stdinPipe
         runtimeProcess = process
         loadingTitle.stringValue = "Starting the portable runtime"
-        loadingDetail.stringValue = "Local state: \(data.path)\nIf macOS asks for Keychain access, it is only unlocking your own saved API keys on this device — click Always Allow so you won't be asked again."
+        loadingDetail.stringValue = "Local state: \(data.path)\nProvider credentials use macOS Keychain."
     }
 
     private func waitForRuntime(epoch: Int, remaining: Int) {
@@ -542,16 +753,16 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                     let url = try self.launchURL()
                     self.openWorkspace(url)
                     return
-                } catch let err as NSError where err.domain == NSCocoaErrorDomain && err.code == NSFileReadNoSuchFileError && remaining > 0 {
-                    // Session token file may still be publishing right after server.listen().
+                } catch let err as NSError where ((err.domain == NSCocoaErrorDomain && err.code == NSFileReadNoSuchFileError) || (err.domain == "G0DC0D3" && err.code == 6)) && remaining > 0 {
+                    // Session token file may still be publishing right after server.listen() or replacing a stale PID file.
                 } catch {
                     self.showError("The local session could not be opened", error.localizedDescription)
                     return
                 }
             }
             if remaining == 442 {
-                self.loadingTitle.stringValue = "Waiting for macOS Keychain…"
-                self.loadingDetail.stringValue = "Local state: \(self.environment["G0D_DATA_DIR"] ?? "~/Library/Application Support/G0DC0D3")\nIf a macOS Keychain popup appeared, click Always Allow to unlock your saved API keys and open the workspace."
+                self.loadingTitle.stringValue = "Starting local workspace…"
+                self.loadingDetail.stringValue = "Local state: \(self.environment["G0D_DATA_DIR"] ?? "~/Library/Application Support/G0DC0D3")\nProvider credentials use macOS Keychain."
             }
             if remaining <= 0 { self.showError("The runtime is taking longer than expected", "Inspect native-runtime.log in the configured data directory, then retry. G0DM0D3 has not created a second server."); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.waitForRuntime(epoch: epoch, remaining: remaining - 1) }
@@ -562,19 +773,15 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         do {
             // A changed session fragment alone is same-document navigation in
             // WebKit: it does not re-run bootstrap or call didFinish. Give each
-            // connection its own document URL and clear only WebKit's HTTP disk/memory
-            // asset cache (preserving cookies & localStorage) so updated scripts load cleanly.
+            // connection its own document URL while keeping WebKit's HTTP cache
+            // warm via server ETag/304 revalidation.
             let target = try resolvedURL ?? launchURL()
             var components = URLComponents(url: target, resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "desktopConnection", value: UUID().uuidString)]
             guard let finalURL = components.url else { return }
-            let epoch = connectionEpoch
             progress.stopAnimation(nil)
-            let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
-            webView.configuration.websiteDataStore.removeData(ofTypes: cacheTypes, modifiedSince: .distantPast) { [weak self] in
-                guard let self = self, self.connectionEpoch == epoch, !self.quitting else { return }
-                self.webView.load(URLRequest(url: finalURL, cachePolicy: .reloadIgnoringLocalCacheData))
-            }
+            // Keep WebKit's HTTP cache warm — static assets use W/"..." ETags and 304 Not Modified revalidation.
+            self.webView.load(URLRequest(url: finalURL, cachePolicy: .useProtocolCachePolicy))
         } catch { showError("The local session could not be opened", error.localizedDescription) }
     }
 
@@ -599,12 +806,18 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
               token.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
             throw NSError(domain: "G0DC0D3", code: 5, userInfo: [NSLocalizedDescriptionKey: "The local session file is invalid. Restart the local runtime."])
         }
+        if let process = runtimeProcess,
+           !process.isRunning || (record["pid"] as? Int) != Int(process.processIdentifier) {
+            throw NSError(domain: "G0DC0D3", code: 6, userInfo: [NSLocalizedDescriptionKey: "Waiting for the new local runtime session file."])
+        }
         var components = URLComponents(url: rootURL, resolvingAgainstBaseURL: false)!
         components.fragment = "session=\(token)"
         return components.url!
     }
 
     private func showError(_ title: String, _ detail: String) {
+        webViewReady = false
+        dictation.cancel()
         loadingTitle.stringValue = title
         loadingDetail.stringValue = detail
         loadingView.isHidden = false
@@ -622,7 +835,9 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             self.loadingView.isHidden = true
             webView.isHidden = false
             self.webViewReady = true
+            self.webContentRestarts = 0
             self.emit("godcode-app-focus", ["focused": NSApp.isActive])
+            self.handleAlertMessage(action: "permissionStatus", body: [:])
             if let pending = self.pendingFocusDetail {
                 self.pendingFocusDetail = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
@@ -633,6 +848,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         }
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        dictation.cancel()
+        webViewReady = false
         recoverWebContent()
     }
     private func recoverWebContent() {
@@ -700,9 +917,9 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         }
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.navigationType == .linkActivated,
+        if (navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .other),
            let url = navigationAction.request.url,
-           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+           ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
             NSWorkspace.shared.open(url)
         }
         return nil
@@ -787,7 +1004,15 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         if scheme == "file" { decisionHandler(.cancel); return }
         if navigationAction.targetFrame?.isMainFrame == false {
             if ["about", "blob"].contains(scheme) { decisionHandler(.allow); return }
-            if scheme == "http" && url.host == "127.0.0.1" && url.port == port && url.path.hasPrefix("/preview/") {
+            let isVisualizer = url.pathComponents.count == 5 && url.pathComponents[1] == "api" && url.pathComponents[2] == "tasks" && url.pathComponents[4] == "visualizer"
+            if scheme == "http" && url.host == "127.0.0.1" && url.port == port && (url.path.hasPrefix("/preview/") || isVisualizer) {
+                decisionHandler(.allow); return
+            }
+            if ["http", "https"].contains(scheme),
+               let host = url.host?.lowercased(),
+               ["127.0.0.1", "localhost"].contains(host),
+               let targetPort = url.port,
+               targetPort != port {
                 decisionHandler(.allow); return
             }
             if navigationAction.navigationType == .linkActivated && ["http", "https", "mailto"].contains(scheme) {
@@ -796,6 +1021,14 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             decisionHandler(.cancel); return
         }
         if scheme == "blob" && navigationAction.shouldPerformDownload { decisionHandler(.download); return }
+        // Only explicit main-frame clicks on a canonical local thread ID.
+        if scheme == "codex", navigationAction.navigationType == .linkActivated,
+           navigationAction.sourceFrame.isMainFrame, navigationAction.targetFrame?.isMainFrame == true,
+           url.absoluteString.range(of: #"^codex://threads/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"#, options: .regularExpression) != nil {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
         let local = scheme == "http" && url.host == "127.0.0.1" && url.port == port
         if local { decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow) }
         else {
@@ -823,7 +1056,14 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         panel.message = isBackup ? "This backup contains original and applied source text for recovery. Choose where to save it." : isPatch ? "Review this patch before applying it to a project. Choose where to save it." : "This ledger can contain source code and tool results. Choose where to save it."
         panel.nameFieldStringValue = safeFilename
         panel.canCreateDirectories = true
-        panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.url : nil) }
+        panel.beginSheetModal(for: window) { result in
+            guard result == .OK, let dest = panel.url else { completionHandler(nil); return }
+            if FileManager.default.fileExists(atPath: dest.path) {
+                do { try FileManager.default.removeItem(at: dest) }
+                catch { completionHandler(nil); return }
+            }
+            completionHandler(dest)
+        }
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         let ns = error as NSError
@@ -836,32 +1076,75 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     @objc private func retry() { webContentRestarts = 0; connect() }
     @objc private func showWindow() { window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
-    @objc private func openSettingsMenu() { showWindow(); webView.evaluateJavaScript("typeof openSettings==='function'&&openSettings('general')", completionHandler: nil) }
-    @objc private func newChatMenu() { showWindow(); webView.evaluateJavaScript("typeof newConversation==='function'&&newConversation()", completionHandler: nil) }
-    @objc private func zoomIn() { webView.pageZoom = min(2.0, webView.pageZoom + 0.1) }
-    @objc private func zoomOut() { webView.pageZoom = max(0.6, webView.pageZoom - 0.1) }
-    @objc private func zoomReset() { webView.pageZoom = 1.0 }
+    @objc private func openSettingsMenu() { showWindow(); guard webViewReady else { return }; webView.evaluateJavaScript("typeof openSettings==='function'&&openSettings('general')", completionHandler: nil) }
+    @objc private func checkForUpdatesMenu() {
+        showWindow()
+        guard webViewReady else {
+            let alert = NSAlert()
+            alert.messageText = "Workspace is still connecting"
+            alert.informativeText = "Wait a moment for the local G0DM0D3 runtime to finish connecting, then choose Check for Updates… again."
+            alert.beginSheetModal(for: window)
+            return
+        }
+        webView.evaluateJavaScript("typeof checkForUpdates==='function'&&checkForUpdates({openSettings:false,announce:true,openOnUpdate:true})", completionHandler: nil)
+    }
+    @objc private func newChatMenu() { showWindow(); guard webViewReady else { return }; webView.evaluateJavaScript("typeof newConversation==='function'&&newConversation()", completionHandler: nil) }
+    private static let pageZoomDefaultsKey = "G0DM0D3PageZoom"
+    private static func loadSavedZoom() -> CGFloat {
+        let saved = UserDefaults.standard.double(forKey: pageZoomDefaultsKey)
+        guard saved >= 0.6 && saved <= 2.0 else { return 1.0 }
+        return CGFloat((saved * 10.0).rounded() / 10.0)
+    }
+    private func applyZoom(_ next: CGFloat, resetPinch: Bool = false) {
+        let clamped = min(2.0, max(0.6, next))
+        let snapped = (clamped * 10.0).rounded() / 10.0
+        webView.pageZoom = snapped
+        if resetPinch { webView.magnification = 1.0 }
+        UserDefaults.standard.set(Double(snapped), forKey: Self.pageZoomDefaultsKey)
+        let pct = Int((snapped * 100.0).rounded())
+        let label = pct == 100 && resetPinch ? "Zoom 100% · Actual Size" : "Zoom \(pct)%"
+        if webViewReady {
+            webView.evaluateJavaScript("typeof toast==='function'&&toast('\(label)')", completionHandler: nil)
+        }
+    }
+    @objc private func zoomIn() { applyZoom(webView.pageZoom + 0.1) }
+    @objc private func zoomOut() { applyZoom(webView.pageZoom - 0.1) }
+    @objc private func zoomReset() { applyZoom(1.0, resetPinch: true) }
     @objc private func reload() {
         if !webView.isHidden { webView.reload() }
         else { webContentRestarts = 0; connect() }
     }
     @objc private func openBrowser() {
         do { NSWorkspace.shared.open(try launchURL()) }
-        catch { showError("The local session could not be opened", error.localizedDescription) }
+        catch {
+            if webViewReady {
+                let alert = NSAlert()
+                alert.messageText = "The local session could not be opened"
+                alert.informativeText = error.localizedDescription
+                alert.beginSheetModal(for: window)
+            } else {
+                showError("The local session could not be opened", error.localizedDescription)
+            }
+        }
     }
     @objc private func showAbout() {
         showWindow()
         let alert = NSAlert()
-        alert.messageText = "G0DM0D3 0.2.0"
-        alert.informativeText = "Local developer alpha\n\nNative AppKit/WKWebView client with a portable Node.js runtime. Ad-hoc signed, not notarized. Node 22.13+ is required. Project commands use an experimental macOS filesystem/network boundary; detached process cleanup is best effort.\n\nScripted fault checks and live model results are labeled separately."
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.8"
+        alert.messageText = "G0DM0D3 \(ver)"
+        alert.informativeText = "Local-first AI workspace & GODCODƎ coding harness\n\nNative AppKit/WKWebView client with self-contained Node.js 22 runtime, zero telemetry, zero npm dependencies, macOS Seatbelt command sandboxing, ACP v1 multi-harness coordination, Conclave, North Star AutoResearch, Brain 2.0, Live Browser 2.0, and HyperTuner.\n\nScripted fault checks and live model results are labeled separately."
         alert.beginSheetModal(for: window)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showWindow(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         quitting = true
+        dictation.cancel()
         connectionEpoch += 1
         guard let process = runtimeProcess, process.isRunning else { return .terminateNow }
+        // Close stdin pipe first to trigger --exit-on-stdin-eof alongside SIGTERM.
+        runtimeStdinPipe?.fileHandleForWriting.closeFile()
+        runtimeStdinPipe = nil
         // An attached server belongs to its original launcher and is left running.
         process.terminate()
         awaitTermination(process, attempts: 40)
@@ -875,6 +1158,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 }
 
 if CommandLine.arguments.dropFirst().first == "--provider-keychain" {
+    guard providerKeychainCallerIsBackend() else { exit(1) }
     exit(providerKeychain(CommandLine.arguments))
 }
 let app = NSApplication.shared

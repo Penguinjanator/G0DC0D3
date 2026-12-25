@@ -2,8 +2,11 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
-import { HttpProvider } from './providers.mjs';
-import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
+import { createProjectConnections } from './project-connections.mjs';
+import { HttpProvider, getHttpProviderCredential } from './providers-http.mjs';
+import { networkLocked, checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
+import { windowsDpapiKeychain } from './win-native.mjs';
+export { windowsDpapiKeychain };
 
 const profiles = {
   venice: { label: 'Venice', protocol: 'openai-chat', endpoint: 'https://api.venice.ai/api/v1', apiKeyEnv: 'VENICE_API_KEY', defaults: ['venice-uncensored-1-2'] },
@@ -74,14 +77,25 @@ const DIRECT_CATALOG_TTL_MS = 15 * 60 * 1000;
 const DIRECT_CATALOG_PROVIDERS = new Set(['openai', 'anthropic', 'xai', 'gemini', 'meta']);
 
 export function nativeKeychain(executable, dataDir) {
-  if (process.platform !== 'darwin' || !path.isAbsolute(executable)) throw new Error('Invalid native Keychain helper.');
+  if ((process.platform !== 'darwin' && process.platform !== 'win32') || !path.isAbsolute(executable)) throw new Error('Invalid native Keychain helper.');
   const scope = createHash('sha256').update(path.resolve(dataDir)).digest('hex');
   function request(operation, provider, value) {
     return new Promise((resolve, reject) => {
+      const childEnv = process.platform === 'win32'
+        ? {
+            G0D_DATA_DIR: path.resolve(dataDir),
+            SystemRoot: process.env.SystemRoot || 'C:\\Windows',
+            WINDIR: process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows',
+            USERPROFILE: process.env.USERPROFILE || '',
+            LOCALAPPDATA: process.env.LOCALAPPDATA || '',
+            APPDATA: process.env.APPDATA || '',
+          }
+        : { G0D_DATA_DIR: path.resolve(dataDir) };
+      const vaultLabel = process.platform === 'win32' ? 'Windows Credential Vault' : 'macOS Keychain';
       const child = execFile(executable, ['--provider-keychain', operation, scope + '.' + provider], {
-        env: {}, timeout: 120000, maxBuffer: 16384, encoding: 'utf8',
+        env: childEnv, timeout: 120000, maxBuffer: 65536, encoding: 'utf8', windowsHide: true,
       }, (error, output) => {
-        if (error) reject(new Error('macOS Keychain could not ' + operation + ' this provider key.'));
+        if (error) reject(new Error(`${vaultLabel} could not ${operation} this provider key. Open the native app and reconnect the provider if access was revoked.`));
         else resolve(output);
       });
       child.stdin.on('error', () => {}); // The exit status reports a refused or interrupted operation.
@@ -94,6 +108,7 @@ export function nativeKeychain(executable, dataDir) {
       return data ? JSON.parse(data) : null;
     },
     async write(provider, record) { await request('write', provider, JSON.stringify(record)); },
+    async delete(provider) { await request('delete', provider, ''); },
   };
 }
 
@@ -123,7 +138,7 @@ export function linuxSecretToolKeychain(dataDir, { binary } = {}) {
       assertProviderName(provider);
       return new Promise((resolve, reject) => {
         execFile(resolvedBinary, ['lookup', 'application', 'g0dm0d3', 'scope', scope, 'provider', provider], {
-          env: safeEnv, timeout: 15000, maxBuffer: 16384, encoding: 'utf8',
+          env: safeEnv, timeout: 15000, maxBuffer: 65536, encoding: 'utf8',
         }, (error, stdout) => {
           if (error) {
             if (error.code === 1) { resolve(null); return; } // Not found
@@ -137,12 +152,23 @@ export function linuxSecretToolKeychain(dataDir, { binary } = {}) {
         });
       });
     },
+    async delete(provider) {
+      assertProviderName(provider);
+      return new Promise((resolve, reject) => {
+        execFile(resolvedBinary, ['clear', 'application', 'g0dm0d3', 'scope', scope, 'provider', provider], {
+          env: safeEnv, timeout: 15000, maxBuffer: 65536, encoding: 'utf8',
+        }, error => {
+          if (error && error.code !== 1) reject(new Error('Linux keyring (secret-tool) could not remove this provider key.'));
+          else resolve();
+        });
+      });
+    },
     async write(provider, record) {
       assertProviderName(provider);
       return new Promise((resolve, reject) => {
         const label = `G0DM0D3 ${provider} API Key`;
         const child = execFile(resolvedBinary, ['store', `--label=${label}`, 'application', 'g0dm0d3', 'scope', scope, 'provider', provider], {
-          env: safeEnv, timeout: 15000, maxBuffer: 16384, encoding: 'utf8',
+          env: safeEnv, timeout: 15000, maxBuffer: 65536, encoding: 'utf8',
         }, error => {
           if (error) reject(new Error('Linux keyring (secret-tool) could not save this provider key.'));
           else resolve();
@@ -161,6 +187,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
   const savedModels = new Map();
   const savedKeys = new Map();
   const disabledProfiles = new Set();
+  const projectConnections = createProjectConnections({ profiles, savedKeys, disabledProfiles, providers, getHttpProviderCredential, fetchImpl });
   const catalogCache = new Map();
   const togglesFile = dataDir ? path.join(dataDir, 'provider-toggles.json') : null;
   let pending = Promise.resolve();
@@ -250,6 +277,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
     }
     if (record.key) {
       secrets.add(record.key);
+      if (savedKeys.get(provider) !== record.key) projectConnections.revoke(null, provider);
       savedKeys.set(provider, record.key);
     }
     savedModels.set(provider, record.models);
@@ -260,7 +288,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
         const record = await keychain.read(provider);
         if (record) install(provider, record, prepare(provider, record.key, record.models));
       } catch {
-        process.stderr.write('Godcode could not restore the ' + profiles[provider].label + ' connection from device keychain.\n');
+        process.stderr.write('Godcode could not restore the ' + profiles[provider].label + ' connection from the OS credential store.\n');
       }
     }
   }
@@ -285,6 +313,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
   }
   return {
     secrets,
+    projectConnections,
     isProviderDisabled(provider) {
       return disabledProfiles.has(provider);
     },
@@ -296,6 +325,10 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
         const hasEnv = Boolean(profile.apiKeyEnv && process.env[profile.apiKeyEnv]);
         if (!hasKey && !allModels.length && !hasEnv) continue;
         const models = allModels.length ? allModels : [...(savedModels.get(provider) ?? [])];
+        const rawKey = savedKeys.get(provider) || '';
+        const keyHint = rawKey
+          ? (rawKey.length >= 12 ? `••••${rawKey.slice(-4)}` : 'Saved')
+          : (hasEnv ? `env:${profile.apiKeyEnv}` : null);
         list.push({
           provider,
           label: profile.label,
@@ -303,6 +336,10 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
           modelCount: models.length,
           models,
           storage: hasKey ? (keychain ? 'keychain' : 'session') : 'env',
+          endpoint: profile.endpoint,
+          apiKeyEnv: profile.apiKeyEnv || null,
+          keyHint,
+          canRemoveKey: hasKey,
         });
       }
       return list;
@@ -315,7 +352,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
         const hasAny = savedKeys.has(provider) || profileModelsFromProviders(provider, { includeDisabled: true }).length > 0 || Boolean(profiles[provider].apiKeyEnv && process.env[profiles[provider].apiKeyEnv]);
         if (!hasAny) throw Object.assign(new Error(`${profiles[provider].label} is not connected yet.`), { status: 400 });
         if (body.enabled) disabledProfiles.delete(provider);
-        else disabledProfiles.add(provider);
+        else { disabledProfiles.add(provider); projectConnections.revoke(null, provider); }
         applyProfileEnabledState(provider);
         await saveToggles();
         return {
@@ -358,6 +395,42 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
       pending = operation.catch(() => {});
       return operation;
     },
+    disconnect(body) {
+      const operation = pending.then(async () => {
+        const provider = typeof body?.provider === 'string' ? body.provider.trim().toLowerCase() : '';
+        if (!Object.hasOwn(profiles, provider)) throw Object.assign(new Error(`Choose one of: ${Object.keys(profiles).join(', ')}.`), { status: 400 });
+        const profile = profiles[provider];
+        const hadSavedKey = savedKeys.has(provider);
+        if (!hadSavedKey) {
+          throw Object.assign(new Error(
+            profile.apiKeyEnv && process.env[profile.apiKeyEnv]
+              ? `${profile.label} is configured via environment variable ${profile.apiKeyEnv} and cannot be removed from Local Vault.`
+              : `${profile.label} does not have a saved API key to remove.`
+          ), { status: 400 });
+        }
+        if (keychain) await keychain.delete(provider);
+        projectConnections.revoke(null, provider);
+        savedKeys.delete(provider);
+        savedModels.delete(provider);
+        if (disabledProfiles.delete(provider)) await saveToggles();
+        const removed = [];
+        for (const [id, item] of [...providers.entries()]) {
+          if (matchesProfile(item, provider)) {
+            try { item?.close?.(); } catch {}
+            providers.delete(id);
+            removed.push(id);
+          }
+        }
+        // If an env var is also configured, restore env-backed defaults cleanly
+        if (profile.apiKeyEnv && process.env[profile.apiKeyEnv]) {
+          const envInstances = prepare(provider, null, profile.defaults, { useEnv: true });
+          for (const [id, instance] of envInstances) providers.set(id, instance);
+        }
+        return { provider, label: profile.label, removed, storage: keychain ? 'keychain' : 'session' };
+      });
+      pending = operation.catch(() => {});
+      return operation;
+    },
     addModels(body) {
       const operation = pending.then(async () => {
         const provider = typeof body?.provider === 'string' ? body.provider.trim().toLowerCase() : '';
@@ -374,6 +447,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
           const instances = prepare(provider, key, models);
           if (keychain) await keychain.write(provider, record);
           install(provider, record, instances);
+          applyProfileEnabledState(provider);
           const added = cleaned.map(m => provider + ':' + m.replaceAll('/', '-'));
           return { provider, added, registered: [...instances.keys()], storage: keychain ? 'keychain' : 'session' };
         }
@@ -384,6 +458,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
           for (const [id, instance] of instances) {
             if (!providers.has(id)) providers.set(id, instance);
           }
+          applyProfileEnabledState(provider);
           const added = cleaned.map(m => provider + ':' + m.replaceAll('/', '-'));
           return { provider, added, registered: models.map(m => provider + ':' + m.replaceAll('/', '-')), storage: 'env' };
         }
@@ -403,6 +478,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
             }
             added.push(id);
           }
+          applyProfileEnabledState(provider);
           const allModels = profileModelsFromProviders(provider);
           return { provider, added, registered: allModels.map(m => provider + ':' + m.replaceAll('/', '-')), storage: 'reference' };
         }
@@ -436,6 +512,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
             }
           }
           install(provider, record, instances);
+          applyProfileEnabledState(provider);
           return { provider, removed: [...toRemove], registered: [...instances.keys()], storage: keychain ? 'keychain' : 'session' };
         }
         const existing = profileModelsFromProviders(provider);
@@ -539,7 +616,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
       };
 
       const cached = catalogCache.get(provider);
-      if (privacy?.localOnly) {
+      if (networkLocked(privacy)) {
         const models = buildMerged(cached?.rows || []);
         onOutbound?.({
           providerId: `catalog:${provider}`,
@@ -660,9 +737,40 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
           signal: controller.signal,
         });
         if (!response.ok) {
+          await response.body?.cancel?.().catch(() => {});
           throw new Error(`${profile.label} models endpoint returned HTTP ${response.status}.`);
         }
-        const payload = await response.json();
+        const MAX_DIRECT_CATALOG_BYTES = 4 * 1024 * 1024;
+        let payload;
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader();
+          const chunks = [];
+          let total = 0;
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              total += value.byteLength;
+              if (total > MAX_DIRECT_CATALOG_BYTES) {
+                await reader.cancel().catch(() => {});
+                throw new Error(`${profile.label} models response exceeded 4 MiB.`);
+              }
+              chunks.push(Buffer.from(value));
+            }
+          } catch (readErr) {
+            await reader.cancel().catch(() => {});
+            throw readErr;
+          } finally {
+            try { reader.releaseLock(); } catch {}
+          }
+          payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } else {
+          const rawText = typeof response.text === 'function' ? await response.text() : JSON.stringify(await response.json());
+          if (Buffer.byteLength(rawText, 'utf8') > MAX_DIRECT_CATALOG_BYTES) {
+            throw new Error(`${profile.label} models response exceeded 4 MiB.`);
+          }
+          payload = JSON.parse(rawText);
+        }
         const rows = Array.isArray(payload?.data) ? payload.data : [];
         const fetchedAt = new Date().toISOString();
         catalogCache.set(provider, { rows, fetchedAt, expiresAt: Date.now() + DIRECT_CATALOG_TTL_MS });

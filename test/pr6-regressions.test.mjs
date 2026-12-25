@@ -49,24 +49,27 @@ test('OpenRouter quotes apply only to OpenRouter; incomplete prices remain unkno
 test('services scan only probes developer CLI versions, including in local-only mode', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-services-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const binary = path.join(dir, 'fake-cli'), log = path.join(dir, 'calls');
+  const log = path.join(dir, 'calls');
   await writeFile(log, '');
-  await writeFile(binary, `#!/usr/bin/env node
-require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2))+'\\n');
+  const scriptBody = `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2))+'\\n');
 console.log('test version 2.0.0');
-`, { mode: 0o755 });
+`;
+  const binary = path.join(dir, 'fake-cli');
+  const gitBinary = process.platform === 'win32' ? process.execPath : binary;
+  await writeFile(binary, `#!/usr/bin/env node\n${scriptBody}`, { mode: 0o755 });
   const status = createServiceStatus({ providers: new Map(), home: dir,
-    environment: { HOME: dir, PATH: process.env.PATH, G0D_GH_BINARY: binary, G0D_GIT_BINARY: binary, G0D_OLLAMA_BINARY: binary },
+    environment: { HOME: dir, PATH: process.env.PATH, G0D_GH_BINARY: binary, G0D_GIT_BINARY: gitBinary, G0D_OLLAMA_BINARY: binary },
     getPrivacy: () => ({ localOnly: true }),
     cliConnections: { status: async () => ({ connections: [{id:'codex-cli',name:'Codex',installed:true,ready:true,authenticated:true,enabled:false}] }) }
   });
   for (const refresh of [false, true]) {
     const result = await status.status({refresh});
     assert.equal(result.devtools.find(service => service.id === 'github-cli').authenticated, null);
+    assert.equal(result.devtools.find(service => service.id === 'git-cli').installed, true);
     assert.equal(result.subscriptions[0].enabled, false);
     assert.equal(result.subscriptions[0].statusLabel, 'Signed in · not added');
   }
   const calls = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, process.platform === 'win32' ? 4 : 6);
   assert.ok(calls.every(args => args.length === 1 && args[0] === '--version'), 'no implicit gh auth status network call');
 });

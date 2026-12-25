@@ -1,8 +1,8 @@
 const fault = (code, message) => Object.assign(new Error(message), { code });
-export const parameterBounds = { temperature: [0, 2], top_p: [0, 1], max_tokens: [1, 200000], frequency_penalty: [-2, 2], presence_penalty: [-2, 2], seed: [0, 2147483647], top_k: [0, 1000], min_p: [0, 1] };
+export const parameterBounds = { temperature: [0, 2], top_p: [0, 1], max_tokens: [1, 200000], frequency_penalty: [-2, 2], presence_penalty: [-2, 2], repetition_penalty: [0.5, 2], seed: [0, 2147483647], top_k: [0, 1000], min_p: [0, 1] };
 
 const PROTOCOL_SUPPORTED_PARAMS = {
-  'openai-chat': new Set(['temperature', 'top_p', 'max_tokens', 'frequency_penalty', 'presence_penalty', 'seed', 'top_k', 'min_p']),
+  'openai-chat': new Set(['temperature', 'top_p', 'max_tokens', 'frequency_penalty', 'presence_penalty', 'repetition_penalty', 'seed', 'top_k', 'min_p']),
   'openai-responses': new Set(['temperature', 'top_p', 'max_tokens']),
   anthropic: new Set(['temperature', 'top_p', 'max_tokens']),
 };
@@ -16,12 +16,20 @@ export function parameterLimits(provider) {
     const appRange = ['max_tokens','seed','top_k'].includes(key);
     const effectiveMax = key === 'temperature' && protocol === 'anthropic' ? Math.min(maximum, 1) : maximum;
     const field = { min:minimum, max:effectiveMax, minSource:appRange ? 'app' : 'api', maxSource:appRange ? 'app' : 'api', supported:Boolean(protoAllowed?.has(key)) };
-    if (['top_k','min_p'].includes(key) && provider?.baseUrl !== 'https://api.venice.ai/api/v1') field.supported = false;
+    const supportsExtendedSampling = provider?.baseUrl === 'https://api.venice.ai/api/v1' || provider?.tier === 'local' || /^(?:local|ollama):/.test(String(provider?.id || ''));
+    const supportsRepetitionPenalty = supportsExtendedSampling || provider?.baseUrl === 'https://openrouter.ai/api/v1';
+    if (['top_k','min_p'].includes(key) && !supportsExtendedSampling) field.supported = false;
+    if (key === 'repetition_penalty' && !supportsRepetitionPenalty) field.supported = false;
     const constraint = metadata?.constraints?.[key];
     if (constraint && (!Number.isFinite(constraint.min) || !Number.isFinite(constraint.max) || constraint.min <= constraint.max)) {
       if (Number.isFinite(constraint.min) && constraint.min >= minimum && constraint.min <= effectiveMax) { field.min = constraint.min; field.minSource = 'model'; }
       if (Number.isFinite(constraint.max) && constraint.max <= effectiveMax && constraint.max >= field.min) { field.max = constraint.max; field.maxSource = 'model'; }
       if (Number.isFinite(constraint.default) && constraint.default >= field.min && constraint.default <= field.max) { field.default = constraint.default; field.defaultSource = 'model'; }
+    }
+    const providerDefault = provider?.defaultParameters?.[key];
+    if (field.default === undefined && Number.isFinite(Number(providerDefault)) && Number(providerDefault) >= field.min && Number(providerDefault) <= field.max) {
+      field.default = Number(providerDefault);
+      field.defaultSource = 'model';
     }
     // Live Venice checks (2026-11-24): GLM rejects seed 0 with HTTP 400,
     // while the identical request with seed 1 succeeds. The catalog omits
@@ -74,8 +82,12 @@ export function parametersFor(provider, input) {
   if (!Object.hasOwn(PROTOCOL_SUPPORTED_PARAMS, protocol)) {
     throw fault('UNSUPPORTED_PARAMETERS', 'These sampling controls require an API model (OpenAI, Anthropic, OpenRouter, Venice, Gemini, or local). CLI subscriptions use the Effort control and subscription settings instead.');
   }
-  if (('top_k' in parameters || 'min_p' in parameters) && provider.baseUrl !== 'https://api.venice.ai/api/v1')
+  const supportsExtendedSampling = provider.baseUrl === 'https://api.venice.ai/api/v1' || provider.tier === 'local' || /^(?:local|ollama):/.test(String(provider.id || ''));
+  const supportsRepetitionPenalty = supportsExtendedSampling || provider.baseUrl === 'https://openrouter.ai/api/v1';
+  if (('top_k' in parameters || 'min_p' in parameters) && !supportsExtendedSampling)
     throw fault('UNSUPPORTED_PARAMETERS', 'Top k and min p require a Venice connection.');
+  if ('repetition_penalty' in parameters && !supportsRepetitionPenalty)
+    throw fault('UNSUPPORTED_PARAMETERS', 'Repetition penalty requires a Venice, OpenRouter, or local connection.');
   const limits = parameterLimits(provider).fields;
   for (const [key, value] of Object.entries(parameters)) {
     if (!limits[key]?.supported) {
@@ -91,10 +103,43 @@ export function parametersFor(provider, input) {
   return parameters;
 }
 
+/**
+ * Deactivate sampling keys unsupported by the target provider set (e.g. when switching
+ * from an API model with temperature set to a CLI subscription) and clamp supported
+ * numeric values into the intersected bounds rather than blocking Send.
+ */
+export function sanitizeParametersForProviders(providers = [], input = {}) {
+  const parameters = modelParameters(input);
+  const keys = Object.keys(parameters);
+  if (!keys.length) return { generation: {}, deactivated: [], adjusted: [] };
+  const list = (Array.isArray(providers) ? providers : [providers]).filter(Boolean);
+  if (!list.length) return { generation: parameters, deactivated: [], adjusted: [] };
+  const intersected = intersectParameterLimits(list.map(p => parameterLimits(p)));
+  const generation = {};
+  const deactivated = [];
+  const adjusted = [];
+  for (const [key, value] of Object.entries(parameters)) {
+    const field = intersected[key];
+    if (!field?.supported) {
+      deactivated.push(key);
+      continue;
+    }
+    let nextVal = value;
+    if (nextVal < field.min) nextVal = field.min;
+    if (nextVal > field.max) nextVal = field.max;
+    if (['max_tokens', 'seed', 'top_k'].includes(key)) nextVal = Math.round(nextVal);
+    if (nextVal !== value) adjusted.push({ key, from: value, to: nextVal });
+    generation[key] = nextVal;
+  }
+  return { generation, deactivated, adjusted };
+}
+
 // The immutable event ledger keeps every revision. Only the active branch is
 // included in the transcript, model context and subsequent build requests.
+export function isHistoryEventActive(task, seq) {
+  return !(task?.historyExclusions || []).some(([start, end]) => seq >= start && seq <= end);
+}
 export function activeHistory(task, events) {
-  const ranges = task?.historyExclusions || [];
-  return (Array.isArray(events) ? events : []).filter(event => event && !ranges.some(([start, end]) => event.seq >= start && event.seq <= end))
+  return (Array.isArray(events) ? events : []).filter(event => event && isHistoryEventActive(task, event.seq))
     .map(event => event.type === 'conversation.rewound' ? { ...event, data: { messageId: event.data?.messageId, filesRestored: false } } : event);
 }

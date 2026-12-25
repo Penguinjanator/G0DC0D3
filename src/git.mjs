@@ -1,30 +1,109 @@
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { falseCommandPath, nullDevicePath, pathsEqual, requireGitBinary } from './win-native.mjs';
 
-const GIT = '/usr/bin/git';
+const NULL_DEV = nullDevicePath();
+const FALSE_CMD = falseCommandPath();
 const MAX_OUTPUT = 32768;
 const MAX_BUFFER = 4 * 1024 * 1024;
-const SAFE_GIT_FLAGS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgsign=false'];
+export const SAFE_GIT_FLAGS = [
+  '-c', `core.hooksPath=${NULL_DEV}`,
+  '-c', 'core.fsmonitor=false',
+  '-c', 'commit.gpgsign=false',
+  '-c', 'core.pager=cat',
+  '-c', 'diff.external=',
+  '-c', `core.attributesfile=${NULL_DEV}`,
+  '-c', `core.sshCommand=${FALSE_CMD}`,
+];
 
-function run(args, { cwd, timeout = 5000 } = {}) {
+export function sanitizedGitEnv(extra = {}) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GIT_')) delete env[key];
+  }
+  return { ...env, ...extra };
+}
+
+export async function neutralizeRepoGitConfigFlags(repoRoot) {
+  const extra = [];
+  if (!repoRoot) return extra;
+  const dotGit = path.join(repoRoot, '.git');
+  try {
+    await fs.lstat(dotGit);
+  } catch {
+    return extra;
+  }
+  const ceiling = path.dirname(path.resolve(repoRoot));
+  const raw = await new Promise((resolve, reject) => {
+    execFile(requireGitBinary(repoRoot), [...SAFE_GIT_FLAGS, 'config', '--includes', '--list', '--null'], {
+      cwd: repoRoot,
+      timeout: 4000,
+      maxBuffer: MAX_BUFFER,
+      env: sanitizedGitEnv({
+        GIT_CEILING_DIRECTORIES: ceiling,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: NULL_DEV,
+        GIT_TERMINAL_PROMPT: '0',
+      }),
+    }, (error, stdout, stderr) => {
+      if (error) { error.stderr = stderr; reject(error); }
+      else resolve(stdout);
+    });
+  }).catch(err => {
+    throw Object.assign(new Error(`Unable to inspect repository git config safely: ${err?.message || 'config error'}`), { code: 'GIT_UNSAFE_CONFIG' });
+  });
+  const filterNames = new Set();
+  const diffNames = new Set();
+  for (const record of String(raw || '').split('\0')) {
+    if (!record) continue;
+    const nl = record.indexOf('\n');
+    const key = nl >= 0 ? record.slice(0, nl) : record;
+    const val = nl >= 0 ? record.slice(nl + 1) : '';
+    const lowerKey = key.toLowerCase();
+    if (lowerKey === 'core.worktree' && val.trim()) {
+      throw Object.assign(new Error('Repository git config sets core.worktree, which is blocked for workspace safety.'), { code: 'GIT_UNSAFE_CONFIG' });
+    }
+    const fm = /^filter\.(.+)\.(clean|smudge|process|required)$/i.exec(key);
+    if (fm && fm[1]) filterNames.add(fm[1]);
+    const dm = /^diff\.(.+)\.(textconv|command)$/i.exec(key);
+    if (dm && dm[1]) diffNames.add(dm[1]);
+  }
+  for (const name of filterNames) {
+    if (/[=\r\n\0]/.test(name)) {
+      throw Object.assign(new Error('Repository git config contains an un-neutralizable filter subsection name.'), { code: 'GIT_UNSAFE_CONFIG' });
+    }
+    extra.push('-c', `filter.${name}.clean=`, '-c', `filter.${name}.smudge=`, '-c', `filter.${name}.process=`, '-c', `filter.${name}.required=false`);
+  }
+  for (const name of diffNames) {
+    if (/[=\r\n\0]/.test(name)) {
+      throw Object.assign(new Error('Repository git config contains an un-neutralizable diff subsection name.'), { code: 'GIT_UNSAFE_CONFIG' });
+    }
+    extra.push('-c', `diff.${name}.textconv=`, '-c', `diff.${name}.command=`);
+  }
+  return extra;
+}
+
+/** @param {string[]} args @param {{cwd?: string, timeout?: number}} [options] */
+async function run(args, { cwd, timeout = 5000 } = {}) {
+  const gitBinary = requireGitBinary(cwd);
+  const extraFlags = cwd ? await neutralizeRepoGitConfigFlags(cwd) : [];
   return new Promise((resolve, reject) => {
     const ceiling = cwd ? path.dirname(path.resolve(cwd)) : undefined;
-    execFile(GIT, [...SAFE_GIT_FLAGS, ...args], {
+    execFile(gitBinary, [...SAFE_GIT_FLAGS, ...extraFlags, ...args], {
       cwd,
       timeout,
       maxBuffer: MAX_BUFFER,
-      env: {
-        ...process.env,
+      env: sanitizedGitEnv({
         ...(ceiling ? { GIT_CEILING_DIRECTORIES: ceiling } : {}),
         GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_GLOBAL: NULL_DEV,
         GIT_TERMINAL_PROMPT: '0',
         GIT_AUTHOR_NAME: 'g0dc0d3',
         GIT_AUTHOR_EMAIL: 'g0dc0d3@local',
         GIT_COMMITTER_NAME: 'g0dc0d3',
-        GIT_COMMITTER_EMAIL: 'g0dc0d3@local'
-      }
+        GIT_COMMITTER_EMAIL: 'g0dc0d3@local',
+      }),
     }, (error, stdout, stderr) => {
       if (error) { error.stderr = stderr; reject(error); }
       else resolve(stdout);
@@ -59,7 +138,7 @@ export async function gitAutoCommit(workspace, message = 'auto') {
 export async function gitDiff(workspace, { staged = false } = {}) {
   try {
     if (!await hasGit(workspace)) return '';
-    const args = ['diff', '--no-ext-diff', '--stat', '--patch'];
+    const args = ['diff', '--no-ext-diff', '--no-textconv', '--stat', '--patch'];
     if (staged) args.push('--cached');
     else if (await hasHead(workspace)) args.push('HEAD');
     const output = await run(args, { cwd: workspace, timeout: 10000 });
@@ -78,7 +157,7 @@ export async function gitLog(workspace, { limit = 20 } = {}) {
 export async function gitDiffSummary(workspace) {
   try {
     if (!await hasGit(workspace)) return '';
-    const args = ['diff', '--no-ext-diff', '--stat'];
+    const args = ['diff', '--no-ext-diff', '--no-textconv', '--stat'];
     if (await hasHead(workspace)) args.push('HEAD');
     const output = await run(args, { cwd: workspace, timeout: 5000 });
     return output.slice(0, 4096);
@@ -97,8 +176,11 @@ export async function gitCommit(workspace, { message = 'commit' } = {}) {
 
 export async function hasGit(workspace) {
   try {
-    await fs.access(path.join(workspace, '.git'));
-    return true;
+    const wsReal = await fs.realpath(workspace);
+    const gitDir = path.join(wsReal, '.git');
+    const st = await fs.lstat(gitDir);
+    if (st.isSymbolicLink() || !st.isDirectory()) return false;
+    return pathsEqual(await fs.realpath(gitDir), gitDir);
   } catch { return false; }
 }
 
@@ -116,6 +198,15 @@ export async function gitCheckpoints(workspace, { limit = 25 } = {}) {
       })
       .filter(item => item.hash);
   } catch { return []; }
+}
+
+// Only read an automatic turn that belongs to this workspace's recent history.
+export async function gitTurnDiff(workspace, hash) {
+  if (!/^[0-9a-f]{40}$/.test(hash) ||
+      !(await gitCheckpoints(workspace)).some(cp => cp.hash === hash && /^turn \d+ \[/.test(cp.subject)))
+    throw Object.assign(new Error('Choose a recent edit turn.'), { status: 409 });
+  const patch = await run(['diff','--no-ext-diff','--no-textconv','--no-color', hash + '^', hash, '--'], { cwd: workspace });
+  return { hash, patch };
 }
 
 export async function gitRewind(workspace, stepsOrOptions = 1) {
@@ -140,7 +231,10 @@ export async function gitRewind(workspace, stepsOrOptions = 1) {
     }
     const target = matches[0];
     if (target.idx === 0) {
-      throw Object.assign(new Error('Workspace is already at this checkpoint.'), { code: 'INVALID_REWIND' });
+      const dirty = (await run(['status', '--porcelain'], { cwd: workspace, timeout: 5000 })).trim();
+      if (!dirty) {
+        throw Object.assign(new Error('Workspace is already at this checkpoint.'), { code: 'INVALID_REWIND' });
+      }
     }
     const fromHash = (await run(['rev-parse', '--short', 'HEAD'], { cwd: workspace, timeout: 5000 })).trim();
     await run(['reset', '--hard', target.hash], { cwd: workspace, timeout: 10000 });
@@ -156,7 +250,7 @@ export async function gitRewind(workspace, stepsOrOptions = 1) {
   if (!await hasGit(workspace) || !await hasHead(workspace)) {
     throw Object.assign(new Error('No git history in this workspace.'), { code: 'NO_GIT_HISTORY' });
   }
-  const countText = await run(['rev-list', '--count', 'HEAD'], { cwd: workspace, timeout: 5000 });
+  const countText = await run(['rev-list', '--first-parent', '--count', 'HEAD'], { cwd: workspace, timeout: 5000 });
   const count = Number(countText.trim());
   if (!Number.isInteger(count) || count <= 1 || steps >= count) {
     throw Object.assign(new Error('Cannot rewind past the initial workspace commit.'), { code: 'REWIND_LIMIT' });

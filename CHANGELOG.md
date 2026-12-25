@@ -1,0 +1,127 @@
+# Changelog
+
+All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
+
+## 0.4.8 (unreleased)
+
+- Import workspace history and schedules from other coding assistants for review.
+- Browse code, review changes and run checks in the coding workspace.
+- Explain pending approvals with Overseer and make shell network access easier to configure.
+- Keep large projects usable when a workspace snapshot reaches its limit.
+
+## [0.4.7](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.7) — 2026-12-19
+
+- Review changes, run saved checks and apply files separately. A stale request leaves the previous results intact.
+- Discover tools as needed and show which shell commands need approval. Interrupted steps stay paused after review.
+- Keep an early reference such as a project ID or codename through repeated chat summaries.
+- Keep toolbar hints visible when hovering or using the keyboard.
+- Add **Moon** to the home dashboard for the current phase, estimated illumination and next full moon. It works offline.
+- Refresh the home screenshots and add Windows downloads to [godcode.gg](https://godcode.gg).
+
+## [0.4.6](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.6) — 2026-12-17
+
+- Attach videos up to 1 GiB each on compatible Venice models. Godmode compresses large clips locally and shows the prepared size before sending.
+- Keep preview controls on one row. Choose a device from the picker and find exports, Console and Auto-QA under More.
+- Find Conclave in the sidebar or in the header when the sidebar is hidden. Keep clicks and keyboard focus intact while models refresh.
+- Distinguish Split view from the right panel and show toolbar labels on hover or keyboard focus.
+
+## [0.4.5](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.5) — 2026-12-16
+
+- Make update progress, verification and recovery clear. On ad-hoc Mac builds, **Show in Finder** reveals the verified app for manual replacement. Report a running older version when it prevents launch.
+- Search and select Venice models from Settings or the chat picker. Retry a failed catalog load and choose an outage backup separately.
+- Attach original audio and video to compatible Venice models. Increase limits for large documents, PDFs and images and show when a document is excerpted.
+- Improve compact layouts and controls across Settings, setup, Conclave, Loops and chat.
+
+## [0.4.4](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.4) — 2026-12-15
+
+- Keep the browser close button in view as you resize the panel or window. Reset Layout now restores the browser width too.
+- Add Private mode to the top bar. It limits routing to the built-in local engine and eligible Venice Private models, pauses active work and clears connected app controls when enabled.
+- Group Settings into five everyday sections plus Advanced. Search opens folded controls, and Godmode scans for chat history only when you open Import.
+- Add suggested project checks, direct harness messaging and on-demand plan balances where supported.
+
+- Show local harnesses in Conclave before a project is attached. Keep session access separate from discovery.
+- Improve automatic model routing, reasoning effort labels, Conclave Race and artifact previews.
+- Keep project scripts and test runners under Overseer review in Auto. Remove blanket approval for ripgrep commands.
+- Resolve the version and Apple signing requirements before running release tests. Ad-hoc Mac builds require explicit opt-in and are not notarized.
+- Check long-form benchmarks against the original task, required paths and executable checks. Report independent judge scores separately from execution time.
+- Scan each local model folder independently, group large split GGUF files and make the full list searchable.
+
+## [0.4.1](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.1) — 2026-12-11
+
+- Updated the Windows sandbox and launcher, added context density controls and improved browser startup checks.
+- The [release run](https://github.com/elder-plinius/G0DC0D3/actions/runs/48845811585/attempts/2) published both Mac packages with ad-hoc signatures and without notarization. GitHub marked this version stable despite the development-build notice.
+
+## [0.4.0](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.0) — 2026-12-09
+
+The macOS packages for this release were signed ad hoc. GitHub marked the release stable despite the development-build notice in its release notes.
+
+## [0.3.9] — 2026-12-07
+
+### Added
+- **4-Tier Context Density & SOTA Deep Recall**: Replaced the binary Memory toggle with a 4-tier Context Density popover (`Clean`, `Minimal`, `Memory`, `Deep`) featuring tier-aware prompt/native-replay/catalog budgets (up to 24 memories / 10k chars + 10 projects + 15 session digests in Deep Recall), MMR-style lexical diversity deduplication, pinned-first ordering, episodic backfill gating, and ≤25% small-window byte-budget shedding.
+- **HyperTuner 3-Decimal (`0.001`) Continuous Precision**: Posterior-weighted continuous local interpolation across adjacent arms on exploit + bounded continuous micro-perturbation on explore/retry, plus `.001` slider precision in Model Controls.
+- **Monochrome Precision Temperature Fader & Params Shortcut**: Dieter Rams–style `3px` monochrome vertical temperature fader inside `#model-picker` with tabular 3-decimal readout, live model-range clamping (`0–1` Anthropic / `0–2` OpenAI/Venice/Local / `Lock` for reasoning-locked models), drag/scroll/keyboard (`Shift` for `0.001`), 1-click `Auto` reset, and a `Params` footer shortcut with live override count.
+- **README & Site Refresh**: Updated `README.md` for `v0.3.9` with a fresh dark Obsidian blank home screen screenshot (`docs/screenshots/godmode-dark.png` and `site/public/assets/godmode-dark.png`).
+
+### Fixed
+- After a first Homebrew install exits with an error, a separately pinned llama-server can run if both the expected executable path and the `llama.cpp` Cellar rack were confirmed absent before and after the attempt and are still absent at startup. An unlinked keg or uncertain install state blocks this recovery. If cancellation races with writing a confirmed-absence record, the pending marker is preserved and any retained record still requires both paths to be absent at startup.
+
+## [0.3.8] — 2026-12-07
+
+### Added
+- **Unified Context & Per-Chat Clean Slate Toggle**: Per-chat `Memory` / `Clean slate` switch in the composer; Unified Context injects active projects and recent chats, while Clean Slate strictly strips memories, cross-chat context, auto-learning, and `memory.*` tools for clean red-teaming & benchmarking.
+- **Expanded Overwatch Security Sweeps & Forensics**: Added 3 read-only audit phases (MCP/skills config integrity, SSH/credential permissions & unignored `.env` detection, shell profile & cron persistence audit), expandable past-run reports inside the widened Overseer popover, unread badges, and 1-click **Ask model** triage.
+- **DreamLab Local & Cloud Upgrades**: Stack-agnostic local hardware discovery (prioritizing loaded models across Ollama, LM Studio, MLX, llama.cpp, vLLM, and custom endpoints), Dreamer Model selector matching chat model priority order, and stackable `GODMODƎ` + `Ultra-Plinian` toggles.
+- **Anytime Model Queuing**: Switch models mid-turn without waiting for active tool calls or replies to drain; queued model applies cleanly on the next message.
+
+### Fixed
+- **AI Screened (Overseer) Permissions**: Fixed 60–120s silent hangs on CLI/reasoning Overseers via interactive timeouts (`12s` HTTP / `18s` CLI), `1024`-token reasoning budgets, `<think>` stripping, live screening status, and subagent `auto` risk judging.
+- **New Chat Navigation & Split View**: Fixed `renderEmpty()` early-return bug, `startConversation()`/`refresh()` race, Split View follow-up HTTP 400 (`mode` vs `delivery`), Split View live SSE streaming, and automatic Split View dismissal on New Chat / task switch.
+- **Core Reliability & Pre-Launch Hardening**: Fixed dual Steering+Queued timeline rendering, local Whisper final-pass error reporting, `AcpHarnessProvider.draft()` subprocess cleanup, local/high-effort SSE idle timeouts, OpenAI-Chat multi-tool `index: 0` argument corruption, Visualizer `open()` race, Linux case-only `repo.move` crash reconciliation, `buildCommit` stamping in packaged releases, and extracted `public/visualizer.js`.
+
+## [0.3.7] — 2026-12-06
+
+### Fixed
+
+- Managed llama-server no longer starts after an interrupted or unverified install. Use **Repair Engine (Homebrew)** to refresh its executable receipt, or connect a separate local provider without changing the receipt. To select a separate executable with managed state present, set `G0D_LLAMA_SERVER` and its trusted `G0D_LLAMA_SERVER_SHA256`; status and launch check the override. If the managed receipt is unreadable, direct launch is blocked because an override may alias the managed executable; repair the engine or connect a separate provider instead. A missing, whitespace-only, or incorrectly padded executable path in a nonempty `G0D_LLAMA_SERVER` configuration reports an error instead of silently selecting another binary. Status checks both managed and external pins and reuses a verification result only while file identity is unchanged; launch always rechecks. An unfinished first install records the expected Homebrew executable path before install; only a pinned override that can be shown to be a different file is allowed without a receipt. If separation cannot be established, repair the engine or connect another local provider. External launch failures remain visible. Missing Homebrew no longer leaves the engine in an error state.
+- Completion progress now uses observed workspace paths and current snapshot/contract-bound verification. Deleted or renamed deliverables, stale checks, and arbitrary successful shell commands no longer retain test or delivery credit. Observation caches expire when operations, task epochs, or requirements change and stay outside model context budgeting.
+- Web search distinguishes provider challenges, throttling, oversized responses, and unrecognized pages from recognized empty results. Empty searches no longer instruct agents to abandon needed research.
+- Build identity resolves Git worktree administrative directories and shared loose/packed refs.
+
+- **Clickable chat choices:** clearer `ui.ask` guidance, explicit selections, accessible question groups, and mutually exclusive single-choice/custom answers. Multi-select questions support both offered choices and custom text. Incomplete submissions remain disabled; Skip records no answer.
+- **Durable question answers:** validate active question IDs and offered choices before accepting a response; save the tool result and clear the pending question atomically. Custom text stays separate from selected options.
+
+See [the reliability implementation plan](docs/RELIABILITY-PASS.md) for the implemented boundaries and remaining architecture work.
+
+## [0.3.6] — 2026-11-30
+
+### Added
+- **Conversation Autopilot & Overseer Twin**:
+  - Timed autonomous self-prompting per conversation with milestone completion, optional stop command (stripped for agent-triggered calls), max-turn cap, cooldowns, and auto-pause on human message.
+  - Right-click sidebar menu with prominent `Put on Autopilot…` + 1-click `1h / 2h / 6h / 12h` quick-start chips, plus `···` chat toolbar entry and 304-proof live countdown banner.
+  - `Settings → Autonomy → Default Autopilot to Overseer Twin` & default duration (`GET`/`PATCH /api/autopilot/settings`), preserving automatic Twin profile fallback until explicitly overridden.
+- **9 Overnight Dream Presets**:
+  - Expanded Loops → Dreams from 4 to 9 presets in a 3×3 grid (`Free Roam`, `Improve App`, `Hunt Bugs & Security`, `Deep Research`, `Math / Theorem`, `Red Team & Stress`, `Refactor & Simplify`, `Creative Lab`, `Knowledge Synth`) with tailored `cycleDirective`s and live descriptions.
+  - Enforced `maxBudgetUsd` spend caps and pause/resume-persistent `maxHours` (`elapsedMs`) tracking in `DreamManager`, with `0o600` persistence for `dreams.json`.
+- **Unified Calm Spine & Voice Dictation 2.0**:
+  - Unified collapsible activity spine grouping tool calls, thinking traces, and `overseer.judged` checks.
+  - Native macOS Speech/NaturalLanguage dictation with word-boundary wake-word guards, 48s graceful rotation, AirPods route debouncing, and airgap on-device mode.
+
+### Fixed
+- **Recovery & Routing**:
+  - Venice/catalog models hitting `NO_PROGRESS` (read-loop or tool-error stall) now auto-rotate to a different-family fallback model, reset `stallSignature`, and tailor recovery guidance.
+  - Overseer `adviseUnblock()` reframes now update the active follow-up message on multi-turn conversations instead of overwriting the initial `objective`.
+  - Fixed single-model non-catalog `CONTENT_RESTRICTION` reframe off-by-one (`<= maxAttempts`) and catalog `declinedProviders` reset + `recovery.started` telemetry parity.
+- **Autopilot & Accessibility**:
+  - Fixed `autopilot-ui.js` overriding backend `hasReadyTwinProfile` fallback with `useTwin: false` before an explicit preference is saved.
+  - Added round-robin cursor to `AutopilotManager.tick()` so >4 active threads never starve.
+  - Added full WAI-ARIA keyboard navigation (`ArrowDown`/`ArrowUp`/`Home`/`End`/`Tab`) to `.task-row-menu`, `role="menuitem"` on quick-start chips, `aria-pressed` on Dream preset/pace/cycles controls, and theme-tokenized danger/focus-visible styles.
+- **Native macOS & Modularity**:
+  - Added `-framework NaturalLanguage` to `scripts/package-macos.sh`, reset `webContentRestarts` on successful WebKit load in `native/main.swift`, and fail-closed `IOPlatformUUID` key derivation in `native/ProviderKeychain.swift`.
+  - Modularized backend (`src/*.mjs` all <2K LOC) and frontend (`public/*.js` all <2.5K LOC) with O(1) `/api/state` fingerprint caching and zero inline `style=` CSP compliance.
+
+## [0.3.3 – 0.3.5] — 2026-11-24 to 2026-11-29
+- **Loops & Overnight Dreams** (Local-Only `$0` hardware advisor + `caffeinate` integration), **North Star AutoResearch**, **Memory & Data Command Center** (inline edit, pin/mute, capture policy, bulk actions), **Master Model Brands**, **SQLite `task_snapshots` split & O(1) `/api/state` ETag/304 cache**, **Anthropic/OpenAI native multi-turn prefix-stable replay**, and **300 KiB / 2,500-file repo scalability hardening**.
+
+## [0.3.2] — 2026-11-20
+- Initial public release of **Conclave 2.0**, **ACP v1** multi-harness coordination, **HyperTuner** Empirical-Bayes layer, **◈ Visualize** sandboxed sidecar dashboards, **Live Browser 2.0** CDP mirror with Human Takeover, **Brain 2.0** FTS5 + vector memory, and **System Lab**.

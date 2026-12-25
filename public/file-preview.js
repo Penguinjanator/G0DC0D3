@@ -61,29 +61,24 @@ function tabularPreview(text, delimiter) {
 function richDocument(name) {
   return /\.(?:md|markdown|html?|csv|tsv|json)$/i.test(name);
 }
-function renderDocumentPreview(pane, name, source) {
+function renderDocumentPreview(pane, name, source, { full = false } = {}) {
   const extension = name.split('.').pop().toLowerCase();
-  const text = source.slice(0, 160000);
+  const MAX_PREVIEW_CHARS = 1048576;
+  const text = full ? source : source.slice(0, MAX_PREVIEW_CHARS);
   if (['md', 'markdown'].includes(extension)) {
-    const sections = text.split(/(```[\s\S]*?(?:```|$))/g);
-    pane.innerHTML = sections
-      .map((section) => {
-        if (!section.startsWith('```')) return messageMarkdown(section);
-        const match = /^```([^\n]*)\n([\s\S]*?)(?:```$|$)/.exec(section);
-        return match
-          ? '<pre><code>' + highlightCode(match[2], match[1].trim()) + '</code></pre>'
-          : messageEscape(section);
-      })
-      .join('');
+    pane.innerHTML = formatMessageBody(text, true, { cache: false, fileCards: false });
   } else if (extension === 'csv' || extension === 'tsv') {
     pane.innerHTML = tabularPreview(text, extension === 'tsv' ? '\t' : ',');
   } else if (extension === 'html' || extension === 'htm') {
     const frame = document.createElement('iframe');
     frame.sandbox = '';
     frame.title = 'Preview of ' + name;
-    frame.srcdoc =
-      '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; style-src &apos;unsafe-inline&apos;; img-src data:">' +
-      text;
+    const cspMeta = '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; style-src &apos;unsafe-inline&apos;; img-src data:">';
+    // Walk only past leading BOM/whitespace/comments/doctype/<html>/<head> so comments like <!-- <head> --> cannot neutralize CSP.
+    frame.srcdoc = text.replace(
+      /^\uFEFF?(?:(?:\s|<!--[\s\S]*?-->)*(?:<!doctype\b[^>]*>))?(?:(?:\s|<!--[\s\S]*?-->)*<html\b[^>]*>)?(?:(?:\s|<!--[\s\S]*?-->)*<head\b[^>]*>)?/i,
+      match => match + cspMeta,
+    );
     pane.replaceChildren(frame);
   } else {
     const pre = document.createElement('pre');
@@ -107,7 +102,7 @@ function renderDocumentPreview(pane, name, source) {
       : baseName === 'cmakelists.txt' ? 'cmake'
       : baseName.startsWith('.env') ? 'env'
       : extension;
-    const language = (typeof normalizeCodeLanguage === 'function' ? normalizeCodeLanguage(rawLang) : null) || fallbackAliases[rawLang] || rawLang;
+    const language = (typeof normalizeCodeLanguage === 'function' ? normalizeCodeLanguage(rawLang) : null) || (Object.hasOwn(fallbackAliases, rawLang) ? fallbackAliases[rawLang] : null) || rawLang;
     let content = text;
     if (extension === 'json') {
       pre.tabIndex = 0;
@@ -119,13 +114,49 @@ function renderDocumentPreview(pane, name, source) {
         content = JSON.stringify(JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text), null, 2);
       } catch {}
     }
-    if (window.hljs?.getLanguage(language)) pre.innerHTML = highlightCode(content, language);
+    if (content.length <= 250000 && window.hljs?.getLanguage(language)) pre.innerHTML = highlightCode(content, language);
     else pre.textContent = content;
     pane.replaceChildren(pre);
   }
-  if (source.length > text.length) {
+  if (!full && source.length > text.length) {
     const note = document.createElement('small');
-    note.textContent = 'Preview limited to 160,000 characters.';
+    note.textContent = `Showing first ${MAX_PREVIEW_CHARS.toLocaleString()} of ${source.length.toLocaleString()} characters. `;
+    const expandBtn = document.createElement('button');
+    expandBtn.type = 'button';
+    expandBtn.className = 'button button-quiet';
+    expandBtn.textContent = 'Show full preview';
+    expandBtn.addEventListener('click', () => renderDocumentPreview(pane, name, source, { full: true }));
+    note.append(expandBtn);
     pane.append(note);
   }
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('keydown', (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+    if (String(event.key || '').toLowerCase() !== 'a') return;
+    const activeEl = document.activeElement;
+    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) return;
+
+    const findScopedBox = (node) => {
+      const el = node && node.nodeType === 1 ? node : node?.parentElement;
+      return el?.closest?.('.file-code, pre[aria-label], .code-block pre') || null;
+    };
+
+    const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    let targetBox = findScopedBox(activeEl) || findScopedBox(sel?.anchorNode);
+    if (!targetBox && !document.querySelector('dialog[open]')) {
+      const filesPanel = document.getElementById('panel-files');
+      if (filesPanel && !filesPanel.classList.contains('hidden')) {
+        targetBox = filesPanel.querySelector('.file-code');
+      }
+    }
+    if (!targetBox || !sel || typeof document.createRange !== 'function') return;
+
+    event.preventDefault();
+    const range = document.createRange();
+    range.selectNodeContents(targetBox);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
 }

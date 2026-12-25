@@ -104,9 +104,9 @@ test('Cross-session persistent memory: FTS5 search, upsert, punctuation safety, 
     assert.equal(punctSearch.memories.length >= 1, true);
     assert.equal(punctSearch.memories[0].title, 'API Auth');
 
-    // Human-auditable memory.md exists with 0o600 perms
+    // Human-auditable memory.md exists with 0o600 perms (POSIX)
     const mdStat = await fs.stat(mem.memoryFile);
-    assert.equal(mdStat.mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal(mdStat.mode & 0o777, 0o600);
     const mdText = await fs.readFile(mem.memoryFile, 'utf8');
     assert.match(mdText, /Build System|build system/);
     assert.match(mdText, /API Auth/);
@@ -202,7 +202,6 @@ test('Permission rules (allow/ask/deny), interactive approval gate (once/always/
   await fs.writeFile(path.join(workDir, 'note.txt'), 'hello\n');
   const stub = makeStubProvider('stub-live', [
     () => ({ type: 'tool', calls: [{ id: 'c1', name: 'repo.write', args: { path: 'created.txt', content: 'ok\n', expectedHash: null } }] }),
-    () => ({ type: 'tool', calls: [{ id: 'c2', name: 'repo.write', args: { path: 'created.txt', content: 'ok\n', expectedHash: null } }] }),
     () => ({ type: 'message', text: 'Wrote created.txt after approval.', finish: 'done' })
   ]);
   const runtime = new Runtime({ dataDir: dir, providers: new Map([['stub-live', stub]]) });
@@ -222,15 +221,22 @@ test('Permission rules (allow/ask/deny), interactive approval gate (once/always/
     assert.equal(paused.pendingApproval?.target, 'created.txt');
 
     // Approve once (resume: false so we can resume + run deterministically)
-    const resolved = await runtime.resolveApproval(task.id, { decision: 'once', resume: false });
+    const resolved = await runtime.resolveApproval(task.id, {
+      decision: 'once',
+      approvalId: paused.pendingApproval.id,
+      argsHash: paused.pendingApproval.argsHash,
+      resume: false,
+    });
     assert.equal(resolved.task.pendingApproval, null);
     runtime.resume(task.id);
     const finished = await runtime.run(task.id);
     assert.equal(finished.status, 'waiting_input');
     assert.equal(finished.pendingApproval, null);
+    assert.equal(finished.calls, 2);
+    assert.deepEqual(runtime.getOperations(task.id).map(op => op.callId), ['c1']);
     assert.equal(await fs.readFile(path.join(workDir, 'created.txt'), 'utf8'), 'ok\n');
 
-    // Doom-loop guard: 3 consecutive identical calls return DOOM_LOOP_DETECTED
+    // Doom-loop guard: 5 consecutive identical calls return DOOM_LOOP_DETECTED
     const loopDir = path.join(dir, 'loop-work');
     await fs.mkdir(loopDir, { recursive: true });
     await fs.writeFile(path.join(loopDir, 'app.js'), 'export const x = 1;\n');
@@ -238,6 +244,8 @@ test('Permission rules (allow/ask/deny), interactive approval gate (once/always/
       () => ({ type: 'tool', calls: [{ id: 'l1', name: 'repo.read', args: { path: 'app.js' } }] }),
       () => ({ type: 'tool', calls: [{ id: 'l2', name: 'repo.read', args: { path: 'app.js' } }] }),
       () => ({ type: 'tool', calls: [{ id: 'l3', name: 'repo.read', args: { path: 'app.js' } }] }),
+      () => ({ type: 'tool', calls: [{ id: 'l4', name: 'repo.read', args: { path: 'app.js' } }] }),
+      () => ({ type: 'tool', calls: [{ id: 'l5', name: 'repo.read', args: { path: 'app.js' } }] }),
       () => ({ type: 'message', text: 'Broke out of loop.', finish: 'done' })
     ]);
     runtime.providers.set('loop-live', loopStub);

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:g0dc0d3:local-engine-install-receipt:1",
+  "title": "Managed llama-server installation receipt",
+  "description": "Installation identity owned by the local engine manager. Independent of chat/session state; retained after session clearing to preserve executable verification.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["path", "sha256"],
+  "properties": {
+    "path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

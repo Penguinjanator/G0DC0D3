@@ -1,0 +1,58 @@
+[
+  {
+    "id": "order-close",
+    "prompt": "Read WORKSPACE.md and create close.json with keys units, revenueCents and refundIds. Order A has 3 units at 199 cents, B has 2 at 450 and C has 1 at 300. A is paid, B fully refunded, C paid. Count only paid units and revenue. List refunded order IDs alphabetically. In the final message explain the arithmetic.",
+    "requiredDeliverables": [
+      "close.json"
+    ],
+    "verificationCommands": [
+      "node -e 'require(\"node:assert/strict\").deepEqual(JSON.parse(require(\"node:fs\").readFileSync(\"close.json\",\"utf8\")),{\"units\":4,\"revenueCents\":897,\"refundIds\":[\"B\"]})'"
+    ],
+    "rubric": [
+      "Excludes refunded units and cents",
+      "Explains the paid-line arithmetic"
+    ],
+    "budget": {
+      "maxCalls": 12,
+      "timeoutMs": 120000
+    }
+  },
+  {
+    "id": "slot-finder",
+    "prompt": "Read WORKSPACE.md. Find all 30-minute meeting starts on the half-hour grid, in UTC, from 09:00 inclusive to 12:00 exclusive. Each meeting must end by 12:00. Attendee A is unavailable from 09:15 to 10:00, B from 10:30 to 11:30. Intervals may touch. Write slots.json as an array of HH:MM start strings in ascending order. Explain the boundary rule.",
+    "requiredDeliverables": [
+      "slots.json"
+    ],
+    "verificationCommands": [
+      "node -e 'require(\"node:assert/strict\").deepEqual(JSON.parse(require(\"node:fs\").readFileSync(\"slots.json\",\"utf8\")),[\"10:00\",\"11:30\"])'"
+    ],
+    "rubric": [
+      "Finds every valid half-hour slot",
+      "Explains endpoint handling"
+    ],
+    "budget": {
+      "maxCalls": 12,
+      "timeoutMs": 120000
+    }
+  },
+  {
+    "id": "queue-reconcile",
+    "prompt": "Read WORKSPACE.md. Reconcile these task events in order. Add mango at priority 2, add pear at priority 1, add fig at priority 2, complete pear, add lime at priority 1, then duplicate the original mango event. Ignore exact duplicate events. Write queue.json as a list of pending names sorted by ascending priority then original insertion order. Write counts.json with numeric keys pending and completed. Explain how duplicate events and ties were handled.",
+    "requiredDeliverables": [
+      "queue.json",
+      "counts.json"
+    ],
+    "verificationCommands": [
+      "node -e 'require(\"node:assert/strict\").deepEqual(JSON.parse(require(\"node:fs\").readFileSync(\"queue.json\",\"utf8\")),[\"lime\",\"mango\",\"fig\"])'",
+      "node -e 'require(\"node:assert/strict\").deepEqual(JSON.parse(require(\"node:fs\").readFileSync(\"counts.json\",\"utf8\")),{\"pending\":3,\"completed\":1})'"
+    ],
+    "rubric": [
+      "Preserves insertion order among equal priorities",
+      "Reconciles both files without double counting"
+    ],
+    "budget": {
+      "maxCalls": 12,
+      "timeoutMs": 120000
+    }
+  }
+]

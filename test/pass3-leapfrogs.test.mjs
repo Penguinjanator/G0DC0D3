@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PERMISSION_PRESETS, evaluatePermission } from '../src/permissions.mjs';
@@ -21,6 +21,13 @@ function makeStub(id, turns, { model = id, kind = 'http', baseUrl = 'https://api
   };
 }
 
+test('Auto screens project commands and keeps simple status checks prompt-free', () => {
+  for (const command of ['npm test -- --watch', 'npm run test:unit', 'npm run typecheck', 'npm run lint', 'pytest', 'cargo check', 'cargo test', 'go test ./...']) {
+    assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'process.run', { command }).action, 'auto', command);
+  }
+  assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'process.run', { command: 'git status' }).action, 'allow');
+});
+
 test('Auto permission preset & Overseer AI risk judge auto-approve safe calls and pause on risky ones', async t => {
   assert.ok(PERMISSION_PRESETS.auto);
   assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'repo.write', { path: 'src/a.js' }).action, 'allow');
@@ -28,7 +35,7 @@ test('Auto permission preset & Overseer AI risk judge auto-approve safe calls an
   assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'process.run', { command: 'rm -rf /' }).action, 'deny');
 
   const safeJudge = makeStub('overseer-safe', [
-    () => ({ type: 'message', text: JSON.stringify({ decision: 'allow', reason: 'Read-only test run inside sandbox.' }), finish: 'done' })
+    () => ({ type: 'message', text: JSON.stringify({ decision: 'allow', riskLevel: 'low', reason: 'Read-only test run inside sandbox.' }), finish: 'done' })
   ], { model: 'Hermes-4-405B' });
   const v1 = await judgePermissionRisk({ provider: safeJudge, toolName: 'process.run', args: { command: 'npm test' }, target: 'npm test' });
   assert.equal(v1.ok, true);
@@ -41,19 +48,39 @@ test('Auto permission preset & Overseer AI risk judge auto-approve safe calls an
   assert.equal(v2.ok, true);
   assert.equal(v2.decision, 'ask');
 
+  // Reasoning models emitting <think>...</think> (including braces inside think block) + draft maxTokens >= 1024
+  let observedMaxTokens = null;
+  const reasoningJudge = {
+    id: 'overseer-reasoning', label: 'overseer-reasoning', model: 'gemini-4-neon-high', kind: 'http', tier: 'frontier',
+    baseUrl: 'https://api.venice.ai/api/v1', available: true, accounting: 'stub',
+    capabilities: { tools: false, nativeTools: false, portableContext: true },
+    async draft(_msgs, _sig, maxTokens) {
+      observedMaxTokens = maxTokens;
+      return {
+        type: 'message',
+        text: '<think>Evaluating {"draft": true} inside reasoning...</think>\n{"decision":"allow","riskLevel":"low","reason":"Safe workspace pytest run."}',
+        finish: 'done'
+      };
+    }
+  };
+  const v3 = await judgePermissionRisk({ provider: reasoningJudge, toolName: 'process.run', args: { command: 'pytest' }, target: 'pytest' });
+  assert.equal(v3.ok, true);
+  assert.equal(v3.decision, 'allow');
+  assert.ok(observedMaxTokens >= 1024, `Expected maxTokens >= 1024 for reasoning Overseer, got ${observedMaxTokens}`);
+
   // End-to-end Runtime auto mode: fails closed to 'ask' if Overseer isn't enabled, auto-approves when enabled
   const dataDir = await realpath(await mkdtemp(path.join(tmpdir(), 'g0d-pass3-auto-')));
   const workspace = path.join(dataDir, 'ws');
   await mkdir(workspace, { recursive: true });
   await writeFile(path.join(workspace, 'hello.txt'), 'hi', 'utf8');
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  let runtime;
+  t.after(async () => { runtime?.close(); await rm(dataDir, { recursive: true, force: true }); });
 
   const worker = makeStub('worker', [
     { type: 'tool', calls: [{ id: 'c1', name: 'repo.delete', args: { path: 'hello.txt', expectedHash: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4' } }] },
     { type: 'message', text: 'Deleted.', finish: 'done' }
   ]);
-  const runtime = new Runtime({ dataDir, providers: new Map([['worker', worker], ['overseer-safe', safeJudge]]) });
-  t.after(() => runtime.close());
+  runtime = new Runtime({ dataDir, providers: new Map([['worker', worker], ['overseer-safe', safeJudge]]) });
   runtime.updateOverseer({ enabled: true, providerId: 'overseer-safe' });
   const task = await runtime.createTask({
     objective: 'Delete hello.txt', workspace, workspaceKind: 'conversation',
@@ -63,6 +90,54 @@ test('Auto permission preset & Overseer AI risk judge auto-approve safe calls an
   assert.ok(['completed', 'waiting_input'].includes(done.status), `Unexpected status: ${done.status} (${done.blocker?.message})`);
   const events = runtime.getEvents(task.id);
   assert.ok(events.some(e => e.type === 'permission.auto_approved' && e.data.tool === 'repo.delete'));
+  assert.equal(runtime._autoPermissionCache.get(task.id).size, 1);
+  runtime.updateOverseer({ enabled: false });
+  assert.equal(runtime._autoPermissionCache.size, 0);
+
+  // Ambiguous reviews cannot execute or seed the approval cache.
+  const ambiguousWorkspace = path.join(dataDir, 'ambiguous');
+  await mkdir(ambiguousWorkspace);
+  await writeFile(path.join(ambiguousWorkspace, 'hello.txt'), 'hi');
+  worker.turn = makeStub('worker', [
+    { type: 'tool', calls: [{ id: 'pending', name: 'repo.delete', args: { path: 'hello.txt', expectedHash: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4' } }] }
+  ]).turn;
+  safeJudge.turn = async () => ({
+    type:'message', finish:'done',
+    text: ['```json','{"decision":"allow","riskLevel":"low"}','```','{"decision":"deny","riskLevel":"critical"}'].join('\n')
+  });
+  runtime.updateOverseer({ enabled: true, providerId: 'overseer-safe' });
+  const ambiguous = await runtime.createTask({
+    objective:'Remove hello.txt', workspace:ambiguousWorkspace, workspaceKind:'conversation',
+    providers:['worker'], permissionRules:[...PERMISSION_PRESETS.auto], acceptance:{mode:'owner'}
+  });
+  const held = await runtime.run(ambiguous.id);
+  assert.ok(held.pendingApproval);
+  assert.equal(runtime._autoPermissionCache.get(ambiguous.id)?.size || 0,0);
+  assert.equal(runtime.getEvents(ambiguous.id).some(e=>e.type==='permission.auto_approved'),false);
+  assert.equal(await readFile(path.join(ambiguousWorkspace,'hello.txt'),'utf8'),'hi');
+
+  // A decision that arrives after a settings change must not authorize the pending call.
+  const secondWorkspace = path.join(dataDir, 'second');
+  await mkdir(secondWorkspace);
+  const pathToFile = path.join(secondWorkspace, 'hello.txt');
+  await writeFile(pathToFile, 'hi');
+  worker.turn = makeStub('worker', [
+    { type: 'tool', calls: [{ id: 'c2', name: 'repo.delete', args: { path: 'hello.txt', expectedHash: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4' } }] },
+    { type: 'message', text: 'Stopped.', finish: 'done' }
+  ]).turn;
+  safeJudge.turn = async () => {
+    runtime.updateOverseer({ enabled: false });
+    return { type: 'message', text: '{"decision":"allow","reason":"Outdated verdict"}', finish: 'done' };
+  };
+  runtime.updateOverseer({ enabled: true, providerId: 'overseer-safe' });
+  const pending = await runtime.createTask({
+    objective: 'Remove hello.txt', workspace: secondWorkspace, workspaceKind: 'conversation',
+    providers: ['worker'], permissionRules: [...PERMISSION_PRESETS.auto], acceptance: { mode: 'owner' }
+  });
+  await runtime.run(pending.id);
+  assert.equal(await readFile(pathToFile, 'utf8'), 'hi');
+  assert.ok(runtime.getEvents(pending.id).some(e => e.type === 'permission.denied' && /changed during review/.test(e.data.reason)));
+
 });
 
 test('Specialist subagents discover custom personas, run read-only tools, and emit subagent timeline events', async t => {
@@ -71,7 +146,8 @@ test('Specialist subagents discover custom personas, run read-only tools, and em
   await mkdir(path.join(workspace, '.g0dc0d3', 'agents'), { recursive: true });
   await writeFile(path.join(workspace, 'secret.txt'), 'token=alpha', 'utf8');
   await writeFile(path.join(workspace, '.g0dc0d3', 'agents', 'auditor.md'), '---\nname: auditor\ndescription: Custom security auditor\n---\nCheck for exposed tokens.\n', 'utf8');
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  let runtime;
+  t.after(async () => { runtime?.close(); await rm(dataDir, { recursive: true, force: true }); });
 
   const discovered = await discoverSubagents({ workspace });
   assert.ok(discovered.has('explore'));
@@ -93,8 +169,7 @@ test('Specialist subagents discover custom personas, run read-only tools, and em
     }
   ], { model: 'venice-uncensored-1-2', baseUrl: 'https://api.venice.ai/api/v1' });
 
-  const runtime = new Runtime({ dataDir, providers: new Map([['parent', parentModel], ['venice-uncensored', uncensoredModel]]) });
-  t.after(() => runtime.close());
+  runtime = new Runtime({ dataDir, providers: new Map([['parent', parentModel], ['venice-uncensored', uncensoredModel]]) });
   const task = await runtime.createTask({ objective: 'Audit workspace', workspace, workspaceKind: 'conversation', providers: ['parent', 'venice-uncensored'], acceptance: { mode: 'owner' } });
   const finished = await runtime.run(task.id);
   assert.ok(['completed', 'waiting_input'].includes(finished.status), `Unexpected status: ${finished.status} (${finished.blocker?.message})`);

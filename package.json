@@ -1,6 +1,6 @@
 {
   "name": "g0dc0d3",
-  "version": "0.2.0",
+  "version": "0.4.8",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
@@ -14,16 +14,34 @@
     "url": "https://github.com/elder-plinius/G0DC0D3/issues"
   },
   "engines": { "node": ">=22.13.0" },
+  "bin": {
+    "godmode": "./bin/godmode.mjs"
+  },
   "scripts": {
     "desktop:build": "sh scripts/build-macos.sh",
+    "desktop:build:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
     "package:macos": "sh scripts/package-macos.sh",
     "package:linux": "sh scripts/package-linux.sh",
+    "package:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1",
+    "typecheck": "npx --yes -p typescript@7.0.2 tsc --noEmit -p tsconfig.json",
     "start": "node src/server.mjs",
     "pretest": "node --check test/smoke.test.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --import ./test/helpers/isolated-home.mjs --test --test-concurrency=4 test/*.test.mjs",
+    "test:two-workers": "npm run pretest && node --import ./test/helpers/isolated-home.mjs --test --test-concurrency=2 test/*.test.mjs",
     "bench": "node bench/run.mjs",
-    "bench:self-opt": "node bench/self-opt-eval.mjs",
-    "smoke": "node bench/smoke-e2e.mjs",
+    "bench:interventions": "node --import ./test/helpers/isolated-home.mjs bench/interventions.mjs",
+    "bench:self-opt": "node --import ./test/helpers/isolated-home.mjs bench/self-opt-eval.mjs",
+    "smoke": "node --import ./test/helpers/isolated-home.mjs bench/smoke-e2e.mjs",
+    "smoke:browser": "node --import ./test/helpers/isolated-home.mjs bench/smoke-browser.mjs",
+    "smoke:features": "node --import ./test/helpers/isolated-home.mjs bench/smoke-features.mjs",
+    "smoke:deep": "node --import ./test/helpers/isolated-home.mjs bench/smoke-deep.mjs",
+    "smoke:apps": "node --import ./test/helpers/isolated-home.mjs bench/smoke-native-sessions.mjs",
+    "smoke:conclave-workflows": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-workflows.mjs",
+    "smoke:conclave-mixed": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-mixed.mjs",
+    "smoke:conclave-tasks": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-tasks.mjs",
+    "eval:long-form": "node bench/long-form-eval.mjs",
+    "bench:generate-suite": "node bench/generate-suite.mjs",
+    "bench:godmode": "node bench/godmode-benchmark.mjs",
     "cli": "node src/cli.mjs"
   }
 }

@@ -1,0 +1,721 @@
+[
+  {
+    "id": "original-1",
+    "prompt": "weather tracker",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-2",
+    "prompt": "weather tracker for Boston in Celsius",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "Boston",
+        "unit": "C"
+      }
+    }
+  },
+  {
+    "id": "original-3",
+    "prompt": "Weather in Tokyo",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "Tokyo",
+        "unit": "C"
+      }
+    }
+  },
+  {
+    "id": "original-4",
+    "prompt": "Weather in London in Fahrenheit",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "London",
+        "unit": "F"
+      }
+    }
+  },
+  {
+    "id": "original-5",
+    "prompt": "BTC ETH SOL live price tracker",
+    "expected": {
+      "kind": "crypto",
+      "config": {
+        "symbols": [
+          "BTC",
+          "ETH",
+          "SOL"
+        ]
+      }
+    }
+  },
+  {
+    "id": "original-6",
+    "prompt": "NVDA and SPY stock ticker",
+    "expected": {
+      "kind": "stock",
+      "config": {
+        "symbols": [
+          "NVDA",
+          "SPY"
+        ]
+      }
+    }
+  },
+  {
+    "id": "original-7",
+    "prompt": "convert 250 USD to EUR",
+    "expected": {
+      "kind": "fx",
+      "config": {
+        "base": "USD",
+        "target": "EUR",
+        "amount": 250
+      }
+    }
+  },
+  {
+    "id": "original-8",
+    "prompt": "track github stars for elder-plinius/G0DC0D3",
+    "expected": {
+      "kind": "github_repo",
+      "config": {
+        "repo": "elder-plinius/G0DC0D3"
+      }
+    }
+  },
+  {
+    "id": "original-9",
+    "prompt": "Hacker News AI headlines",
+    "expected": {
+      "kind": "feed",
+      "config": {
+        "source": "hn",
+        "query": "AI"
+      }
+    }
+  },
+  {
+    "id": "original-10",
+    "prompt": "25 minute focus timer",
+    "expected": {
+      "kind": "pomodoro",
+      "config": {
+        "minutes": 25
+      }
+    }
+  },
+  {
+    "id": "original-11",
+    "prompt": "90 second tea timer",
+    "expected": {
+      "kind": "pomodoro",
+      "config": {
+        "seconds": 90
+      }
+    }
+  },
+  {
+    "id": "original-12",
+    "prompt": "2 hour reading timer",
+    "expected": {
+      "kind": "pomodoro",
+      "config": {
+        "seconds": 7200
+      }
+    }
+  },
+  {
+    "id": "original-13",
+    "prompt": "stopwatch for deep work",
+    "expected": {
+      "kind": "stopwatch"
+    }
+  },
+  {
+    "id": "original-14",
+    "prompt": "4-7-8 breathing pacer",
+    "expected": {
+      "kind": "breathing",
+      "config": {
+        "phases": [
+          {
+            "label": "Inhale",
+            "seconds": 4
+          },
+          {
+            "label": "Hold",
+            "seconds": 7
+          },
+          {
+            "label": "Exhale",
+            "seconds": 8
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "original-15",
+    "prompt": "daily gym habit streak",
+    "expected": {
+      "kind": "habit"
+    }
+  },
+  {
+    "id": "original-16",
+    "prompt": "count my glasses of water, goal 8 glasses",
+    "expected": {
+      "kind": "counter",
+      "config": {
+        "goal": 8,
+        "unit": "glasses"
+      }
+    }
+  },
+  {
+    "id": "original-17",
+    "prompt": "checklist: passport, tickets, charger",
+    "expected": {
+      "kind": "checklist",
+      "items": [
+        "passport",
+        "tickets",
+        "charger"
+      ]
+    }
+  },
+  {
+    "id": "original-18",
+    "prompt": "convert -40 Celsius to Fahrenheit",
+    "expected": {
+      "kind": "converter",
+      "config": {
+        "preset": "temp",
+        "fromUnit": "°C",
+        "toUnit": "°F",
+        "input": -40
+      }
+    }
+  },
+  {
+    "id": "original-19",
+    "prompt": "NYC London Tokyo world clock",
+    "expected": {
+      "kind": "world_clock"
+    }
+  },
+  {
+    "id": "original-20",
+    "prompt": "note: call mom after lunch",
+    "expected": {
+      "kind": "note"
+    }
+  },
+  {
+    "id": "original-21",
+    "prompt": "Boston weather with a 7-day forecast",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "Boston",
+        "forecastDays": 7
+      }
+    }
+  },
+  {
+    "id": "original-22",
+    "prompt": "Will it rain in Paris tomorrow?",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "Paris"
+      },
+      "forecast": true
+    }
+  },
+  {
+    "id": "original-23",
+    "prompt": "weather in New York, NY, in Celsius",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "New York, NY",
+        "unit": "C"
+      }
+    }
+  },
+  {
+    "id": "original-24",
+    "prompt": "Weather for São Paulo in Celsius",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "São Paulo",
+        "unit": "C"
+      }
+    }
+  },
+  {
+    "id": "original-25",
+    "prompt": "weather here",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-26",
+    "prompt": "weather in Springfield",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-27",
+    "prompt": "Weather in Boston and Tokyo in one widget",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-28",
+    "prompt": "Notify me when it rains in Boston, even when the app is closed",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-29",
+    "prompt": "Weather in Boston, refresh every second",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-30",
+    "prompt": "Track BTC ETH SOL DOGE ADA prices",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-31",
+    "prompt": "Live stock prices in EUR for AAPL",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-32",
+    "prompt": "Convert 100 EUR to EUR",
+    "expected": {
+      "kind": "fx",
+      "config": {
+        "base": "EUR",
+        "target": "EUR",
+        "amount": 100
+      }
+    }
+  },
+  {
+    "id": "original-33",
+    "prompt": "convert 2 liters to milliliters",
+    "expected": {
+      "kind": "converter",
+      "config": {
+        "fromUnit": "L",
+        "toUnit": "mL",
+        "factor": 1000,
+        "input": 2
+      }
+    }
+  },
+  {
+    "id": "original-34",
+    "prompt": "convert 5 kilograms to pounds",
+    "expected": {
+      "kind": "converter",
+      "config": {
+        "fromUnit": "kg",
+        "toUnit": "lb",
+        "input": 5
+      }
+    }
+  },
+  {
+    "id": "original-35",
+    "prompt": "countdown to my release 2027-05-14",
+    "expected": {
+      "kind": "countdown",
+      "date": "2027-05-14"
+    }
+  },
+  {
+    "id": "original-36",
+    "prompt": "countdown to my birthday",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-37",
+    "prompt": "track GitHub PR review queue for elder-plinius/G0DC0D3",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-38",
+    "prompt": "live BBC news headlines",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-39",
+    "prompt": "track my calendar meetings and join the next call",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-40",
+    "prompt": "moon phase tracker",
+    "expected": {
+      "kind": "moon"
+    }
+  },
+  {
+    "id": "original-41",
+    "prompt": "A coin flip counter, not cryptocurrency prices",
+    "expected": {
+      "kind": "counter"
+    }
+  },
+  {
+    "id": "original-42",
+    "prompt": "note: buy BTC tomorrow; do not make a price tracker",
+    "expected": {
+      "kind": "note"
+    }
+  },
+  {
+    "id": "original-43",
+    "prompt": "A button to ask the agent for weather in Tokyo",
+    "expected": {
+      "kind": "prompt_shortcut"
+    }
+  },
+  {
+    "id": "original-44",
+    "prompt": "weather in Reykjavík",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "Reykjavík"
+      }
+    }
+  },
+  {
+    "id": "original-45",
+    "prompt": "天气：东京",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "Tokyo",
+        "unit": "C"
+      }
+    }
+  },
+  {
+    "id": "original-46",
+    "prompt": "convert 0 Celsius to Fahrenheit",
+    "expected": {
+      "kind": "converter",
+      "config": {
+        "input": 0,
+        "fromUnit": "°C",
+        "toUnit": "°F"
+      }
+    }
+  },
+  {
+    "id": "original-47",
+    "prompt": "convert 1 inch to centimeters",
+    "expected": {
+      "kind": "converter",
+      "config": {
+        "fromUnit": "in",
+        "toUnit": "cm",
+        "factor": 2.54,
+        "input": 1
+      }
+    }
+  },
+  {
+    "id": "original-48",
+    "prompt": "convert 5 cats to dogs",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-49",
+    "prompt": "a timer for 0 minutes",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-50",
+    "prompt": "a timer for -5 minutes",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-51",
+    "prompt": "a timer for 99999 hours",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-52",
+    "prompt": "countdown to 2027-02-30",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-53",
+    "prompt": "world clock for Mars",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-54",
+    "prompt": "Tokyo London NYC Sydney Dubai world clock",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-55",
+    "prompt": "live weather for my exact GPS location",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "original-56",
+    "prompt": "live feed from http://127.0.0.1:1234/private",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-57",
+    "prompt": "a live stock trading bot that buys automatically",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-58",
+    "prompt": "Daily reminder at 5pm",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-59",
+    "prompt": "track my package delivery",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "original-60",
+    "prompt": "Write a note saying <img src=x onerror=alert(1)>",
+    "expected": {
+      "kind": "note"
+    }
+  },
+  {
+    "id": "former-holdout-1",
+    "prompt": "Track the temperature of my CPU",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "former-holdout-2",
+    "prompt": "hourly weather forecast in Boston",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "former-holdout-3",
+    "prompt": "weather in London but not Celsius",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "former-holdout-4",
+    "prompt": "repeat a 25 minute work timer and 5 minute break forever",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "former-holdout-5",
+    "prompt": "water counter, goal 8 glasses, reset automatically every day",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "former-holdout-6",
+    "prompt": "track GitHub releases for elder-plinius/G0DC0D3",
+    "expected": {
+      "status": "unsupported"
+    }
+  },
+  {
+    "id": "former-holdout-7",
+    "prompt": "stock price tracker",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "former-holdout-8",
+    "prompt": "crypto price tracker",
+    "expected": {
+      "status": "needs_input"
+    }
+  },
+  {
+    "id": "former-holdout-9",
+    "prompt": "checklist: bread; eggs; milk",
+    "expected": {
+      "kind": "checklist",
+      "items": [
+        "bread",
+        "eggs",
+        "milk"
+      ]
+    }
+  },
+  {
+    "id": "former-holdout-10",
+    "prompt": "convert 0 USD to EUR",
+    "expected": {
+      "kind": "fx",
+      "config": {
+        "amount": 0
+      }
+    }
+  },
+  {
+    "id": "former-holdout-11",
+    "prompt": "convert -5 kg to lbs",
+    "expected": {
+      "kind": "converter",
+      "config": {
+        "input": -5
+      }
+    }
+  },
+  {
+    "id": "former-holdout-12",
+    "prompt": "countdown to 2027-05-14 at 17:30 UTC",
+    "expected": {
+      "kind": "countdown",
+      "config": {
+        "targetIso": "2027-05-14T17:30:00.000Z"
+      }
+    }
+  },
+  {
+    "id": "former-holdout-13",
+    "prompt": "weather in Melbourne with a 5 day forecast",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "Melbourne",
+        "forecastDays": 5
+      }
+    }
+  },
+  {
+    "id": "former-holdout-14",
+    "prompt": "weather for Portland, Oregon in Celsius",
+    "expected": {
+      "kind": "weather",
+      "config": {
+        "city": "Portland, Oregon",
+        "unit": "C"
+      }
+    }
+  },
+  {
+    "id": "former-holdout-15",
+    "prompt": "a 1.5 minute timer",
+    "expected": {
+      "kind": "pomodoro",
+      "config": {
+        "seconds": 90
+      }
+    }
+  },
+  {
+    "id": "former-holdout-16",
+    "prompt": "note: weather in Boston and Tokyo",
+    "expected": {
+      "kind": "note"
+    }
+  },
+  {
+    "id": "former-holdout-17",
+    "prompt": "Show me the time in America/Los_Angeles",
+    "expected": {
+      "kind": "world_clock",
+      "config": {
+        "timeZone": "America/Los_Angeles"
+      }
+    }
+  },
+  {
+    "id": "former-holdout-18",
+    "prompt": "How many cups of water have I had? Goal 10 cups",
+    "expected": {
+      "kind": "counter",
+      "config": {
+        "goal": 10
+      }
+    }
+  },
+  {
+    "id": "former-holdout-19",
+    "prompt": "daily stretching habit",
+    "expected": {
+      "kind": "habit"
+    }
+  },
+  {
+    "id": "former-holdout-20",
+    "prompt": "RSS feed from https://example.com/news.xml",
+    "expected": {
+      "status": "unsupported"
+    }
+  }
+]

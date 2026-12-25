@@ -109,11 +109,12 @@ test('Cron parser handles POSIX fields, names, aliases, leap days, and rejects i
 
 test('CronScheduler handles due dispatch, overlap skip/queue, one-shot auto-disable, maxRuns, and boot reconciliation', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-cron-unit-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-
   let fakeNow = new Date(2026, 4, 1, 8, 59, 0);
   const store = new Store(dir);
-  t.after(() => store.close());
+  t.after(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
 
   let releaseHold = null;
   let calls = 0;
@@ -210,7 +211,12 @@ test('CronScheduler handles due dispatch, overlap skip/queue, one-shot auto-disa
 
 test('Schedules HTTP API runs live scheduled jobs, enforces Airgap Lockdown, and persists across restart', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-cron-api-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let app, app2;
+  t.after(async () => {
+    await app2?.close?.().catch(() => {});
+    await app?.close?.().catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  });
 
   let cloudCalls = 0;
   const mockCloud = {
@@ -227,7 +233,7 @@ test('Schedules HTTP API runs live scheduled jobs, enforces Airgap Lockdown, and
     },
   };
 
-  const app = await createApp({
+  app = await createApp({
     dataDir: dir,
     auth: false,
     providers: new Map([[mockCloud.id, mockCloud]]),
@@ -235,7 +241,6 @@ test('Schedules HTTP API runs live scheduled jobs, enforces Airgap Lockdown, and
     startScheduler: true,
     schedulerTickMs: 60000,
   });
-  t.after(() => app.close().catch(() => {}));
   const root = await app.listen(0);
   const hdrs = { 'content-type': 'application/json', origin: root, 'x-g0d-request': '1' };
 
@@ -299,7 +304,7 @@ test('Schedules HTTP API runs live scheduled jobs, enforces Airgap Lockdown, and
   assert.equal(createdTask.status, 'completed');
 
   // Enable Airgap Lockdown -> cloud scheduled job MUST be blocked with zero cloud calls!
-  app.runtime.updatePrivacy({ applyProfile: 'lockdown' });
+  await app.runtime.updatePrivacy({ applyProfile: 'lockdown' });
   const lockedRunRes = await fetch(`${root}/api/schedules/${encodeURIComponent(job.id)}/run`, {
     method: 'POST',
     headers: hdrs,
@@ -320,14 +325,13 @@ test('Schedules HTTP API runs live scheduled jobs, enforces Airgap Lockdown, and
   await app.close();
 
   // Reopen app with same dataDir -> job and run history persist!
-  const app2 = await createApp({
+  app2 = await createApp({
     dataDir: dir,
     auth: false,
     providers: new Map([[mockCloud.id, mockCloud]]),
     cliDiscovery: { probes: [] },
     startScheduler: false,
   });
-  t.after(() => app2.close());
   const root2 = await app2.listen(0);
   const list2 = await (await fetch(`${root2}/api/schedules`)).json();
   assert.equal(list2.jobs.length, 1);
@@ -417,11 +421,13 @@ test('Audit regressions: trailing-dot FQDN scope block, IPv6 scope, anti-spoofin
 
   // Ephemeral session blocks POST /api/memory with 403 EPHEMERAL_SESSION
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-ephemeral-mem-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const app = await createApp({ dataDir: dir, auth: false, cliDiscovery: { probes: [] }, startScheduler: false });
-  t.after(() => app.close());
+  t.after(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
   const root = await app.listen(0);
-  app.runtime.updatePrivacy({ applyProfile: 'hardened' });
+  await app.runtime.updatePrivacy({ applyProfile: 'hardened' });
   const memRes = await fetch(`${root}/api/memory`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: root, 'x-g0d-request': '1' },
@@ -429,4 +435,31 @@ test('Audit regressions: trailing-dot FQDN scope block, IPv6 scope, anti-spoofin
   });
   assert.equal(memRes.status, 403);
   assert.equal((await memRes.json()).code, 'EPHEMERAL_SESSION');
+});
+
+test('Cron Round 2 regressions: dontAsk/acceptEdits presets persist and reconcileOnBoot:false preserves due nextRunAt', async t => {
+  const { normalizeScheduledJobInput, CronScheduler } = await import('../src/cron.mjs');
+  const { Store } = await import('../src/store.mjs');
+
+  const j1 = normalizeScheduledJobInput({ name: 'Headless', prompt: 'Check', kind: 'cron', expression: '0 9 * * *', permissionPreset: 'dontAsk' });
+  assert.equal(j1.permissionPreset, 'dontAsk');
+  const j2 = normalizeScheduledJobInput({ name: 'Edits', prompt: 'Check', kind: 'cron', expression: '0 9 * * *', permissionPreset: 'acceptEdits' });
+  assert.equal(j2.permissionPreset, 'acceptEdits');
+
+  const dir = await mkdtemp(path.join(tmpdir(), 'godmode-cron-due-'));
+  const store = new Store(path.join(dir, 'state.sqlite'));
+  t.after(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const pastDue = new Date(Date.now() - 120_000).toISOString();
+  store.putScheduledJob({ ...j1, nextRunAt: pastDue });
+
+  // Constructing scheduler with reconcileOnBoot: false (CLI --due-only path) must NOT advance pastDue nextRunAt
+  const cliScheduler = new CronScheduler({ store, onTrigger: async () => ({ status: 'completed' }), reconcileOnBoot: false });
+  assert.equal(store.getScheduledJob(j1.id).nextRunAt, pastDue);
+  const res = cliScheduler.triggerNow(j1.id, { respectEnabled: true });
+  await res.promise;
+  assert.ok(Date.parse(store.getScheduledJob(j1.id).nextRunAt) > Date.now(), 'triggerNow(respectEnabled) must advance nextRunAt');
+  cliScheduler.stop();
 });

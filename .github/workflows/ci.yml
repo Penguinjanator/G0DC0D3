@@ -13,22 +13,28 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # AppContainer builds and Windows process checks can take 20 minutes
+    # before the browser smoke tests even start. Keep all individual deadlines.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 20 }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+
+      - name: Check GitHub Actions pin inventory drift (issue #53)
+        run: node ci/check-toolchain-pins.mjs
 
       - name: Install Linux bubblewrap sandbox
         if: runner.os == 'Linux'
@@ -38,14 +44,57 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --ro-bind / / -- true
 
-      - name: Syntax check all runtime, frontend, bench, and script modules
+      - name: Syntax check all runtime, frontend, bench, test, and script modules
+        shell: bash
         run: |
-          for f in src/*.mjs public/*.js bench/*.mjs scripts/*.mjs; do
+          shopt -s nullglob
+          for f in bin/*.mjs src/*.mjs src/routes/*.mjs fixtures/*.mjs fixtures/probes/*.mjs public/*.js bench/*.mjs scripts/*.mjs test/*.test.mjs test/helpers/*.mjs; do
             node --check "$f"
           done
+          if [ "${{ runner.os }}" != "Windows" ]; then
+            for script in scripts/build-macos.sh scripts/package-macos.sh scripts/package-linux.sh; do
+              sh -n "$script"
+            done
+          fi
 
+      - name: Static JSDoc typecheck (zero runtime deps)
+        run: npm run typecheck
+
+      - name: Build & verify Windows native AppContainer helper and desktop host
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -File scripts/build-windows.ps1
+
+      # Limit contention between native workers without changing test deadlines.
       - name: Run full test suite
-        run: npm test
+        run: npm run ${{ runner.os == 'Linux' && 'test' || 'test:two-workers' }}
+
+      - name: Run E2E smoke suite
+        run: npm run smoke
+
+      - name: Run real-world feature smoke suite
+        run: npm run smoke:features
+
+      - name: Ensure Chromium binary is available for deep browser smoke
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y chromium || sudo apt-get install -y chromium-browser
+          fi
+
+      - name: Run contained browser workflow smoke
+        run: npm run smoke:browser
+
+      - name: Run 20-layer deep browser UX, live thinking & WCAG smoke gauntlet
+        run: npm run smoke:deep
+
+      - name: Exercise Conclave entry, routing, delegation and verified review
+        if: runner.os == 'Linux'
+        run: npm run smoke:conclave-workflows
+
+      - name: Exercise native app conversations with isolated CLI fixtures
+        if: runner.os == 'Linux'
+        run: npm run smoke:apps
 
       - name: Run self-optimization & overseer benchmark
         run: npm run bench:self-opt
@@ -53,3 +102,9 @@ jobs:
       - name: Build & verify macOS Hardened Runtime app
         if: runner.os == 'macOS'
         run: npm run desktop:build
+
+      - name: Build and verify the macOS installer without release credentials
+        if: runner.os == 'macOS'
+        env:
+          G0D_CODESIGN_IDENTITY: '-'
+        run: sh scripts/package-macos.sh

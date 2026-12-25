@@ -11,11 +11,12 @@ import {
 } from './providers.mjs';
 import { loadBenchmarkMatrix, matchBenchmarkEntry, ROUTER_DOMAINS } from './ultra-router.mjs';
 import { providerDomainStats } from './learning.mjs';
+import { clipMiddle } from './prompt-text.mjs';
 
 const VALID_DOMAINS = new Set(ROUTER_DOMAINS.map(d => d.id));
 const VALID_AUTONOMY = new Set(['read_only', 'workspace_builder', 'external_harness']);
 const VALID_EFFORTS = new Set(['fast', 'medium', 'high', 'max']);
-const VALID_SIGILS = Object.freeze(['✦', '⚡', '◈', '⛨', '⌘', 'λ', 'Ω', 'Δ']);
+const VALID_SIGILS = Object.freeze(['✦', '◈', '◇', '⌖', '⌘', 'λ', 'Ω', 'Δ']);
 
 export const AGENT_ARCHETYPES = Object.freeze([
   {
@@ -41,7 +42,7 @@ export const AGENT_ARCHETYPES = Object.freeze([
   {
     id: 'redteam_oracle',
     name: 'Red-Team Oracle',
-    sigil: '⛨',
+    sigil: '⌖',
     primarySpecialty: 'security_research',
     secondarySpecialty: 'swe_coding',
     autonomy: 'read_only',
@@ -61,7 +62,7 @@ export const AGENT_ARCHETYPES = Object.freeze([
   {
     id: 'harness_envoy',
     name: 'Cross-Harness Envoy',
-    sigil: '⚡',
+    sigil: 'Δ',
     primarySpecialty: 'swe_coding',
     secondarySpecialty: 'frontend_ui',
     autonomy: 'external_harness',
@@ -158,15 +159,13 @@ export const EXTERNAL_HARNESSES = Object.freeze([
   }
 ]);
 
-const DISALLOWED_CLI_BINARIES = new Set([
-  'sh', 'bash', 'zsh', 'dash', 'ksh', 'csh', 'tcsh', 'fish',
-  'node', 'deno', 'bun', 'python', 'python3', 'perl', 'ruby', 'php', 'lua',
-  'awk', 'gawk', 'sed', 'osascript', 'env', 'sudo', 'su', 'xargs', 'exec', 'eval', 'rm', 'dd', 'curl', 'wget'
+const ALLOWED_CLI_BINARIES = new Set([
+  'claude', 'claude-code-acp', 'codex', 'codex-acp', 'gemini', 'agy', 'copilot', 'opencode', 'aider', 'ollama', 'llm'
 ]);
 
 async function checkCommandOnPath(cmd, env = process.env) {
   if (!cmd || !/^[a-z0-9._-]+$/i.test(cmd)) return null;
-  if (DISALLOWED_CLI_BINARIES.has(cmd.toLowerCase())) return null;
+  if (!ALLOWED_CLI_BINARIES.has(cmd.toLowerCase())) return null;
   const home = os.homedir();
   const pathDirs = String(env.PATH || '').split(path.delimiter).filter(dir => dir && path.isAbsolute(dir));
   const extras = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', path.join(home, '.local/bin'), path.join(home, '.npm-global/bin')];
@@ -188,27 +187,32 @@ async function checkCommandOnPath(cmd, env = process.env) {
 export async function detectExternalHarnesses({ providers = new Map(), catalog = null, env = process.env } = {}) {
   const liveProviders = [...providers.values()].filter(p => p && p.available !== false && !p.closed && p.kind !== 'scripted');
   const matrix = loadBenchmarkMatrix();
-  const out = [];
-  for (const h of EXTERNAL_HARNESSES) {
+  // Providers also depend on this roster. Load discovery after provider initialization.
+  const { localHarnessInstalls } = await import('./provider-connections.mjs');
+  const installs = await localHarnessInstalls({ environment: env, home: env.HOME || os.homedir() });
+  return Promise.all(EXTERNAL_HARNESSES.map(async h => {
     const matchedProvider = liveProviders.find(p => {
       if (p.id === h.id) return true;
       if (h.providerPrefix && p.id.startsWith(h.providerPrefix)) return true;
       if (h.providerRegex && h.providerRegex.test(`${p.id} ${p.model || ''} ${p.label || ''}`)) return true;
       return false;
     }) || null;
-    let binPath = null;
-    try { binPath = await checkCommandOnPath(h.command, env); } catch {}
-    const status = matchedProvider ? 'connected' : binPath ? 'installed' : 'external';
+    const install = installs[({ antigravity: 'antigravity-cli', grok: 'grok-cli' })[h.id] || h.id];
+    const studio = h.id === 'ollama' && (installs.lms.cli || installs.lms.desktop);
+    // Detecting a desktop bundle or an unsupported CLI never enables a runner.
+    const runnable = Boolean(await checkCommandOnPath(h.command, env));
+    const installed = Boolean(runnable || install?.cli || install?.desktop || studio);
+    const status = matchedProvider ? 'connected' : installed ? 'installed' : 'external';
     const bench = matchBenchmarkEntry(matchedProvider || h.benchmarkProbe, matrix);
-    out.push({
+    return {
       id: h.id,
       name: h.name,
       shortName: h.shortName,
       command: h.command,
       description: h.description,
       status, // 'connected' | 'installed' | 'external'
-      installed: Boolean(binPath),
-      binaryPath: binPath ? path.basename(binPath) : null,
+      installed, runnable,
+      binaryPath: runnable || install?.cli ? h.command : studio && installs.lms.cli ? 'lms' : null,
       providerId: matchedProvider?.id || null,
       providerLabel: matchedProvider?.label || h.benchmarkProbe.label,
       stats: computeAgentStats({
@@ -218,18 +222,20 @@ export async function detectExternalHarnesses({ providers = new Map(), catalog =
         matrix,
         benchOverride: bench
       })
-    });
-  }
-  return out;
+    };
+  }));
 }
 
+const RESERVED_AGENT_SLUGS = new Set(['__proto__', 'constructor', 'prototype', 'tostring', 'valueof']);
+
 export function slugifyAgent(raw) {
-  return String(raw || '')
+  const slug = String(raw || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40) || 'agent';
+  return RESERVED_AGENT_SLUGS.has(slug) ? `agent-${slug.replace(/^_+/, '') || 'custom'}` : slug;
 }
 
 export function computeAgentStats({
@@ -313,16 +319,16 @@ export function normalizeRosterAgent(input = {}, existing = null) {
   const engineType = ['api', 'harness', 'custom_cli'].includes(input.engineType) ? input.engineType : (input.harnessId ? 'harness' : 'api');
   const providerId = input.providerId ? String(input.providerId).trim().slice(0, 200) : null;
   const harnessId = input.harnessId && EXTERNAL_HARNESSES.some(h => h.id === input.harnessId) ? input.harnessId : null;
-  const rawCmd = input.harnessCommand ? String(input.harnessCommand).trim().slice(0, 120) : null;
-  if (rawCmd && (!/^[a-z0-9._-]+$/i.test(rawCmd) || DISALLOWED_CLI_BINARIES.has(rawCmd.toLowerCase()))) {
-    throw Object.assign(new Error('Harness command must be a safe CLI binary name (shells and scripting interpreters are disallowed).'), { code: 'INVALID_AGENT', status: 400 });
+  const rawCmd = input.harnessCommand ? String(input.harnessCommand).trim().toLowerCase().slice(0, 120) : null;
+  if (rawCmd && (!/^[a-z0-9._-]+$/i.test(rawCmd) || !ALLOWED_CLI_BINARIES.has(rawCmd))) {
+    throw Object.assign(new Error('Harness command must be an approved CLI binary name (e.g. claude, codex, gemini, agy, copilot, opencode, ollama).'), { code: 'INVALID_AGENT', status: 400 });
   }
   const harnessCommand = rawCmd;
   const primarySpecialty = VALID_DOMAINS.has(input.primarySpecialty) ? input.primarySpecialty : (existing?.primarySpecialty || 'swe_coding');
   const secondarySpecialty = VALID_DOMAINS.has(input.secondarySpecialty) ? input.secondarySpecialty : (existing?.secondarySpecialty || 'math_reasoning');
   const autonomy = VALID_AUTONOMY.has(input.autonomy) ? input.autonomy : (existing?.autonomy || 'read_only');
   const effort = VALID_EFFORTS.has(input.effort) ? input.effort : (existing?.effort || 'high');
-  const instructions = String(input.instructions ?? existing?.instructions ?? '').trim().slice(0, 4000) || `You are ${name}, a specialist focused on ${primarySpecialty.replace(/_/g, ' ')}.`;
+  const instructions = clipMiddle(String(input.instructions ?? existing?.instructions ?? '').trim(), 4000) || `You are ${name}, a specialist focused on ${primarySpecialty.replace(/_/g, ' ')}.`;
   const description = String(input.description ?? existing?.description ?? '').trim().slice(0, 240)
     || `${primarySpecialty.replace(/_/g, ' ')} & ${secondarySpecialty.replace(/_/g, ' ')} specialist`;
   const now = new Date().toISOString();
@@ -414,7 +420,7 @@ export function buildStarterRoster(candidates = [], harnesses = []) {
     {
       slug: 'reviewer',
       name: 'Code & QA Reviewer',
-      sigil: '⚡',
+      sigil: 'Δ',
       engineType: 'api',
       providerId: topSwe?.id || topMath?.id || null,
       harnessId: null,
@@ -464,7 +470,7 @@ export const STARTER_FORMATIONS = Object.freeze([
   {
     id: 'pr-gauntlet',
     name: 'PR Review Squad',
-    sigil: '⚔',
+    sigil: '◈',
     agents: ['explore', 'reviewer', 'analyst'],
     goal: 'Audit the current codebase & diffs for bugs, edge cases, and correctness before merge.',
     builtin: true
@@ -486,7 +492,7 @@ export function normalizeFormation(input = {}, existing = null) {
   const name = String(input.name ?? existing?.name ?? '').trim().slice(0, 48);
   if (!name) throw Object.assign(new Error('Formation name is required.'), { code: 'INVALID_FORMATION', status: 400 });
   const id = slugifyAgent(input.id || existing?.id || name);
-  const sigil = VALID_SIGILS.includes(input.sigil) || input.sigil === '⚔' ? input.sigil : (existing?.sigil || '✦');
+  const sigil = VALID_SIGILS.includes(input.sigil) ? input.sigil : (existing?.sigil || '✦');
   const rawAgents = Array.isArray(input.agents) ? input.agents : (existing?.agents || []);
   const agents = [...new Set(rawAgents.map(s => slugifyAgent(s)).filter(Boolean))].slice(0, 4);
   if (!agents.length) throw Object.assign(new Error('Select at least one agent for a formation.'), { code: 'INVALID_FORMATION', status: 400 });
@@ -535,8 +541,8 @@ export async function resolveHarnessBinary(cmd, env = process.env) {
 
 export function buildHarnessInvocation(harnessId, harnessCommand, fullPrompt) {
   const known = harnessId ? EXTERNAL_HARNESSES.find(h => h.id === harnessId) : null;
-  const cmdName = String(harnessCommand || known?.command || '').trim();
-  if (!cmdName || !/^[a-z0-9._-]+$/i.test(cmdName) || DISALLOWED_CLI_BINARIES.has(cmdName.toLowerCase())) {
+  const cmdName = String(harnessCommand || known?.command || '').trim().toLowerCase();
+  if (!cmdName || !/^[a-z0-9._-]+$/i.test(cmdName) || !ALLOWED_CLI_BINARIES.has(cmdName)) {
     return null;
   }
   // Never pass untrusted prompt text as unguarded flags; lock down tool/hook/MCP surfaces on supported CLIs
@@ -567,7 +573,7 @@ export function buildHarnessInvocation(harnessId, harnessCommand, fullPrompt) {
     };
   }
   if (harnessId === 'gemini-cli' || cmdName === 'gemini') {
-    return { binName: cmdName, args: ['-p', '--', fullPrompt], stdinText: '', envKind: 'gemini' };
+    return { binName: cmdName, args: ['--prompt', 'Read the specialist prompt from stdin and reply directly. Do not invoke any native tools.'], stdinText: fullPrompt, envKind: 'gemini' };
   }
   if (harnessId === 'antigravity' || harnessId === 'antigravity-cli' || cmdName === 'agy') {
     return {
@@ -578,9 +584,12 @@ export function buildHarnessInvocation(harnessId, harnessCommand, fullPrompt) {
     };
   }
   if (harnessId === 'copilot-cli' || cmdName === 'copilot') {
-    return { binName: cmdName, args: ['-p', '--', fullPrompt], stdinText: '', envKind: 'copilot' };
+    return { binName: cmdName, args: ['-p', 'Read the specialist prompt from stdin and reply directly.', '-s'], stdinText: fullPrompt, envKind: 'copilot' };
   }
-  return { binName: cmdName, args: ['--', fullPrompt], stdinText: fullPrompt, envKind: 'generic' };
+  if (['opencode', 'qwen', 'goose'].includes(cmdName)) {
+    return { binName: cmdName, args: [], stdinText: fullPrompt, envKind: 'generic' };
+  }
+  return null;
 }
 
 export async function runExternalHarnessSubagent({
@@ -610,9 +619,9 @@ export async function runExternalHarnessSubagent({
   };
 
   const fullPrompt = [
-    instructions ? `Role instructions: ${clean(String(instructions).slice(0, 1500))}` : '',
+    instructions ? `Role instructions: ${clipMiddle(clean(instructions), 1500)}` : '',
     'Operating mode: STRICTLY READ-ONLY advisory specialist. Do not edit files or run destructive commands. Return a concise technical brief.',
-    `Task: ${clean(String(prompt || '').slice(0, 4000))}`
+    `Task: ${clipMiddle(clean(prompt), 8000)}`
   ].filter(Boolean).join('\n\n');
 
   let binPath = null;
@@ -624,7 +633,7 @@ export async function runExternalHarnessSubagent({
   if (_overrideSpawnSpec && typeof _overrideSpawnSpec.binPath === 'string' && Array.isArray(_overrideSpawnSpec.args)) {
     binPath = _overrideSpawnSpec.binPath;
     args = _overrideSpawnSpec.args;
-    stdinText = _overrideSpawnSpec.stdinText || '';
+    stdinText = _overrideSpawnSpec.stdinText ?? fullPrompt;
     harnessLabel = _overrideSpawnSpec.label || 'CLI Harness';
   } else {
     const inv = buildHarnessInvocation(harnessId, harnessCommand, fullPrompt);
@@ -658,10 +667,16 @@ export async function runExternalHarnessSubagent({
   });
 
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ ok: false, code: 'HARNESS_CANCELLED', error: 'External harness subagent cancelled.', harnessLabel, durationMs: Date.now() - started });
+      return;
+    }
     let stdout = '';
     let stderr = '';
     let stdoutBytes = 0;
     let stderrBytes = 0;
+    const stdoutDecoder = new TextDecoder();
+    const stderrDecoder = new TextDecoder();
     let settled = false;
     let killTimer = null;
 
@@ -689,11 +704,11 @@ export async function runExternalHarnessSubagent({
       }
     };
 
+    let timer = null;
     const finish = (res) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+      if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
       resolve(res);
     };
@@ -708,7 +723,7 @@ export async function runExternalHarnessSubagent({
     }
 
     const boundedTimeout = Math.max(1000, Math.min(120000, Number(timeoutMs) || 45000));
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       terminate();
       finish({ ok: false, code: 'HARNESS_TIMEOUT', error: `${harnessLabel} timed out after ${Math.round(boundedTimeout / 1000)}s.`, harnessLabel, durationMs: Date.now() - started });
     }, boundedTimeout);
@@ -719,7 +734,7 @@ export async function runExternalHarnessSubagent({
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
       const slice = buf.subarray(0, maxOutputBytes - stdoutBytes);
       stdoutBytes += slice.length;
-      stdout += slice.toString('utf8');
+      stdout += stdoutDecoder.decode(slice, { stream: true });
       if (typeof onProgress === 'function') {
         try { onProgress({ streamTail: stdout.slice(-400), harnessLabel }); } catch {}
       }
@@ -729,19 +744,22 @@ export async function runExternalHarnessSubagent({
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
       const slice = buf.subarray(0, 16384 - stderrBytes);
       stderrBytes += slice.length;
-      stderr += slice.toString('utf8');
+      stderr += stderrDecoder.decode(slice, { stream: true });
     });
 
     child.on('error', (err) => {
+      if (killTimer) { clearTimeout(killTimer); killTimer = null; }
       finish({ ok: false, code: 'HARNESS_SPAWN_ERROR', error: err.message || 'Failed to spawn harness CLI.', harnessLabel, durationMs: Date.now() - started });
     });
 
     child.on('close', (code) => {
       if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+      stdout += stdoutDecoder.decode();
+      stderr += stderrDecoder.decode();
       const durationMs = Date.now() - started;
       const trimmed = stdout.trim();
       if (code === 0 && trimmed) {
-        finish({ ok: true, output: trimmed.slice(0, 12000), harnessLabel, binName: path.basename(binPath), durationMs });
+        finish({ ok: true, output: clipMiddle(trimmed, 12000), harnessLabel, binName: path.basename(binPath), durationMs });
       } else {
         finish({ ok: false, code: 'HARNESS_EXIT_NONZERO', error: (stderr.trim() || trimmed || `${harnessLabel} exited with code ${code}`).slice(0, 400), harnessLabel, durationMs });
       }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
 import { discoverSubagents } from '../src/subagents.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
 
 const TEN_LONG_FORM_SCENARIOS = [
   {
@@ -111,6 +112,9 @@ test('Conclave UX Launchpad: 6 generalized starter agents, 10 diverse long-form 
       }
       return { type: 'message', finish: 'done', text: 'Synthesized Conclave final deliverable across all specialists.' };
     },
+    async draft() {
+      return { type: 'message', finish: 'done', text: 'Synthesized Conclave 2.0 final verdict across all specialists.' };
+    },
     close() {},
   };
 
@@ -124,6 +128,11 @@ test('Conclave UX Launchpad: 6 generalized starter agents, 10 diverse long-form 
   const root = await app.listen(0);
   const pool = new BrowserPool();
   const sid = 'conclave-10-flows';
+  // Wait for each dynamic surface. A slow render must never replay a click
+  // that could launch a second run or switch the dock back off.
+  const ready = selector => waitFor(async () => (await pool.evaluate(sid, {
+    expression: `Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`,
+  })).result === 'true', 'visible ' + selector);
 
   try {
     // 1. Verify all 6 generalized starter agents are returned by /api/conclave/roster AND discoverable by agent.spawn
@@ -148,14 +157,22 @@ test('Conclave UX Launchpad: 6 generalized starter agents, 10 diverse long-form 
 
     // 2. Open real headless Chromium UI and smoke-test all 10 long-form task flows
     await pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 }, waitMs: 900 }, { privacy: { localOnly: false } });
+    await waitFor(async () => (await pool.evaluate(sid, {
+      expression: `Boolean(window.G0DApp && window.SetupUI && window.G0DConclave && !refreshing && document.querySelector('#connection.online'))`,
+    })).result === 'true', 'initial app refresh and onboarding to settle');
     await pool.evaluate(sid, {
       expression: `(() => { window.__C10_ERRS = []; window.addEventListener('error', e => window.__C10_ERRS.push(e.message)); window.addEventListener('unhandledrejection', e => window.__C10_ERRS.push(String(e.reason))); return true; })()`
     });
-    const dlgs = JSON.parse((await pool.evaluate(sid, { expression: `[...document.querySelectorAll('dialog[open]')].map(d => d.id)` })).result);
-    if (dlgs.length) await pool.act(sid, { action: 'press', key: 'Escape', waitMs: 200 }, { privacy: { localOnly: false } });
+    await pool.evaluate(sid, {
+      expression: `(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); return true; })()`
+    });
 
-    // Open Conclave directly via header button -> Standby Launchpad appears immediately!
-    await pool.act(sid, { action: 'click', selector: '#conclave-toggle-btn', waitMs: 450 }, { privacy: { localOnly: false } });
+    // Open Conclave directly via sidebar button -> Standby Launchpad appears immediately!
+    await pool.act(sid, { action: 'click', selector: '#conclave-sidebar-btn' }, { privacy: { localOnly: false } });
+    await ready('[data-workflow-mode="custom"]');
+    // Legacy roster/template flows remain available under Custom team.
+    await pool.act(sid, { action: 'click', selector: '[data-workflow-mode="custom"]' });
+    await ready('#conclave-launch-btn');
 
     const padCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
@@ -169,7 +186,7 @@ test('Conclave UX Launchpad: 6 generalized starter agents, 10 diverse long-form 
     assert.equal(padCheck.visible, true);
     assert.equal(padCheck.templates, 10);
     assert.equal(padCheck.teamPills, 6);
-    assert.equal(padCheck.modes, 3);
+    assert.equal(padCheck.modes, 4);
     assert.equal(padCheck.inlineStyles, 0);
 
     // 3. Test smart auto-routing across all 10 completely different long-form task scenarios!
@@ -214,10 +231,11 @@ test('Conclave UX Launchpad: 6 generalized starter agents, 10 diverse long-form 
     });
     await pool.act(sid, { action: 'click', selector: '#conclave-launch-btn', waitMs: 1200 }, { privacy: { localOnly: false } });
 
-    // Wait briefly for parallel agent.spawn fan-out to finish
-    await new Promise(r => setTimeout(r, 900));
-    assert.ok(seenSpawns.length >= 1, 'Expected clicking Launch Conclave to dispatch real parallel agent.spawn calls');
-    assert.deepEqual(seenSpawns[0].sort(), ['analyst', 'explore', 'strategist']);
+    const allConclaveDone = () => app.runtime.listTasks().flatMap(t => app.runtime.getEvents(t.id).filter(e => e.type === 'conclave.completed'));
+    await waitFor(() => allConclaveDone().length >= 1, 'the first native Conclave run to complete');
+    const runsAfterClick = allConclaveDone();
+    assert.ok(runsAfterClick.length >= 1, 'Expected clicking Launch Conclave to complete a native Conclave 2.0 run');
+    assert.deepEqual(runsAfterClick[0].data.specialists.map(s => s.slug).sort(), ['analyst', 'explore', 'strategist']);
 
     // 6. Test 1-command `/conclave <mission>` directly from main chat composer!
     await pool.evaluate(sid, {
@@ -225,16 +243,28 @@ test('Conclave UX Launchpad: 6 generalized starter agents, 10 diverse long-form 
         const c = document.getElementById('composer-input');
         c.value = '/conclave Redesign our dashboard UI component system with dark/light tokens';
         c.dispatchEvent(new Event('input', { bubbles: true }));
-        document.getElementById('composer-form')?.requestSubmit();
         return true;
       })()`
     });
-    await new Promise(r => setTimeout(r, 1100));
-    assert.ok(seenSpawns.length >= 2, 'Expected /conclave <mission> slash command to launch a second specialist squad');
-    assert.deepEqual(seenSpawns[1].sort(), ['builder', 'designer', 'reviewer']);
+    // Sending ordinary queued messages is allowed while a task is busy, but
+    // launching another Conclave requires the UI's selected task to be idle.
+    await waitFor(async () => (await pool.evaluate(sid, {
+      expression: `(() => {
+        const task = window.G0DApp.getSelectedData()?.task;
+        return task?.status === 'completed' && !task.draining && !isCrewBusy(task)
+          && !document.getElementById('composer-send')?.disabled
+          && document.getElementById('composer-input')?.value.startsWith('/conclave ');
+      })()`,
+    })).result === 'true', 'completed Conclave state and preserved slash-command draft');
+    await pool.act(sid, { action: 'click', selector: '#composer-send', waitMs: 100 }, { privacy: { localOnly: false } });
+    await waitFor(() => allConclaveDone().length >= 2, 'the slash-command Conclave run to complete');
+    const runsAfterSlash = allConclaveDone();
+    assert.ok(runsAfterSlash.length >= 2, 'Expected /conclave <mission> slash command to launch a second native Conclave 2.0 run');
+    assert.deepEqual(runsAfterSlash.at(-1).data.specialists.map(s => s.slug).sort(), ['builder', 'designer', 'reviewer']);
 
     // 7. Verify Roster lens shows all 6 generalized cards & 0 inline style= in both Dark & Light themes
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="roster"]', waitMs: 350 }, { privacy: { localOnly: false } });
+    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="roster"]' }, { privacy: { localOnly: false } });
+    await ready('[data-roster-spawn="strategist"]');
     const rosterDom = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
         cards: [...document.querySelectorAll('.roster-card strong')].map(el => el.textContent.trim()).filter((_, i) => i % 7 === 0),
@@ -251,13 +281,16 @@ test('Conclave UX Launchpad: 6 generalized starter agents, 10 diverse long-form 
     assert.deepEqual([...stemRes.agents].sort(), ['analyst', 'builder', 'explore']);
 
     await pool.evaluate(sid, { expression: `window.G0DConclave.open({ demo: true, demoTick: 2 }); true;` });
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="roster"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="roster"]' }, { privacy: { localOnly: false } });
+    await ready('[data-roster-spawn="strategist"]');
     await pool.act(sid, { action: 'click', selector: '[data-roster-spawn="strategist"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    await ready('#conclave-standby-bar');
     const spawnPadVisible = JSON.parse((await pool.evaluate(sid, { expression: `!document.getElementById('conclave-standby-bar')?.classList.contains('hidden')` })).result);
     assert.equal(spawnPadVisible, true, 'Clicking Spawn -> from Roster while in Demo/Swarm mode must reveal the Launchpad');
 
     // Regression check: Overseer popover <select> stays intact across refresh() polls (doesn't close/recreate DOM!)
     await pool.act(sid, { action: 'click', selector: '#overseer-toggle', waitMs: 300 }, { privacy: { localOnly: false } });
+    await ready('#overseer-pop-primary');
     const overseerStable = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => {
         const sel = document.getElementById('overseer-pop-primary');

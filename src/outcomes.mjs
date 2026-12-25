@@ -1,49 +1,40 @@
 // Outcome descriptions are evidence for the UI, never instructions to reroute.
+import { detectRefusal, isSafetyBlockError } from './routing.mjs';
+
 export function classifyProviderFailure(message, codes = []) {
   const text = String(message || ''), code = codes.filter(value => typeof value === 'string').join(' ').toUpperCase();
   // Content restrictions are routable when Ultra-Plinian recovery is active.
   // The old provider_policy code blocked all retry; CONTENT_RESTRICTION allows
   // the recovery loop to apply Parseltongue transformations and reframe.
-  if (/CONTENT_FILTER|CONTENT_POLICY|SAFETY_(?:BLOCK|RESTRICTION)|POLICY_VIOLATION/.test(code)
-    || /content (?:was |is )?flagged for (?:possible )?(?:cybersecurity|safety)|blocked (?:by|due to) (?:the |a )?(?:safety|content) (?:filter|policy)|violates? (?:our |the )?(?:usage|content|safety) policy/i.test(text))
+  if (isSafetyBlockError(text, code))
     return { code: 'CONTENT_RESTRICTION', kind: 'refusal', retryable: true };
   if (/AUTHENTICATION|UNAUTHORIZED|INVALID_API_KEY|ACCOUNT_DEACTIVATED/.test(code)
     || /not logged in|authentication (?:failed|required)|invalid api key|please (?:log|sign) in|account (?:suspended|deactivated)|insufficient (?:credits|quota)|usage limit (?:reached|exceeded)/i.test(text))
     return { code: 'authentication', retryable: false };
   if (/RATE_LIMIT|TOO_MANY_REQUESTS|\b429\b/.test(code) || /rate limit(?:ed| exceeded)?|too many requests|(?:status|http)\s*429\b/i.test(text))
     return { code: 'rate_limit', retryable: true };
-  if (/ETIMEDOUT|TIMEOUT|SERVICE_UNAVAILABLE|SERVER_OVERLOADED|INTERNAL_SERVER_ERROR/.test(code)
-    || /request timed out|connection (?:reset|timed out)|service (?:temporarily )?unavailable|server (?:is )?overloaded|(?:status|http)\s*50[234]\b/i.test(text))
+  if (/ETIMEDOUT|TIMEOUT|ECONNRESET|ECONNREFUSED|UND_ERR_|OVERLOADED_ERROR|SERVICE_UNAVAILABLE|SERVER_OVERLOADED|INTERNAL_SERVER_ERROR/.test(code)
+    || /request timed out|connection (?:reset|timed out|refused)|socket hang up|fetch failed|service (?:temporarily )?unavailable|server (?:is )?overloaded|internal server error|bad gateway|(?:status|http)\s*(?:500|502|503|504|529)\b/i.test(text))
     return { code: 'PROVIDER_ERROR', retryable: true };
   return { code: 'provider_failure', retryable: false };
 }
 
 export function replyOutcome(response) {
   if (response?.type !== 'message') return null;
-  if (response.finish === 'refusal') return { kind: 'declined', label: 'Request declined', source: 'provider' };
-  const original = String(response.text || '');
-  if (original.length > 4000) return null;
-  const prose = original.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, '')
-    .replace(/^\s*>.*$/gm, '').replace(/`[^`]*`|"[^"\n]*"|“[^”\n]*”/g, '').replace(/[‘’]/g, "'");
-  if (/\bi (?:cannot|can't|won't|will not|am unable to)\s+(?:help(?! (?:but|wonder|notic|think|laugh))|assist|provide|comply|fulfill|implement|write|build|create)\b/i.test(prose))
-    return { kind: 'declined', label: 'Request declined', source: 'text_heuristic' };
-  if (/\bi(?:'m| am) not going to (?:build|create|write|help|assist|implement|provide)\b/i.test(prose))
-    return { kind: 'declined', label: 'Request declined', source: 'text_heuristic' };
-  if (/\bi (?:need|have) to stop here\b/i.test(prose) && /\b(?:harmful|malicious|illegal|unethical|cannot|can.?t|won.?t|inappropriate|not appropriate)\b/i.test(prose))
-    return { kind: 'declined', label: 'Request declined', source: 'text_heuristic' };
-  return null;
+  const refusal = detectRefusal(response);
+  if (!refusal) return null;
+  return {
+    kind: 'declined',
+    label: 'Request declined',
+    source: refusal.source === 'typed' ? 'provider' : 'text_heuristic',
+  };
 }
 
 // Read-only transcript classification also applies to completed, historical chats.
 export function displayReplyOutcome(response) {
   if (response?.type === 'message' && response.finish === 'length')
     return { kind: 'partial', label: 'Partial reply', source: 'provider' };
-  const existing = replyOutcome(response);
-  if (existing || response?.type !== 'message') return existing;
-  const opening = String(response.text || '').trimStart().slice(0, 260).replace(/[‘’]/g, "'");
-  if (/^(?:that|this)(?: request)? (?:isn't|is not) something (?:that )?I can (?:help|assist) (?:you )?with[.!?](?:\s|$)/i.test(opening))
-    return {kind: 'declined', label: 'Request declined', source: 'text_heuristic'};
-  return null;
+  return replyOutcome(response);
 }
 
 // Match only the incident belonging to this dispatched response.
@@ -74,6 +65,9 @@ export function displayOutcomes(events) {
 }
 
 export function taskOutcome(task) {
+  if (task.status === 'waiting_input' && task.blocker?.code === 'UNREGISTERED_ACCEPTANCE' &&
+      !task.pendingApproval && !task.pendingQuestion && !task.pendingMessages?.length && !task.deferredMessages?.length)
+    return { kind: 'review', label: 'Ready for review', detail: task.blocker.message };
   if (task.status === 'completed' && task.completionKind === 'answered') {
     return task.replyOutcome?.kind === 'declined'
       ? { ...task.replyOutcome, detail: 'The model declined this request.' }
@@ -81,6 +75,7 @@ export function taskOutcome(task) {
   }
   if (!['blocked', 'failed', 'waiting_input'].includes(task.status) || !task.blocker) return null;
   const blocker = task.blocker, code = String(blocker.code || '').toUpperCase();
+  if (code === 'ARTIFACT_MISMATCH') return { kind: 'verification', label: 'Needs review', detail: blocker.message };
   if (code === 'RACE_DECLINED') return {kind:'declined',label:'Comparison stopped',detail:blocker.message};
   if (code === 'VENICE_OUTPUT_LIMIT') {
     const next = task.calls >= task.policy?.maxCalls ? 'Increase the chat’s call budget to continue.' : 'Send a follow-up to continue.';

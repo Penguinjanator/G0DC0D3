@@ -9,6 +9,7 @@ import { Broker, taskTools } from '../src/broker.mjs';
 import { evaluateTask } from '../src/evaluator.mjs';
 import { gitInit } from '../src/git.mjs';
 import { HttpProvider, toolAliases } from '../src/providers.mjs';
+import { selectProgressiveTools } from '../src/providers-http.mjs';
 import { executionBoundaryForPlatform, isSandboxSupportedPlatform, runCommand, runReadOnlyWorker } from '../src/runner.mjs';
 import { getFixture } from '../fixtures/index.mjs';
 import { repairFiles } from '../bench/scripted.mjs';
@@ -17,7 +18,7 @@ import { Store } from '../src/store.mjs';
 import { MemoryStore } from '../src/memory.mjs';
 import { TOOLS, validateTool } from '../src/tool-schema.mjs';
 
-const sandboxSupported = { skip: !isSandboxSupportedPlatform() && 'Requires macOS Seatbelt or Linux bwrap' };
+const sandboxSupported = { skip: !isSandboxSupportedPlatform() && 'Requires macOS Seatbelt, Linux bwrap, or Windows AppContainer' };
 const expectedBoundary = executionBoundaryForPlatform();
 const expectedReadOnlyBoundary = executionBoundaryForPlatform(process.platform, { readOnly: true });
 
@@ -29,11 +30,11 @@ test('fixture worker gets its snapshot over stdin and cannot read neighbors, wri
   await writeFile(entry, [
     "import assert from 'node:assert/strict'; import fs from 'node:fs'; import http from 'node:http';",
     "import { spawnSync } from 'node:child_process';",
-    "const denied = e => ['EPERM','EACCES','ENOENT','EROFS','ENETUNREACH','ECONNREFUSED'].includes(e.code);",
+    "const denied = e => Boolean(e) && ['EPERM','EACCES','ENOENT','EROFS','ENETUNREACH','ECONNREFUSED','ETIMEDOUT','ENOMEM','UNKNOWN'].includes(e.code);",
     "assert.throws(() => fs.readFileSync(new URL('./neighbor.txt', import.meta.url)), denied);",
     "assert.throws(() => fs.writeFileSync(new URL('./new.txt', import.meta.url), 'x'), denied);",
-    "assert.ok(denied(spawnSync('/usr/bin/true').error));",
-    "await assert.rejects(new Promise((resolve,reject) => http.get(" + JSON.stringify(url) + ", resolve).on('error', reject)), denied);",
+    "assert.ok(denied(spawnSync(process.platform === 'win32' ? process.execPath : '/usr/bin/true', process.platform === 'win32' ? ['-e', ''] : [], { stdio: 'ignore' }).error));",
+    "await assert.rejects(new Promise((resolve,reject) => { const req = http.get(" + JSON.stringify(url) + ", resolve).on('error', reject); req.setTimeout(1500, () => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }))); }), denied);",
     "for await (const chunk of process.stdin) process.stdout.write(chunk);",
   ].join('\n'));
   const result = await runReadOnlyWorker(entry, [], 'snapshot', { timeoutMs: 5000 });
@@ -98,7 +99,7 @@ test('all tool contracts reject extra fields, missing required inputs and malfor
   assert.throws(() => validateTool('repo.read', { path: 'label.txt', limit: 0 }), { code: 'INVALID_TOOL' });
   assert.throws(() => validateTool('process.run', { command: 'true', network: true }), { code: 'INVALID_TOOL' });
   assert.deepEqual(taskTools({ crewMember: { role: 'challenger' } }).map(x => x.name).sort(),
-    ['repo.glob', 'repo.list', 'repo.read', 'repo.search', 'task.history']);
+    ['repo.glob', 'repo.list', 'repo.read', 'repo.search', 'repo.symbols', 'task.history']);
 });
 
 test('every registered tool returns valid evidence on a disposable Git project', sandboxSupported, async t => {
@@ -112,7 +113,12 @@ test('every registered tool returns valid evidence on a disposable Git project',
     const task = store.createTask({
       id: randomUUID(), title: 'Edit a label', status: 'running', epoch: 1, workspace,
       execution: { enabled: true, network: false, timeoutMs: 10000 }, checksContractVersion: 1,
-      checks: [{ name: 'Label content', command: 'grep -qx beta label.txt' }],
+      checks: [{
+        name: 'Label content',
+        command: process.platform === 'win32'
+          ? 'node -e "process.exit(require(\'node:fs\').readFileSync(\'label.txt\',\'utf8\').trim()===\'beta\'?0:1)"'
+          : 'grep -qx beta label.txt',
+      }],
     });
     const memory = new MemoryStore(store, store.dataDir);
     const broker = new Broker({ store, evaluator: evaluateTask, memory });
@@ -123,12 +129,14 @@ test('every registered tool returns valid evidence on a disposable Git project',
       covered.add(name);
       return result;
     }
+    assert.equal((await call('tools.discover', { group: 'browser' })).group, 'browser');
     assert.deepEqual((await call('repo.list')).files.map(x => x.path), ['label.txt']);
     const first = await call('repo.read', { path: 'label.txt' });
     assert.equal(first.content, 'alpha\n');
     assert.equal((await call('repo.search', { query: 'alpha' })).matches[0].line, 1);
     assert.equal((await call('repo.write', { path: 'note.txt', content: 'review\n', expectedHash: null })).ok, true);
     assert.deepEqual((await call('repo.glob', { pattern: '*.txt' })).files.map(x => x.path).sort(), ['label.txt', 'note.txt']);
+    assert.equal((await call('repo.symbols', {})).ok, true);
     const note = await call('repo.read', { path: 'note.txt' });
     assert.equal((await call('repo.move', { from: 'note.txt', to: 'review.txt', expectedHash: note.sha256 })).ok, true);
     assert.equal((await call('repo.delete', { path: 'review.txt', expectedHash: note.sha256 })).ok, true);
@@ -137,7 +145,11 @@ test('every registered tool returns valid evidence on a disposable Git project',
     assert.equal((await call('repo.patch', patch)).ok, true);
     assert.equal((await call('repo.patch', patch)).error.code, 'PREIMAGE_MISMATCH');
     assert.equal((await call('repo.read', { path: '.git/HEAD' })).error.code, 'PATH_DENIED');
-    const command = await call('process.run', { command: 'cat label.txt' });
+    const command = await call('process.run', {
+      command: process.platform === 'win32'
+        ? 'node -e "process.stdout.write(require(\'node:fs\').readFileSync(\'label.txt\',\'utf8\'))"'
+        : 'cat label.txt',
+    });
     assert.equal(command.exitCode, 0);
     assert.equal(command.stdout, 'beta\n');
     assert.equal(command.executionBoundary, expectedBoundary);
@@ -149,6 +161,7 @@ test('every registered tool returns valid evidence on a disposable Git project',
     const savedMem = await call('memory.save', { title: 'Label convention', content: 'Use beta in label.txt', scope: 'project', tags: ['label'] });
     assert.equal(savedMem.ok, true);
     assert.ok((await call('memory.search', { query: 'beta' })).memories.length >= 1);
+    assert.equal((await call('memory.recall_chats', { query: 'beta' })).ok, true);
     assert.equal((await call('memory.delete', { id: savedMem.memory.id })).deleted, true);
     assert.equal((await call('task.todo', { items: [{ id: '1', text: 'Verify label', status: 'done' }] })).done, 1);
     assert.equal((await call('web.fetch', { url: 'http://127.0.0.1/blocked' })).error.code, 'SSRF_BLOCKED');
@@ -160,7 +173,25 @@ test('every registered tool returns valid evidence on a disposable Git project',
     assert.equal((await call('browser.eval', { expression: '1 + 1' })).error.code, 'BROWSER_NOT_OPEN');
     assert.equal((await call('browser.close')).closed, false);
     assert.equal((await call('agent.spawn', { role: 'explore', prompt: 'List files' })).error.code, 'SUBAGENT_RUNTIME_REQUIRED');
-    assert.deepEqual([...covered].sort(), TOOLS.map(x => x.name).sort());
+    assert.equal((await call('agent.message', { workerId: 'w1', message: 'Check tests' })).error.code, 'SUBAGENT_RUNTIME_REQUIRED');
+    assert.equal((await call('agent.wait', { workerIds: ['w1'], timeoutMs: 0 })).error.code, 'SUBAGENT_RUNTIME_REQUIRED');
+    assert.equal((await call('agent.adopt', { workerId: 'w1' })).error.code, 'SUBAGENT_RUNTIME_REQUIRED');
+    assert.equal((await call('autopilot.configure', { duration_minutes: 60 })).error.code, 'AUTOPILOT_UNAVAILABLE');
+    assert.equal((await call('autopilot.stop', { reason: 'done' })).error.code, 'AUTOPILOT_UNAVAILABLE');
+    const bgProc = await call('process.start', { command: 'node -e "setTimeout(() => {}, 5000)"', waitMs: 200 });
+    assert.equal(bgProc.ok, true);
+    assert.equal((await call('process.logs', { processId: bgProc.processId })).ok, true);
+    assert.equal((await call('process.stop', { processId: bgProc.processId })).stopped, true);
+    assert.equal((await call('mcp.list', {})).ok, true);
+    assert.equal((await call('mcp.call', { server: 'nonexistent', tool: 'ping' })).error.code, 'MCP_NOT_FOUND');
+    assert.equal((await call('ui.open', { target: 'link', url: 'https://example.com' })).ok, true);
+    assert.equal((await call('artifact.render', { path: 'label.txt', format: 'png' })).error.code, 'INVALID_RENDER_SOURCE');
+    assert.equal((await call('task.focus', { focus: 'Verifying tool contracts' })).ok, true);
+    assert.equal((await call('task.schedule', { durationSeconds: 10, prompt: 'check' })).error.code, 'TIMER_UNAVAILABLE');
+    assert.equal((await call('task.schedule.cancel', { timerId: 'all' })).error.code, 'TIMER_UNAVAILABLE');
+    assert.equal((await call('ui.ask', { questions: [{ question: 'Pick?', options: ['A', 'B'] }] })).error.code, 'RUNTIME_REQUIRED');
+    assert.equal((await call('workflow.run', { items: ['a'], promptTemplate: 'Check {{item}}' })).error.code, 'RUNTIME_REQUIRED');
+    assert.deepEqual([...covered].sort(), taskTools(task).map(x => x.name).sort());
   } finally {
     store.close();
   }
@@ -207,13 +238,14 @@ test('the same loopback HTTP request is blocked by default and succeeds with a n
   let hits = 0;
   const url = await listener(t, (_req, res) => { hits++; res.end('receipt'); });
   await writeFile(path.join(workspace, 'client.cjs'), [
-    "require('node:http').get(" + JSON.stringify(url) + ", res => res.pipe(process.stdout))",
-    "  .on('error', e => { process.stderr.write(e.code); process.exitCode = 1; });",
+    "const req = require('node:http').get(" + JSON.stringify(url) + ", res => res.pipe(process.stdout))",
+    "  .on('error', e => { process.stderr.write(e.code || 'ERR'); process.exitCode = 1; });",
+    "req.setTimeout(1500, () => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));",
   ].join('\n'));
   const command = { command: 'node client.cjs', timeoutMs: 5000 };
   const closed = await runCommand({ workspace, execution: { enabled: true } }, command);
   assert.equal(closed.exitCode, 1);
-  assert.match(closed.stderr, /^(EPERM|EACCES|ENETUNREACH|ECONNREFUSED)$/);
+  assert.match(closed.stderr, /^(EPERM|EACCES|ENETUNREACH|ECONNREFUSED|ETIMEDOUT)$/);
   assert.equal(hits, 0);
   const opened = await runCommand({ workspace, execution: { enabled: true, network: true } }, command);
   assert.equal(opened.exitCode, 0, opened.stderr);
@@ -292,8 +324,9 @@ for (const [protocol, fixture] of Object.entries(responses)) {
       protocol === 'anthropic' ? credential : 'Bearer ' + credential);
     const sent = request.body.tools.map(entry => entry.function ?? entry);
     const aliases = toolAliases();
+    const expectedTools = selectProgressiveTools(TOOLS, context, { tier: provider.tier });
     assert.deepEqual(sent.map(tool => [tool.name, tool.parameters ?? tool.input_schema]),
-      TOOLS.map(tool => [aliases.forward.get(tool.name), tool.parameters]));
+      expectedTools.map(tool => [aliases.forward.get(tool.name), tool.parameters]));
     assert.equal(decision.type, 'tool');
     assert.deepEqual(decision.calls, [{ id: 'read', name: 'repo.read', args }]);
   });
@@ -315,4 +348,34 @@ test('model turns and worktree proposals reject redirects before a second server
   }));
   assert.equal(original, 2);
   assert.equal(redirected, 0);
+});
+
+test('short-lived detached/setsid test children that exit cleanly do not trigger detachedObserved, while surviving orphan daemons do', { skip: process.platform === 'win32' || !isSandboxSupportedPlatform() }, async t => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'g0dc0d3-detached-')));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const task = { id: 'detached-test', workspace: dir, execution: { enabled: true, network: false, timeoutMs: 10000 } };
+
+  // 1. Foreground test spawns a detached/new-session child, lets it run across a 250ms sample tick, then waits for it to exit cleanly
+  const clean = await runCommand(task, {
+    command: `node -e "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>process.exit(0),450)'],{detached:true,stdio:'ignore'});c.on('exit',code=>{console.log('clean:'+code);process.exit(code);});"`,
+  });
+  assert.equal(clean.exitCode, 0, clean.stderr);
+  assert.equal(clean.stdout.trim(), 'clean:0');
+  assert.equal(clean.detachedObserved, false, 'Reaped detached child must not false-positive as detachedObserved');
+
+  // 1b. Sandboxed parent CAN kill its own detached child process group (same-sandbox) AND CANNOT signal host PID
+  const killGroup = await runCommand(task, {
+    command: `node -e "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{detached:true,stdio:'ignore'});setTimeout(()=>{process.kill(-c.pid,'SIGKILL');},350);c.on('exit',(_code,sig)=>{let hostErr='';try{process.kill(${process.pid},0);}catch(e){hostErr=e.code;}console.log('killed:'+sig+':host='+hostErr);process.exit(0);});"`,
+  });
+  assert.equal(killGroup.exitCode, 0, killGroup.stderr);
+  assert.match(killGroup.stdout.trim(), /^killed:SIGKILL:host=(?:EPERM|ESRCH)$/);
+  assert.equal(killGroup.detachedObserved, false, 'Parent-killed detached child must not flag detachedObserved');
+
+  // 2. Real background orphan daemon that stays alive after parent exits MUST be reaped and flagged (macOS ps sampler)
+  if (process.platform === 'darwin') {
+    const orphan = await runCommand(task, {
+      command: `node -e "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{detached:true,stdio:'ignore'});c.unref();setTimeout(()=>process.exit(0),450);"`,
+    });
+    assert.equal(orphan.detachedObserved, true, 'Surviving detached orphan must be killed and flagged as detachedObserved');
+  }
 });

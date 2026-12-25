@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { checkWindowsPrivatePath } from './win-native.mjs';
 
 // Per-runtime capability, outside every task's command sandbox. Same-user host
 // processes are trusted; origin checks and a capability protect browser clients.
@@ -27,14 +28,18 @@ export function createSession(enabled = true) {
     accessUrl(base) { return enabled ? `${base}/#session=${token}` : base; },
     async publishToken(port) {
       if (!enabled) return;
-      const directory = path.join(os.tmpdir(), `g0dc0d3-sessions-${process.getuid?.() ?? 'user'}`);
-      await fs.mkdir(directory, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
+      // Keep the Windows private-token directory separate from legacy loose ACLs.
+      const directory = path.join(os.tmpdir(), process.platform === 'win32'
+        ? 'g0dc0d3-sessions-private-v2' : `g0dc0d3-sessions-${process.getuid?.() ?? 'user'}`);
+      if (process.platform === 'win32') await checkWindowsPrivatePath(directory, { directory: true });
+      else await fs.mkdir(directory, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
       const stat = await fs.lstat(directory);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || (process.getuid && stat.uid !== process.getuid()) || (stat.mode & 0o077)) throw new Error('Unsafe local session directory');
+      if (!stat.isDirectory() || stat.isSymbolicLink() || (process.getuid && stat.uid !== process.getuid()) || (process.platform !== 'win32' && (stat.mode & 0o077))) throw new Error('Unsafe local session directory');
       tokenPath = path.join(directory, `${port}.json`);
       const temporary = `${tokenPath}.${randomBytes(12).toString('hex')}`;
       try {
         await fs.writeFile(temporary, JSON.stringify({ port, pid: process.pid, token }), { mode: 0o600, flag: 'wx' });
+        if (process.platform === 'win32') await checkWindowsPrivatePath(temporary);
         await fs.rename(temporary, tokenPath);
       } finally { await fs.unlink(temporary).catch(() => {}); }
     },

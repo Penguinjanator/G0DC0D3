@@ -41,6 +41,9 @@ test('Long-form high/max effort: HttpProvider streams & auto-continues truncated
       res.write(`data: ${JSON.stringify({ model: 'big-reasoner', choices: [{ delta: { content: 'Part 1: Deep architecture specification.\n```js\nfunction partOne() { return 1; }\n' }, finish_reason: null }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ model: 'big-reasoner', choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`);
     } else if (callNum === 2) {
+      for (const delta of [{ reasoning_content: 'Checking part two.' }, { content: '<thi' }, { content: 'nk>Reviewing the example.</thi' }, { content: 'nk>' }]) {
+        res.write(`data: ${JSON.stringify({ model: 'big-reasoner', choices: [{ delta, finish_reason: null }] })}\n\n`);
+      }
       res.write(`data: ${JSON.stringify({ model: 'big-reasoner', choices: [{ delta: { content: '```js\nfunction partTwo() { return 2; }\n' }, finish_reason: null }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ model: 'big-reasoner', choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`);
     } else {
@@ -98,7 +101,13 @@ test('Long-form high/max effort: HttpProvider streams & auto-continues truncated
     // Duplicate opening ```js fence from part 2 should have been stripped by stitchContinuation
     assert.equal((respEv.data.response.text.match(/```js/g) || []).length, 1);
     assert.ok(streamedThinking.join('').includes('Planning architecture deeply'));
-    assert.ok(streamedText.join('').includes('All parts complete.'));
+    assert.ok(streamedThinking.join('').includes('Checking part two.'));
+    assert.ok(streamedThinking.join('').includes('Reviewing the example.'));
+    for (const text of [streamedText.join(''), respEv.data.response.text]) {
+      assert.doesNotMatch(text, /Checking part two|Reviewing the example|<\/?think>/);
+      assert.equal(text.split('function partTwo()').length, 2);
+      assert.equal(text.split('All parts complete.').length, 2);
+    }
   } finally {
     await runtime.close();
     await mock.close();
@@ -213,8 +222,8 @@ test('Long-horizon max effort: allows >12 parallel tool calls, injects compacted
     await fs.writeFile(path.join(wsDir, `mod-${i}.txt`), `module ${i} content\n`);
   }
 
-  assert.equal(effectiveTurnTimeoutMs({ effort: 'high', policy: { requestTimeoutMs: 300000 } }), 360000);
-  assert.equal(effectiveTurnTimeoutMs({ effort: 'max', policy: { requestTimeoutMs: 300000 } }), 600000);
+  assert.equal(effectiveTurnTimeoutMs({ effort: 'high', policy: { requestTimeoutMs: 300000, explicitRequestTimeout: false } }), 360000);
+  assert.equal(effectiveTurnTimeoutMs({ effort: 'max', policy: { requestTimeoutMs: 300000, explicitRequestTimeout: false } }), 600000);
 
   let turns = 0;
   const batchProvider = {
@@ -278,9 +287,11 @@ test('Long-horizon max effort: allows >12 parallel tool calls, injects compacted
       },
       history: [],
     });
-    assert.ok(msgs[0].content.includes('Compacted Session Memory'));
-    assert.ok(msgs[0].content.includes('Stream SSE everywhere'));
-    assert.ok(msgs[0].content.includes('Finish UI wiring'));
+    assert.ok(!msgs[0].content.includes('Compacted Session Memory'));
+    const reference = msgs.filter(m => m.role === 'user').map(m => m.content).join('\n');
+    assert.ok(reference.includes('Compacted Session Memory'));
+    assert.ok(reference.includes('Stream SSE everywhere'));
+    assert.ok(reference.includes('Finish UI wiring'));
   } finally {
     await runtime.close();
     await fs.rm(dir, { recursive: true, force: true });

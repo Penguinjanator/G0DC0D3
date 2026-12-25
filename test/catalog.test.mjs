@@ -194,7 +194,7 @@ test('direct Venice chats recover on outages and GodMode refusals, while mode=as
   const displayed = await run([prose(indirect)],['main'],{mode:'ask'});
   assert.equal(displayed.task.outcome.kind,'declined');
   assert.equal(displayed.events.find(e=>e.type==='model.response').data.replyOutcome.kind,'declined');
-  assert.equal(app.runtime.getTask(displayed.task.id).replyOutcome,null);
+  assert.equal(app.runtime.getTask(displayed.task.id).replyOutcome?.kind,'declined');
   const state = await (await nativeFetch(root+'/api/state')).json();
   assert.equal(state.tasks.find(t=>t.id===displayed.task.id).outcome.kind,'declined');
   assert.equal((await run([prose('The example says “' + indirect + '”')],['main'])).task.outcome.kind,'answered');
@@ -336,4 +336,52 @@ test('Venice catalog auto-recovers from VENICE_OUTPUT_LIMIT by raising max_token
   assert.equal(d2.task.status, 'completed');
   assert.deepEqual(seen.map(s => s.model), ['thinking-model', 'thinking-model', 'backup-uncensored']);
   assert.equal(d2.events.findLast(e => e.type === 'model.response').data.response.text, 'Backup uncensored answer.');
+});
+
+test('Venice sends original clips on the selected model and excludes them from diagnostics and later turns', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'godmode-media-'));
+  const seen = [];
+  const nativeFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url !== veniceEndpoint + '/chat/completions') return nativeFetch(url,init);
+    seen.push(JSON.parse(init.body));
+    return Response.json({choices:[{message:{content:'Received.'},finish_reason:'stop'}]});
+  });
+  const spec = {capabilities:{supportsAudioInput:true,supportsVideoInput:true,supportsFunctionCalling:true}};
+  const app = await createApp({dataDir:dir, auth:false, providers:new Map([['saved',base()]]), startScheduler:false,
+    fetchCatalog:async () => Response.json({data:[model('text-only'),model('media',spec)]})});
+  t.after(async () => { await app.close(); await rm(dir,{recursive:true,force:true}); });
+  const url = await app.listen(0);
+  await fetch(url+'/api/providers/venice-models');
+  const video = {name:'clip.mp4',mediaType:'video/mp4',dataUrl:'data:video/mp4;base64,Y2xpcA=='};
+  const audio = {name:'voice.mp3',mediaType:'audio/mpeg',dataUrl:'data:audio/mpeg;base64,dm9pY2U='};
+  const start = (id, attachments) => fetch(url+'/api/conversations',{method:'POST',
+    headers:{'x-g0d-request':'1','content-type':'application/json'},
+    body:JSON.stringify({objective:'Describe these clips.',providerIds:['venice-catalog:'+id],attachments,policy:{mode:'ask'}})});
+  for (const [id, files] of [['text-only',[audio]], ['media',[video,video,video,video]], ['media',[{...video,dataUrl:audio.dataUrl}]],
+    ['media',[{...audio,dataUrl:'data:audio/mpeg;base64,!!!!'}]], ['media',[{...video,dataUrl:'https://example.invalid/video'}]]]) {
+    const bad = await start(id, files);
+    assert.ok(bad.status >= 400 && bad.status < 500, await bad.text());
+  }
+  assert.equal(seen.length,0);
+  const response = await start('media',[video,audio]);
+  const {task,error} = await response.json();
+  assert.ok(task,error);
+  assert.deepEqual(task.attachments.map(a => a.name),['clip.mp4','voice.mp3']);
+  assert.doesNotMatch(JSON.stringify(task),/Y2xpcA|dm9pY2U/);
+  await app.runtime.run(task.id);
+  assert.equal(seen[0]?.model,'media');
+  const parts = seen[0].messages.findLast(m=>m.role==='user').content;
+  assert.deepEqual(parts.find(p=>p.type==='video_url'),{type:'video_url',video_url:{url:video.dataUrl}});
+  assert.deepEqual(parts.find(p=>p.type==='input_audio'),{type:'input_audio',input_audio:{format:'mp3',data:'dm9pY2U='}});
+  const snapshot = app.runtime.getLastOutboundRequest(task.id);
+  assert.ok(snapshot);
+  assert.doesNotMatch(JSON.stringify(snapshot),/Y2xpcA|dm9pY2U/);
+  await app.runtime.submitMessage(task.id,'Listen again.','media-two','steer',[audio]);
+  await app.runtime.run(task.id);
+  assert.match(JSON.stringify(seen[1]),/input_audio/);
+  assert.doesNotMatch(JSON.stringify(seen[1]),/video_url/);
+  await app.runtime.submitMessage(task.id,'Now use only text.','media-three');
+  await app.runtime.run(task.id);
+  assert.doesNotMatch(JSON.stringify(seen[2]),/video_url|input_audio/);
 });

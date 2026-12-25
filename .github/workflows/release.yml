@@ -14,39 +14,96 @@ on:
         description: 'Mark GitHub Release as prerelease'
         type: boolean
         default: false
+      allow_unsigned_macos:
+        description: 'Allow ad-hoc Mac builds without notarization (manual installation)'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
-  verify:
-    name: Gate · Tests & Smoke
+  preflight:
+    name: Check release channel, version and signing inputs
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.policy.outputs.version }}
+      mac_signing: ${{ steps.policy.outputs.mac_signing }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Enforce release channel and signing policy
+        id: policy
+        env:
+          HAS_CERTIFICATE: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' && secrets.MACOS_SIGN_IDENTITY != '' }}
+          HAS_NOTARY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
+          RAW_INPUT_TAG: ${{ inputs.tag }}
+          RAW_REF: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned_macos }}
+        run: node scripts/release-policy.mjs
+
+  verify:
+    needs: preflight
+    permissions:
+      contents: read
+    name: Gate · Tests & Deep Smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
       - name: Install Linux bubblewrap sandbox
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --ro-bind / / -- true
 
-      - name: Run test & smoke suite
-        run: npm test && npm run smoke
+      - name: Ensure Chromium binary is available for deep browser smoke
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y chromium || sudo apt-get install -y chromium-browser
+          fi
+
+      - name: Build native Windows sandbox and launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: Run full test, smoke, deep browser & self-opt suites
+        shell: bash
+        run: |
+          npm run ${{ runner.os == 'Linux' && 'test' || 'test:two-workers' }}
+          npm run typecheck
+          npm run smoke
+          npm run smoke:deep
+          npm run bench:self-opt
 
   build-macos:
     name: Package macOS (${{ matrix.arch }})
-    needs: verify
+    needs: [preflight, verify]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
@@ -59,31 +116,25 @@ jobs:
             os: macos-15-intel
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
-      - name: Resolve release version
-        id: meta
-        run: |
-          raw="${{ inputs.tag || github.ref_name }}"
-          ver="${raw#v}"
-          if [ -z "$ver" ] || [ "$ver" = "main" ]; then
-            ver="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")"
-          fi
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-
-      - name: Import Apple Developer ID certificate (when configured)
+      - name: Import Apple Developer ID certificate (fail-closed unless explicitly opted out)
+        id: cert
         env:
+          MAC_SIGNING: ${{ needs.preflight.outputs.mac_signing }}
           CERT_B64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           CERT_PASS: ${{ secrets.MACOS_CERT_PASSWORD }}
           SIGN_ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
           KEYCHAIN_PASS: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
         run: |
-          if [ -z "$CERT_B64" ] || [ -z "$CERT_PASS" ] || [ -z "$SIGN_ID" ]; then
-            echo "Apple Developer ID secrets not configured; building ad-hoc signed bundle."
+          if [ "$MAC_SIGNING" = "adhoc" ]; then
+            echo "::warning::Building ad-hoc macOS installers without Apple notarization. Manual installation required."
+            echo "sign_identity=-" >> "$GITHUB_OUTPUT"
+            echo "require_signed=0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           kp="${KEYCHAIN_PASS:-ephemeral-release-keychain}"
@@ -97,12 +148,15 @@ jobs:
           security list-keychain -d user -s "$keychain"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$kp" "$keychain"
           rm -f "$cert_file"
+          echo "sign_identity=$SIGN_ID" >> "$GITHUB_OUTPUT"
+          echo "require_signed=1" >> "$GITHUB_OUTPUT"
 
       - name: Build self-contained macOS .dmg
         env:
-          G0D_VERSION: ${{ steps.meta.outputs.version }}
+          G0D_VERSION: ${{ needs.preflight.outputs.version }}
           G0D_ARCH: ${{ matrix.arch }}
-          G0D_CODESIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          G0D_CODESIGN_IDENTITY: ${{ steps.cert.outputs.sign_identity }}
+          G0D_REQUIRE_SIGNED_RELEASE: ${{ steps.cert.outputs.require_signed }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
@@ -116,7 +170,15 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/g0d-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/dev-id.p12"
 
-      - uses: actions/upload-artifact@v4
+      - name: Verify final macOS distributable and updater compatibility
+        if: needs.preflight.outputs.mac_signing != 'adhoc'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: node scripts/verify-macos-release.mjs "dist/release/G0DM0D3-${VERSION}-macos-${ARCH}.dmg"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-macos-${{ matrix.arch }}
           path: dist/release/*.dmg
@@ -124,7 +186,7 @@ jobs:
 
   build-linux:
     name: Package Linux (${{ matrix.arch }})
-    needs: verify
+    needs: [preflight, verify]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -137,31 +199,21 @@ jobs:
             os: ubuntu-24.04-arm
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
-      - name: Resolve release version
-        id: meta
-        run: |
-          raw="${{ inputs.tag || github.ref_name }}"
-          ver="${raw#v}"
-          if [ -z "$ver" ] || [ "$ver" = "main" ]; then
-            ver="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")"
-          fi
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-
       - name: Build self-contained Linux .tar.gz and .deb
         env:
-          G0D_VERSION: ${{ steps.meta.outputs.version }}
+          G0D_VERSION: ${{ needs.preflight.outputs.version }}
           G0D_ARCH: ${{ matrix.arch }}
         run: |
           chmod +x scripts/package-linux.sh
           sh scripts/package-linux.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-linux-${{ matrix.arch }}
           path: |
@@ -169,57 +221,89 @@ jobs:
             dist/release/*.deb
           if-no-files-found: error
 
+  build-windows:
+    name: Build Windows x64 (.zip + WebView2)
+    needs: [preflight, verify]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build self-contained Windows .zip
+        shell: pwsh
+        env:
+          G0D_VERSION: ${{ needs.preflight.outputs.version }}
+        run: pwsh -File scripts/package-windows.ps1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-windows-x64
+          path: dist/release/*.zip
+          if-no-files-found: error
+
   publish:
     name: Publish Signed GitHub Release & SLSA Provenance
-    needs: [build-macos, build-linux]
+    needs: [preflight, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: Resolve tag & version
-        id: meta
-        run: |
-          raw="${{ inputs.tag || github.ref_name }}"
-          if [ -z "$raw" ] || [ "$raw" = "main" ]; then
-            ver="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")"
-            tag="v$ver"
-          else
-            tag="$raw"
-            ver="${raw#v}"
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Verify the release channel and updater filenames for every platform
+        env:
+          TAG: v${{ needs.preflight.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          MAC_SIGNING: ${{ needs.preflight.outputs.mac_signing }}
+        run: node scripts/release-policy.mjs --check-assets
 
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |
-          sha256sum *.dmg *.deb *.tar.gz > SHA256SUMS.txt
+          sha256sum *.dmg *.deb *.tar.gz *.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Generate GitHub Sigstore Build Provenance Attestations
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: |
             release-assets/*.dmg
             release-assets/*.deb
             release-assets/*.tar.gz
+            release-assets/*.zip
             release-assets/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: v${{ needs.preflight.outputs.version }}
+          VERSION: ${{ needs.preflight.outputs.version }}
           PRERELEASE: ${{ inputs.prerelease }}
+          MAC_SIGNING: ${{ needs.preflight.outputs.mac_signing }}
         run: |
           notes_file="$RUNNER_TEMP/release-notes.md"
-          cat > "$notes_file" <<EOF
+          if [ "$MAC_SIGNING" = "adhoc" ]; then
+            printf '%s\n\n' 'Mac update requires one manual step. Once the installer opens, quit G0DM0D3, drag the new app to Applications, choose Replace and reopen it. If no window appears, download the matching Mac disk image below. This build is ad-hoc signed without Apple notarization.' > "$notes_file"
+          else
+            : > "$notes_file"
+          fi
+          sed 's/^          //' >> "$notes_file" <<EOF
           ## GODMODƎ ${TAG} (with GODCODƎ built in)
 
           Self-contained builds with Node.js 22 bundled — zero npm dependencies, zero telemetry.
@@ -227,6 +311,7 @@ jobs:
           ### Downloads
           - **macOS (Apple Silicon):** \`G0DM0D3-${VERSION}-macos-arm64.dmg\`
           - **macOS (Intel):** \`G0DM0D3-${VERSION}-macos-x64.dmg\`
+          - **Windows (x64):** \`G0DM0D3-${VERSION}-windows-x64.zip\`
           - **Linux Debian / Ubuntu (x64 / arm64):** \`g0dm0d3_${VERSION}_amd64.deb\` / \`g0dm0d3_${VERSION}_arm64.deb\`
           - **Linux Portable Archive (x64 / arm64):** \`g0dm0d3-${VERSION}-linux-x64.tar.gz\` / \`g0dm0d3-${VERSION}-linux-arm64.tar.gz\`
 
@@ -236,16 +321,20 @@ jobs:
           shasum -a 256 -c SHA256SUMS.txt --ignore-missing   # macOS
           sha256sum -c SHA256SUMS.txt --ignore-missing       # Linux
 
+          # Windows PowerShell: Get-FileHash G0DM0D3-${VERSION}-windows-x64.zip -Algorithm SHA256
+          # Compare the Windows hash against SHA256SUMS.txt.
+
           # Verify GitHub Sigstore SLSA build provenance
           gh attestation verify <downloaded-file> --repo ${{ github.repository }}
           \`\`\`
           EOF
 
           extra=""
-          if [ "$PRERELEASE" = "true" ]; then extra="--prerelease"; fi
+          if [ "$PRERELEASE" = "true" ]; then extra="--prerelease --latest=false"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
+            echo "ERROR: Release $TAG already exists. Published release assets are immutable; publish a new version." >&2
+            exit 1
           else
             # shellcheck disable=SC2086
-            gh release create "$TAG" release-assets/* --title "G0DC0D3 $TAG" --notes-file "$notes_file" $extra
+            gh release create "$TAG" release-assets/* --target "$GITHUB_SHA" --title "G0DC0D3 $TAG" --notes-file "$notes_file" $extra
           fi

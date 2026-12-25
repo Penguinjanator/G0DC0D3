@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:g0dc0d3:local-inference-settings:1",
+  "title": "Built-in GGUF loader settings",
+  "description": "Owner-controlled local-state value and PATCH request. Applies only to the managed GGUF loader, not separately configured inference providers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["enabled"],
+  "properties": {
+    "enabled": { "type": "boolean", "default": true }
+  }
+}

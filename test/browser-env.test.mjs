@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -7,6 +8,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { assertBrowserUrlAllowed, buildChromiumLaunchArgs, BrowserPool, findChromiumBinary } from '../src/browser-env.mjs';
 import { createApp } from '../src/server.mjs';
+import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
 import { Store } from '../src/store.mjs';
 import { Broker, taskTools } from '../src/broker.mjs';
 import { compileInstructions } from '../src/prompts.mjs';
@@ -160,7 +162,19 @@ test('Contained headless Chromium agent browser runs open, snapshot, act (type/c
   assert.ok(shot2.bytes > 1000);
 
   // 6) browser.close kills Chromium & wipes ephemeral profile directory cleanly
-  const closed = await call('browser.close', {});
+  // Exercise both a transient cleanup error and a late profile write.
+  const remove = fs.rm;
+  let attempts = 0;
+  const mockRemove = t.mock.method(fs, 'rm', async (dir, options) => {
+    if (dir !== ephemeralProfileDir) return remove(dir, options);
+    if (++attempts === 1) throw Object.assign(new Error('Profile busy'), { code: 'EBUSY' });
+    await remove(dir, options);
+    if (attempts === 2) await fs.mkdir(dir);
+  });
+  let closed;
+  try { closed = await call('browser.close', {}); }
+  finally { mockRemove.mock.restore(); }
+  assert.ok(attempts >= 3);
   assert.equal(closed.ok, true);
   assert.equal(closed.closed, true);
   await assert.rejects(fs.access(ephemeralProfileDir), 'ephemeral browser profile dir must be deleted on close');
@@ -836,7 +850,7 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
 
   const targetServer = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end('<!doctype html><html><head><title>Live Mirror Target</title></head><body><h1>Watch Me Click</h1><button id="go" onclick="this.textContent=\'Clicked!\'">Go</button></body></html>');
+    res.end('<!doctype html><html><head><title>Live Mirror Target</title></head><body><h1>Watch Me Click</h1><input id="owner" style="position:absolute;left:25vw;top:40vh;width:50vw;height:20vh"><div style="position:absolute;top:200vh">More</div><button id="go" onclick="this.textContent=\'Clicked!\'">Go</button></body></html>');
   });
   await new Promise(resolve => targetServer.listen(0, '127.0.0.1', resolve));
   const targetUrl = `http://127.0.0.1:${targetServer.address().port}/`;
@@ -882,7 +896,9 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
   });
 
   // 3) Live session + CDP screencast + click reticle telemetry + /frame endpoint
-  const task = await app.runtime.createTask({ objective: 'Inspect target page', providerId: stub.id, workspace: dir });
+  const wsDir = path.join(dir, 'ws');
+  await fs.mkdir(wsDir, { recursive: true });
+  const task = await app.runtime.createTask({ objective: 'Inspect target page', providerId: stub.id, workspace: wsDir });
   const receivedEvents = [];
   const unsub = app.runtime.subscribeStream(task.id, ev => receivedEvents.push(ev));
 
@@ -913,16 +929,20 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
   assert.equal(badMode.status, 400);
 
   // 4) Headless Chromium UI E2E: Live Browser dock renders frame cleanly with 0 inline style= and Settings → Tools shows switches
+  // Defer onboarding before navigation. On slow hosts setup can appear after the dock opens.
+  createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
   const sid = 'live-browser-ui';
   await uiPool.open(sid, { url: `${root}/`, viewport: { width: 1440, height: 900 }, waitMs: 800 }, { privacy: { localOnly: false } });
   await uiPool.evaluate(sid, {
     expression: `(() => { window.__BL_ERRS = []; window.addEventListener('error', e => { if (!/ResizeObserver loop/i.test(e.message || '')) window.__BL_ERRS.push(e.message); }); window.addEventListener('unhandledrejection', e => window.__BL_ERRS.push(String(e.reason))); return true; })()`
   });
-  const dlgs = JSON.parse((await uiPool.evaluate(sid, { expression: `[...document.querySelectorAll('dialog[open]')].map(d => d.id)` })).result);
-  if (dlgs.length) await uiPool.act(sid, { action: 'press', key: 'Escape', waitMs: 150 }, { privacy: { localOnly: false } });
-
-  await uiPool.evaluate(sid, { expression: `window.G0DBrowserLive.syncTask({ id: ${JSON.stringify(task.id)} }); window.G0DBrowserLive.open(); true;` });
-  await new Promise(r => setTimeout(r, 450));
+  // Select the task in the app so a late workspace refresh cannot reset the
+  // dock to about:blank. Wait for the actual page and frame before inspecting it.
+  await waitForBrowserState(uiPool, sid, `Boolean(window.G0DBrowserLive && window.G0DApp &&
+    !refreshing && state.setup?.status === 'deferred' && document.querySelector('#connection.online'))`, 'Live Browser app ready');
+  await uiPool.evaluate(sid, { expression: `selectTask(${JSON.stringify(task.id)}).then(() => { window.G0DBrowserLive.open(); return true; })` });
+  await waitForBrowserState(uiPool, sid, `Boolean(document.getElementById('bl-url-text')?.textContent === ${JSON.stringify(targetUrl)} &&
+    document.querySelector('#browser-live-canvas:not(.hidden)'))`, 'Live Browser target URL and visible canvas');
 
   const dockCheck = JSON.parse((await uiPool.evaluate(sid, {
     expression: `(() => ({
@@ -934,14 +954,78 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
     }))()`
   })).result);
   assert.equal(dockCheck.open, true);
-  assert.match(dockCheck.url, /127\.0\.0\.1/);
+  assert.equal(dockCheck.url, targetUrl);
   assert.equal(dockCheck.canvasVisible, true);
   assert.equal(dockCheck.inlineStyles, 0);
   assert.deepEqual(dockCheck.errors, []);
+
+  // A saved desktop width must fit after a window resize, with either sidebar state.
+  const resize = width => uiPool.sessions.get(sid).send('Emulation.setDeviceMetricsOverride', {
+    width, height: 900, deviceScaleFactor: 1, mobile: false,
+  });
+  const readUi = async expression => JSON.parse((await uiPool.evaluate(sid, { expression })).result);
+  // Refresh while the owner's pointer is down. Replacing the label here loses the click.
+  const sendInput = (method, params) => uiPool.sessions.get(sid).send('Input.' + method, params);
+  const center = selector => readUi(`(() => {
+    const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x:b.x + b.width / 2, y:b.y + b.height / 2 };
+  })()`);
+  await waitForBrowserState(uiPool, sid, `document.fonts.status === 'loaded' &&
+    document.querySelector('#browser-live-canvas').width > 300 && !document.querySelector('dialog[open]')`, 'live frame ready for owner');
+  const label = await center('#bl-takeover-toggle span');
+  await sendInput('dispatchMouseEvent', { type: 'mousePressed', ...label, button: 'left', clickCount: 1 });
+  await readUi('G0DBrowserLive.loadStatus().then(() => true)');
+  await sendInput('dispatchMouseEvent', { type: 'mouseReleased', ...label, button: 'left', clickCount: 1 });
+  await waitForBrowserState(uiPool, sid, `document.activeElement.id === 'browser-live-canvas' &&
+    document.querySelector('#bl-takeover-toggle').getAttribute('aria-pressed') === 'true'`, 'owner has the browser');
+  assert.equal(app.runtime.broker.browser.getStatus(task.id).takeover, true);
+  await uiPool.act(sid, { action: 'click', selector: '#browser-live-canvas' });
+  for (const key of 'Demo') await sendInput('dispatchKeyEvent', { type: 'keyDown', key, text: key });
+  await readUi(`(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', '-paste');
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    return true;
+  })()`);
+  await sendInput('dispatchMouseEvent', { type: 'mouseWheel', ...await center('#browser-live-canvas'), deltaX: 0, deltaY: 280 });
+  await uiPool.act(sid, { action: 'click', selector: '#bl-resume-agent' });
+  await waitForBrowserState(uiPool, sid, `document.querySelector('#bl-takeover-toggle').getAttribute('aria-pressed') === 'false'`, 'browser handed back');
+  const after = await app.runtime.broker.browser.evaluate(task.id, { expression: "[document.querySelector('#owner').value, scrollY > 0]" });
+  assert.deepEqual(JSON.parse(after.result), ['Demo-paste', true]);
+  assert.deepEqual(await readUi('window.__BL_ERRS'), []);
+
+  const fits = `document.querySelector('#bl-close').checkVisibility() &&
+    document.querySelector('#bl-close').getBoundingClientRect().right <= innerWidth &&
+    document.querySelector('#browser-dock').getBoundingClientRect().right <= innerWidth`;
+  await readUi(`(() => {
+    document.body.classList.remove('sidebar-collapsed');
+    const grip = document.querySelector('#browser-dock-resizer');
+    for (let i = 0; i < 14; i++) grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    return true;
+  })()`);
+  for (const width of [1440, 901, 390, 1024]) {
+    await resize(width);
+    await waitForBrowserState(uiPool, sid, `innerWidth === ${width} && ${fits}`, 'visible browser controls at ' + width);
+    assert.equal(await readUi("document.querySelector('#browser-dock-resizer').checkVisibility()"), width > 900);
+  }
+  await readUi("document.body.classList.add('sidebar-collapsed'), G0DQol.resetLayout(), true");
+  assert.equal(await readUi("localStorage.getItem('g0dc0d3.browserDockWidth')"), null);
+  const panelWidth = "document.querySelector('#browser-dock').getBoundingClientRect().width";
+  const before = await readUi(panelWidth);
+  await readUi("document.querySelector('#browser-dock-resizer').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))");
+  await waitForBrowserState(uiPool, sid, `${panelWidth} > ${before} && ${fits}`, 'keyboard resize with the sidebar collapsed');
 
   // Close browser session cleanly via API
   const closeRes = await (await fetch(`${root}/api/tasks/${encodeURIComponent(task.id)}/browser/close`, {
     method: 'POST', headers, body: '{}'
   })).json();
   assert.equal(closeRes.active, false);
+});
+
+test('explicit browser close reports a profile cleanup failure', async t => {
+  const pool = new BrowserPool({ forceHeadless: true });
+  t.after(() => pool.closeAll());
+  const failure = Object.assign(new Error('Temporary profile cleanup failed'), { code: 'BROWSER_PROFILE_CLEANUP_FAILED' });
+  pool.sessions.set('cleanup-test', { close: async () => { throw failure; } });
+  await assert.rejects(pool.closeSession('cleanup-test'), { code: failure.code });
 });

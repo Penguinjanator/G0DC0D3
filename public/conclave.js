@@ -1,68 +1,30 @@
 'use strict';
 
 (function initG0DConclave() {
-  const ROLE_COLORS = {
-    explore: '#60a5fa',
-    builder: '#34d399',
-    designer: '#f472b6',
-    reviewer: '#a78bfa',
-    analyst: '#38bdf8',
-    strategist: '#fbbf24',
-    uncensored: '#f472b6',
-    solver: '#34d399',
-    challenger: '#fbbf24',
-    verifier: '#2dd4bf',
-    judge: '#f59e0b',
-    default: '#c084fc',
-  };
-
-  const CONCLAVE_MODES = [
-    { id: 'parallel', label: 'Parallel Squad', hint: 'Specialists tackle distinct angles concurrently, then the lead synthesizes one cohesive deliverable.' },
-    { id: 'critique', label: 'Draft & Critique', hint: 'Lead specialist builds or drafts while reviewers stress-test edge cases, logic, and polish.' },
-    { id: 'debate',   label: 'Council Debate',  hint: 'Specialists argue competing options and tradeoffs before converging on a verified recommendation.' },
-  ];
-
-  const LONG_FORM_TEMPLATES = [
-    { id: 'fullstack',   icon: '⌘', label: 'Full-Stack Build',   mode: 'critique', agents: ['builder', 'designer', 'reviewer'],    prompt: 'Design and build a complete end-to-end feature with clean API contracts, responsive UI, and automated tests for: ' },
-    { id: 'audit',       icon: '◈', label: 'Codebase Audit',     mode: 'parallel', agents: ['explore', 'reviewer', 'builder'],     prompt: 'Map this codebase architecture, audit for subtle bugs and technical debt, and produce a safe step-by-step refactor plan for: ' },
-    { id: 'research',    icon: '◎', label: 'Deep Research',      mode: 'parallel', agents: ['explore', 'analyst', 'strategist'],   prompt: 'Conduct a thorough multi-source research report with comparison tables, key tradeoffs, and concrete recommendations on: ' },
-    { id: 'design',      icon: '✦', label: 'UI & Design System', mode: 'critique', agents: ['designer', 'builder', 'reviewer'],    prompt: 'Create a cohesive UI design system, interactive layout prototype, and accessibility review for: ' },
-    { id: 'quant',       icon: 'λ', label: 'Data & Quant Model', mode: 'critique', agents: ['analyst', 'explore', 'strategist'],   prompt: 'Build a rigorous quantitative analysis with explicit assumptions, sensitivity scenarios, and an executive summary for: ' },
-    { id: 'rfc',         icon: '▤', label: 'Architecture RFC',   mode: 'debate',   agents: ['explore', 'analyst', 'strategist'],   prompt: 'Author a complete technical RFC comparing competing architectures, failure modes, scaling limits, and migration phases for: ' },
-    { id: 'gtm',         icon: 'Δ', label: 'Launch & GTM Plan',  mode: 'parallel', agents: ['strategist', 'explore', 'designer'],  prompt: 'Develop a full go-to-market strategy covering positioning, audience segments, launch assets, and rollout milestones for: ' },
-    { id: 'incident',    icon: '⚡', label: 'Root-Cause Triage',  mode: 'parallel', agents: ['explore', 'reviewer', 'analyst'],     prompt: 'Investigate the root cause across code paths and logs, verify reproduction steps, and propose a hardened permanent fix for: ' },
-    { id: 'migration',   icon: '⇄', label: 'Migration Roadmap',  mode: 'debate',   agents: ['explore', 'builder', 'analyst'],      prompt: 'Design a zero-downtime multi-phase migration plan with rollback gates, data validation checks, and risk mitigation for: ' },
-    { id: 'decision',    icon: '⚖', label: 'Decision Council',   mode: 'debate',   agents: ['explore', 'analyst', 'strategist'],   prompt: 'Run a devil’s-advocate debate weighing competing options, hidden risks, and second-order effects to reach a clear verdict on: ' },
-  ];
-
-  const DEFAULT_STARTER_AGENTS = [
-    { slug: 'explore',    name: 'Research Analyst',     sigil: '◈', primarySpecialty: 'long_context' },
-    { slug: 'builder',    name: 'Full-Stack Builder',   sigil: '⌘', primarySpecialty: 'swe_coding' },
-    { slug: 'designer',   name: 'UI & Design Engineer', sigil: '✦', primarySpecialty: 'frontend_ui' },
-    { slug: 'reviewer',   name: 'Code & QA Reviewer',   sigil: '⚡', primarySpecialty: 'swe_coding' },
-    { slug: 'analyst',    name: 'Data & Math Reasoner', sigil: 'λ', primarySpecialty: 'math_reasoning' },
-    { slug: 'strategist', name: 'Writer & Strategist',  sigil: 'Δ', primarySpecialty: 'creative_writing' },
-  ];
-
+  const { ROLE_COLORS, CONCLAVE_MODES, LONG_FORM_TEMPLATES, DEFAULT_STARTER_AGENTS, STATUS_META, roleColorForTheme, hasActiveStageMotion, themePalette, motionReduced, buildDemoState, drawRadarChart, createStageDrawers } = window.__G0DConclaveStage;
   let launchMission = '';
   let launchMode = 'parallel'; // 'parallel' | 'critique' | 'debate'
   let launchManualTeam = false;
   let launchManualMode = false;
   let launchReasonLabel = '';
   let launchTeam = new Set(['explore', 'builder', 'reviewer']);
+  let castPersonas = [];
+  let castProviders = [];
+  let castSource = '';
+  let castBusy = false;
+  let castSeq = 0;
+  let castAbortController = null;
+  let launchInFlight = false;
+  let rosterSeq = 0;
+  const pendingActions = new Set();
+  const chamberNudgeDrafts = new Map();
+  const chamberNoteDrafts = new Map();
+  const chamberSocraticDrafts = new Map();
+  const chamberDraftScope = () => (demoMode ? 'demo' : (currentTaskId || 'standby'));
+  const chamberNoteDraftKey = (sectionId, scope = chamberDraftScope()) => `${scope}::${sectionId}`;
   let activeTemplateId = null;
   let forceShowLaunchpad = false;
 
-  const STATUS_META = {
-    thinking:   { label: 'Thinking',   tone: 'violet', active: true },
-    streaming:  { label: 'Streaming',  tone: 'violet', active: true },
-    tool:       { label: 'Tool',       tone: 'amber',  active: true },
-    recovering: { label: 'GODMODƎ',    tone: 'gold',   active: true },
-    completed:  { label: 'Verified',   tone: 'sage',   active: false },
-    failed:     { label: 'Failed',     tone: 'coral',  active: false },
-    paused:     { label: 'Paused',     tone: 'amber',  active: false },
-    queued:     { label: 'Queued',     tone: 'muted',  active: false },
-  };
 
   let isOpenState = false;
   let isExpanded = false;
@@ -89,11 +51,72 @@
   let formationFormOpen = false;
   let replayPlaying = false;
   let replayProgress = 100; // 0..100
-  const SIGILS = ['✦', '⚡', '◈', '⛨', '⌘', 'λ', 'Ω', 'Δ'];
+  let blindMode = false;
+  let blindRevealedRaces = new Set();
+  let leaderboardData = null;
+  let crownedByRace = new Map();
+  let chamberOpenNoteSec = null;
+  let chamberDemoNotes = [];
+  let chamberDemoResolved = new Map();
+  let chamberDemoLocked = new Set();
+  let chamberDemoAutonomy = 'balanced';
+  let chamberPruneMode = false; // Physarum high-signal pruning toggle
+  let chamberSocraticMode = 'parallel'; // 'parallel' (Diverge) | 'debate' (Challenge) | 'critique' (Converge)
+  const raceStateKey = (taskId, raceId) => `${taskId || ''}:${raceId || ''}`;
+  const SIGILS = ['◈', '{}', '◇', '⌖', 'λ', 'Ω', 'Δ', '◎'];
+  const EMOJI_SIGIL_MAP = { '⚡': 'Δ', '⛨': '⌖', '⚔': '◈', '⚒': '⌘', '☀': '◎', '⚖': '◇', '⚠': '!' };
+  const cleanSigil = (s, fallback = '◈') => {
+    const raw = String(s || '').trim();
+    if (!raw) return fallback;
+    if (EMOJI_SIGIL_MAP[raw]) return EMOJI_SIGIL_MAP[raw];
+    if (/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/u.test(raw)) return fallback;
+    return raw;
+  };
+
+  function rankTierForElo(elo = 1500) {
+    const v = Number(elo) || 1500;
+    if (v >= 1660) return { id: 'plinian', label: 'Plinian', sigil: '✦' };
+    if (v >= 1580) return { id: 'solar', label: 'Solar', sigil: '◎' };
+    if (v >= 1520) return { id: 'aether', label: 'Aether', sigil: '◈' };
+    if (v >= 1450) return { id: 'obsidian', label: 'Obsidian', sigil: '◆' };
+    return { id: 'iron', label: 'Iron', sigil: '◇' };
+  }
+
+  function playTactileCue(kind = 'completed') {
+    try {
+      const cfg = window.G0DAlerts?.get?.();
+      if (cfg && cfg.soundsEnabled && !cfg.muted) {
+        window.G0DAlerts.playSound(kind, { force: false });
+      }
+    } catch {}
+  }
+
+  function computeSquadSynergy(slugs) {
+    const allAgents = rosterData?.agents?.length ? rosterData.agents : DEFAULT_STARTER_AGENTS;
+    const picked = [...slugs].map(s => allAgents.find(a => a.slug === s)).filter(Boolean);
+    if (!picked.length) return { ovr: 0, tier: rankTierForElo(1500), families: 0, specs: [], hint: 'Pick 1–4 specialists' };
+    const specs = [...new Set(picked.map(a => String(a.primarySpecialty || 'general').replace(/_/g, ' ')))];
+    const engines = new Set(picked.map(a => a.engineLabel || a.resolvedProviderId || a.slug));
+    const rated = picked.every(agent => Number.isFinite(agent.stats?.overall));
+    const avgOvr = rated ? Math.round(picked.reduce((sum, agent) => sum + agent.stats.overall, 0) / picked.length) : null;
+    const estElo = 1380 + Math.round((avgOvr - 70) * 10);
+    const diversityBonus = engines.size >= 3 ? '+3 Family Synergy' : engines.size === 2 ? '+2 Dual-Family' : 'Single Engine';
+    return { ovr: avgOvr ?? 'N/A', tier: rated ? rankTierForElo(estElo) : { id: 'unknown', sigil: '◇', label: 'Unrated' }, families: engines.size, specs, diversityBonus };
+  }
 
   const esc = (s) => String(s ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  const scoreText = value => Number.isFinite(value) && value >= 0 && value <= 100 ? String(value) : 'N/A';
+  function statsTier(stats) {
+    if (scoreText(stats?.overall) === 'N/A') return '';
+    const score = stats.overall;
+    // Same bands as computeAgentStats in src/conclave-roster.mjs. A stale or
+    // contradictory grade must not appear beside an updated numeric score.
+    const expected = score >= 93 ? 'S+' : score >= 88 ? 'S' : score >= 82 ? 'A+' : score >= 75 ? 'A' : 'B';
+    return stats.tier === expected ? expected : '';
+  }
 
   const fmtTokens = (n) => {
     const v = Number(n || 0);
@@ -120,36 +143,15 @@
     return String(label).replace(/\s*·\s*(OpenRouter|Venice|Anthropic|OpenAI|Gemini|Nous).*$/i, '').slice(0, 24);
   };
 
-  const roleColor = (role) => ROLE_COLORS[String(role || '').toLowerCase()] || ROLE_COLORS.default;
-  const statusInfo = (status) => STATUS_META[String(status || 'queued').toLowerCase()] || STATUS_META.queued;
+  const EXPAND_SVG = '<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 4h3.5v3.5M7.5 16H4v-3.5M16 4l-4.5 4.5M4 16l4.5-4.5"/></svg>';
+  const RESTORE_SVG = '<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 8.5H12V5M4.5 11.5H8V15M12 8.5l4-4M8 11.5l-4 4"/></svg>';
+  const CLOSE_SVG = '<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>';
 
-  function themePalette() {
-    const cs = getComputedStyle(document.documentElement);
-    const isLight = document.documentElement.dataset.theme === 'light';
-    return {
-      isLight,
-      bg: cs.getPropertyValue('--surface').trim() || (isLight ? '#f7f5f0' : '#121315'),
-      panel: cs.getPropertyValue('--panel').trim() || (isLight ? '#ffffff' : '#191b1f'),
-      line: cs.getPropertyValue('--line').trim() || (isLight ? 'rgba(20,24,31,0.12)' : 'rgba(255,255,255,0.1)'),
-      text: cs.getPropertyValue('--text').trim() || (isLight ? '#18191b' : '#f4f4f6'),
-      muted: cs.getPropertyValue('--text-muted').trim() || (isLight ? '#646873' : '#8d92a0'),
-      violet: cs.getPropertyValue('--violet').trim() || (isLight ? '#6d28d9' : '#a78bfa'),
-      sage: cs.getPropertyValue('--sage').trim() || (isLight ? '#15803d' : '#4ade80'),
-      amber: '#f59e0b',
-      gold: '#fbbf24',
-      coral: '#f87171',
-      blue: '#60a5fa',
-    };
-  }
-
-  function motionReduced() {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
-    try {
-      const qol = window.G0DQol?.get?.();
-      if (qol?.pauseBackdrop) return true;
-    } catch {}
-    return false;
-  }
+  const roleColor = roleColorForTheme;
+  const statusInfo = (status) => {
+    const key = String(status || 'queued').toLowerCase();
+    return Object.hasOwn(STATUS_META, key) ? STATUS_META[key] : STATUS_META.queued;
+  };
 
   function dockEl() { return document.getElementById('conclave-dock'); }
 
@@ -158,36 +160,41 @@
     if (!dock || dock.dataset.conclaveInit) return dock;
     dock.dataset.conclaveInit = '1';
     dock.innerHTML = `
+      <div id="conclave-resize-handle" class="conclave-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize Conclave panel" title="Drag to resize · Double-click to reset" tabindex="0"></div>
       <header class="conclave-header">
         <div class="conclave-title-wrap">
-          <span class="conclave-sigil" aria-hidden="true">✦</span>
+          <span class="conclave-sigil" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="4.5" r="2.2"/><circle cx="4.8" cy="14.5" r="2.2"/><circle cx="15.2" cy="14.5" r="2.2"/><path d="M8.8 6.4 6 12.6M11.2 6.4 14 12.6M7 14.5h6"/></svg></span>
           <div class="conclave-title-copy">
-            <h2 class="conclave-title">THE CONCLAVE</h2>
-            <p class="conclave-subtitle" id="conclave-subtitle">Multi-Agent Council &amp; Arena Stage</p>
+            <h2 class="conclave-title">Conclave</h2>
+            <p class="conclave-subtitle" id="conclave-subtitle"></p>
           </div>
         </div>
         <div class="conclave-header-controls">
-          <div class="conclave-lenses" role="tablist" aria-label="Conclave views">
-            <button type="button" class="conclave-lens active" role="tab" aria-selected="true" data-conclave-lens="stage">✦ Stage</button>
-            <button type="button" class="conclave-lens" role="tab" aria-selected="false" data-conclave-lens="cards">▤ Cards</button>
-            <button type="button" class="conclave-lens" role="tab" aria-selected="false" data-conclave-lens="timeline">◫ Timeline</button>
-            <button type="button" class="conclave-lens" role="tab" aria-selected="false" data-conclave-lens="roster">⛨ Roster</button>
-          </div>
-          <button type="button" class="icon-button conclave-expand-btn" id="conclave-expand" title="Expand or restore Conclave stage" aria-label="Expand Conclave stage" aria-pressed="false">⤢</button>
-          <button type="button" class="icon-button" id="conclave-close" title="Close Conclave" aria-label="Close Conclave">×</button>
+          <button type="button" class="button button-quiet" id="conclave-race-btn" aria-controls="ultra-popover" aria-expanded="false" aria-haspopup="dialog" title="Open Smart Router to compare answers">Race</button>
+          <button type="button" class="button button-quiet hidden" id="conclave-new-mission-btn" title="Configure and launch another Conclave mission">+ New</button>
+          <button type="button" class="button button-quiet conclave-demo-toggle" id="conclave-demo-btn" title="Preview an interactive multi-agent constellation">Preview</button>
+          <button type="button" class="icon-button conclave-expand-btn" id="conclave-expand" title="Expand or restore Conclave" aria-label="Expand Conclave" aria-pressed="false">${EXPAND_SVG}</button>
+          <button type="button" class="icon-button" id="conclave-close" title="Close Conclave" aria-label="Close Conclave">${CLOSE_SVG}</button>
         </div>
       </header>
+      <div class="conclave-nav-bar">
+        <div class="conclave-lenses" role="tablist" aria-label="Conclave views">
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-chamber" aria-controls="conclave-view-chamber" tabindex="-1" data-conclave-lens="chamber">Chamber<span class="chamber-dec-badge hidden" id="conclave-chamber-badge"></span></button>
+          <button type="button" class="conclave-lens active" role="tab" aria-selected="true" id="conclave-tab-stage" aria-controls="conclave-view-stage" tabindex="0" data-conclave-lens="stage">Stage</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-apps" aria-controls="conclave-view-apps" tabindex="-1" data-conclave-lens="apps" title="Message Codex, Claude Code or Antigravity · /harness">Connected apps</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-cards" aria-controls="conclave-view-cards" tabindex="-1" data-conclave-lens="cards">Cards</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-timeline" aria-controls="conclave-view-timeline" tabindex="-1" data-conclave-lens="timeline">Timeline</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-roster" aria-controls="conclave-view-roster" tabindex="-1" data-conclave-lens="roster">Roster</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-ranks" aria-controls="conclave-view-ranks" tabindex="-1" data-conclave-lens="ranks">Ranks</button>
+        </div>
+      </div>
       <div class="conclave-telemetry-bar" id="conclave-telemetry-bar">
         <span class="conclave-mode-pill" id="conclave-mode-pill">Standby</span>
         <div class="conclave-stat"><span class="conclave-stat-label">Active</span><strong id="conclave-stat-active">0</strong></div>
         <div class="conclave-stat"><span class="conclave-stat-label">Done</span><strong id="conclave-stat-done">0</strong></div>
-        <div class="conclave-stat"><span class="conclave-stat-label">Calls</span><strong id="conclave-stat-calls">0</strong></div>
-        <div class="conclave-stat"><span class="conclave-stat-label">Overlaps</span><strong id="conclave-stat-conflicts">0</strong></div>
+        <div class="conclave-stat"><span class="conclave-stat-label" id="conclave-calls-label">Calls</span><strong id="conclave-stat-calls">0</strong></div>
+        <div class="conclave-stat"><span id="conclave-conflicts-label" class="conclave-stat-label">Overlaps</span><strong id="conclave-stat-conflicts">0</strong></div>
         <div class="conclave-stat hidden" id="conclave-stat-cost-wrap"><span class="conclave-stat-label">Cost</span><strong id="conclave-stat-cost">$0.000</strong></div>
-        <div class="conclave-telemetry-actions">
-          <button type="button" class="button button-quiet hidden" id="conclave-new-mission-btn" title="Configure and launch another Conclave mission">+ New Mission</button>
-          <button type="button" class="button button-quiet conclave-demo-toggle" id="conclave-demo-btn" title="Preview an interactive multi-agent constellation">Preview Swarm</button>
-        </div>
       </div>
       <div class="conclave-replay-bar hidden" id="conclave-replay-bar" aria-label="Conclave Time-Travel Replay">
         <button type="button" class="button button-quiet conclave-replay-btn" id="conclave-replay-toggle">▶ Replay 4×</button>
@@ -206,58 +213,65 @@
         </div>
       </div>
       <div class="conclave-stage-body">
-        <section class="conclave-view conclave-stage-view" id="conclave-view-stage" role="tabpanel">
-          <canvas id="conclave-canvas" class="conclave-canvas" aria-label="Interactive multi-agent constellation stage"></canvas>
+        <section class="conclave-view conclave-chamber-view hidden" id="conclave-view-chamber" role="tabpanel" aria-labelledby="conclave-tab-chamber"></section>
+        <section class="conclave-view conclave-stage-view" id="conclave-view-stage" role="tabpanel" aria-labelledby="conclave-tab-stage">
+          <canvas id="conclave-canvas" class="conclave-canvas" role="img" aria-label="Worker constellation. Select workers using the buttons below."></canvas>
           <div class="conclave-standby-bar hidden" id="conclave-standby-bar">
             <div class="clp-head">
-              <div>
-                <h3 class="clp-title">Start a Conclave</h3>
-                <p class="conclave-standby-copy">Describe any long-form goal — Conclave auto-picks the right specialists and runs them together live.</p>
+              <h3 class="clp-title">New Conclave</h3>
+              <div class="clp-head-actions">
+                <button type="button" class="button button-quiet clp-cast-btn" id="conclave-auto-cast" title="Generate bespoke specialist personas tailored to your mission">✦ Auto-Cast</button>
+                <button type="button" class="button button-quiet clp-auto-btn" id="conclave-auto-pick" title="Match saved Roster specialists to your mission">Match Roster</button>
               </div>
-              <button type="button" class="button button-quiet clp-auto-btn" id="conclave-auto-pick" title="Auto-select best specialists for your mission">✦ Auto-Pick</button>
             </div>
+            <textarea id="conclave-mission-input" class="clp-mission-input" rows="3" maxlength="4000" placeholder="What should your team tackle? (e.g. Audit our auth flow and write a refactor plan…)" aria-label="Conclave mission goal"></textarea>
+            <div id="conclave-workflow-picker"></div>
+            <div class="clp-cast-room hidden" id="conclave-cast-room" aria-live="polite"></div>
             <div class="clp-templates" id="conclave-templates" aria-label="Long-form task starters">
-              ${LONG_FORM_TEMPLATES.map(t => `<button type="button" class="clp-tpl-chip" data-conclave-template="${esc(t.id)}" aria-pressed="false" title="${esc(t.prompt)}"><span>${esc(t.icon)}</span>${esc(t.label)}</button>`).join('')}
+              ${LONG_FORM_TEMPLATES.map(t => `<button type="button" class="clp-tpl-chip" data-conclave-template="${esc(t.id)}" aria-pressed="false" title="${esc(t.prompt)}">${esc(t.label)}</button>`).join('')}
             </div>
-            <textarea id="conclave-mission-input" class="clp-mission-input" rows="3" maxlength="4000" placeholder="What long-form mission should your team tackle? (e.g. Audit our auth flow and write a refactor plan, or draft a Q3 GTM launch brief…)" aria-label="Conclave mission goal"></textarea>
-            <div class="clp-row">
-              <div class="clp-section-label"><span>Team</span><span class="clp-team-meta" id="conclave-team-meta">Auto-matched</span></div>
+            <div class="clp-row clp-roster-row" id="conclave-roster-row">
+              <div class="clp-section-label"><span>Specialists</span><span class="clp-team-meta" id="conclave-team-meta">Auto-matched</span></div>
               <div class="clp-team-pills" id="conclave-team-pills" role="group" aria-label="Select specialists"></div>
+              <div class="conclave-synergy-bar" id="conclave-synergy-bar" aria-live="polite"></div>
             </div>
-            <div class="clp-row">
-              <div class="clp-section-label"><span>How they work</span></div>
+            <div class="clp-row clp-custom-modes">
+              <div class="clp-section-label"><span>Workflow</span></div>
               <div class="clp-mode-tabs" role="group" aria-label="Conclave workflow mode">
                 ${CONCLAVE_MODES.map(m => `<button type="button" class="clp-mode-btn ${m.id === launchMode ? 'active' : ''}" data-conclave-mode="${esc(m.id)}" aria-pressed="${m.id === launchMode ? 'true' : 'false'}">${esc(m.label)}</button>`).join('')}
               </div>
               <p class="clp-mode-hint" id="conclave-mode-hint"></p>
             </div>
             <div class="clp-actions">
-              <button type="button" class="button button-primary clp-launch-btn" id="conclave-launch-btn">✦ Launch Conclave →</button>
-              <button type="button" class="button button-secondary" id="conclave-stage-to-composer" title="Load orchestrated brief into chat composer to review first">Edit in Chat</button>
+              <button type="button" class="button button-primary clp-launch-btn" id="conclave-launch-btn">Launch Conclave</button>
+              <button type="button" class="button button-quiet clp-stage-btn" id="conclave-stage-to-composer" title="Load orchestrated brief into chat composer to review first">Edit in Chat</button>
               <div class="clp-links">
-                <button type="button" class="button button-quiet" data-conclave-preset="roster">⛨ Roster</button>
-                <button type="button" class="button button-quiet" data-conclave-preset="forge">⚒ Forge</button>
-                <button type="button" class="button button-quiet" data-conclave-preset="arena">⚡ Arena</button>
+                <button type="button" class="button button-quiet" data-conclave-preset="roster">Roster</button>
+                <button type="button" class="button button-quiet" data-conclave-preset="forge">Forge</button>
               </div>
             </div>
             <div class="conclave-standby-formations hidden" id="conclave-standby-formations"></div>
           </div>
           <div class="conclave-diff-actions hidden" id="conclave-diff-actions"></div>
-          <div class="conclave-live-ticker hidden" id="conclave-live-ticker" aria-label="Live latent activity feed"></div>
+          <div class="conclave-round-banner hidden" id="conclave-round-banner" aria-live="polite"></div>
+          <div class="conclave-live-ticker hidden" id="conclave-live-ticker" aria-label="Workers: inspect and steer"></div>
           <div class="conclave-legend" id="conclave-legend">
             <span><i class="p-dot p-dot-violet"></i>Streaming</span>
             <span><i class="p-dot p-dot-amber"></i>Tool</span>
             <span><i class="p-dot p-dot-gold"></i>GODMODƎ</span>
-            <span><i class="p-dot p-dot-sage"></i>Verified</span>
-            <span class="conclave-legend-hint">Click any node to inspect or steer</span>
+            <span><i class="p-dot p-dot-sage"></i>Completed</span>
+            <span class="conclave-legend-hint">Select a worker to inspect or steer</span>
           </div>
         </section>
-        <section class="conclave-view conclave-cards-view hidden" id="conclave-view-cards" role="tabpanel"></section>
-        <section class="conclave-view conclave-timeline-view hidden" id="conclave-view-timeline" role="tabpanel">
-          <canvas id="conclave-timeline-canvas" class="conclave-timeline-canvas" aria-label="Parallel worker execution timeline"></canvas>
-          <div class="conclave-timeline-empty hidden" id="conclave-timeline-empty">No worker runs recorded yet. Launch a squad or click <strong>Preview Swarm</strong> above.</div>
+        <section class="conclave-view conclave-apps-view hidden" id="conclave-view-apps" role="tabpanel" aria-labelledby="conclave-tab-apps"></section>
+        <section class="conclave-view conclave-cards-view hidden" id="conclave-view-cards" role="tabpanel" aria-labelledby="conclave-tab-cards"></section>
+        <section class="conclave-view conclave-timeline-view hidden" id="conclave-view-timeline" role="tabpanel" aria-labelledby="conclave-tab-timeline">
+          <canvas id="conclave-timeline-canvas" class="conclave-timeline-canvas" role="img" aria-label="Parallel worker timeline. Select workers using the buttons below."></canvas>
+          <div id="conclave-timeline-workers" class="conclave-timeline-workers" aria-label="Timeline workers: inspect and steer"></div>
+          <div class="conclave-timeline-empty hidden" id="conclave-timeline-empty">No worker runs recorded yet. Launch a council or click <strong>Preview</strong> above.</div>
         </section>
-        <section class="conclave-view conclave-roster-view hidden" id="conclave-view-roster" role="tabpanel"></section>
+        <section class="conclave-view conclave-roster-view hidden" id="conclave-view-roster" role="tabpanel" aria-labelledby="conclave-tab-roster"></section>
+        <section class="conclave-view conclave-ranks-view hidden" id="conclave-view-ranks" role="tabpanel" aria-labelledby="conclave-tab-ranks"></section>
       </div>
       <section class="conclave-inspector hidden" id="conclave-inspector" aria-label="Worker inspector">
         <header class="conclave-inspector-head">
@@ -266,17 +280,183 @@
             <strong id="pi-model">Model</strong>
             <span class="conclave-status-pill" id="pi-status">Streaming</span>
           </div>
-          <button type="button" class="icon-button" id="pi-close" aria-label="Close worker inspector">×</button>
+          <div class="ct-actions">
+            <button type="button" class="button button-secondary hidden" id="pi-control"></button>
+            <button type="button" class="button button-secondary hidden" id="pi-delegate" aria-expanded="false" aria-controls="pi-handoff">Delegate</button>
+            <button type="button" class="icon-button" id="pi-close" aria-label="Close worker inspector">${CLOSE_SVG}</button>
+          </div>
         </header>
         <div class="conclave-inspector-meta" id="pi-meta"></div>
         <div class="conclave-inspector-files hidden" id="pi-files"></div>
-        <pre class="conclave-inspector-output" id="pi-output"></pre>
+        <div class="conclave-inspector-output" id="pi-output" tabindex="0" role="region" aria-label="Worker conversation"></div>
+        <div class="ct-handoff hidden" id="pi-handoff">
+          <label for="pi-recipient">Delegate to</label>
+          <select id="pi-recipient"></select>
+          <span id="pi-sharing"></span>
+          <button type="button" id="pi-transfer" class="button button-primary hidden">Delegate &amp; resume</button>
+        </div>
+        <div id="pi-cost" class="cwf-status hidden"></div>
         <form class="conclave-steer-form" id="pi-steer-form" autocomplete="off">
           <input type="text" id="pi-steer-input" placeholder="Steer this worker or redirect its focus…" aria-label="Steer worker" maxlength="1000">
-          <button type="submit" class="button button-primary">Steer →</button>
+          <button type="submit" class="button button-primary">Steer</button>
+          <button type="button" class="button button-secondary hidden" id="pi-retry">Retry</button>
         </form>
       </section>
     `;
+
+    window.G0DWorkerThread.bind(dock, correctReport, async (worker, action, providerId) => {
+      const taskId = currentTaskId;
+      if (taskId !== window.G0DApp?.getSelectedId() || selectedWorkerId !== worker.workerId || demoMode) return;
+      const { crewId, workerId, epoch } = worker;
+      await crewAction(action, { crewId, workerId, epoch, providerId });
+      if (currentTaskId === taskId) await loadSnapshot(taskId);
+    });
+    // Wire left-edge drag-to-resize handle for Conclave dock
+    (() => {
+      const handle = dock.querySelector('#conclave-resize-handle');
+      if (!handle) return;
+      const STORAGE_KEY = 'g0dc0d3.conclaveWidth';
+      let redrawRaf = 0;
+      // The separator is keyboard-operable, so expose its current width.
+      if (typeof ResizeObserver === 'function') {
+        new ResizeObserver(() => {
+          const width = Math.round(dock.getBoundingClientRect().width);
+          if (!width) return;
+          handle.setAttribute('aria-valuemin', '340');
+          handle.setAttribute('aria-valuemax', String(Math.max(width, window.innerWidth)));
+          handle.setAttribute('aria-valuenow', String(width));
+        }).observe(dock);
+      }
+      const scheduleRedraw = () => {
+        if (redrawRaf) return;
+        redrawRaf = requestAnimationFrame(() => {
+          redrawRaf = 0;
+          if (activeLens === 'stage') drawStage();
+          if (activeLens === 'timeline') drawTimeline();
+        });
+      };
+      const applyWidth = (px, persist = true) => {
+        const shell = document.querySelector('.app-shell');
+        const rect = shell ? shell.getBoundingClientRect() : { width: window.innerWidth };
+        const sidebarEl = document.getElementById('sidebar');
+        const sidebarW = (document.body.classList.contains('sidebar-collapsed') || rect.width <= 900)
+          ? 0
+          : (sidebarEl ? Math.round(sidebarEl.getBoundingClientRect().width) : 184);
+        const maxW = Math.max(340, Math.round(rect.width - sidebarW - 280));
+        const clamped = Math.max(340, Math.min(maxW, Math.round(px)));
+        document.documentElement.style.setProperty('--conclave-width', `${clamped}px`);
+        if (persist) {
+          try { localStorage.setItem(STORAGE_KEY, String(clamped)); } catch {}
+        }
+        scheduleRedraw();
+        return clamped;
+      };
+      const resetWidth = () => {
+        document.documentElement.style.removeProperty('--conclave-width');
+        try { localStorage.removeItem(STORAGE_KEY); } catch {}
+        scheduleRedraw();
+      };
+      const syncSavedWidthToViewport = () => {
+        if (isExpanded) return;
+        try {
+          const saved = parseFloat(localStorage.getItem(STORAGE_KEY) || '');
+          if (Number.isFinite(saved) && saved >= 340) {
+            applyWidth(saved, false);
+          }
+        } catch {}
+      };
+      syncSavedWidthToViewport();
+      window.addEventListener('resize', syncSavedWidthToViewport);
+      if (typeof MutationObserver === 'function') {
+        const bodyObs = new MutationObserver(syncSavedWidthToViewport);
+        bodyObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+      }
+      let dragging = false;
+      let pointerId = null;
+      const updateFromClientX = (clientX) => {
+        const shell = document.querySelector('.app-shell');
+        const rect = shell ? shell.getBoundingClientRect() : { left: 0, width: window.innerWidth };
+        applyWidth(rect.left + rect.width - clientX, true);
+      };
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || isExpanded) return;
+        e.preventDefault();
+        dragging = true;
+        pointerId = e.pointerId;
+        document.body.classList.add('is-resizing-conclave');
+        try { handle.setPointerCapture(pointerId); } catch {}
+      });
+      handle.addEventListener('pointermove', (e) => {
+        if (!dragging || e.pointerId !== pointerId) return;
+        updateFromClientX(e.clientX);
+      });
+      const finishDrag = (e) => {
+        if (!dragging || (e && e.pointerId !== pointerId)) return;
+        dragging = false;
+        document.body.classList.remove('is-resizing-conclave');
+        try { handle.releasePointerCapture(pointerId); } catch {}
+        pointerId = null;
+      };
+      handle.addEventListener('pointerup', finishDrag);
+      handle.addEventListener('pointercancel', finishDrag);
+      handle.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        resetWidth();
+      });
+      handle.addEventListener('keydown', (e) => {
+        if (isExpanded) return;
+        const cur = Math.round(dock.getBoundingClientRect().width);
+        if (e.key === 'ArrowLeft') { e.preventDefault(); applyWidth(cur + 32, true); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); applyWidth(cur - 32, true); }
+        else if (e.key === 'Home') { e.preventDefault(); resetWidth(); }
+      });
+    })();
+
+    dock.addEventListener('change', (e) => {
+      const modelSel = e.target.closest('[data-cast-model]');
+      if (modelSel) {
+        const slug = modelSel.dataset.castModel;
+        const p = castPersonas.find(item => item.slug === slug);
+        if (p) {
+          const nextId = String(modelSel.value || '').trim();
+          const picked = castProviders.find(pr => pr.id === nextId);
+          p.providerId = nextId || null;
+          p.modelLabel = picked?.label || nextId || p.baseRole;
+        }
+        return;
+      }
+    });
+
+    dock.addEventListener('input', (e) => {
+      const castEdit = e.target.closest('[data-cast-edit]');
+      if (castEdit) {
+        const slug = castEdit.dataset.castSlug;
+        const field = castEdit.dataset.castEdit;
+        const p = castPersonas.find(item => item.slug === slug);
+        if (p && ['name', 'stance', 'veto'].includes(field)) {
+          p[field] = String(castEdit.value || '').slice(0, field === 'name' ? 64 : 220);
+        }
+        return;
+      }
+      if (e.target.id === 'chamber-nudge-input') {
+        const scope = chamberDraftScope();
+        if (e.target.value) chamberNudgeDrafts.set(scope, e.target.value);
+        else chamberNudgeDrafts.delete(scope);
+        return;
+      }
+      if (e.target.id === 'chamber-socratic-input') {
+        const scope = chamberDraftScope();
+        if (e.target.value) chamberSocraticDrafts.set(scope, e.target.value);
+        else chamberSocraticDrafts.delete(scope);
+        return;
+      }
+      if (e.target.dataset?.chamberNoteInput) {
+        const key = chamberNoteDraftKey(e.target.dataset.chamberNoteInput);
+        if (e.target.value) chamberNoteDrafts.set(key, e.target.value);
+        else chamberNoteDrafts.delete(key);
+        return;
+      }
+    });
 
     dock.addEventListener('click', (e) => {
       const lensBtn = e.target.closest('[data-conclave-lens]');
@@ -284,9 +464,130 @@
       if (e.target.closest('#conclave-close')) { close(); return; }
       if (e.target.closest('#conclave-expand')) { toggleExpand(); return; }
       if (e.target.closest('#pi-close')) { selectWorker(null); return; }
+      const report = e.target.closest('[data-team-worker]');
+      if (report) { selectWorker(report.dataset.teamWorker); return; }
+      if (e.target.closest('[data-team-reuse]')) {
+        const cs = data?.conclaveSession;
+        if (cs?.workflowId === 'lead-team' && window.G0DConclaveWorkflows?.reuseTeam(cs.specialists)) {
+          selectWorker(null);
+          forceShowLaunchpad = true;
+          renderAll();
+          dock.querySelector('#conclave-mission-input')?.focus();
+        }
+        return;
+      }
+      if (e.target.closest('#pi-retry')) { void correctReport('retry'); return; }
+      if (e.target.closest('[data-team-synthesize]')) { void correctReport('synthesize'); return; }
+      const crewLaunch = e.target.closest('[data-crew-launch]');
+      if (crewLaunch) { void startCodingCrew(crewLaunch); return; }
+      if (e.target.closest('[data-stage-review]')) { if (currentTaskId === window.G0DApp?.getSelectedId()) void openCrewReview(); return; }
+      const control = e.target.closest('[data-stage-crew]');
+      if (control && currentTaskId === window.G0DApp?.getSelectedId()) { void crewAction(control.dataset.stageCrew); return; }
       if (e.target.closest('#conclave-demo-btn')) { forceShowLaunchpad = false; toggleDemo(); return; }
+      if (e.target.closest('#chamber-preview-btn')) {
+        forceShowLaunchpad = false;
+        if (!demoMode) toggleDemo();
+        setLens('chamber');
+        return;
+      }
+      const autoBtn = e.target.closest('[data-chamber-autonomy]');
+      if (autoBtn) {
+        void setChamberAutonomy(autoBtn.dataset.chamberAutonomy);
+        return;
+      }
+      const noteToggle = e.target.closest('[data-chamber-note-open]');
+      if (noteToggle) {
+        const sid = noteToggle.dataset.chamberNoteOpen;
+        chamberOpenNoteSec = chamberOpenNoteSec === sid ? null : sid;
+        renderChamber();
+        if (chamberOpenNoteSec) {
+          const safeSid = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(chamberOpenNoteSec) : chamberOpenNoteSec.replace(/["\\]/g, '\\$&');
+          dock.querySelector(`[data-chamber-note-input="${safeSid}"]`)?.focus();
+        }
+        return;
+      }
+      if (e.target.closest('#chamber-resume-btn')) {
+        void resumeGatedConclave();
+        return;
+      }
+      const lockBtn = e.target.closest('[data-chamber-lock]');
+      if (lockBtn) {
+        void toggleChamberLock(lockBtn.dataset.chamberLock, lockBtn.dataset.chamberWorker || 'orchestrator');
+        return;
+      }
+      const decBtn = e.target.closest('[data-chamber-decide]');
+      if (decBtn) {
+        void handleChamberDecision(decBtn);
+        return;
+      }
+      const socModeBtn = e.target.closest('[data-chamber-socratic-mode]');
+      if (socModeBtn) {
+        chamberSocraticMode = socModeBtn.dataset.chamberSocraticMode || 'parallel';
+        renderChamber();
+        return;
+      }
+      const starterBtn = e.target.closest('[data-chamber-starter]');
+      if (starterBtn) {
+        const inp = dock.querySelector('#chamber-socratic-input');
+        if (inp) {
+          inp.value = starterBtn.dataset.chamberStarter || '';
+          inp.focus();
+        }
+        return;
+      }
+      const ribNode = e.target.closest('[data-chamber-focus-sec]');
+      if (ribNode) {
+        const sid = ribNode.dataset.chamberFocusSec;
+        const safeSid = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(sid) : String(sid || '').replace(/["\\]/g, '\\$&');
+        const secEl = dock.querySelector(`[data-chamber-section="${safeSid}"]`);
+        if (secEl) {
+          secEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          secEl.classList.remove('is-flash');
+          void secEl.offsetWidth;
+          secEl.classList.add('is-flash');
+        }
+        return;
+      }
+      if (e.target.closest('#chamber-prune-toggle')) {
+        chamberPruneMode = !chamberPruneMode;
+        renderChamber();
+        return;
+      }
+      if (e.target.closest('#chamber-reset-demo')) {
+        chamberDemoNotes = [];
+        chamberDemoResolved = new Map();
+        chamberDemoLocked = new Set();
+        chamberOpenNoteSec = null;
+        renderChamber();
+        updateChamberBadge();
+        return;
+      }
       if (e.target.closest('#conclave-new-mission-btn')) { forceShowLaunchpad = !forceShowLaunchpad; setLens('stage'); renderAll(); if (forceShowLaunchpad) document.getElementById('conclave-mission-input')?.focus(); return; }
       if (e.target.closest('#conclave-replay-toggle')) { toggleReplay(); return; }
+      if (e.target.closest('[data-conclave-blind-toggle]')) {
+        blindMode = !blindMode;
+        if (data?.arena?.raceId) {
+          const rKey = raceStateKey(currentTaskId, data.arena.raceId);
+          if (blindMode) blindRevealedRaces.delete(rKey);
+          else blindRevealedRaces.add(rKey);
+        }
+        renderCards();
+        if (activeLens === 'stage') drawStage();
+        return;
+      }
+      const crownBtn = e.target.closest('[data-conclave-crown]');
+      if (crownBtn) {
+        crownContender(crownBtn.dataset.conclaveCrown, crownBtn.dataset.conclaveRaceId || null);
+        return;
+      }
+      if (e.target.closest('[data-conclave-copy-match]')) {
+        copyMatchCard();
+        return;
+      }
+      if (e.target.closest('#conclave-ranks-refresh')) {
+        loadLeaderboard();
+        return;
+      }
       const preset = e.target.closest('[data-conclave-preset]');
       if (preset) { triggerPreset(preset.dataset.conclavePreset); return; }
       const tplBtn = e.target.closest('[data-conclave-template]');
@@ -295,12 +596,63 @@
       if (teamChip) { toggleLaunchAgent(teamChip.dataset.launchAgent); return; }
       const modeBtn = e.target.closest('[data-conclave-mode]');
       if (modeBtn) { setLaunchMode(modeBtn.dataset.conclaveMode); return; }
+      if (e.target.closest('#conclave-auto-cast') || e.target.closest('#conclave-recast-btn')) {
+        void runAutoCastPersonas();
+        return;
+      }
+      if (e.target.closest('#conclave-add-cast-btn')) {
+        if (castPersonas.length < 4) {
+          const idx = castPersonas.length + 1;
+          const pr = castProviders.length ? castProviders[castPersonas.length % castProviders.length] : null;
+          const slug = `custom-seat-${Date.now().toString(36).slice(-4)}`;
+          castPersonas.push({
+            slug,
+            name: `Specialist ${idx}`,
+            sigil: '◇',
+            baseRole: 'reviewer',
+            providerId: pr?.id || '',
+            modelLabel: pr?.label || '',
+            stance: '',
+            veto: '',
+          });
+          renderCastRoom();
+          renderLaunchpadControls();
+          const newInput = document.querySelector(`.clp-cast-name-input[data-cast-slug="${CSS.escape(slug)}"]`);
+          if (newInput) { newInput.focus(); newInput.select(); }
+        }
+        return;
+      }
+      if (e.target.closest('#conclave-clear-cast-btn')) {
+        cancelInFlightCast();
+        castPersonas = [];
+        castSource = '';
+        renderCastRoom();
+        renderLaunchpadControls();
+        return;
+      }
+      const removeCastBtn = e.target.closest('[data-cast-remove]');
+      if (removeCastBtn) {
+        const slug = removeCastBtn.dataset.castRemove;
+        castPersonas = castPersonas.filter(p => p.slug !== slug);
+        renderCastRoom();
+        renderLaunchpadControls();
+        return;
+      }
+      const saveCastBtn = e.target.closest('[data-cast-save]');
+      if (saveCastBtn) {
+        void promoteCastPersonaToRoster(saveCastBtn.dataset.castSave);
+        return;
+      }
       if (e.target.closest('#conclave-auto-pick')) {
+        cancelInFlightCast();
         activeTemplateId = null;
         launchManualTeam = false;
         launchManualMode = false;
+        castPersonas = [];
+        castSource = '';
+        renderCastRoom();
         applyAutoRecommendation(launchMission || document.getElementById('conclave-mission-input')?.value || '');
-        if (typeof window.toast === 'function') window.toast('✦ Auto-matched specialists to your mission.');
+        if (typeof window.toast === 'function') window.toast('Auto-matched specialists to your mission.');
         return;
       }
       if (e.target.closest('#conclave-launch-btn')) { launchConclaveFromPad({ autoSend: true }); return; }
@@ -309,8 +661,8 @@
       if (formLaunch) { deployFormation(formLaunch.dataset.formationLaunch); return; }
       const formDel = e.target.closest('[data-formation-delete]');
       if (formDel) { e.stopPropagation(); deleteFormation(formDel.dataset.formationDelete); return; }
-      const adoptBtn = e.target.closest('[data-diff-adopt]');
-      if (adoptBtn) { adoptDiffCandidate(adoptBtn.dataset.diffWt, adoptBtn.dataset.diffAdopt); return; }
+      const review = e.target.closest('[data-diff-review]');
+      if (review) { reviewPatch(review.dataset.diffWt, review.dataset.diffReview); return; }
       const cardBtn = e.target.closest('[data-conclave-select]');
       if (cardBtn) { selectWorker(cardBtn.dataset.conclaveSelect); return; }
       const tickerRow = e.target.closest('[data-ticker-select]');
@@ -319,8 +671,8 @@
       if (approveBtn) { resolveApprovalFromConclave(approveBtn.dataset.conclaveApprove); return; }
       if (e.target.closest('#roster-forge-new')) { openBuilder(null); return; }
       if (e.target.closest('#roster-deploy-squad')) { deploySelectedSquad(); return; }
-      if (e.target.closest('#roster-save-formation-toggle')) { formationFormOpen = !formationFormOpen; renderRosterView(); return; }
-      if (e.target.closest('#rf-cancel')) { formationFormOpen = false; renderRosterView(); return; }
+      if (e.target.closest('#roster-save-formation-toggle')) { if (builderOpen && builderDraft) syncDraftTextFieldsFromDom(); formationFormOpen = !formationFormOpen; renderRosterView(); return; }
+      if (e.target.closest('#rf-cancel')) { if (builderOpen && builderDraft) syncDraftTextFieldsFromDom(); formationFormOpen = false; renderRosterView(); return; }
       const harnessChip = e.target.closest('[data-roster-harness]');
       if (harnessChip) { openBuilderForHarness(harnessChip.dataset.rosterHarness); return; }
       const archBtn = e.target.closest('[data-pb-archetype]');
@@ -346,11 +698,13 @@
           builderDraft.engineType = 'api';
           builderDraft.providerId = val.slice(5);
           builderDraft.harnessId = null;
+          builderDraft.harnessCommand = '';
         } else if (val.startsWith('harness::')) {
           builderDraft.engineType = 'harness';
           builderDraft.harnessId = val.slice(9);
           const h = (rosterData?.harnesses || []).find(x => x.id === builderDraft.harnessId);
           builderDraft.providerId = h?.providerId || null;
+          builderDraft.harnessCommand = h?.command || '';
         } else if (val === 'custom_cli') {
           builderDraft.engineType = 'custom_cli';
           builderDraft.providerId = null;
@@ -359,7 +713,10 @@
           builderDraft.engineType = 'api';
           builderDraft.providerId = null;
           builderDraft.harnessId = null;
+          builderDraft.harnessCommand = '';
         }
+        const customWrap = document.getElementById('pb-custom-cmd-wrap');
+        if (customWrap) customWrap.classList.toggle('hidden', builderDraft.engineType !== 'custom_cli');
         refreshBuilderStats();
         return;
       }
@@ -370,6 +727,11 @@
     });
 
     dock.addEventListener('input', (e) => {
+      if (builderOpen && builderDraft) {
+        if (e.target.id === 'pb-name') { builderDraft.name = e.target.value; return; }
+        if (e.target.id === 'pb-custom-cmd') { builderDraft.harnessCommand = e.target.value; return; }
+        if (e.target.id === 'pb-instructions') { builderDraft.instructions = e.target.value; return; }
+      }
       if (e.target.id === 'conclave-mission-input') {
         launchMission = e.target.value;
         if (!launchMission.trim()) {
@@ -401,8 +763,63 @@
       }
     });
 
+    dock.addEventListener('submit', (e) => {
+      const noteForm = e.target.closest('[data-chamber-note-form]');
+      if (noteForm) {
+        e.preventDefault();
+        void submitChamberMarginNote(noteForm);
+        return;
+      }
+      if (e.target.id === 'chamber-nudge-form') {
+        e.preventDefault();
+        void submitChamberNudge(e.target);
+        return;
+      }
+      if (e.target.id === 'chamber-socratic-form') {
+        e.preventDefault();
+        const inp = dock.querySelector('#chamber-socratic-input');
+        const mission = String(inp?.value || '').trim();
+        if (!mission) { inp?.focus(); return; }
+        void launchConclaveFromPad({ chamberMission: mission });
+        return;
+      }
+    });
+
     dock.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
+      if (isOpenState && activeLens === 'chamber' && !e.repeat && !e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const tag = (e.target?.tagName || '').toLowerCase();
+        const modalOpen = Boolean(document.querySelector('dialog[open], [role="dialog"]:not(.hidden)'));
+        if (!modalOpen && !e.target?.isContentEditable && tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+          const num = Number(e.key);
+          if (num >= 1 && num <= 3) {
+            const firstPending = dock.querySelector('#conclave-view-chamber .chamber-dec-card:not(.is-resolved)');
+            const btns = firstPending ? [...firstPending.querySelectorAll('[data-chamber-decide]')] : [];
+            if (btns[num - 1] && !btns[num - 1].disabled) {
+              e.preventDefault();
+              btns[num - 1].click();
+              return;
+            }
+          }
+        }
+      }
+      if (e.key === 'Escape' && !e.isComposing) {
+        if (chamberOpenNoteSec) {
+          e.preventDefault();
+          e.stopPropagation();
+          const prevSec = chamberOpenNoteSec;
+          chamberOpenNoteSec = null;
+          renderChamber();
+          dock.querySelector(`[data-chamber-note-open="${CSS.escape(prevSec)}"]`)?.focus();
+          return;
+        }
+        if (formationFormOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          formationFormOpen = false;
+          renderRosterView();
+          document.getElementById('roster-save-formation-toggle')?.focus();
+          return;
+        }
         if (forceShowLaunchpad) {
           e.preventDefault();
           e.stopPropagation();
@@ -445,6 +862,11 @@
       const input = dock.querySelector('#pi-steer-input');
       const msg = (input?.value || '').trim();
       if (!msg || !selectedWorkerId) return;
+      if (e.target.dataset.report === 'true') {
+        const to = window.G0DWorkerThread.recipient();
+        await correctReport(to ? 'delegate' : 'followup', msg, to);
+        return;
+      }
       if (demoMode) {
         const w = (data?.workers || []).find(x => x.workerId === selectedWorkerId);
         if (w) {
@@ -457,21 +879,57 @@
         if (typeof window.toast === 'function') window.toast(`Steered ${selectedWorkerId} (demo).`);
         return;
       }
-      if (!currentTaskId) return;
+      const workerId = selectedWorkerId;
+      const taskId = currentTaskId;
+      if (!taskId || !workerId || pendingActions.has('pi-steer')) return;
+      const submitBtn = dock.querySelector('#pi-steer-form button[type="submit"]');
+      pendingActions.add('pi-steer');
+      if (submitBtn) submitBtn.disabled = true;
       try {
-        const res = await fetch(`/api/tasks/${encodeURIComponent(currentTaskId)}/conclave/steer`, {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/conclave/steer`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
-          body: JSON.stringify({ workerId: selectedWorkerId, message: msg }),
+          body: JSON.stringify({ workerId, message: msg }),
         });
-        if (!res.ok) throw new Error('Failed to steer worker.');
-        const json = await res.json();
-        input.value = '';
-        if (json.conclave) { data = json.conclave; renderAll(); }
-        if (typeof window.toast === 'function') window.toast(`Steer sent to ${selectedWorkerId}.`);
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Failed to steer worker.');
+        if (taskId === currentTaskId && !demoMode) {
+          if (workerId === selectedWorkerId && input.value.trim() === msg) input.value = '';
+          await loadSnapshot(taskId);
+        }
+        const showingReceipt = json.target === 'crew_worker' && workerId === selectedWorkerId && taskId === currentTaskId
+          && data?.workers.some(w => w.workerId === workerId && w.steerState);
+        if (!showingReceipt && typeof window.toast === 'function') {
+          window.toast(json.target === 'note'
+            ? `Recorded note for ${workerId} (worker is no longer active).`
+            : json.state === 'queued' ? 'Instruction queued for the worker’s next turn.' : 'Instruction sent.');
+        }
       } catch (err) {
         if (typeof window.toast === 'function') window.toast(err.message || 'Steer failed.');
+      } finally {
+        pendingActions.delete('pi-steer');
+        if (submitBtn) submitBtn.disabled = false;
       }
+    });
+
+    dock.querySelector('.conclave-lenses')?.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      const tabs = [...dock.querySelectorAll('[data-conclave-lens]')];
+      const current = tabs.indexOf(event.target);
+      if (current < 0) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+        (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      setLens(tabs[next].dataset.conclaveLens);
+      tabs[next].focus();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopLoop(); else startLoop();
+    });
+    window.matchMedia?.('(prefers-reduced-motion: reduce)')?.addEventListener?.('change', () => {
+      stopLoop();
+      if (isOpenState && activeLens === 'stage') drawStage();
+      startLoop();
     });
 
     const stageCanvas = dock.querySelector('#conclave-canvas');
@@ -512,19 +970,34 @@
       if (activeLens === 'timeline') drawTimeline();
     });
 
+    window.G0DConclaveWorkflows?.mount(document.getElementById('conclave-workflow-picker'));
+    renderLaunchpadControls();
     return dock;
   }
 
   async function resolveApprovalFromConclave(decision) {
     if (!currentTaskId || !data?.pendingApproval) return;
+    const approval = data.pendingApproval;
+    const isFolderGrant = approval.kind === 'folder_grant';
     try {
       const res = await fetch(`/api/tasks/${encodeURIComponent(currentTaskId)}/approval`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
-        body: JSON.stringify({ decision, resume: true }),
+        body: JSON.stringify({
+          decision,
+          approvalId: approval.id,
+          argsHash: approval.argsHash,
+          resume: true,
+        }),
       });
       if (!res.ok) throw new Error('Approval action failed.');
-      if (typeof window.toast === 'function') window.toast(decision === 'deny' ? 'Denied — resuming with feedback.' : 'Allowed once — resuming.');
+      if (typeof window.toast === 'function') {
+        const msg = decision === 'deny'
+          ? (isFolderGrant ? 'Folder access denied — resuming.' : 'Denied — resuming with feedback.')
+          : decision === 'allow_connection' ? 'Project access granted. Revoke it in Privacy.'
+          : (isFolderGrant ? 'Folder access granted for this session — resuming.' : 'Allowed once — resuming.');
+        window.toast(msg);
+      }
       await loadSnapshot(currentTaskId);
       if (typeof window.refresh === 'function') window.refresh();
     } catch (err) {
@@ -568,104 +1041,14 @@
       return;
     }
     if (preset === 'arena') {
-      if (typeof window.openSettings === 'function') window.openSettings('models', { subtab: 'routing' });
-      else if (typeof window.toast === 'function') window.toast('Open Settings → Models → Routing & Arena to configure Head-to-Head Arena.');
+      if (typeof window.openSettings === 'function') window.openSettings('autonomy', { scrollTo: '#ultra-router-section' });
+      else if (typeof window.toast === 'function') window.toast('Open Settings → Agent behavior to configure Head-to-Head Conclave.');
     }
-  }
-
-  function buildDemoState(tick = 0) {
-    const now = Date.now();
-    const base = now - 14000;
-    const cycle = tick % 6;
-    if (cycle === 5) {
-      // Showcase Head-to-Head Arena Race mode on cycle 5!
-      return {
-        taskId: 'demo',
-        title: 'Conclave Preview · Ultra-Plinian Arena',
-        status: 'completed',
-        mode: 'arena',
-        orchestrator: { modelLabel: 'Ultra-Plinian Router', status: 'completed', calls: 3, maxCalls: 250, recoveries: 0 },
-        workers: [],
-        arena: {
-          raceId: 'demo-race-1',
-          status: 'completed',
-          winnerId: 'gemini:gemini-4-neon',
-          contenders: [
-            { slot: 'A', providerId: 'gemini:gemini-4-neon', label: 'Gemini 4 Neon', status: 'completed', durationMs: 4120, isWinner: true, grade: { id: 'A', fidelity: 5, completeness: 5, clarity: 5, total: 15, reason: 'Deepest architectural precision and zero-dependency implementation.' } },
-            { slot: 'B', providerId: 'openrouter:claude-sonnet-5.5', label: 'Claude Sonnet 5.5', status: 'completed', durationMs: 4860, isWinner: false, grade: { id: 'B', fidelity: 5, completeness: 4, clarity: 5, total: 14, reason: 'Clean structure, slightly less thorough on edge cases.' } },
-            { slot: 'C', providerId: 'openai:gpt-5.4', label: 'GPT-5.4', status: 'completed', durationMs: 4410, isWinner: false, grade: { id: 'C', fidelity: 4, completeness: 5, clarity: 4, total: 13, reason: 'Strong coverage, slightly denser explanation.' } },
-          ],
-          judge: { providerId: 'venice:hermes-4-405b', label: 'Hermes 4 405B', status: 'completed' },
-          note: 'Blind judge crowned Contender A across 3 frontier models (15/15 vs 14/15 vs 13/15).',
-        },
-        failovers: [],
-        fileConflicts: [],
-        pendingApproval: null,
-        stats: { totalWorkers: 4, activeWorkers: 0, completedWorkers: 4, failedWorkers: 0, totalCalls: 4 },
-      };
-    }
-    const w1Status = cycle >= 3 ? 'completed' : cycle >= 1 ? 'tool' : 'streaming';
-    const w2Status = cycle >= 4 ? 'completed' : cycle === 2 ? 'recovering' : 'streaming';
-    const w3Status = cycle >= 4 ? 'completed' : cycle >= 2 ? 'tool' : 'thinking';
-    return {
-      taskId: 'demo',
-      title: 'Conclave Live Preview',
-      status: cycle >= 4 ? 'completed' : 'running',
-      mode: 'swarm',
-      orchestrator: { modelLabel: 'Gemini 4 Neon', status: cycle >= 4 ? 'completed' : 'running', calls: 5 + cycle, maxCalls: 250, recoveries: cycle >= 2 ? 1 : 0 },
-      workers: [
-        {
-          workerId: 'demo-explore', kind: 'subagent', role: 'explore',
-          modelLabel: 'Gemini 4 Neon', status: w1Status,
-          tool: w1Status === 'tool' ? 'repo.search' : '', target: 'src/runtime.mjs',
-          files: ['src/runtime.mjs', 'src/providers.mjs'], tools: ['repo.glob', 'repo.search', 'repo.read'],
-          calls: 2, approxTokens: 1420, estimatedCostUsd: 0.0021, isMvp: cycle >= 4,
-          startedAt: new Date(base).toISOString(), endedAt: w1Status === 'completed' ? new Date(base + 6200).toISOString() : null,
-          durationMs: w1Status === 'completed' ? 6200 : 3200 + cycle * 900,
-          streamTail: 'Mapped tool dispatch loop in src/runtime.mjs:1169 and Gemini wire serializer in src/providers.mjs:442.',
-          summary: 'Mapped tool dispatch loop in src/runtime.mjs:1169 and Gemini wire serializer in src/providers.mjs:442. Found 2 parallelizable batch paths.',
-        },
-        {
-          workerId: 'demo-reviewer', kind: 'subagent', role: 'reviewer',
-          modelLabel: 'Claude Sonnet 5.5', status: w2Status,
-          tool: w2Status === 'tool' ? 'git.diff' : '', target: 'src/runtime.mjs',
-          files: ['src/runtime.mjs', 'src/server.mjs'], tools: ['git.diff', 'repo.read'],
-          calls: 2, approxTokens: 1680, estimatedCostUsd: 0.0054, isMvp: false,
-          startedAt: new Date(base + 400).toISOString(), endedAt: w2Status === 'completed' ? new Date(base + 9800).toISOString() : null,
-          durationMs: w2Status === 'completed' ? 9400 : 2900 + cycle * 1100,
-          streamTail: w2Status === 'recovering' ? 'GODMODƎ surge: switching fallback route after transient 429…' : 'Audited SSE cleanup on disconnect and verified zero inline style= CSP compliance.',
-          summary: 'Audited SSE cleanup on disconnect and verified zero inline style= CSP compliance across public/conclave.js and public/settings.js.',
-        },
-        {
-          workerId: 'demo-verifier', kind: 'subagent', role: 'verifier',
-          modelLabel: 'Hermes 4 405B', status: w3Status,
-          tool: w3Status === 'tool' ? 'repo.read' : '', target: 'test/conclave.test.mjs',
-          files: ['test/conclave.test.mjs'], tools: ['repo.read'],
-          calls: 1, approxTokens: 980, estimatedCostUsd: 0.0018, isMvp: false,
-          startedAt: new Date(base + 900).toISOString(), endedAt: w3Status === 'completed' ? new Date(base + 11200).toISOString() : null,
-          durationMs: w3Status === 'completed' ? 10300 : 2200 + cycle * 1200,
-          streamTail: 'Verifying parallel agent.spawn fan-out assertions and headless Chromium stage rendering…',
-          summary: 'All parallel fan-out assertions, SSE worker telemetry streams, and Conclave canvas hit-tests verified green.',
-        },
-      ],
-      arena: null,
-      failovers: cycle >= 2 ? [{ type: 'model.switched', at: new Date(base + 4000).toISOString(), from: 'primary', to: 'fallback', reason: 'GODMODƎ recovery' }] : [],
-      fileConflicts: [{ file: 'src/runtime.mjs', owners: [{ workerId: 'demo-explore', role: 'explore' }, { workerId: 'demo-reviewer', role: 'reviewer' }] }],
-      pendingApproval: null,
-      stats: {
-        totalWorkers: 3,
-        activeWorkers: [w1Status, w2Status, w3Status].filter(s => s !== 'completed').length,
-        completedWorkers: [w1Status, w2Status, w3Status].filter(s => s === 'completed').length,
-        failedWorkers: 0,
-        totalCalls: 5 + cycle,
-        totalTokens: 4080,
-        totalCostUsd: 0.0093,
-      },
-    };
   }
 
   function startDemo(initialTick = 1) {
     stopDemo();
+    fetchToken += 1;
     demoMode = true;
     replayPlaying = false;
     replayProgress = 100;
@@ -676,7 +1059,7 @@
     renderAll();
     if (!motionReduced()) {
       demoTimer = setInterval(() => {
-        if (!demoMode || !isOpenState) return;
+        if (!demoMode || !isOpenState || replayPlaying) return;
         tick += 1;
         data = buildDemoState(tick);
         renderAll();
@@ -712,7 +1095,12 @@
     const dock = dockEl();
     dock?.classList.toggle('is-expanded', isExpanded);
     const btn = document.getElementById('conclave-expand');
-    if (btn) btn.setAttribute('aria-pressed', String(isExpanded));
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(isExpanded));
+      btn.innerHTML = isExpanded ? RESTORE_SVG : EXPAND_SVG;
+      btn.title = isExpanded ? 'Restore Conclave panel (Esc)' : 'Expand Conclave stage';
+      btn.setAttribute('aria-label', isExpanded ? 'Restore Conclave panel' : 'Expand Conclave stage');
+    }
     requestAnimationFrame(() => {
       if (activeLens === 'stage') drawStage();
       if (activeLens === 'timeline') drawTimeline();
@@ -720,33 +1108,67 @@
   }
 
   function setLens(lens) {
-    activeLens = ['stage', 'cards', 'timeline', 'roster'].includes(lens) ? lens : 'stage';
+    activeLens = ['chamber', 'stage', 'apps', 'cards', 'timeline', 'roster', 'ranks'].includes(lens) ? lens : 'stage';
     const dock = dockEl();
     if (!dock) return;
     dock.querySelectorAll('[data-conclave-lens]').forEach(btn => {
       const on = btn.dataset.conclaveLens === activeLens;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-selected', String(on));
+      btn.tabIndex = on ? 0 : -1;
     });
+    dock.querySelector('#conclave-view-chamber')?.classList.toggle('hidden', activeLens !== 'chamber');
     dock.querySelector('#conclave-view-stage')?.classList.toggle('hidden', activeLens !== 'stage');
+    dock.querySelector('#conclave-view-apps')?.classList.toggle('hidden', activeLens !== 'apps');
     dock.querySelector('#conclave-view-cards')?.classList.toggle('hidden', activeLens !== 'cards');
     dock.querySelector('#conclave-view-timeline')?.classList.toggle('hidden', activeLens !== 'timeline');
     dock.querySelector('#conclave-view-roster')?.classList.toggle('hidden', activeLens !== 'roster');
-    if (activeLens === 'stage') { drawStage(); startLoop(); }
-    if (activeLens === 'cards') renderCards();
-    if (activeLens === 'timeline') drawTimeline();
-    if (activeLens === 'roster') loadRoster();
-    updateReplayBar();
+    dock.querySelector('#conclave-view-ranks')?.classList.toggle('hidden', activeLens !== 'ranks');
+    if (activeLens === 'roster') loadRoster(true);
+    if (activeLens === 'ranks') loadLeaderboard();
+    renderAll();
   }
 
   function selectWorker(workerId) {
+    const prevWorkerId = selectedWorkerId;
+    const inspector = document.getElementById('conclave-inspector');
+    const wasInInspector = Boolean(inspector && inspector.contains(document.activeElement));
     selectedWorkerId = workerId || null;
+    const field = document.getElementById('pi-steer-input');
+    if (field && prevWorkerId !== selectedWorkerId) field.value = '';
     renderInspector();
+    renderLiveTicker();
     if (activeLens === 'stage') drawStage();
     if (activeLens === 'cards') renderCards();
+    if (!selectedWorkerId && wasInInspector && prevWorkerId) {
+      const dock = dockEl();
+      const target = dock?.querySelector(`[data-team-worker="${CSS.escape(prevWorkerId)}"], [data-conclave-select="${CSS.escape(prevWorkerId)}"], [data-ticker-select="${CSS.escape(prevWorkerId)}"]`);
+      target?.focus();
+    }
   }
 
-  function canReplay(src = data) {
+  // Stage follows the latest guided run. Cards and Timeline keep the whole chat.
+  function stageSnapshot() {
+    const cs = data?.conclaveSession;
+    if (activeLens === 'stage' && data?.mode === 'crew' && !demoMode) {
+      return { ...data, workers: data.workers.filter(w => w.kind === 'crew'), scopedCrew: true };
+    }
+    if (activeLens !== 'stage' || data?.mode !== 'swarm' || !cs?.workflowId || !cs.runId || demoMode) return data;
+    const all = data.workers || [];
+    if (!cs.active && all.findLast(w => w.kind !== 'crew')?.conclaveRunId !== cs.runId) return data;
+    if (all.some(w => w.conclaveRunId !== cs.runId && statusInfo(w.status).active)) return data;
+    const current = all.filter(w => w.conclaveRunId === cs.runId);
+    if (cs.workflowId !== 'lead-team') return { ...data, workers: current, scopedRun: true };
+    // Earlier attempts remain on Timeline. A failed follow-up keeps the good report on Stage.
+    const workers = cs.specialists.map(s => {
+      const report = cs.blackboard.find(e => e.role === s.slug);
+      return current.findLast(w => w.role === s.slug && w.canPause && statusInfo(w.status).active)
+        || current.find(w => w.workerId === report?.workerId) || current.findLast(w => w.role === s.slug);
+    }).filter(Boolean);
+    return { ...data, workers, scopedRun: true };
+  }
+
+  function canReplay(src = stageSnapshot()) {
     if (!src) return false;
     if (src.mode === 'arena' && src.arena?.status === 'completed') return true;
     if ((src.workers || []).length > 0 && (src.stats?.activeWorkers || 0) === 0) return true;
@@ -785,7 +1207,7 @@
       if (replayProgress >= 100 && !replayPlaying) {
         timeEl.textContent = 'DONE · 4×';
       } else {
-        const span = computeReplaySpanMs(data);
+        const span = computeReplaySpanMs(stageSnapshot());
         timeEl.textContent = `${fmtMs((replayProgress / 100) * span)} / ${fmtMs(span)} · 4×`;
       }
     }
@@ -820,7 +1242,7 @@
     return Math.max(1200, maxT - minT);
   }
 
-  function getEffectiveData() {
+  function getEffectiveData(data = stageSnapshot()) {
     if (!data || !canReplay(data) || (replayProgress >= 100 && !replayPlaying)) return data;
     const frac = Math.max(0, Math.min(1, replayProgress / 100));
     if (data.mode === 'arena' && data.arena) {
@@ -865,13 +1287,17 @@
     return { ...data, workers: projected, _replayCursorFrac: frac };
   }
 
+  function shouldAnimate() {
+    return isOpenState && !document.hidden && (replayPlaying ||
+      (activeLens === 'stage' && !forceShowLaunchpad && !motionReduced() && hasActiveStageMotion(data)));
+  }
+
   function startLoop() {
-    if (rafId !== null || !isOpenState) return;
-    if (!replayPlaying && (activeLens !== 'stage' || motionReduced())) return;
+    if (rafId !== null || !shouldAnimate()) return;
     lastFrameMs = performance.now();
     const tick = (now) => {
-      if (!isOpenState) { rafId = null; return; }
-      if (!replayPlaying && (activeLens !== 'stage' || motionReduced())) { rafId = null; return; }
+      if (!shouldAnimate()) { rafId = null; return; }
+      if (now - lastFrameMs < 1000 / 30) { rafId = requestAnimationFrame(tick); return; }
       if (document.hidden) {
         lastFrameMs = now;
         rafId = requestAnimationFrame(tick);
@@ -880,7 +1306,7 @@
       const dt = Math.min(0.05, Math.max(0, (now - lastFrameMs) / 1000));
       lastFrameMs = now;
       if (replayPlaying) {
-        const spanSec = Math.max(1.2, computeReplaySpanMs(data) / 1000);
+        const spanSec = Math.max(1.2, computeReplaySpanMs(stageSnapshot()) / 1000);
         const speedPctPerSec = Math.max(18, Math.min(55, (400 / spanSec)));
         replayProgress = Math.min(100, replayProgress + dt * speedPctPerSec);
         if (replayProgress >= 100) replayPlaying = false;
@@ -917,30 +1343,62 @@
     document.body.classList.add('conclave-open');
     if (options.lens) setLens(options.lens);
     if (options.demo) startDemo(options.demoTick ?? 1);
-    else if (currentTaskId && !demoMode) loadSnapshot(currentTaskId);
-    else renderAll();
+    else if (currentTaskId && !demoMode) {
+      const taskId = currentTaskId;
+      void loadSnapshot(taskId).then(() => {
+        if (!options.workerId || taskId !== currentTaskId || !isOpenState || demoMode) return;
+        if (!data?.workers?.some(w => w.workerId === options.workerId)) {
+          window.toast?.('This worker is outside the recent activity window.');
+          return;
+        }
+        if (!stageSnapshot().workers.some(w => w.workerId === options.workerId)) setLens('timeline');
+        selectWorker(options.workerId);
+        document.getElementById('pi-close')?.focus({ preventScroll: true });
+      });
+    } else renderAll();
     updateHeaderBadge();
     startLoop();
+    if (options.focus) {
+      const input = document.getElementById('conclave-mission-input');
+      (input?.getClientRects().length ? input : document.getElementById('conclave-close'))?.focus({ preventScroll: true });
+    }
   }
 
   function close() {
+    const dock = dockEl();
+    const wasInDock = Boolean(dock && dock.contains(document.activeElement));
     isOpenState = false;
+    window.G0DNativeApps.hide();
     forceShowLaunchpad = false;
     replayPlaying = false;
     stopDemo();
     stopLoop();
-    const dock = dockEl();
     if (dock) {
       dock.classList.add('hidden');
       dock.classList.remove('is-expanded');
     }
     isExpanded = false;
+    const expBtn = document.getElementById('conclave-expand');
+    if (expBtn) {
+      expBtn.setAttribute('aria-pressed', 'false');
+      expBtn.innerHTML = EXPAND_SVG;
+      expBtn.title = 'Expand Conclave stage';
+      expBtn.setAttribute('aria-label', 'Expand Conclave stage');
+    }
     document.body.classList.remove('conclave-open');
     updateHeaderBadge();
+    if (wasInDock) {
+      const sidebar = document.getElementById('conclave-sidebar-btn');
+      (sidebar && sidebar.getClientRects().length && !sidebar.closest('[inert]') ? sidebar : document.getElementById('conclave-toggle-btn'))?.focus();
+    }
   }
 
-  function toggle(options = {}) {
-    if (isOpenState) close();
+  async function toggle(options = {}) {
+    const liveTask = options.focus && window.G0DNativeApps.liveTask(currentTaskId);
+    if (liveTask && (!isOpenState || activeLens !== 'apps' || liveTask !== currentTaskId)) {
+      if (liveTask !== currentTaskId) await selectTask(liveTask);
+      if (liveTask === currentTaskId && liveTask === window.G0DApp.getSelectedId()) open({ ...options, lens: 'apps' });
+    } else if (isOpenState) close();
     else open(options);
   }
 
@@ -951,8 +1409,22 @@
     btn.setAttribute('aria-pressed', String(isOpenState));
     const badge = btn.querySelector('.conclave-btn-count');
     if (!badge) return;
-    const active = data?.stats?.activeWorkers || 0;
-    const total = data?.stats?.totalWorkers || (data?.arena?.contenders?.length || 0);
+    const chats = window.G0DNativeApps.active();
+    const active = (data?.stats?.activeWorkers || 0) + chats;
+    const nav = document.getElementById('conclave-sidebar-btn');
+    nav?.setAttribute('aria-expanded', String(isOpenState));
+    if (nav) {
+      nav.title = chats ? `Conclave — ${chats} running in Connected apps` : 'Conclave — coordinate multiple agents';
+      nav.setAttribute('aria-label', nav.title);
+    }
+    const count = document.getElementById('conclave-nav-count');
+    if (count) {
+      count.textContent = chats ? active + (isOpenState ? ' live' : ' running') : active ? String(active) : '';
+      count.classList.toggle('hidden', !active);
+    }
+    const view = stageSnapshot();
+    const total = view?.scopedRun || view?.scopedCrew ? view.workers.length : data?.stats?.totalWorkers || (data?.arena?.contenders?.length || 0);
+    btn.classList.toggle('is-active-swarm', active > 0);
     if (active > 0) {
       badge.textContent = String(active);
       badge.className = 'conclave-btn-count is-live';
@@ -963,6 +1435,7 @@
       badge.textContent = '';
       badge.className = 'conclave-btn-count hidden';
     }
+    window.G0DApp?.syncEnginePresence?.();
   }
 
   function recommendTeam(rawMission = '') {
@@ -995,11 +1468,15 @@
     return { agents: ['explore', 'analyst', 'strategist'], mode: 'parallel', reason: 'General long-form synthesis' };
   }
 
-  function applyAutoRecommendation(text) {
-    const rec = recommendTeam(text);
+  function recommendedAgents(rec) {
     const available = new Set((rosterData?.agents || []).map(a => a.slug));
     const filtered = available.size ? rec.agents.filter(s => available.has(s)) : rec.agents;
-    launchTeam = new Set(filtered.length ? filtered : ['explore', 'reviewer']);
+    return filtered.length ? filtered : ['explore', 'reviewer'];
+  }
+
+  function applyAutoRecommendation(text) {
+    const rec = recommendTeam(text);
+    launchTeam = new Set(recommendedAgents(rec));
     if (!launchManualMode) launchMode = rec.mode;
     launchReasonLabel = rec.reason;
     renderLaunchpadControls(rec.reason);
@@ -1050,22 +1527,38 @@
     if (!CONCLAVE_MODES.some(m => m.id === mode)) return;
     launchManualMode = true;
     launchMode = mode;
+    if (mode === 'race' && castPersonas.length) {
+      castPersonas = [];
+      castSource = '';
+      renderCastRoom();
+    }
     renderLaunchpadControls();
   }
 
-  function buildMissionPrompt(missionText, { slugs = null, mode = null, formationName = null } = {}) {
+  function buildMissionPrompt(missionText, { slugs = null, personas = null, mode = null, formationName = null } = {}) {
     const cleanMission = String(missionText || '').trim();
     const rec = recommendTeam(cleanMission);
     const chosenMode = mode || rec.mode || 'parallel';
+    const castList = Array.isArray(personas) && personas.length ? personas : [];
     const chosenSlugs = Array.isArray(slugs) && slugs.length ? slugs : rec.agents;
     const allAgents = rosterData?.agents?.length ? rosterData.agents : DEFAULT_STARTER_AGENTS;
-    const resolved = chosenSlugs.map(slug => {
-      const found = allAgents.find(a => a.slug === slug);
-      return found || { slug, name: slug, primarySpecialty: 'general', resolvedProviderId: null, engineLabel: 'Auto' };
+    const resolved = castList.length
+      ? castList.map(p => ({
+          slug: p.baseRole || p.slug,
+          name: String(p.name || '').trim() || p.baseRole || p.slug,
+          primarySpecialty: p.lens || p.baseRole || 'general',
+          resolvedProviderId: p.providerId || null,
+          stance: p.stance || '',
+          veto: p.veto || '',
+        }))
+      : chosenSlugs.map(slug => {
+          const found = allAgents.find(a => a.slug === slug);
+          return found || { slug, name: slug, primarySpecialty: 'general', resolvedProviderId: null, engineLabel: 'Auto' };
+        });
+    const rosterLines = resolved.map(a => {
+      const extras = [a.stance ? `Stance: ${a.stance}` : '', a.veto ? `STOP if: ${a.veto}` : ''].filter(Boolean).join(' | ');
+      return `- agent.spawn(role: "${a.slug}"${a.resolvedProviderId ? `, model: "${a.resolvedProviderId}"` : ''}) — ${a.name} (${String(a.primarySpecialty || 'general').replace(/_/g, ' ')})${extras ? ` [${extras}]` : ''}`;
     });
-    const rosterLines = resolved.map(a =>
-      `- agent.spawn(role: "${a.slug}"${a.resolvedProviderId ? `, model: "${a.resolvedProviderId}"` : ''}) — ${a.name} (${String(a.primarySpecialty || 'general').replace(/_/g, ' ')})`
-    );
     const modeProtocol = chosenMode === 'critique'
       ? 'Workflow (Draft & Critique): Spawn the lead specialist(s) to draft/build the core solution while the reviewer/analyst specialists independently stress-test edge cases, assumptions, and quality. Resolve every valid critique before delivering the final output.'
       : chosenMode === 'debate'
@@ -1077,54 +1570,357 @@
     return `${heading}:\n${rosterLines.join('\n')}\n\n${modeProtocol}\n\nMission:\n${cleanMission || '[Describe your goal here]'}`;
   }
 
-  function launchConclaveFromPad({ autoSend = true } = {}) {
+  function cancelInFlightCast() {
+    castSeq += 1;
+    if (castAbortController) {
+      try { castAbortController.abort(); } catch {}
+      castAbortController = null;
+    }
+    castBusy = false;
+  }
+
+  async function startCodingCrew(button) {
+    const taskId = currentTaskId;
+    if (demoMode || !taskId || taskId !== window.G0DApp?.getSelectedId() || button.disabled) return;
+    button.disabled = true;
+    try {
+      const setup = window.G0DConclaveWorkflows.getCrew(taskId);
+      if (!setup || !await crewAction('start', setup) || currentTaskId !== taskId) return;
+      forceShowLaunchpad = false;
+      if (isExpanded) toggleExpand();
+      await loadSnapshot(taskId);
+    } catch (err) { window.toast?.(err.message); }
+    finally { button.disabled = false; }
+  }
+
+  async function correctReport(action, message = '', targetWorkerId) {
+    const taskId = currentTaskId;
+    const cs = data?.conclaveSession;
+    const liveControl = cs?.active && ['pause', 'resume'].includes(action);
+    if (!taskId || !(cs?.canCorrect || liveControl) || demoMode || pendingActions.has('correct')) return;
+    const workerId = action === 'synthesize' ? undefined : selectedWorkerId;
+    pendingActions.add('correct');
+    renderAll();
+    try {
+      await api(`/api/tasks/${encodeURIComponent(taskId)}/conclave/correct`, {
+        method: 'POST', body: JSON.stringify({ action, message, workerId, targetWorkerId, runId: cs.runId, revision: cs.revision }),
+      });
+      if (taskId !== currentTaskId || demoMode) return;
+      if (workerId && selectedWorkerId === workerId) {
+        const input = document.getElementById('pi-steer-input');
+        if (input.value.trim() === message) input.value = '';
+        if (targetWorkerId && data?.conclaveSession?.runId === cs.runId) selectWorker(targetWorkerId);
+      }
+      replayProgress = 100;
+      replayPlaying = false;
+    } catch (err) { window.toast?.(err.message); }
+    finally {
+      pendingActions.delete('correct');
+      if (taskId === currentTaskId && !demoMode) await loadSnapshot(taskId);
+    }
+  }
+
+  async function launchConclaveFromPad({ autoSend = true, chamberMission = '' } = {}) {
+    if (launchInFlight) return;
+    if (!chamberMission && window.G0DConclaveWorkflows?.needsConnection?.()) {
+      document.getElementById('settings-dialog').addEventListener('close', () => {
+        void window.G0DConclaveWorkflows.refresh();
+      }, { once: true });
+      return window.openSettings('models', { subtab: 'connections' });
+    }
     const input = document.getElementById('conclave-mission-input');
-    const mission = (input?.value ?? launchMission ?? '').trim();
+    const mission = chamberMission || (input?.value ?? launchMission ?? '').trim();
     if (!mission) {
       if (typeof window.toast === 'function') window.toast('Describe your mission first (or click any starter chip above).');
       input?.focus();
       return;
     }
-    const slugs = [...launchTeam];
-    const prompt = buildMissionPrompt(mission, { slugs, mode: launchMode });
-    if (autoSend && typeof window.submitConclaveMission === 'function') {
-      const sent = window.submitConclaveMission(prompt);
-      if (!sent) return;
-      if (isExpanded) toggleExpand();
-      forceShowLaunchpad = false;
-      activeTemplateId = null;
-      launchManualTeam = false;
-      launchManualMode = false;
-      launchReasonLabel = '';
-      if (input) input.value = '';
-      launchMission = '';
-      const btn = document.getElementById('conclave-launch-btn');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = '✦ Convening team…';
-        setTimeout(() => {
-          btn.disabled = false;
-          btn.textContent = '✦ Launch Conclave →';
-        }, 2200);
+    launchInFlight = true;
+    const btn = document.getElementById('conclave-launch-btn');
+    const socBtn = document.querySelector('#chamber-socratic-form button[type="submit"]');
+    try {
+      stopDemo();
+      if (chamberMission) {
+        // Chamber has its own objective. Only consume that draft on acceptance.
+        const scope = chamberDraftScope();
+        if (socBtn) socBtn.disabled = true;
+        const agents = recommendedAgents(recommendTeam(mission));
+        const launched = await window.launchNativeConclave({ mission, agents, mode: chamberSocraticMode });
+        if (!launched) return;
+        if (chamberSocraticDrafts.get(scope)?.trim() === mission) chamberSocraticDrafts.delete(scope);
+        const field = document.getElementById('chamber-socratic-input');
+        if (scope === chamberDraftScope() && field?.value.trim() === mission) field.value = '';
+        if (isExpanded) toggleExpand();
+        forceShowLaunchpad = false;
+        renderAll();
+        return;
       }
-      renderAll();
-      if (typeof window.toast === 'function') window.toast(`✦ Conclave launched (${slugs.length} specialists · ${launchMode})!`);
+      const workflow = window.G0DConclaveWorkflows?.getInput();
+      if (workflow) {
+        if (!autoSend || typeof window.launchNativeConclave !== 'function') throw new Error('Launch the workflow here to preserve its fixed stages.');
+        if (btn) { btn.disabled = true; btn.textContent = 'Convening…'; }
+        const launched = await window.launchNativeConclave({ mission, ...workflow });
+        if (!launched) return;
+        if (isExpanded) toggleExpand();
+        forceShowLaunchpad = false;
+        if (input) input.value = '';
+        launchMission = '';
+        renderAll();
+        return;
+      }
+      const slugs = [...launchTeam];
+      const chosenMode = launchMode;
+      playTactileCue('conclave');
+      if (chosenMode === 'race') {
+        if (autoSend && typeof window.launchBlindRace === 'function') {
+          if (btn) { btn.disabled = true; btn.textContent = 'Launching…'; }
+          if (socBtn) socBtn.disabled = true;
+          const launched = await window.launchBlindRace(mission);
+          if (!launched) return;
+          if (isExpanded) toggleExpand();
+          forceShowLaunchpad = false;
+          activeTemplateId = null;
+          if (input) input.value = '';
+          launchMission = '';
+          renderAll();
+          if (typeof window.toast === 'function') window.toast('Blind Conclave Race launched.');
+          return;
+        }
+        try {
+          const res = await fetch('/api/router', {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+            body: JSON.stringify({ mode: 'auto_arena' }),
+          });
+          const rJson = await res.json().catch(() => null);
+          const appState = window.G0DApp?.getState?.() || (typeof state !== 'undefined' ? state : null);
+          if (appState) appState.router = rJson?.settings || { ...(appState.router || {}), mode: 'auto_arena' };
+        } catch {}
+        const composer = document.getElementById('composer-input');
+        if (composer) {
+          if (isExpanded) toggleExpand();
+          forceShowLaunchpad = false;
+          composer.value = mission;
+          composer.dispatchEvent(new Event('input', { bubbles: true }));
+          if (autoSend) {
+            const form = document.getElementById('composer-form');
+            if (form?.requestSubmit) form.requestSubmit();
+          }
+          if (input) input.value = '';
+          launchMission = '';
+          if (typeof window.toast === 'function') window.toast('Blind Race loaded into chat — press Enter to launch.');
+          return;
+        }
+      }
+      if (autoSend && typeof window.launchNativeConclave === 'function') {
+        if (btn) { btn.disabled = true; btn.textContent = 'Convening…'; }
+        if (socBtn) socBtn.disabled = true;
+        const activeCast = castPersonas.length
+          ? castPersonas.map(p => ({ ...p, name: String(p.name || '').trim() || p.baseRole || p.slug }))
+          : [];
+        const launched = await window.launchNativeConclave({
+          mission,
+          agents: activeCast.length ? activeCast.map(p => p.slug) : slugs,
+          personas: activeCast,
+          mode: chosenMode,
+        });
+        if (!launched) return;
+        if (isExpanded) toggleExpand();
+        forceShowLaunchpad = false;
+        activeTemplateId = null;
+        launchManualTeam = false;
+        launchManualMode = false;
+        launchReasonLabel = '';
+        castPersonas = [];
+        castSource = '';
+        renderCastRoom();
+        if (input) input.value = '';
+        launchMission = '';
+        renderAll();
+        if (typeof window.toast === 'function') window.toast(`Conclave launched (${activeCast.length || slugs.length} specialists · ${chosenMode}).`);
+        return;
+      }
+      const prompt = buildMissionPrompt(mission, { slugs, personas: castPersonas, mode: chosenMode });
+      const activeCount = castPersonas.length || slugs.length;
+      if (autoSend && typeof window.submitConclaveMission === 'function') {
+        const sent = window.submitConclaveMission(prompt);
+        if (!sent) return;
+        if (isExpanded) toggleExpand();
+        forceShowLaunchpad = false;
+        activeTemplateId = null;
+        launchManualTeam = false;
+        launchManualMode = false;
+        launchReasonLabel = '';
+        castPersonas = [];
+        castSource = '';
+        renderCastRoom();
+        if (input) input.value = '';
+        launchMission = '';
+        renderAll();
+        if (typeof window.toast === 'function') window.toast(`Conclave launched (${activeCount} specialists · ${chosenMode}).`);
+        return;
+      }
+      const composer = document.getElementById('composer-input');
+      if (composer) {
+        if (isExpanded) toggleExpand();
+        composer.value = prompt;
+        composer.dispatchEvent(new Event('input', { bubbles: true }));
+        composer.focus();
+        composer.setSelectionRange(prompt.length, prompt.length);
+        if (autoSend) {
+          const form = document.getElementById('composer-form');
+          if (form?.requestSubmit) form.requestSubmit();
+        } else if (typeof window.toast === 'function') {
+          window.toast(`Loaded ${activeCount}-specialist brief into chat — review and press Enter.`);
+        }
+      }
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err.message || 'Could not launch Conclave.');
+    } finally {
+      launchInFlight = false;
+      if (btn && !chamberMission) { btn.disabled = false; btn.textContent = 'Launch Conclave'; }
+      if (socBtn) socBtn.disabled = false;
+    }
+  }
+
+  async function runAutoCastPersonas() {
+    const input = document.getElementById('conclave-mission-input');
+    const mission = (input?.value ?? launchMission ?? '').trim();
+    if (!mission) {
+      if (typeof window.toast === 'function') window.toast('Describe your mission first so Conclave can cast bespoke specialists.');
+      input?.focus();
       return;
     }
-    const composer = document.getElementById('composer-input');
-    if (composer) {
-      if (isExpanded) toggleExpand();
-      composer.value = prompt;
-      composer.dispatchEvent(new Event('input', { bubbles: true }));
-      composer.focus();
-      composer.setSelectionRange(prompt.length, prompt.length);
-      if (autoSend) {
-        const form = document.getElementById('composer-form');
-        if (form?.requestSubmit) form.requestSubmit();
-      } else if (typeof window.toast === 'function') {
-        window.toast(`✦ Loaded ${slugs.length}-specialist brief into chat — review and press Enter.`);
+    if (castBusy) return;
+    cancelInFlightCast();
+    const mySeq = castSeq;
+    const ac = new AbortController();
+    castAbortController = ac;
+    castBusy = true;
+    const castBtn = document.getElementById('conclave-auto-cast');
+    if (castBtn) { castBtn.disabled = true; castBtn.textContent = 'Casting…'; }
+    renderCastRoom();
+    try {
+      const res = await fetch('/api/conclave/cast', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+        signal: ac.signal,
+        body: JSON.stringify({ mission, mode: launchMode, count: Math.max(3, Math.min(4, launchTeam.size || 3)) }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (mySeq !== castSeq) return;
+      if (!res.ok || !Array.isArray(json.personas) || !json.personas.length) {
+        throw new Error(json.error || 'Could not cast personas.');
+      }
+      castPersonas = json.personas;
+      castProviders = Array.isArray(json.availableProviders) ? json.availableProviders : [];
+      castSource = json.source === 'llm' ? 'AI-Cast' : 'Domain-Cast';
+      renderCastRoom();
+      renderLaunchpadControls(castSource);
+      if (typeof window.toast === 'function') window.toast(`Cast ${castPersonas.length} bespoke specialists (${castSource}).`);
+    } catch (err) {
+      if (err?.name === 'AbortError' || mySeq !== castSeq) return;
+      if (typeof window.toast === 'function') window.toast(err.message || 'Auto-Cast failed.');
+    } finally {
+      if (castAbortController === ac) castAbortController = null;
+      if (mySeq === castSeq) {
+        castBusy = false;
+        if (castBtn) { castBtn.disabled = false; castBtn.textContent = '✦ Auto-Cast'; }
+        renderCastRoom();
       }
     }
+  }
+
+  async function promoteCastPersonaToRoster(slug) {
+    const key = `promote:${slug}`;
+    if (pendingActions.has(key)) return;
+    const persona = castPersonas.find(p => p.slug === slug);
+    if (!persona) return;
+    const cleanName = String(persona.name || '').trim();
+    if (!cleanName) {
+      if (typeof window.toast === 'function') window.toast('Give this specialist a name before saving to Roster.');
+      return;
+    }
+    const btn = document.querySelector(`[data-cast-save="${CSS.escape(slug)}"]`);
+    pendingActions.add(key);
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/conclave/roster', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+        body: JSON.stringify({
+          slug: persona.slug,
+          name: cleanName,
+          sigil: cleanSigil(persona.sigil, '◈'),
+          primarySpecialty: persona.primarySpecialty || 'swe_coding',
+          providerId: persona.providerId || 'auto',
+          instructions: [persona.stance, persona.lens ? `Craft lens: ${persona.lens}.` : '', persona.veto ? `Veto trigger: ${persona.veto}.` : ''].filter(Boolean).join(' '),
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to save specialist to Roster.');
+      if (typeof window.toast === 'function') window.toast(`Saved "${cleanName}" to your Conclave Roster.`);
+      void loadRoster(true);
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err.message || 'Save failed.');
+    } finally {
+      pendingActions.delete(key);
+      if (btn && btn.isConnected) btn.disabled = false;
+    }
+  }
+
+  function renderCastRoom() {
+    const wrap = document.getElementById('conclave-cast-room');
+    const rosterRow = document.getElementById('conclave-roster-row');
+    if (!wrap) return;
+    const active = castBusy || castPersonas.length > 0;
+    if (rosterRow) rosterRow.classList.toggle('hidden', active);
+    if (!active) {
+      wrap.classList.add('hidden');
+      wrap.textContent = '';
+      return;
+    }
+    wrap.classList.remove('hidden');
+    if (castBusy && !castPersonas.length) {
+      wrap.innerHTML = `<div class="clp-cast-head"><span class="clp-cast-title">✦ Casting bespoke council…</span></div>`;
+      return;
+    }
+    wrap.innerHTML = `
+      <div class="clp-cast-head">
+        <span class="clp-cast-title">✦ Casting Room · ${esc(castPersonas.length)} bespoke specialists <span class="clp-cast-src">${esc(castSource || 'Cast')}</span></span>
+        <div class="clp-cast-actions">
+          ${castPersonas.length < 4 ? `<button type="button" class="button button-quiet clp-cast-mini" id="conclave-add-cast-btn" ${castBusy ? 'disabled' : ''}>+ Add Seat</button>` : ''}
+          <button type="button" class="button button-quiet clp-cast-mini" id="conclave-recast-btn" ${castBusy ? 'disabled' : ''}>Re-Cast</button>
+          <button type="button" class="button button-quiet clp-cast-mini" id="conclave-clear-cast-btn">Use Roster</button>
+        </div>
+      </div>
+      <div class="clp-cast-grid">
+        ${castPersonas.map(p => `
+          <article class="clp-cast-card">
+            <div class="clp-cast-card-head">
+              <span class="clp-cast-sigil" aria-hidden="true">${esc(cleanSigil(p.sigil, '◈'))}</span>
+              <div class="clp-cast-ident">
+                <input type="text" class="clp-cast-name-input" value="${esc(p.name)}" maxlength="64" data-cast-slug="${esc(p.slug)}" data-cast-edit="name" aria-label="Persona title" />
+                ${castProviders.length > 1
+                  ? `<select class="clp-cast-model-select" data-cast-model="${esc(p.slug)}" aria-label="Model for ${esc(p.name)}">${castProviders.map(pr => `<option value="${esc(pr.id)}" ${pr.id === p.providerId ? 'selected' : ''}>${esc(shortModel(pr.label))}</option>`).join('')}</select>`
+                  : `<span class="clp-cast-model">${esc(p.modelLabel ? shortModel(p.modelLabel) : p.baseRole)}</span>`}
+              </div>
+              <div class="clp-cast-card-btns">
+                <button type="button" class="clp-cast-icon" data-cast-save="${esc(p.slug)}" title="Save to permanent Roster">+ Roster</button>
+                <button type="button" class="clp-cast-icon" data-cast-remove="${esc(p.slug)}" aria-label="Remove ${esc(p.name)}">×</button>
+              </div>
+            </div>
+            <label class="clp-cast-field">
+              <span class="clp-cast-field-lbl">Stance</span>
+              <textarea rows="2" class="clp-cast-input" maxlength="220" placeholder="Deliberate perspective or bias…" data-cast-slug="${esc(p.slug)}" data-cast-edit="stance">${esc(p.stance || '')}</textarea>
+            </label>
+            <label class="clp-cast-field">
+              <span class="clp-cast-field-lbl">STOP if</span>
+              <textarea rows="2" class="clp-cast-input" maxlength="220" placeholder="Failure mode that triggers veto…" data-cast-slug="${esc(p.slug)}" data-cast-edit="veto">${esc(p.veto || '')}</textarea>
+            </label>
+          </article>
+        `).join('')}
+      </div>
+    `;
   }
 
   function renderLaunchpadControls(reasonLabel = null) {
@@ -1136,7 +1932,7 @@
     if (pillsWrap) {
       const pillsHtml = agents.map(a => {
         const active = launchTeam.has(a.slug);
-        return `<button type="button" class="clp-agent-pill ${active ? 'active' : ''}" data-launch-agent="${esc(a.slug)}" aria-pressed="${active ? 'true' : 'false'}" title="${esc(`${a.name}${a.engineLabel ? ` · ${a.engineLabel}` : ''}`)}"><span>${esc(a.sigil || '✦')}</span>${esc(a.name)}</button>`;
+        return `<button type="button" class="clp-agent-pill ${active ? 'active' : ''}" data-launch-agent="${esc(a.slug)}" aria-pressed="${active ? 'true' : 'false'}" title="${esc(`${a.name}${a.engineLabel ? ` · ${a.engineLabel}` : ''}`)}"><span class="clp-agent-dot" aria-hidden="true"></span>${esc(a.name)}</button>`;
       }).join('');
       if (pillsWrap.dataset.lastHtml !== pillsHtml) {
         pillsWrap.dataset.lastHtml = pillsHtml;
@@ -1144,8 +1940,24 @@
       }
     }
     if (metaEl) {
-      const tag = launchReasonLabel || (launchManualTeam ? 'Custom' : 'Auto-matched');
-      metaEl.textContent = `${launchTeam.size} selected · ${tag}`;
+      if (castPersonas.length) {
+        metaEl.textContent = `${castPersonas.length} bespoke cast · ${castSource || 'Auto-Cast'}`;
+      } else {
+        const tag = launchReasonLabel || (launchManualTeam ? 'Custom' : 'Auto-matched');
+        metaEl.textContent = `${launchTeam.size} selected · ${tag}`;
+      }
+    }
+    const synergyEl = document.getElementById('conclave-synergy-bar');
+    if (synergyEl) {
+      if (launchMode === 'race') {
+        const raceHtml = `<span class="conclave-synergy-line">Blind Race · 2–4 distinct model families · Tastemaker Judge</span>`;
+        if (synergyEl.dataset.lastHtml !== raceHtml) { synergyEl.dataset.lastHtml = raceHtml; synergyEl.innerHTML = raceHtml; }
+      } else {
+        const syn = computeSquadSynergy(launchTeam);
+        const parts = [syn.tier.label, syn.ovr !== 'N/A' ? `OVR ${syn.ovr}` : null, syn.diversityBonus].filter(Boolean);
+        const synHtml = `<span class="conclave-synergy-line">${esc(parts.join(' · '))}</span>`;
+        if (synergyEl.dataset.lastHtml !== synHtml) { synergyEl.dataset.lastHtml = synHtml; synergyEl.innerHTML = synHtml; }
+      }
     }
     const modeObj = CONCLAVE_MODES.find(m => m.id === launchMode) || CONCLAVE_MODES[0];
     if (modeHintEl) modeHintEl.textContent = modeObj.hint;
@@ -1172,7 +1984,7 @@
       wrap.dataset.lastHtml = '';
       return;
     }
-    const html = `<span class="conclave-sf-label">Saved Presets</span>${formations.slice(0, 4).map(f => `<button type="button" class="conclave-formation-chip" data-formation-launch="${esc(f.id)}" title="${esc(`${f.name}: ${f.agents.join(', ')}`)}">${esc(f.sigil || '✦')} ${esc(f.name)} <small>${esc(f.agents.length)}</small></button>`).join('')}`;
+    const html = `<span class="conclave-sf-label">Saved Presets</span>${formations.slice(0, 4).map(f => `<button type="button" class="conclave-formation-chip" data-formation-launch="${esc(f.id)}" title="${esc(`${f.name}: ${f.agents.join(', ')}`)}">${esc(cleanSigil(f.sigil, '◈'))} ${esc(f.name)} <small>${esc(f.agents.length)}</small></button>`).join('')}`;
     if (wrap.dataset.lastHtml !== html) {
       wrap.dataset.lastHtml = html;
       wrap.innerHTML = html;
@@ -1180,38 +1992,56 @@
   }
 
   function renderLiveTicker() {
-    const el = document.getElementById('conclave-live-ticker');
+    const stageList = document.getElementById('conclave-live-ticker');
+    const timelineList = document.getElementById('conclave-timeline-workers');
+    stageList?.classList.toggle('hidden', activeLens !== 'stage' || forceShowLaunchpad);
+    timelineList?.classList.toggle('hidden', activeLens !== 'timeline');
+    const el = activeLens === 'timeline' ? timelineList : stageList;
     if (!el) return;
     const viewData = getEffectiveData();
     const workers = viewData?.workers || [];
-    const show = activeLens === 'stage' && !forceShowLaunchpad && (viewData?.mode === 'swarm' || viewData?.mode === 'crew') && workers.length > 0;
+    const show = ['stage', 'timeline'].includes(activeLens) && !forceShowLaunchpad && workers.length > 0;
     el.classList.toggle('hidden', !show);
     if (!show) {
       el.dataset.lastHtml = '';
       return;
     }
-    const html = workers.slice(0, 4).map(wk => {
+    const html = workers.map(wk => {
       const st = statusInfo(wk.status);
       const isSel = wk.workerId === selectedWorkerId;
       const actionBadge = wk.status === 'recovering'
-        ? '⚡ GODMODƎ surge'
+        ? 'GODMODƎ surge'
         : wk.tool && st.active
           ? `⌁ ${wk.tool}${wk.target ? ` ${wk.target.split('/').pop()}` : ''}`
           : wk.isMvp
             ? '★ MVP'
             : st.label;
-      const thought = String(wk.streamTail || wk.summary || wk.prompt || 'Reasoning in latent space…').replace(/\s+/g, ' ').slice(0, 88);
-      return `<button type="button" class="plt-row tone-${st.tone} ${isSel ? 'is-selected' : ''}" data-ticker-select="${esc(wk.workerId)}" title="Click to inspect &amp; steer ${esc(wk.role)}">
+      const thought = String(wk.streamTail || wk.summary || wk.prompt || 'Waiting for an update…').replace(/\s+/g, ' ').slice(0, 88);
+      return `<button type="button" class="plt-row tone-${st.tone} ${isSel ? 'is-selected' : ''}" data-ticker-select="${esc(wk.workerId)}" aria-pressed="${isSel}" title="Inspect ${esc(wk.displayName || wk.role)}">
         <i class="plt-dot ${st.active ? 'is-pulsing' : ''}"></i>
-        <span class="plt-role">${esc(wk.role)}</span>
+        <span class="plt-role">${esc(wk.displayName || wk.role)}</span>
         <span class="plt-phase">${esc(actionBadge)}</span>
         <span class="plt-thought">${esc(thought)}</span>
         <span class="plt-time">${fmtMs(wk.durationMs)}</span>
       </button>`;
     }).join('');
     if (el.dataset.lastHtml === html) return;
+    const focusedId = el.contains(document.activeElement) ? document.activeElement?.dataset?.tickerSelect : null;
     el.dataset.lastHtml = html;
     el.innerHTML = html;
+    if (focusedId) [...el.querySelectorAll('[data-ticker-select]')].find(button => button.dataset.tickerSelect === focusedId)?.focus({ preventScroll: true });
+  }
+
+  function reviewPatch(worktreeId, candidateId) {
+    const task = window.G0DApp?.getSelectedData?.()?.task;
+    if (demoMode || !task || task.id !== currentTaskId || data?.worktreeRace?.worktreeId !== worktreeId) return;
+    void window.reviewChatPatch?.(task, worktreeId, candidateId);
+  }
+
+  function patchStatus(c) {
+    if (c.syntax?.issue) return 'Syntax error';
+    if (!c.syntax?.checked) return 'Git checked';
+    return c.syntax.checked === c.syntax.total ? 'Syntax OK' : `Syntax ${c.syntax.checked}/${c.syntax.total}`;
   }
 
   function renderDiffActionsBar() {
@@ -1220,53 +2050,55 @@
     const race = data?.worktreeRace;
     const show = Boolean(race?.candidates?.length) && activeLens === 'stage' && !forceShowLaunchpad;
     bar.classList.toggle('hidden', !show);
-    if (!show) return;
-    const applied = race.appliedCandidateId;
-    bar.innerHTML = `<div class="pda-head"><strong>Code Diff Race</strong><span>${esc(race.repository)} · ${esc(race.branch)}</span>${race.lastCheck ? `<span class="conclave-status-pill tone-${race.lastCheck.ok ? 'sage' : 'coral'}">${race.lastCheck.ok ? 'Checks ✓' : 'Checks ✗'}</span>` : ''}</div><div class="pda-btns">${race.candidates.map(c => {
-      const isApplied = applied === c.id;
-      const canAdopt = c.status === 'ready' && !applied;
-      return `<button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'} pda-btn" data-diff-wt="${esc(race.worktreeId)}" data-diff-adopt="${esc(c.id)}" ${canAdopt ? '' : 'disabled'}>${isApplied ? '✓ Adopted' : c.status === 'failed' ? '✗ Failed' : `✓ Adopt ${esc(c.slot)} (+${c.additions}/-${c.deletions})`}</button>`;
-    }).join('')}</div>`;
-  }
-
-  async function adoptDiffCandidate(worktreeId, candidateId) {
-    if (!worktreeId || !candidateId) return;
-    try {
-      const res = await fetch(`/api/worktrees/${encodeURIComponent(worktreeId)}/apply`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
-        body: JSON.stringify({ candidateId }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Could not apply patch.');
-      if (typeof window.toast === 'function') window.toast('✓ Winner patch adopted cleanly into worktree!');
-      if (currentTaskId) await loadSnapshot(currentTaskId);
-      if (typeof window.refresh === 'function') window.refresh();
-    } catch (err) {
-      if (typeof window.toast === 'function') window.toast(err.message || 'Patch apply failed.');
+    if (!show) {
+      bar.dataset.lastHtml = '';
+      return;
     }
+    const applied = race.appliedCandidateId;
+    const html = `<div class="pda-head"><strong>Code Diff Race</strong><span>${esc(race.repository)} · ${esc(race.branch)}</span>${applied && race.lastCheck ? `<span class="conclave-status-pill tone-${race.lastCheck.ok ? 'sage' : 'coral'}">${race.lastCheck.ok ? 'Last branch check ✓' : 'Last branch check ✗'}</span>` : ''}</div><div class="pda-btns">${race.candidates.map(c => {
+      const isApplied = applied === c.id;
+      const canReview = c.status === 'ready' || isApplied;
+      const action = isApplied ? 'Applied' : c.status === 'failed' ? 'Unavailable' : canReview ? 'Review' : 'Waiting for';
+      const detail = canReview ? ' · ' + patchStatus(c) : '';
+      return `<button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'} pda-btn${c.syntax?.issue ? ' has-issue' : ''}" data-diff-wt="${esc(race.worktreeId)}" data-diff-review="${esc(c.id)}" title="${esc(c.label)}" ${canReview ? '' : 'disabled'}>${action} ${esc(c.slot)}${esc(detail)}</button>`;
+    }).join('')}</div>`;
+    if (bar.dataset.lastHtml === html) return;
+    bar.dataset.lastHtml = html;
+    bar.innerHTML = html;
   }
 
   function renderAll() {
     if (!dockEl()?.dataset.conclaveInit) return;
+    const appsOpen = activeLens === 'apps' && isOpenState;
+    dockEl().classList.toggle('native-apps-open', appsOpen);
+    if (appsOpen) window.G0DNativeApps.show(document.getElementById('conclave-view-apps'), currentTaskId, demoMode);
+    else window.G0DNativeApps.hide();
     const mode = data?.mode || 'standby';
-    const modeLabels = { arena: 'Arena Race', crew: 'Coding Crew', swarm: 'Constellation', diff_race: 'Diff Race', standby: 'Standby' };
+    const modeLabels = { arena: 'Conclave Race', crew: 'Coding Crew', swarm: 'Constellation', diff_race: 'Diff Race', standby: 'Standby' };
+    const view = stageSnapshot();
+    if (selectedWorkerId && activeLens === 'stage' && view?.scopedRun &&
+        !view.workers.some(w => w.workerId === selectedWorkerId) &&
+        !data.workers.some(w => w.workerId === selectedWorkerId && w.conclaveRunId === data.conclaveSession.runId)) {
+      selectedWorkerId = null;
+    }
     const pill = document.getElementById('conclave-mode-pill');
     if (pill) {
-      pill.textContent = demoMode ? `${modeLabels[mode] || 'Preview'} · Demo` : (modeLabels[mode] || 'Standby');
+      pill.textContent = demoMode ? `${modeLabels[mode] || 'Preview'} · Demo` : view?.scopedRun ? 'This run' : (modeLabels[mode] || 'Standby');
       pill.className = `conclave-mode-pill mode-${mode}`;
     }
     const sub = document.getElementById('conclave-subtitle');
     if (sub) {
-      sub.textContent = data?.title
-        ? `${data.title} · ${data.orchestrator?.modelLabel ? shortModel(data.orchestrator.modelLabel) : 'Orchestrator'}`
-        : 'Multi-Agent Council & Arena Stage';
+      sub.textContent = (mode !== 'standby' && data?.title)
+        ? `${data.title}${data.orchestrator?.modelLabel ? ` · ${shortModel(data.orchestrator.modelLabel)}` : ''}`
+        : '';
     }
     const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
     setT('conclave-stat-active', data?.stats?.activeWorkers ?? 0);
-    setT('conclave-stat-done', data?.stats?.completedWorkers ?? 0);
+    setT('conclave-stat-done', view?.scopedRun || view?.scopedCrew ? view.workers.filter(w => w.status === 'completed').length : data?.stats?.completedWorkers ?? 0);
+    setT('conclave-calls-label', view?.scopedRun ? 'Chat calls' : 'Calls');
     setT('conclave-stat-calls', data?.stats?.totalCalls ?? 0);
-    setT('conclave-stat-conflicts', data?.fileConflicts?.length ?? 0);
+    setT('conclave-conflicts-label', mode === 'diff_race' ? 'Shared files' : 'Overlaps');
+    setT('conclave-stat-conflicts', mode === 'diff_race' ? data.worktreeRace?.sharedFiles ?? 0 : data?.fileConflicts?.length ?? 0);
 
     // Token / Cost telemetry pill
     const costWrap = document.getElementById('conclave-stat-cost-wrap');
@@ -1292,7 +2124,11 @@
       apprStrip.classList.toggle('hidden', !appr);
       if (appr) {
         setT('conclave-approval-tool', appr.tool || 'tool');
-        setT('conclave-approval-reason', appr.target || appr.reason || 'Confirmation required');
+        const connection = appr.kind === 'project_connection';
+        const allow = apprStrip.querySelector('.conclave-approval-btns button:first-child');
+        allow.dataset.conclaveApprove = connection ? 'allow_connection' : 'once';
+        allow.textContent = connection ? 'Allow for this chat' : 'Allow once';
+        setT('conclave-approval-reason', connection ? appr.reason : appr.target || appr.reason || 'Confirmation required');
       }
     }
 
@@ -1314,70 +2150,657 @@
       }
     }
 
+    const roundBanner = document.getElementById('conclave-round-banner');
+    if (roundBanner) {
+      const cs = data?.conclaveSession;
+      const showRound = Boolean(cs && (!cs.workflowId || view?.scopedRun) && activeLens === 'stage' && !forceShowLaunchpad && !demoMode);
+      const crew = mode === 'crew' && activeLens === 'stage' && !forceShowLaunchpad && !demoMode && data?.crew;
+      roundBanner.classList.toggle('hidden', !showRound && !crew);
+      if (crew) {
+        const action = crew.status === 'ready' ? '<button type="button" class="button button-primary" data-stage-review>Review changes</button>'
+          : crew.status === 'paused' ? '<button type="button" class="button button-secondary" data-stage-crew="resume">Resume</button>'
+          : ['running', 'preparing', 'verifying'].includes(crew.status) ? '<button type="button" class="button button-secondary" data-stage-crew="pause">Pause</button>' : '';
+        const html = `<strong>Isolated coding crew</strong><span>${esc(crew.status)} · ${crew.calls}/${crew.maxCalls} calls</span>${action}`;
+        if (roundBanner.dataset.lastHtml !== html) { roundBanner.dataset.lastHtml = html; roundBanner.innerHTML = html; }
+      } else if (showRound) {
+        const notes = cs.blackboard || [];
+        const team = cs.workflowId === 'lead-team';
+        const reports = notes.filter(e => e.kind === 'report' && e.ok && !e.paused).length;
+        const held = notes.filter(e => e.paused).length;
+        const count = team ? `${reports}/${cs.specialists.length - 1} ${cs.specialists.length === 2 ? 'report' : 'reports'}` : `${notes.length} blackboard notes`;
+        const roles = team ? cs.specialists.map(s => {
+          const entry = notes.find(e => e.role === s.slug);
+          const worker = view.workers.find(w => w.role === s.slug);
+          const status = worker?.canPause ? 'Working' : entry?.paused ? 'Paused' : entry ? (entry.ok ? (s.slug === 'lead' ? 'Planned' : 'Reported') : 'Failed')
+            : worker ? statusInfo(worker.status).label : cs.active || cs.pendingGate ? 'Pending' : 'No report';
+          const model = worker?.modelLabel || entry?.modelLabel;
+          const title = [s.displayName || s.name, model, status].filter(Boolean).join(' · ');
+          const label = `<i aria-hidden="true">${status === 'Paused' ? 'Ⅱ' : status === 'Failed' ? '!' : entry?.ok && !worker?.canPause ? '✓' : '·'}</i> ${esc(s.displayName || s.name)}${model ? '<b>' + esc(model) + '</b>' : ''}`;
+          return worker ? `<button type="button" data-team-worker="${esc(worker.workerId)}" title="${esc(title)}" aria-label="${esc(title)}" data-state="${status}" aria-pressed="${worker.workerId === selectedWorkerId}">${label}</button>` : `<span>${label}</span>`;
+        }).join('') : '';
+        const reuse = team && cs.canCorrect ? '<button type="button" class="button button-quiet" data-team-reuse>Reuse team</button>' : '';
+        const synth = team && cs.canCorrect && !held && cs.needsSynthesis && reports
+          ? `<button type="button" class="button button-primary" data-team-synthesize ${!cs.remainingCalls || pendingActions.has('correct') ? 'disabled' : ''}>Update lead answer · 1 call</button><span>${cs.remainingCalls} left</span>` : '';
+        const html = `<span class="crb-badge">✦ ${esc(cs.modeLabel || cs.mode)}</span><strong class="crb-phase">${esc(held && !cs.active ? 'Select a paused specialist to resume' : cs.phase || `Round ${cs.round}/${cs.totalRounds}`)}</strong><span class="crb-count">${esc(count)}</span>${roles ? `<div class="crb-team">${roles}</div>` : ''}${synth}${reuse}`;
+        if (roundBanner.dataset.lastHtml !== html) {
+          const focused = roundBanner.contains(document.activeElement) && document.activeElement?.dataset?.teamWorker;
+          roundBanner.dataset.lastHtml = html;
+          roundBanner.innerHTML = html;
+          if (focused) roundBanner.querySelector(`[data-team-worker="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+        }
+      }
+    }
+
     updateReplayBar();
     renderDiffActionsBar();
     renderLiveTicker();
     updateHeaderBadge();
+    renderInspector();
+    if (activeLens === 'chamber') renderChamber();
     if (activeLens === 'stage') drawStage();
     if (activeLens === 'cards') renderCards();
     if (activeLens === 'timeline') drawTimeline();
-    renderInspector();
+    updateChamberBadge();
+    if (shouldAnimate()) startLoop(); else stopLoop();
+  }
+
+  function effectiveChamber() {
+    const base = data?.chamber || null;
+    if (!base) return null;
+    if (!demoMode) return base;
+    const sections = (base.livingArtifact || []).map(s => {
+      const extraNotes = chamberDemoNotes.filter(n => n.sectionId === s.id);
+      const resolvedOverlap = s.id === 'demo-sec-2' && chamberDemoResolved.has('demo-dec-overlap');
+      const isLocked = chamberDemoLocked.has(s.id);
+      const sigs = (s.signals || []).filter(sig => !(resolvedOverlap && sig.kind === 'stop'));
+      return {
+        ...s,
+        locked: isLocked,
+        signals: sigs,
+        status: (isLocked || resolvedOverlap) ? 'converged' : s.status,
+        marginNotes: [...(s.marginNotes || []), ...extraNotes],
+      };
+    });
+    const decisions = (base.decisions || []).map(d => {
+      const res = chamberDemoResolved.get(d.id);
+      return res ? { ...d, resolved: true, resolvedChoice: res } : d;
+    });
+    const convergedCount = sections.filter(s => s.status === 'converged').length;
+    const pendingDecisions = decisions.filter(d => !d.resolved).length;
+    const stopSignalCount = sections.reduce((sum, s) => sum + (s.signals || []).filter(sig => sig.kind === 'stop').length, 0);
+    const tensionCount = sections.filter(s => s.status === 'tension').length + decisions.filter(d => !d.resolved && d.kind === 'tension').length;
+    const streamingCount = sections.filter(s => s.status === 'streaming').length;
+    const convergencePct = sections.length ? Math.round((convergedCount / sections.length) * 100) : 0;
+    const quorumReached = sections.length > 0 && convergencePct >= 67 && pendingDecisions === 0 && stopSignalCount === 0;
+    return {
+      autonomy: chamberDemoAutonomy,
+      livingArtifact: sections,
+      marginNotes: [...(base.marginNotes || []), ...chamberDemoNotes],
+      decisions,
+      epistemic: { convergedCount, tensionCount, stopSignalCount, streamingCount, pendingDecisions, convergencePct, quorumReached },
+    };
+  }
+
+  function updateChamberBadge() {
+    const badge = document.getElementById('conclave-chamber-badge');
+    if (!badge) return;
+    const ch = effectiveChamber();
+    const n = ch?.epistemic?.pendingDecisions || 0;
+    badge.textContent = n > 0 ? String(n) : '';
+    badge.classList.toggle('hidden', n <= 0);
+  }
+
+  async function resumeGatedConclave() {
+    if (demoMode || !currentTaskId || pendingActions.has('chamber-resume')) return;
+    const taskId = currentTaskId;
+    const btn = document.getElementById('chamber-resume-btn');
+    pendingActions.add('chamber-resume');
+    if (btn) { btn.disabled = true; btn.textContent = 'Resuming…'; }
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/resume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-g0d-request': '1' },
+        credentials: 'same-origin',
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not resume council.');
+      if (taskId === currentTaskId && !demoMode) {
+        await loadSnapshot(taskId);
+      }
+      if (typeof window.toast === 'function') window.toast('Council resumed.');
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err.message || 'Resume failed.');
+    } finally {
+      pendingActions.delete('chamber-resume');
+      if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = 'Resume Council'; }
+    }
+  }
+
+  async function setChamberAutonomy(level) {
+    if (!['tight', 'balanced', 'sovereign'].includes(level)) return;
+    if (demoMode || !currentTaskId) {
+      chamberDemoAutonomy = level;
+      renderChamber();
+      if (typeof window.toast === 'function') window.toast(`Autonomy set to ${level}.`);
+      return;
+    }
+    const taskId = currentTaskId;
+    if (data?.chamber) data.chamber.autonomy = level;
+    renderChamber();
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/conclave/autonomy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-g0d-request': '1' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ level }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (taskId !== currentTaskId || demoMode) return;
+      if (res.ok && json.conclave) {
+        data = json.conclave;
+        renderChamber();
+      }
+      if (typeof window.toast === 'function') window.toast(`Conclave autonomy: ${level}.`);
+    } catch {}
+  }
+
+  async function toggleChamberLock(sectionId, workerId) {
+    if (!sectionId) return;
+    if (demoMode || !currentTaskId) {
+      if (chamberDemoLocked.has(sectionId)) chamberDemoLocked.delete(sectionId);
+      else chamberDemoLocked.add(sectionId);
+      const locked = chamberDemoLocked.has(sectionId);
+      renderChamber();
+      updateChamberBadge();
+      if (typeof window.toast === 'function') window.toast(locked ? 'Section endorsed as ground truth.' : 'Endorsement removed.');
+      return;
+    }
+    const key = `endorse:${sectionId}`;
+    if (pendingActions.has(key)) return;
+    const taskId = currentTaskId;
+    const existingSec = (data?.chamber?.livingArtifact || []).find(s => s.id === sectionId);
+    const nextEndorsed = !Boolean(existingSec?.locked);
+    pendingActions.add(key);
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/conclave/endorse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-g0d-request': '1' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ sectionId, workerId, endorsed: nextEndorsed }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Failed to update endorsement.');
+      if (taskId !== currentTaskId || demoMode) return;
+      if (json.conclave) data = json.conclave;
+      renderChamber();
+      updateChamberBadge();
+      if (typeof window.toast === 'function') window.toast(nextEndorsed ? 'Section endorsed as ground truth.' : 'Endorsement removed.');
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err.message || 'Endorsement update failed.');
+    } finally {
+      pendingActions.delete(key);
+    }
+  }
+
+  async function submitChamberNudge(form) {
+    const inp = form.querySelector('#chamber-nudge-input');
+    const text = String(inp?.value || '').trim();
+    if (!text) return;
+    if (demoMode || !currentTaskId) {
+      inp.value = '';
+      chamberNudgeDrafts.delete(chamberDraftScope());
+      const firstSec = effectiveChamber()?.livingArtifact?.[0]?.id || 'demo-sec-1';
+      chamberDemoNotes.push({ id: `dn-${Date.now()}`, sectionId: firstSec, workerId: 'orchestrator', text: `Council nudge: ${text}`, createdAt: new Date().toISOString() });
+      renderChamber();
+      if (typeof window.toast === 'function') window.toast('Broadcast nudge to all specialists.');
+      return;
+    }
+    if (pendingActions.has('chamber-nudge')) return;
+    const taskId = currentTaskId;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    pendingActions.add('chamber-nudge');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/conclave/steer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-g0d-request': '1' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ workerId: 'orchestrator', message: text }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not dispatch council nudge.');
+      chamberNudgeDrafts.delete(taskId);
+      if (taskId !== currentTaskId || demoMode) return;
+      if (inp && inp.isConnected) inp.value = '';
+      if (json.conclave) data = json.conclave;
+      renderChamber();
+      if (typeof window.toast === 'function') window.toast('Council nudge dispatched.');
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err.message || 'Council nudge failed.');
+    } finally {
+      pendingActions.delete('chamber-nudge');
+      if (submitBtn && submitBtn.isConnected) submitBtn.disabled = false;
+    }
+  }
+
+  async function submitChamberMarginNote(form) {
+    const sectionId = form.dataset.chamberNoteForm || '';
+    const workerId = form.dataset.chamberNoteWorker || 'orchestrator';
+    const inp = form.querySelector('input');
+    const text = String(inp?.value || '').trim();
+    if (!text) return;
+    if (demoMode || !currentTaskId) {
+      chamberDemoNotes.push({ id: `dn-${Date.now()}`, sectionId, workerId, text, createdAt: new Date().toISOString() });
+      chamberNoteDrafts.delete(chamberNoteDraftKey(sectionId));
+      if (inp) inp.value = '';
+      chamberOpenNoteSec = null;
+      renderChamber();
+      if (typeof window.toast === 'function') window.toast(`Margin note sent to ${workerId.replace(/^demo-/, '')}.`);
+      return;
+    }
+    const key = `margin:${sectionId}`;
+    if (pendingActions.has(key)) return;
+    const taskId = currentTaskId;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    pendingActions.add(key);
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/conclave/margin-note`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-g0d-request': '1' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ sectionId, workerId, text }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not send margin note.');
+      chamberNoteDrafts.delete(chamberNoteDraftKey(sectionId, taskId));
+      if (taskId !== currentTaskId || demoMode) return;
+      if (inp && inp.isConnected) inp.value = '';
+      if (json.conclave) data = json.conclave;
+      chamberOpenNoteSec = null;
+      renderChamber();
+      if (typeof window.toast === 'function') window.toast('Margin note steered specialist mid-flight.');
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err.message || 'Margin note failed.');
+    } finally {
+      pendingActions.delete(key);
+      if (submitBtn && submitBtn.isConnected) submitBtn.disabled = false;
+    }
+  }
+
+  async function handleChamberDecision(btn) {
+    const action = btn.dataset.chamberAction || 'decide';
+    const decisionId = btn.dataset.chamberDecide || '';
+    const choice = btn.dataset.chamberChoice || btn.textContent.trim();
+    const targetWorkerId = btn.dataset.chamberWorker || 'orchestrator';
+    if (action === 'approval') {
+      await resolveApprovalFromConclave(btn.dataset.chamberValue || 'once');
+      return;
+    }
+    if (action === 'crown') {
+      await crownContender(btn.dataset.chamberProvider || '', btn.dataset.chamberRace || null);
+      renderChamber();
+      return;
+    }
+    if (action === 'review-patch') {
+      reviewPatch(btn.dataset.chamberWt, btn.dataset.chamberCand);
+      return;
+    }
+    if (demoMode || !currentTaskId) {
+      chamberDemoResolved.set(decisionId, choice);
+      renderChamber();
+      updateChamberBadge();
+      if (typeof window.toast === 'function') window.toast(`Decision locked: ${choice}`);
+      return;
+    }
+    const key = `decide:${decisionId}`;
+    if (pendingActions.has(key)) return;
+    const taskId = currentTaskId;
+    pendingActions.add(key);
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/conclave/decide`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-g0d-request': '1' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ decisionId, choice, targetWorkerId }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not dispatch decision.');
+      if (taskId !== currentTaskId || demoMode) return;
+      if (json.conclave) data = json.conclave;
+      renderChamber();
+      updateChamberBadge();
+      if (typeof window.toast === 'function') window.toast('Decision dispatched to council.');
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err.message || 'Decision failed.');
+    } finally {
+      pendingActions.delete(key);
+      if (btn && btn.isConnected) btn.disabled = false;
+    }
+  }
+
+  function renderChamber() {
+    const pane = document.getElementById('conclave-view-chamber');
+    if (!pane) return;
+    const scope = chamberDraftScope();
+    const sameScope = pane.dataset.chamberScope === scope;
+    if (sameScope) {
+      const prevSoc = pane.querySelector('#chamber-socratic-input');
+      if (prevSoc) {
+        if (prevSoc.value) chamberSocraticDrafts.set(scope, prevSoc.value);
+        else chamberSocraticDrafts.delete(scope);
+      }
+      const prevNudge = pane.querySelector('#chamber-nudge-input');
+      if (prevNudge) {
+        if (prevNudge.value) chamberNudgeDrafts.set(scope, prevNudge.value);
+        else chamberNudgeDrafts.delete(scope);
+      }
+      pane.querySelectorAll('[data-chamber-note-input]').forEach(el => {
+        const secId = el.dataset.chamberNoteInput;
+        if (!secId) return;
+        const k = chamberNoteDraftKey(secId, scope);
+        if (el.value) chamberNoteDrafts.set(k, el.value);
+        else chamberNoteDrafts.delete(k);
+      });
+    }
+    const activeEl = document.activeElement;
+    let restoreFocus = null;
+    if (sameScope && activeEl && pane.contains(activeEl)) {
+      const selStart = typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+      const selEnd = typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
+      if (activeEl.id === 'chamber-socratic-input') restoreFocus = { sel: '#chamber-socratic-input', selStart, selEnd };
+      else if (activeEl.id === 'chamber-nudge-input') restoreFocus = { sel: '#chamber-nudge-input', selStart, selEnd };
+      else if (activeEl.dataset?.chamberNoteInput) restoreFocus = { sel: `[data-chamber-note-input="${CSS.escape(activeEl.dataset.chamberNoteInput)}"]`, selStart, selEnd };
+    }
+    pane.dataset.chamberScope = scope;
+    const applyRestoreFocus = () => {
+      if (!restoreFocus) return;
+      const target = pane.querySelector(restoreFocus.sel);
+      if (target) {
+        target.focus({ preventScroll: true });
+        if (restoreFocus.selStart !== null && typeof target.setSelectionRange === 'function') {
+          try { target.setSelectionRange(restoreFocus.selStart, restoreFocus.selEnd ?? restoreFocus.selStart); } catch {}
+        }
+      }
+    };
+    const ch = effectiveChamber();
+    const sections = ch?.livingArtifact || [];
+    const decisions = ch?.decisions || [];
+    const ep = ch?.epistemic || { convergedCount: 0, tensionCount: 0, streamingCount: 0, pendingDecisions: 0, convergencePct: 0 };
+    const autonomy = (demoMode || !currentTaskId || !ch?.autonomy) ? chamberDemoAutonomy : ch.autonomy;
+    const hasContent = sections.length > 0 || decisions.length > 0;
+
+    const autonomyMeta = {
+      tight: 'Checks in before major turns',
+      balanced: 'Pauses only for conflicts or risky actions',
+      sovereign: 'Runs end-to-end with reversible checkpoints',
+    };
+    const dialHtml = `<div class="chamber-dial" role="group" aria-label="Council autonomy level">
+      ${['tight', 'balanced', 'sovereign'].map(lvl => `<button type="button" class="chamber-dial-btn${autonomy === lvl ? ' active' : ''}" data-chamber-autonomy="${lvl}" aria-pressed="${autonomy === lvl ? 'true' : 'false'}" title="${esc(autonomyMeta[lvl])}">${lvl[0].toUpperCase() + lvl.slice(1)}</button>`).join('')}
+    </div>`;
+
+    if (!hasContent) {
+      const socModes = [
+        { id: 'parallel', label: 'Diverge', hint: 'Specialists explore independent angles simultaneously' },
+        { id: 'debate', label: 'Challenge', hint: 'Specialists critique and stress-test each other live' },
+        { id: 'critique', label: 'Converge', hint: 'Build, audit, and synthesize into one ready brief' },
+      ];
+      const starters = [
+        { label: 'Architecture stress-test', prompt: 'Design the optimal architecture for our current system and stress-test every failure mode.' },
+        { label: 'Deep research brief', prompt: 'Investigate tradeoffs, gather concrete evidence, and synthesize an executive recommendation on: ' },
+        { label: 'Security & edge-case audit', prompt: 'Audit our critical paths for subtle bugs, race conditions, and security edge cases.' },
+      ];
+      const activeHint = (socModes.find(m => m.id === chamberSocraticMode) || socModes[0]).hint;
+      pane.innerHTML = `<div class="chamber-standby">
+        <div class="chamber-standby-top">
+          <div>
+            <h3 class="chamber-standby-title">Convene a Council</h3>
+            <p class="chamber-standby-sub">Multiple specialists co-author one living document — you steer in the margins and make only the key calls.</p>
+          </div>
+          <div class="chamber-dial-wrap">
+            ${dialHtml}
+            <span class="chamber-dial-caption">${esc(autonomyMeta[autonomy] || '')}</span>
+          </div>
+        </div>
+        <form class="chamber-socratic-form" id="chamber-socratic-form">
+          <textarea id="chamber-socratic-input" rows="3" maxlength="4000" placeholder="What should your council resolve together?" aria-label="Council objective">${esc(chamberSocraticDrafts.get(scope) || '')}</textarea>
+          <div class="chamber-starters" role="group" aria-label="Starter prompts">
+            ${starters.map(s => `<button type="button" class="chamber-starter-chip" data-chamber-starter="${esc(s.prompt)}">${esc(s.label)}</button>`).join('')}
+          </div>
+          <div class="chamber-socratic-bar">
+            <div class="chamber-socratic-modes" role="group" aria-label="Council shape">
+              ${socModes.map(m => `<button type="button" class="chamber-soc-btn${chamberSocraticMode === m.id ? ' active' : ''}" data-chamber-socratic-mode="${m.id}" aria-pressed="${chamberSocraticMode === m.id ? 'true' : 'false'}">${m.label}</button>`).join('')}
+            </div>
+            <div class="chamber-socratic-actions">
+              <button type="button" class="button button-quiet" id="chamber-preview-btn">Preview</button>
+              <button type="submit" class="button button-primary clp-launch-btn">Convene</button>
+            </div>
+          </div>
+          <p class="chamber-socratic-hint">${esc(activeHint)}</p>
+        </form>
+      </div>`;
+      applyRestoreFocus();
+      return;
+    }
+
+    const workers = data?.workers || [];
+    const presenceHtml = workers.slice(0, 5).map(w => {
+      const live = ['thinking', 'streaming', 'tool', 'recovering'].includes(w.status);
+      return `<span class="chamber-presence-pill${live ? ' is-live' : ''}"><span class="chamber-presence-dot" aria-hidden="true"></span>${esc(w.displayName || w.role || 'agent')}</span>`;
+    }).join('');
+
+    // Full-screen Ambient Council Ribbon: visual specialist nodes + live epistemic connection arcs
+    const ribbonNodes = sections.slice(0, 4).map((sec, idx) => {
+      const isLocked = Boolean(sec.locked || chamberDemoLocked.has(sec.id));
+      const stateCls = isLocked ? 'is-locked' : `is-${esc(sec.status)}`;
+      const stateWord = isLocked ? 'Endorsed' : (sec.status === 'streaming' ? 'Writing…' : (sec.status === 'tension' ? 'Needs call' : 'Aligned'));
+      return `<button type="button" class="chamber-ribbon-node ${stateCls}" data-chamber-focus-sec="${esc(sec.id)}" title="Jump to ${esc(sec.heading)}">
+        <span class="chamber-ribbon-ring" aria-hidden="true"><span class="chamber-ribbon-core"></span></span>
+        <span class="chamber-ribbon-copy">
+          <strong>${esc(sec.author)}</strong>
+          <small>${esc(shortModel(sec.modelLabel))} · ${esc(stateWord)}</small>
+        </span>
+      </button>${idx < Math.min(sections.length, 4) - 1 ? `<span class="chamber-ribbon-arc${sec.status === 'tension' ? ' is-tension' : ''}" aria-hidden="true"></span>` : ''}`;
+    }).join('');
+
+    const artifactHtml = sections.map(sec => {
+      const noteOpen = chamberOpenNoteSec === sec.id;
+      const notesHtml = (sec.marginNotes || []).map(n => `<div class="chamber-margin-chip"><span class="chamber-margin-tag">Steer</span><span>${esc(n.text)}</span></div>`).join('');
+      const bodyHtml = typeof window.formatMessageBody === 'function'
+        ? window.formatMessageBody(sec.content || '', true)
+        : `<p>${esc(sec.content || '')}</p>`;
+      const isLocked = Boolean(sec.locked || chamberDemoLocked.has(sec.id));
+      const isPruned = Boolean(chamberPruneMode && sec.highSignal === false && !isLocked);
+      const sigs = Array.isArray(sec.signals) ? sec.signals : [];
+      const signalsHtml = sigs.length
+        ? `<div class="chamber-signal-row">${sigs.map(sg => {
+            const lbl = sg.kind === 'stop' ? 'Stop signal' : (sg.kind === 'verified' ? 'Verified' : 'Needs proof');
+            const cleanBody = String(sg.text || '').replace(/^(?:stop\s+signal|verified|needs\s+proof)\s*[:·-]\s*/i, '');
+            return `<span class="chamber-sig-chip is-${esc(sg.kind)}" title="${esc(cleanBody)}"><strong>${esc(lbl)}</strong><span>${esc(cleanBody)}</span></span>`;
+          }).join('')}</div>`
+        : '';
+      const statusLabel = isLocked ? 'Endorsed' : (sec.status === 'streaming' ? 'Writing live' : (sec.status === 'tension' ? 'Needs your call' : 'Aligned'));
+      return `<article class="chamber-section is-${esc(sec.status)}${isLocked ? ' is-locked' : ''}${isPruned ? ' is-pruned' : ''}" data-chamber-section="${esc(sec.id)}">
+        <header class="chamber-sec-head">
+          <div class="chamber-sec-meta">
+            <div class="chamber-sec-title-row"><span class="chamber-sec-dot" aria-hidden="true"></span><h4 class="chamber-sec-title">${esc(sec.heading)}</h4></div>
+            <div class="chamber-sec-sub-row"><span class="chamber-sec-author">${esc(shortModel(sec.modelLabel))}</span><span class="chamber-ep-sep" aria-hidden="true">·</span><span class="chamber-sec-state">${esc(statusLabel)}</span></div>
+          </div>
+          <div class="chamber-sec-actions">
+            <button type="button" class="chamber-lock-trigger${isLocked ? ' is-locked' : ''}" data-chamber-lock="${esc(sec.id)}" data-chamber-worker="${esc(sec.workerId || 'orchestrator')}" aria-pressed="${isLocked ? 'true' : 'false'}" title="${isLocked ? 'Remove endorsement' : 'Endorse this section as ground truth'}">${isLocked ? '✓ Endorsed' : '✓ Endorse'}</button>
+            <button type="button" class="chamber-note-trigger" data-chamber-note-open="${esc(sec.id)}" aria-expanded="${noteOpen ? 'true' : 'false'}" title="Send a non-blocking steering note to ${esc(sec.author)}">+ Steer</button>
+          </div>
+        </header>
+        ${signalsHtml}
+        <div class="chamber-sec-body">${bodyHtml}</div>
+        ${notesHtml ? `<div class="chamber-sec-notes">${notesHtml}</div>` : ''}
+        ${noteOpen ? `<form class="chamber-note-form" data-chamber-note-form="${esc(sec.id)}" data-chamber-note-worker="${esc(sec.workerId || 'orchestrator')}">
+          <input type="text" data-chamber-note-input="${esc(sec.id)}" value="${esc(chamberNoteDrafts.get(chamberNoteDraftKey(sec.id, scope)) || '')}" maxlength="600" placeholder="Guide ${esc(sec.author)} on this section… (Enter to send)" aria-label="Steering note for ${esc(sec.heading)}">
+          <button type="submit" class="button button-primary chamber-note-send">Send</button>
+        </form>` : ''}
+      </article>`;
+    }).join('');
+
+    let firstPendingSeen = false;
+    const queueHtml = decisions.length
+      ? decisions.map(d => {
+          const isFirstPending = !d.resolved && !firstPendingSeen;
+          if (isFirstPending) firstPendingSeen = true;
+          const kindLabel = d.kind === 'approval' ? 'Security Check' : (d.kind === 'tension' ? 'Disagreement' : 'Direction Call');
+          const optsHtml = d.resolved
+            ? `<div class="chamber-dec-resolved">✓ Decided · ${esc(d.resolvedChoice || 'Locked')}</div>`
+            : `<div class="chamber-dec-opts">${(d.options || []).map((o, idx) => `<button type="button" class="button ${o.danger ? 'button-danger' : (o.primary ? 'button-primary' : 'button-quiet')} chamber-dec-btn" data-chamber-decide="${esc(d.id)}" data-chamber-action="${esc(o.action || 'decide')}" data-chamber-choice="${esc(o.choice || o.label)}" data-chamber-worker="${esc(o.targetWorkerId || 'orchestrator')}" data-chamber-value="${esc(o.value || '')}" data-chamber-provider="${esc(o.providerId || '')}" data-chamber-race="${esc(o.raceId || '')}" data-chamber-wt="${esc(o.worktreeId || '')}" data-chamber-cand="${esc(o.candidateId || '')}">${isFirstPending && idx < 3 ? `<kbd class="chamber-keycap">${idx + 1}</kbd>` : ''}<span>${esc(o.label)}</span></button>`).join('')}</div>`;
+          return `<article class="chamber-dec-card is-${esc(d.kind)}${d.resolved ? ' is-resolved' : ''}${isFirstPending ? ' is-next' : ''}">
+            <div class="chamber-dec-top"><span class="chamber-dec-kind">${esc(kindLabel)}</span>${isFirstPending ? '<span class="chamber-key-hint">Press 1 or 2</span>' : ''}</div>
+            <h5 class="chamber-dec-title">${esc(d.title)}</h5>
+            <p class="chamber-dec-detail">${esc(d.detail)}</p>
+            ${optsHtml}
+          </article>`;
+        }).join('')
+      : '<div class="chamber-queue-clear"><p>All clear</p><span>Your council is running autonomously. Only high-leverage calls appear here.</span></div>';
+
+    const convPct = Number.isFinite(Number(ep.convergencePct)) ? Math.max(0, Math.min(100, Math.round(Number(ep.convergencePct)))) : 0;
+    const pendingDecs = Number.isFinite(Number(ep.pendingDecisions)) ? Math.max(0, Math.round(Number(ep.pendingDecisions))) : 0;
+    const allAligned = Boolean(ep.quorumReached || (pendingDecs === 0 && convPct >= 100));
+    const convBucket = Math.min(100, Math.max(0, Math.round(convPct / 10) * 10));
+    const statusSummary = allAligned ? 'Quorum reached · Ready' : `${convPct}% aligned`;
+    const pendingGate = data?.conclaveSession?.pendingGate || null;
+    const isGated = !demoMode && (Boolean(pendingGate) || data?.conclaveSession?.status === 'waiting_human');
+    const gateBannerHtml = isGated
+      ? `<div class="chamber-gate-banner" role="status">
+          <div class="chamber-gate-copy">
+            <span class="chamber-gate-pill">Council Paused</span>
+            <span>${esc(pendingGate?.reason || 'Waiting for your review before advancing to the next round.')}</span>
+          </div>
+          <button type="button" class="button button-primary chamber-resume-btn" id="chamber-resume-btn">Resume Council</button>
+        </div>`
+      : '';
+    pane.innerHTML = `<div class="chamber-shell${allAligned ? ' is-all-aligned' : ''}">
+      <div class="chamber-topbar">
+        <div class="chamber-epistemic">
+          <span class="chamber-conv-pct">${esc(statusSummary)}</span>
+          <span class="chamber-ep-sep" aria-hidden="true">·</span>
+          <span>${pendingDecs} ${pendingDecs === 1 ? 'open call' : 'open calls'}</span>
+          ${presenceHtml ? `<span class="chamber-ep-sep" aria-hidden="true">·</span><div class="chamber-presence">${presenceHtml}</div>` : ''}
+        </div>
+        <div class="chamber-topbar-right">
+          ${demoMode && allAligned ? '<button type="button" class="button button-quiet chamber-reset-btn" id="chamber-reset-demo">Replay Demo</button>' : ''}
+          ${dialHtml}
+        </div>
+        <div class="chamber-conv-track" aria-hidden="true"><div class="chamber-conv-fill pct-${convBucket}"></div></div>
+      </div>
+      ${gateBannerHtml}
+      <div class="chamber-ribbon${allAligned ? ' is-quorum' : ''}" aria-label="Active council members">${ribbonNodes}</div>
+      <div class="chamber-columns">
+        <div class="chamber-artifact-col">
+          <div class="chamber-col-head">
+            <span class="chamber-col-label">Living Document</span>
+            <div class="chamber-col-tools">
+              <button type="button" class="chamber-prune-toggle${chamberPruneMode ? ' is-active' : ''}" id="chamber-prune-toggle" aria-pressed="${chamberPruneMode ? 'true' : 'false'}" title="Focus only on high-signal evidence & unresolved tensions (Physarum pruning)">${chamberPruneMode ? 'High-signal only' : 'All sections'}</button>
+            </div>
+          </div>
+          <div class="chamber-artifact-list">${artifactHtml}</div>
+        </div>
+        <aside class="chamber-queue-col" aria-label="Your Calls">
+          <div class="chamber-col-head"><span class="chamber-col-label">Your Calls${pendingDecs ? ` · ${pendingDecs}` : ''}</span><span class="chamber-col-sub">${autonomy === 'sovereign' ? 'Safe-to-try consent' : 'Interrupt-by-exception'}</span></div>
+          <div class="chamber-queue-list">${queueHtml}</div>
+        </aside>
+      </div>
+      <form class="chamber-nudge-bar" id="chamber-nudge-form" autocomplete="off">
+        <input type="text" id="chamber-nudge-input" value="${esc(chamberNudgeDrafts.get(scope) || '')}" maxlength="1000" placeholder="Nudge the whole council mid-flight without pausing anyone…" aria-label="Nudge council mid-flight">
+        <button type="submit" class="button button-primary chamber-nudge-btn">Nudge Council</button>
+      </form>
+    </div>`;
+    applyRestoreFocus();
   }
 
   function renderCards() {
     const el = document.getElementById('conclave-view-cards');
     if (!el) return;
+    const commitCards = (html) => {
+      if (el.dataset.lastHtml === html) return;
+      el.dataset.lastHtml = html;
+      el.innerHTML = html;
+    };
     if (data?.mode === 'arena' && data?.arena) {
       const arena = data.arena;
-      el.innerHTML = `<div class="conclave-cards-grid">${(arena.contenders || []).map(c => `
-        <article class="conclave-card ${c.isWinner ? 'is-winner' : ''}">
+      const raceId = arena.raceId || '';
+      const rKey = raceStateKey(currentTaskId, raceId);
+      const hideNames = blindMode && !blindRevealedRaces.has(rKey);
+      const crownedId = crownedByRace.get(rKey) || arena.crownedWinnerId || null;
+      const effectiveWinner = crownedId || arena.winnerId || null;
+      const hasFinished = (arena.contenders || []).some(c => c.status === 'completed' || c.grade);
+      const toolbarHtml = `<div class="conclave-race-toolbar">
+        <button type="button" class="button button-quiet" data-conclave-blind-toggle>${hideNames ? '◉ Reveal Models' : '◌ Blind Mode'}</button>
+        ${hasFinished ? '<button type="button" class="button button-quiet conclave-match-card-btn" data-conclave-copy-match>⧉ Copy Match Card</button>' : ''}
+      </div>`;
+      commitCards(`${toolbarHtml}<div class="conclave-cards-grid">${(arena.contenders || []).map(c => {
+        const isWinner = effectiveWinner ? c.providerId === effectiveWinner : Boolean(c.isWinner);
+        const isCrowned = crownedId && c.providerId === crownedId;
+        const displayName = hideNames ? `Contender ${c.slot}` : c.label;
+        const canCrown = Boolean(!demoMode && currentTaskId && c.providerId && (c.status === 'completed' || c.grade));
+        return `<article class="conclave-card ${isWinner ? 'is-winner' : ''}">
           <header class="conclave-card-head">
             <span class="conclave-role-chip">Contender ${esc(c.slot)}</span>
-            <span class="conclave-status-pill tone-${c.isWinner ? 'gold' : c.status === 'completed' ? 'sage' : 'violet'}">${esc(c.isWinner ? '♛ Winner' : c.status)}</span>
+            <span class="conclave-status-pill tone-${isWinner ? 'gold' : c.status === 'completed' ? 'sage' : 'violet'}">${esc(isCrowned ? '♛ Crowned' : isWinner ? '♛ Winner' : c.status)}</span>
           </header>
-          <strong class="conclave-card-model">${esc(c.label)}</strong>
+          <strong class="conclave-card-model">${!hideNames && window.G0DModelIcons ? window.G0DModelIcons.svg({ id: c.providerId, label: c.label }, { size: 14 }) : ''}<span>${esc(displayName)}</span></strong>
           <p class="conclave-card-meta">${fmtMs(c.durationMs)}${c.grade ? ` · Score ${c.grade.total}/15 (F${c.grade.fidelity} C${c.grade.completeness} L${c.grade.clarity})` : ''}</p>
           ${c.grade?.reason ? `<p class="conclave-card-tail">${esc(c.grade.reason)}</p>` : ''}
-        </article>`).join('')}${arena.judge ? `
+          ${canCrown ? `<footer class="conclave-card-foot"><button type="button" class="button ${isCrowned ? 'button-primary' : 'button-secondary'} race-crown-btn" data-conclave-crown="${esc(c.providerId)}" data-conclave-race-id="${esc(raceId)}"${isCrowned ? ' disabled' : ''}>${isCrowned ? '♛ Crowned (+Elo)' : '♛ Crown Winner'}</button></footer>` : ''}
+        </article>`;
+      }).join('')}${arena.judge ? `
         <article class="conclave-card">
           <header class="conclave-card-head">
-            <span class="conclave-role-chip">Blind Judge</span>
+            <span class="conclave-role-chip">Tastemaker Judge</span>
             <span class="conclave-status-pill tone-amber">${esc(arena.judge.status)}</span>
           </header>
-          <strong class="conclave-card-model">${esc(arena.judge.label)}</strong>
+          <strong class="conclave-card-model">${!hideNames && window.G0DModelIcons ? window.G0DModelIcons.svg({ id: arena.judge.providerId, label: arena.judge.label }, { size: 14 }) : ''}<span>${esc(hideNames ? 'Blind Judge' : arena.judge.label)}</span></strong>
           <p class="conclave-card-tail">${esc(arena.note || 'Evaluates drafts blindly for fidelity, completeness, and clarity.')}</p>
-        </article>` : ''}</div>`;
+        </article>` : ''}</div>`);
       return;
     }
     if (data?.mode === 'diff_race' && data?.worktreeRace?.candidates?.length) {
       const race = data.worktreeRace;
       const applied = race.appliedCandidateId;
-      el.innerHTML = `<div class="conclave-cards-grid">${race.candidates.map(c => {
+      commitCards(`<div class="conclave-cards-grid">${race.candidates.map(c => {
         const isApplied = applied === c.id;
-        const canAdopt = c.status === 'ready' && !applied;
+        const canReview = c.status === 'ready' || isApplied;
         return `<article class="conclave-card ${isApplied ? 'is-winner' : ''}">
           <header class="conclave-card-head">
             <span class="conclave-role-chip">Patch ${esc(c.slot)}</span>
-            <span class="conclave-status-pill tone-${isApplied ? 'gold' : c.status === 'ready' ? 'sage' : c.status === 'failed' ? 'coral' : 'violet'}">${esc(isApplied ? '✓ Adopted' : c.status === 'ready' ? 'Patch Ready' : c.status)}</span>
+            <span class="conclave-status-pill tone-${c.syntax?.issue || c.status === 'failed' ? 'coral' : isApplied ? 'gold' : 'violet'}">${esc((isApplied ? 'Applied · ' : '') + (canReview ? patchStatus(c) : c.status))}</span>
           </header>
           <strong class="conclave-card-model">${esc(c.label)}</strong>
           <p class="conclave-card-meta">+${c.additions} / -${c.deletions} lines · ${fmtMs(c.elapsedMs)}</p>
           ${c.error ? `<p class="conclave-card-tail">${esc(c.error)}</p>` : ''}
           ${c.files?.length ? `<div class="conclave-file-chips">${c.files.slice(0, 4).map(f => `<span class="conclave-file-chip">${esc(f.split('/').pop())}</span>`).join('')}</div>` : ''}
           <footer class="conclave-card-foot">
-            <button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'}" data-diff-wt="${esc(race.worktreeId)}" data-diff-adopt="${esc(c.id)}" ${canAdopt ? '' : 'disabled'}>${isApplied ? '✓ Winner Adopted' : '✓ Adopt Winner Patch'}</button>
+            <button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'}" data-diff-wt="${esc(race.worktreeId)}" data-diff-review="${esc(c.id)}" ${canReview ? '' : 'disabled'}>${isApplied ? 'View applied patch' : 'Review patch'}</button>
           </footer>
         </article>`;
-      }).join('')}</div>`;
+      }).join('')}</div>`);
       return;
     }
     const workers = data?.workers || [];
     if (!workers.length) {
-      el.innerHTML = '<div class="conclave-empty-cards"><p>No active or completed workers yet. Switch to <strong>✦ Stage</strong> to launch a Parallel Research Squad or click <strong>Preview Swarm</strong>.</p></div>';
+      commitCards('<div class="conclave-empty-cards"><p>No active specialists yet. Convene a council from <strong>Chamber</strong> or <strong>Stage</strong>, or click <strong>Preview</strong>.</p></div>');
       return;
     }
     const conflictFiles = new Set((data?.fileConflicts || []).map(c => c.file));
-    el.innerHTML = `<div class="conclave-cards-grid">${workers.map(w => {
+    const bbEntries = data?.conclaveSession?.blackboard || [];
+    const bbHtml = bbEntries.length ? `
+      <section class="conclave-blackboard" aria-label="Shared Conclave Blackboard">
+        <div class="conclave-bb-title"><strong>✦ Shared Blackboard</strong><span>${esc(data.conclaveSession.modeLabel || 'Conclave')} · ${bbEntries.length} ${bbEntries.length === 1 ? 'note' : 'notes'}</span></div>
+        <div class="conclave-bb-list">${bbEntries.map(e => `
+          <details class="conclave-bb-entry">
+            <summary class="conclave-bb-head"><strong>R${esc(e.round)} · ${esc(cleanSigil(e.sigil, '✦'))} ${esc(e.agentName || e.role)}</strong><span class="conclave-bb-kind">${esc(e.kind || 'finding')} · ${esc(shortModel(e.modelLabel || 'Auto'))}</span></summary>
+            <p class="conclave-bb-excerpt">${esc(String(e.excerpt || '').slice(0, 900))}</p>
+          </details>`).join('')}</div>
+      </section>` : '';
+    commitCards(`<div class="conclave-cards-grid">${workers.map(w => {
       const st = statusInfo(w.status);
       const selected = w.workerId === selectedWorkerId;
       const files = (w.files || []).slice(0, 4);
@@ -1386,12 +2809,12 @@
       return `<article class="conclave-card ${selected ? 'is-selected' : ''} ${w.isMvp ? 'is-winner' : ''} tone-${st.tone}">
         <header class="conclave-card-head">
           <div class="conclave-card-badges">
-            <span class="conclave-role-chip">${esc(w.role)}</span>
+            <span class="conclave-role-chip">${esc(w.displayName || w.role)}</span>
             ${w.isMvp ? '<span class="conclave-mvp-badge">★ MVP</span>' : ''}
           </div>
           <span class="conclave-status-pill tone-${st.tone}">${esc(w.tool && st.active ? w.tool : st.label)}</span>
         </header>
-        <strong class="conclave-card-model">${esc(shortModel(w.modelLabel || w.providerId || 'Auto'))}</strong>
+        <strong class="conclave-card-model">${window.G0DModelIcons ? window.G0DModelIcons.svg({ id: w.providerId, label: w.modelLabel }, { size: 14 }) : ''}<span>${esc(shortModel(w.modelLabel || w.providerId || 'Auto'))}</span></strong>
         <p class="conclave-card-meta">${esc(`${w.calls || 0} call${w.calls === 1 ? '' : 's'} · ${fmtMs(w.durationMs)}${costBits}`)}</p>
         <p class="conclave-card-tail">${esc(snippet.slice(0, 180))}</p>
         ${files.length ? `<div class="conclave-file-chips">${files.map(f => `<span class="conclave-file-chip ${conflictFiles.has(f) ? 'is-conflict' : ''}">${esc(f.split('/').pop())}</span>`).join('')}</div>` : ''}
@@ -1399,795 +2822,108 @@
           <button type="button" class="button button-secondary" data-conclave-select="${esc(w.workerId)}">${selected ? 'Inspecting' : 'Inspect & Steer'}</button>
         </footer>
       </article>`;
-    }).join('')}</div>`;
+    }).join('')}</div>${bbHtml}`);
   }
 
   function renderInspector() {
     const panel = document.getElementById('conclave-inspector');
     if (!panel) return;
-    const worker = (data?.workers || []).find(w => w.workerId === selectedWorkerId);
-    if (!worker) {
+    let worker = (data?.workers || []).find(w => w.workerId === selectedWorkerId);
+    if (worker && activeLens === 'stage' && worker.conclaveRunId && worker.conclaveRunId === data?.conclaveSession?.runId &&
+        data.conclaveSession.workflowId === 'lead-team') {
+      const latest = stageSnapshot().workers.find(w => w.role === worker.role && w.conclaveRunId === worker.conclaveRunId);
+      if (latest && latest.workerId !== worker.workerId) {
+        worker = latest;
+        selectedWorkerId = latest.workerId;
+      }
+    }
+    const focusThread = Boolean(worker && !forceShowLaunchpad && !demoMode && activeLens === 'stage' &&
+      data?.conclaveSession?.workflowId === 'lead-team' && worker.conclaveRunId === data.conclaveSession.runId);
+    dockEl().classList.toggle('ct-focus', focusThread);
+    if (!worker || forceShowLaunchpad || activeLens === 'apps') {
+      window.G0DWorkerThread.clear();
       panel.classList.add('hidden');
       return;
     }
     panel.classList.remove('hidden');
+    dockEl().querySelectorAll('[data-team-worker]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.teamWorker === worker.workerId)));
     const st = statusInfo(worker.status);
-    const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
-    setT('pi-role', worker.role || 'worker');
+    const setT = (id, v) => {
+      const el = document.getElementById(id);
+      const next = String(v);
+      if (el && el.textContent !== next) el.textContent = next;
+    };
+    const cs = data?.conclaveSession;
+    const report = !demoMode && cs?.canCorrect && cs.blackboard.find(e => e.workerId === worker.workerId && e.kind === 'report');
+    const form = document.getElementById('pi-steer-form');
+    const input = document.getElementById('pi-steer-input');
+    const submit = form.querySelector('[type="submit"]');
+    const retry = document.getElementById('pi-retry');
+    form.dataset.report = String(Boolean(report));
+    const isTeam = !demoMode && cs?.workflowId === 'lead-team' && worker.conclaveRunId === cs.runId;
+    const readOnly = worker.kind === 'crew' ? !worker.canSteer
+      : isTeam ? report?.paused || (!report && !st.active) : worker.conclaveRunId && !st.active && !demoMode;
+    form.classList.toggle('hidden', readOnly);
+    const disabled = Boolean(report && (!cs.remainingCalls || pendingActions.has('correct')));
+    input.disabled = disabled;
+    input.placeholder = report ? 'Ask this specialist a follow-up…' : 'Steer this worker…';
+    input.setAttribute('aria-label', report ? 'Specialist follow-up' : 'Steer worker');
+    submit.textContent = report ? 'Ask' : 'Steer';
+    submit.disabled = disabled || pendingActions.has('pi-steer');
+    retry.classList.toggle('hidden', !report || report.ok || report.paused);
+    retry.disabled = disabled;
+    const receipt = { queued: 'Instruction queued for the next turn.', applied: 'Instruction added to worker context.', not_applied: 'Worker stopped before the instruction was applied.' }[worker.steerState];
+    document.getElementById('pi-cost').classList.toggle('hidden', !report && !receipt);
+    if (receipt) setT('pi-cost', receipt);
+    if (report) setT('pi-cost', cs.remainingCalls
+      ? `Up to ${Math.min(cs.remainingCalls, 8)} calls · ${cs.remainingCalls} left · Lead answer stays unchanged`
+      : 'No calls left. Increase the chat budget to continue.');
+    setT('pi-role', worker.displayName || worker.role || 'worker');
     setT('pi-model', worker.modelLabel || worker.providerId || 'Auto');
     const stEl = document.getElementById('pi-status');
-    if (stEl) { stEl.textContent = worker.tool && st.active ? `${st.label} · ${worker.tool}` : st.label; stEl.className = `conclave-status-pill tone-${st.tone}`; }
-    setT('pi-meta', `${worker.kind === 'crew' ? 'Coding Crew' : worker.viaHarness ? 'External CLI Harness' : 'Specialist Subagent'} · ${worker.calls || 0} calls · ${fmtMs(worker.durationMs)}${worker.approxTokens ? ` · ${fmtTokens(worker.approxTokens)} (${fmtCost(worker.estimatedCostUsd)})` : ''}${worker.isMvp ? ' · ★ MVP' : ''}${worker.tools?.length ? ` · Tools: ${[...new Set(worker.tools)].join(', ')}` : ''}`);
+    if (stEl) {
+      const nextLabel = worker.tool && st.active ? `${st.label} · ${worker.tool}` : st.label;
+      if (stEl.textContent !== nextLabel) stEl.textContent = nextLabel;
+      const nextCls = `conclave-status-pill tone-${st.tone}`;
+      if (stEl.className !== nextCls) stEl.className = nextCls;
+    }
+    setT('pi-meta', `${worker.kind === 'crew' ? 'Coding Crew' : worker.viaHarness ? 'External CLI Harness' : 'Specialist Subagent'} · ${worker.calls || 0} ${worker.calls === 1 ? 'call' : 'calls'} · ${fmtMs(worker.durationMs)}${worker.approxTokens ? ` · ${fmtTokens(worker.approxTokens)} (${fmtCost(worker.estimatedCostUsd)})` : ''}${worker.isMvp ? ' · ★ MVP' : ''}${worker.tools?.length ? ` · Tools: ${[...new Set(worker.tools)].join(', ')}` : ''}`);
     const filesEl = document.getElementById('pi-files');
     if (filesEl) {
       const files = worker.files || [];
       filesEl.classList.toggle('hidden', files.length === 0);
-      filesEl.innerHTML = files.map(f => `<span class="conclave-file-chip">${esc(f)}</span>`).join('');
+      const filesHtml = files.map(f => `<span class="conclave-file-chip">${esc(f)}</span>`).join('');
+      if (filesEl.dataset.lastHtml !== filesHtml) {
+        filesEl.dataset.lastHtml = filesHtml;
+        filesEl.innerHTML = filesHtml;
+      }
     }
-    setT('pi-output', worker.summary || worker.streamTail || worker.prompt || 'Working…');
+    const outEl = document.getElementById('pi-output');
+    const response = String(worker.summary || worker.streamTail || worker.prompt || 'Working…');
+    const nextOut = worker.question ? `You · ${worker.question}\n\n${response}` : response;
+    const sel = window.getSelection?.();
+    const selectingOutput = Boolean(outEl && sel && !sel.isCollapsed && outEl.contains(sel.anchorNode));
+    const threaded = window.G0DWorkerThread.render({ taskId: currentTaskId, worker, cs, report, isTeam,
+      active: st.active, demoMode, busy: pendingActions.has('correct'), response });
+    if (!threaded && outEl && outEl.textContent !== nextOut && !selectingOutput) outEl.textContent = nextOut;
   }
 
-  function prepCanvas(canvas) {
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(260, Math.round(rect.width));
-    const h = Math.max(220, Math.round(rect.height));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx, w, h };
-  }
-
-  function drawRoundedRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-  }
-
-  function drawStage() {
-    const canvas = document.getElementById('conclave-canvas');
-    const prep = prepCanvas(canvas);
-    if (!prep) return;
-    const { ctx, w, h } = prep;
-    const pal = themePalette();
-    stageHitTargets = [];
-
-    ctx.clearRect(0, 0, w, h);
-
-    // Subtle radial atmospheric glow
-    const grad = ctx.createRadialGradient(w * 0.5, h * 0.48, 12, w * 0.5, h * 0.48, Math.max(w, h) * 0.62);
-    grad.addColorStop(0, pal.isLight ? 'rgba(109, 40, 217, 0.08)' : 'rgba(167, 139, 250, 0.12)');
-    grad.addColorStop(0.55, pal.isLight ? 'rgba(21, 128, 61, 0.03)' : 'rgba(74, 222, 128, 0.04)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle dot grid
-    ctx.fillStyle = pal.isLight ? 'rgba(24,25,27,0.06)' : 'rgba(255,255,255,0.055)';
-    for (let gx = 20; gx < w; gx += 28) {
-      for (let gy = 20; gy < h; gy += 28) {
-        ctx.fillRect(gx, gy, 1.2, 1.2);
-      }
-    }
-
-    const viewData = getEffectiveData();
-    if (viewData?.mode === 'arena' && viewData?.arena) {
-      drawArenaRace(ctx, w, h, pal, viewData.arena);
-      return;
-    }
-    if (viewData?.mode === 'diff_race' && viewData?.worktreeRace) {
-      drawDiffRace(ctx, w, h, pal, viewData.worktreeRace);
-      return;
-    }
-
-    const cx = w * 0.5;
-    const hasTicker = (viewData?.mode === 'swarm' || viewData?.mode === 'crew') && (viewData?.workers || []).length > 0;
-    const cy = viewData?.mode === 'standby' ? h * 0.35 : hasTicker ? h * 0.38 : h * 0.48;
-    const rx = Math.min(w * 0.33, 215);
-    const ry = Math.min(h * (hasTicker ? 0.25 : 0.31), hasTicker ? 132 : 148);
-
-    // Latent-space harmonic resonance ripples & soft ambient stardust
-    ctx.save();
-    for (let ring = 0; ring < 3; ring++) {
-      const wave = ((animPhase * 0.28 + ring / 3) % 1);
-      const alpha = (1 - wave) * (pal.isLight ? 0.08 : 0.11);
-      ctx.strokeStyle = pal.isLight ? `rgba(109, 40, 217, ${alpha.toFixed(3)})` : `rgba(167, 139, 250, ${alpha.toFixed(3)})`;
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx * (0.28 + wave * 0.92), ry * (0.28 + wave * 0.92), 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    // Subtle orbital guides
-    ctx.strokeStyle = pal.isLight ? 'rgba(24,25,27,0.10)' : 'rgba(255,255,255,0.09)';
-    ctx.setLineDash([4, 6]);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx * 0.52, ry * 0.52, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
-    const workers = (viewData?.workers || []).length
-      ? viewData.workers
-      : [
-          { workerId: '_ghost_1', role: 'explore', modelLabel: 'Standby', status: 'queued', ghost: true },
-          { workerId: '_ghost_2', role: 'reviewer', modelLabel: 'Standby', status: 'queued', ghost: true },
-          { workerId: '_ghost_3', role: 'verifier', modelLabel: 'Standby', status: 'queued', ghost: true },
-        ];
-
-    const coords = new Map();
-    const count = workers.length;
-    const standbyDrift = workers[0]?.ghost ? Math.sin(animPhase * 0.35) * 0.08 : 0;
-    workers.forEach((wk, i) => {
-      const angle = -Math.PI / 2 + standbyDrift + (i * Math.PI * 2) / Math.max(1, count);
-      const x = cx + Math.cos(angle) * rx;
-      const y = cy + Math.sin(angle) * ry;
-      coords.set(wk.workerId, { x, y, angle });
-    });
-
-    // Soft inter-agent latent attention web (links active peers gently)
-    if (!workers[0]?.ghost && workers.length >= 2) {
-      ctx.save();
-      ctx.strokeStyle = pal.isLight ? 'rgba(109, 40, 217, 0.09)' : 'rgba(167, 139, 250, 0.12)';
-      ctx.lineWidth = 1;
-      for (let i = 0; i < workers.length; i++) {
-        for (let j = i + 1; j < workers.length; j++) {
-          const pA = coords.get(workers[i].workerId);
-          const pB = coords.get(workers[j].workerId);
-          if (!pA || !pB) continue;
-          ctx.beginPath();
-          ctx.moveTo(pA.x, pA.y);
-          ctx.lineTo(pB.x, pB.y);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    }
-
-    // Labeled shared-file overlap arcs between workers touching the same file
-    for (const conflict of (data?.fileConflicts || [])) {
-      const a = coords.get(conflict.owners[0]?.workerId);
-      const b = coords.get(conflict.owners[1]?.workerId);
-      if (a && b) {
-        const ctrlX = (a.x + b.x) / 2 + (cx - (a.x + b.x) / 2) * 0.35;
-        const ctrlY = (a.y + b.y) / 2 - 22;
-        ctx.save();
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.62)';
-        ctx.lineWidth = 1.7;
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.quadraticCurveTo(ctrlX, ctrlY, b.x, b.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        // Labeled overlap pill right on arc midpoint
-        const midX = 0.25 * a.x + 0.5 * ctrlX + 0.25 * b.x;
-        const midY = 0.25 * a.y + 0.5 * ctrlY + 0.25 * b.y;
-        const fname = `⚠ ${String(conflict.file || '').split('/').pop()}`.slice(0, 18);
-        ctx.font = '600 9px ui-monospace, SFMono-Regular, monospace';
-        const fw = ctx.measureText(fname).width + 12;
-        ctx.fillStyle = pal.isLight ? 'rgba(255, 251, 235, 0.96)' : 'rgba(34, 24, 12, 0.92)';
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
-        ctx.lineWidth = 1;
-        drawRoundedRect(ctx, midX - fw / 2, midY - 8, fw, 16, 8);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = pal.amber;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(fname, midX, midY + 0.5);
-        ctx.restore();
-      }
-    }
-
-    // Draw bi-directional signal conduits + GODMODƎ golden lightning surge
-    workers.forEach((wk, idx) => {
-      const pos = coords.get(wk.workerId);
-      if (!pos) return;
-      const st = statusInfo(wk.status);
-      const stroke = wk.ghost
-        ? (pal.isLight ? 'rgba(24,25,27,0.12)' : 'rgba(255,255,255,0.12)')
-        : st.tone === 'gold' ? pal.gold
-        : st.tone === 'amber' ? pal.amber
-        : st.tone === 'sage' ? pal.sage
-        : st.tone === 'coral' ? pal.coral
-        : roleColor(wk.role);
-
-      const mx = (cx + pos.x) / 2 + (pos.y - cy) * 0.14;
-      const my = (cy + pos.y) / 2 - (pos.x - cx) * 0.14;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.quadraticCurveTo(mx, my, pos.x, pos.y);
-      ctx.strokeStyle = stroke;
-      ctx.globalAlpha = wk.ghost ? 0.5 : st.active ? 0.68 : 0.36;
-      ctx.lineWidth = st.active ? 2.2 : 1.4;
-      ctx.stroke();
-
-      // GODMODƎ golden recovery lightning bypass arc
-      if (wk.status === 'recovering' && !wk.ghost) {
-        ctx.beginPath();
-        ctx.globalAlpha = 0.85;
-        ctx.strokeStyle = pal.gold;
-        ctx.lineWidth = 1.6;
-        for (let s = 0; s <= 10; s++) {
-          const t = s / 10;
-          const u = 1 - t;
-          const bx = u * u * cx + 2 * u * t * mx + t * t * pos.x;
-          const by = u * u * cy + 2 * u * t * my + t * t * pos.y;
-          const jitter = s > 0 && s < 10 ? Math.sin(animPhase * 18 + s * 2.7 + idx) * 6 : 0;
-          if (s === 0) ctx.moveTo(bx, by);
-          else ctx.lineTo(bx + jitter, by - jitter * 0.7);
-        }
-        ctx.stroke();
-      }
-
-      // Bi-directional travelling luminous energy packets (dispatch out + synthesis return!)
-      if (st.active && !wk.ghost) {
-        for (let p = 0; p < 2; p++) {
-          const tOut = (animPhase * 0.68 + idx * 0.23 + p * 0.5) % 1;
-          const u = 1 - tOut;
-          const px = u * u * cx + 2 * u * tOut * mx + tOut * tOut * pos.x;
-          const py = u * u * cy + 2 * u * tOut * my + tOut * tOut * pos.y;
-          ctx.globalAlpha = 0.95;
-          ctx.fillStyle = st.tone === 'gold' ? pal.gold : stroke;
-          ctx.beginPath();
-          ctx.arc(px, py, 3.4, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        // Return insight spark flowing back to GODMODƎ nucleus
-        const tBack = 1 - ((animPhase * 0.45 + idx * 0.37) % 1);
-        const ub = 1 - tBack;
-        const rpx = ub * ub * cx + 2 * ub * tBack * mx + tBack * tBack * pos.x;
-        const rpy = ub * ub * cy + 2 * ub * tBack * my + tBack * tBack * pos.y;
-        ctx.globalAlpha = 0.72;
-        ctx.fillStyle = pal.sage;
-        ctx.beginPath();
-        ctx.arc(rpx, rpy, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    });
-
-    // Draw Central Orchestrator Nucleus
-    const coreR = 40;
-    const pulse = 1 + Math.sin(animPhase * 2.4) * 0.08;
-    ctx.save();
-    const coreHalo = ctx.createRadialGradient(cx, cy, 8, cx, cy, coreR * 1.9 * pulse);
-    coreHalo.addColorStop(0, pal.isLight ? 'rgba(109, 40, 217, 0.20)' : 'rgba(167, 139, 250, 0.32)');
-    coreHalo.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = coreHalo;
-    ctx.beginPath();
-    ctx.arc(cx, cy, coreR * 1.9 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = pal.panel;
-    ctx.strokeStyle = pal.violet;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = pal.text;
-    ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('GODMODƎ', cx, cy - 6);
-    ctx.fillStyle = pal.muted;
-    ctx.font = '500 9px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillText(shortModel(data?.orchestrator?.modelLabel || 'Orchestrator').slice(0, 13), cx, cy + 10);
-    ctx.restore();
-
-    // Draw Orbiting Worker Nodes
-    workers.forEach((wk) => {
-      const pos = coords.get(wk.workerId);
-      if (!pos) return;
-      const st = statusInfo(wk.status);
-      const r = wk.ghost ? 25 : 30;
-      const isSel = wk.workerId === selectedWorkerId;
-      const isHov = wk.workerId === hoveredWorkerId;
-      const color = wk.ghost ? pal.muted
-        : st.tone === 'sage' ? pal.sage
-        : st.tone === 'amber' ? pal.amber
-        : st.tone === 'gold' ? pal.gold
-        : st.tone === 'coral' ? pal.coral
-        : roleColor(wk.role);
-
-      if (!wk.ghost) stageHitTargets.push({ workerId: wk.workerId, x: pos.x, y: pos.y, r });
-
-      ctx.save();
-      if (st.active && !wk.ghost) {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.45 + 0.3 * Math.sin(animPhase * 4);
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, r + 6 + Math.sin(animPhase * 4) * 2, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      if (isSel || isHov) {
-        ctx.strokeStyle = pal.text;
-        ctx.lineWidth = 1.6;
-        ctx.globalAlpha = 0.7;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, r + 9, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      ctx.globalAlpha = wk.ghost ? 0.55 : 1;
-      ctx.fillStyle = pal.panel;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = isSel ? 2.6 : 2;
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Node glyph
-      ctx.fillStyle = color;
-      ctx.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const glyph = wk.ghost ? '◌' : st.tone === 'sage' ? '✓' : st.tone === 'coral' ? '!' : st.tone === 'gold' ? '⚡' : st.tone === 'amber' ? '⌁' : '✦';
-      ctx.fillText(glyph, pos.x, pos.y - 4);
-
-      const roleTxt = String(wk.role || 'agent').toUpperCase().slice(0, 11);
-      ctx.fillStyle = pal.text;
-      ctx.font = roleTxt.length >= 9 ? '600 8px ui-monospace, SFMono-Regular, monospace' : '600 9px ui-monospace, SFMono-Regular, monospace';
-      ctx.fillText(roleTxt, pos.x, pos.y + 10);
-
-      // Caption pill beneath node
-      const caption = wk.ghost
-        ? 'ready'
-        : wk.tool && st.active
-          ? wk.tool
-          : `${shortModel(wk.modelLabel || wk.providerId || 'Auto').slice(0, 16)}`;
-      ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif';
-      const tw = Math.min(136, ctx.measureText(caption).width + 16);
-      const pillX = pos.x - tw / 2;
-      const pillY = pos.y + r + 8;
-      ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.9)' : 'rgba(18,19,22,0.88)';
-      ctx.strokeStyle = pal.line;
-      ctx.lineWidth = 1;
-      drawRoundedRect(ctx, pillX, pillY, tw, 20, 10);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = pal.text;
-      ctx.fillText(caption, pos.x, pillY + 10.5);
-
-      // Rotating velocity arc + orbiting tool sparks for active workers
-      if (st.active && !wk.ghost) {
-        ctx.save();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2.4;
-        ctx.lineCap = 'round';
-        ctx.globalAlpha = 0.92;
-        const arcStart = animPhase * 2.8 + (wk.workerId?.length || 1);
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, r + 5, arcStart, arcStart + Math.PI * 0.72);
-        ctx.stroke();
-        if (wk.status === 'tool') {
-          for (let sp = 0; sp < 3; sp++) {
-            const sa = -animPhase * 3.4 + (sp * Math.PI * 2) / 3;
-            ctx.fillStyle = pal.amber;
-            ctx.beginPath();
-            ctx.arc(pos.x + Math.cos(sa) * (r + 9), pos.y + Math.sin(sa) * (r + 9), 2.3, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-        ctx.restore();
-      }
-
-      // Golden ★ MVP crown OR live elapsed stopwatch pill above node
-      if (!wk.ghost && wk.isMvp) {
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.18)';
-        ctx.strokeStyle = pal.gold;
-        ctx.lineWidth = 1.2;
-        drawRoundedRect(ctx, pos.x - 24, pos.y - r - 23, 48, 16, 8);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = pal.gold;
-        ctx.font = '700 8.5px ui-monospace, SFMono-Regular, monospace';
-        ctx.fillText('★ MVP', pos.x, pos.y - r - 14.5);
-      } else if (!wk.ghost && wk.durationMs > 0) {
-        const tLabel = fmtMs(wk.durationMs);
-        ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
-        const etw = Math.max(34, ctx.measureText(tLabel).width + 10);
-        ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.92)' : 'rgba(18,19,22,0.88)';
-        ctx.strokeStyle = st.active ? color : pal.line;
-        ctx.lineWidth = 1;
-        drawRoundedRect(ctx, pos.x - etw / 2, pos.y - r - 22, etw, 15, 7);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = st.active ? color : pal.muted;
-        ctx.fillText(tLabel, pos.x, pos.y - r - 14);
-      }
-
-      // File territory chip if present
-      if (!wk.ghost && wk.files?.length) {
-        const fLabel = wk.files[0].split('/').pop() + (wk.files.length > 1 ? ` +${wk.files.length - 1}` : '');
-        ctx.fillStyle = pal.muted;
-        ctx.font = '500 9px ui-monospace, SFMono-Regular, monospace';
-        ctx.fillText(fLabel.slice(0, 22), pos.x, pillY + 29);
-      }
-      ctx.restore();
-    });
-  }
-
-  function drawDiffRace(ctx, w, h, pal, race) {
-    const cands = race.candidates || [];
-    const leftX = 28;
-    const rightPad = 28;
-    const trackW = Math.max(140, w - leftX - rightPad);
-    ctx.save();
-    ctx.fillStyle = pal.muted;
-    ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(`CODE DIFF RACE · ${String(race.repository || 'worktree').toUpperCase()} (${race.branch || 'branch'})`, leftX, 26);
-    ctx.restore();
-
-    const visible = cands.slice(0, 4);
-    const maxLines = Math.max(1, ...visible.map(c => (c.additions || 0) + (c.deletions || 0)));
-    const readyTimes = visible.filter(c => (c.status === 'ready' || c.status === 'applied') && c.elapsedMs > 0).map(c => c.elapsedMs);
-    const fastestMs = readyTimes.length > 1 ? Math.min(...readyTimes) : null;
-    const readyTotals = visible.filter(c => c.status === 'ready' || c.status === 'applied').map(c => (c.additions || 0) + (c.deletions || 0));
-    const tightestTotal = readyTotals.length > 1 ? Math.min(...readyTotals) : null;
-
-    const laneStep = Math.min(112, Math.max(76, (h - 150) / Math.max(1, visible.length)));
-    const totalBlockH = laneStep * visible.length;
-    const startY = Math.max(64, (h - 90 - totalBlockH) / 2 + 24);
-
-    visible.forEach((c, idx) => {
-      const ly = startY + idx * laneStep;
-      const done = c.status === 'ready' || c.status === 'applied';
-      const failed = c.status === 'failed';
-      const isApplied = c.status === 'applied';
-      const totalChg = (c.additions || 0) + (c.deletions || 0);
-      const isFastest = done && fastestMs !== null && c.elapsedMs === fastestMs;
-      const isTightest = done && tightestTotal !== null && totalChg === tightestTotal && totalChg < maxLines;
-
-      ctx.save();
-      // Subtle lane card backdrop
-      ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.025)';
-      ctx.strokeStyle = isApplied ? pal.gold : pal.line;
-      ctx.lineWidth = isApplied ? 1.5 : 1;
-      drawRoundedRect(ctx, leftX - 10, ly - 32, trackW + 20, 74, 12);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = pal.text;
-      ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'left';
-      const badge = isApplied ? ' · ♛ ADOPTED' : isTightest ? ' · ✦ SURGICAL' : isFastest ? ' · ⚡ FASTEST' : '';
-      ctx.fillText(`${c.slot} · ${shortModel(c.label)}${badge}`, leftX, ly - 14);
-
-      ctx.fillStyle = isApplied ? pal.gold : done ? pal.sage : pal.muted;
-      ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
-      ctx.textAlign = 'right';
-      const statTxt = done ? `+${c.additions} / -${c.deletions} · ${fmtMs(c.elapsedMs)}` : failed ? 'FAILED' : 'GENERATING PATCH…';
-      ctx.fillText(statTxt, leftX + trackW, ly - 14);
-
-      // Track rail
-      ctx.fillStyle = pal.isLight ? 'rgba(24,25,27,0.08)' : 'rgba(255,255,255,0.08)';
-      drawRoundedRect(ctx, leftX, ly - 2, trackW, 14, 7);
-      ctx.fill();
-
-      if (done && totalChg > 0) {
-        // Proportional stacked emerald (+additions) + coral (-deletions) bar!
-        const footprintW = Math.max(48, trackW * (0.35 + 0.65 * (totalChg / maxLines)));
-        const addW = Math.max(c.additions ? 10 : 0, footprintW * (c.additions / totalChg));
-        const delW = Math.max(c.deletions ? 8 : 0, footprintW - addW);
-        ctx.fillStyle = isApplied ? pal.gold : pal.sage;
-        drawRoundedRect(ctx, leftX, ly - 2, addW, 14, delW > 0 ? [7, 0, 0, 7] : 7);
-        ctx.fill();
-        if (delW > 0) {
-          ctx.fillStyle = pal.coral;
-          drawRoundedRect(ctx, leftX + addW, ly - 2, delW, 14, [0, 7, 7, 0]);
-          ctx.fill();
-        }
-      } else {
-        const sweep = (animPhase * 0.28 + idx * 0.19) % 1;
-        const prog = failed ? 0.35 : (0.18 + 0.72 * sweep);
-        ctx.fillStyle = failed ? pal.coral : pal.violet;
-        drawRoundedRect(ctx, leftX, ly - 2, Math.max(18, trackW * prog), 14, 7);
-        ctx.fill();
-      }
-
-      if (c.files?.length) {
-        ctx.fillStyle = pal.muted;
-        ctx.font = '500 9.5px ui-monospace, SFMono-Regular, monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(`Files: ${c.files.slice(0, 3).map(f => f.split('/').pop()).join(' · ')}`, leftX, ly + 26);
-      }
-      ctx.restore();
-    });
-  }
-
-  function drawArenaRace(ctx, w, h, pal, arena) {
-    const contenders = (arena.contenders || []).slice(0, 4);
-    const n = Math.max(2, contenders.length);
-    const leftX = 26;
-    const judgeX = w - 80;
-    const trackW = Math.max(130, judgeX - leftX - 46);
-    const laneColors = [pal.violet, pal.blue, '#2dd4bf', '#f472b6'];
-    const cardH = n >= 4 ? 64 : n === 3 ? 72 : 82;
-    const gap = n >= 4 ? 10 : 14;
-    const totalH = n * cardH + (n - 1) * gap;
-    const topStart = Math.max(46, (h - 76 - totalH) / 2 + 14);
-    const centerY = topStart + totalH / 2;
-
-    // Header title inside stage
-    ctx.save();
-    ctx.fillStyle = pal.muted;
-    ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(`ULTRA-PLINIAN ${n}-WAY ARENA RACE`, leftX, 24);
-    ctx.restore();
-
-    contenders.forEach((c, idx) => {
-      const cardTop = topStart + idx * (cardH + gap);
-      const ly = cardTop + (n >= 4 ? 26 : 32);
-      const done = c.status === 'completed';
-      const failed = c.status === 'declined' || c.status === 'failed';
-      const gradeRevealed = c._replayGradeRevealed !== undefined ? c._replayGradeRevealed : Boolean(c.grade);
-      const arenaSweep = (animPhase * 0.26 + idx * 0.21) % 1;
-      const prog = typeof c._replayProg === 'number'
-        ? c._replayProg
-        : done ? 1 : failed ? 0.45 : (0.18 + 0.72 * arenaSweep);
-      const color = c.isWinner ? pal.gold : done ? pal.sage : failed ? pal.coral : (laneColors[idx] || pal.violet);
-
-      ctx.save();
-      // Subtle lane panel
-      ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.025)';
-      ctx.strokeStyle = c.isWinner ? pal.gold : pal.line;
-      ctx.lineWidth = c.isWinner ? 1.5 : 1;
-      drawRoundedRect(ctx, leftX - 10, cardTop, trackW + 20, cardH, 11);
-      ctx.fill();
-      ctx.stroke();
-
-      // Label above track
-      ctx.fillStyle = pal.text;
-      ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(`${c.isWinner ? '♛ ' : ''}${c.slot} · ${c.label}`, leftX, ly - 11);
-
-      // Duration / Score right-aligned
-      ctx.fillStyle = c.isWinner ? pal.gold : pal.muted;
-      ctx.font = '600 10.5px ui-monospace, SFMono-Regular, monospace';
-      ctx.textAlign = 'right';
-      const rightTxt = (c.grade && gradeRevealed)
-        ? `${c.grade.total}/15 · ${fmtMs(c.durationMs)}`
-        : (done ? `READY · ${fmtMs(c.durationMs)}` : 'DRAFTING…');
-      ctx.fillText(rightTxt, leftX + trackW, ly - 11);
-
-      // Track rail
-      ctx.fillStyle = pal.isLight ? 'rgba(24,25,27,0.08)' : 'rgba(255,255,255,0.08)';
-      drawRoundedRect(ctx, leftX, ly - 2, trackW, 11, 5.5);
-      ctx.fill();
-
-      // Active velocity bar + glowing lead tip while streaming
-      const barW = Math.max(16, trackW * prog);
-      ctx.fillStyle = color;
-      drawRoundedRect(ctx, leftX, ly - 2, barW, 11, 5.5);
-      ctx.fill();
-      if (!done && !failed) {
-        ctx.fillStyle = '#ffffff';
-        ctx.globalAlpha = 0.85;
-        ctx.beginPath();
-        ctx.arc(leftX + barW - 5, ly + 3.5, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      }
-
-      // Converging smooth S-curve wire to Blind Judge
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = c.isWinner ? 0.92 : 0.42;
-      ctx.lineWidth = c.isWinner ? 2.2 : 1.4;
-      const sx = leftX + trackW + 10;
-      const wireY = cardTop + cardH / 2;
-      ctx.beginPath();
-      ctx.moveTo(sx, wireY);
-      ctx.bezierCurveTo(sx + 24, wireY, judgeX - 46, centerY, judgeX - 30, centerY);
-      ctx.stroke();
-
-      if (c.grade && gradeRevealed) {
-        ctx.globalAlpha = 1;
-        const rubrics = [
-          ['Fidelity', c.grade.fidelity],
-          ['Complete', c.grade.completeness],
-          ['Clarity', c.grade.clarity]
-        ];
-        const colW = Math.floor(trackW / 3);
-        const rY = ly + (n >= 4 ? 20 : 23);
-        rubrics.forEach(([lbl, val], ri) => {
-          const rx0 = leftX + ri * colW;
-          ctx.fillStyle = pal.muted;
-          ctx.font = '500 9px ui-monospace, SFMono-Regular, monospace';
-          ctx.textAlign = 'left';
-          ctx.fillText(`${lbl} ${val}/5`, rx0, rY);
-          ctx.fillStyle = pal.isLight ? 'rgba(24,25,27,0.1)' : 'rgba(255,255,255,0.1)';
-          drawRoundedRect(ctx, rx0, rY + 5, colW - 14, 3.5, 2);
-          ctx.fill();
-          ctx.fillStyle = color;
-          drawRoundedRect(ctx, rx0, rY + 5, ((colW - 14) * Math.max(0, Math.min(5, val))) / 5, 3.5, 2);
-          ctx.fill();
-        });
-      } else {
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = pal.muted;
-        ctx.font = '500 9px ui-monospace, SFMono-Regular, monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(done ? 'Submitted blindly to Judge — awaiting rubric scores…' : 'Streaming independent draft in isolated lane…', leftX, ly + 22);
-      }
-      ctx.restore();
-    });
-
-    // Blind Judge Diamond Node with gentle halo
-    const jy = centerY;
-    ctx.save();
-    const jHalo = ctx.createRadialGradient(judgeX, jy, 6, judgeX, jy, 50);
-    jHalo.addColorStop(0, arena.winnerId ? 'rgba(251, 191, 36, 0.28)' : 'rgba(245, 158, 11, 0.22)');
-    jHalo.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = jHalo;
-    ctx.beginPath();
-    ctx.arc(judgeX, jy, 50, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.translate(judgeX, jy);
-    ctx.rotate(Math.PI / 4);
-    ctx.fillStyle = pal.panel;
-    ctx.strokeStyle = arena.winnerId ? pal.gold : pal.amber;
-    ctx.lineWidth = 2.4;
-    drawRoundedRect(ctx, -25, -25, 50, 50, 9);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.save();
-    ctx.fillStyle = arena.winnerId ? pal.gold : pal.amber;
-    ctx.font = '700 13px ui-monospace, SFMono-Regular, monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(arena.winnerId ? '♛' : '⚖', judgeX, jy - 3);
-    ctx.fillStyle = pal.text;
-    ctx.font = '600 9px ui-monospace, SFMono-Regular, monospace';
-    ctx.fillText('JUDGE', judgeX, jy + 12);
-    if (arena.judge?.label) {
-      ctx.fillStyle = pal.muted;
-      ctx.font = '500 9.5px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(shortModel(arena.judge.label).slice(0, 14), judgeX, jy + 46);
-    }
-
-    // Verdict / live phase banner neatly anchored below all lanes
-    if (arena.note) {
-      const bannerY = Math.min(h - 46, topStart + totalH + 26);
-      ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.035)';
-      ctx.strokeStyle = arena.winnerId ? pal.gold : pal.line;
-      ctx.lineWidth = 1;
-      drawRoundedRect(ctx, leftX - 10, bannerY - 14, w - leftX * 2 + 20, 28, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = arena.winnerId ? pal.gold : pal.text;
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(arena.note.slice(0, 82), w / 2, bannerY + 1);
-    }
-    ctx.restore();
-  }
-
-  function drawTimeline() {
-    const canvas = document.getElementById('conclave-timeline-canvas');
-    const emptyEl = document.getElementById('conclave-timeline-empty');
-    const viewData = getEffectiveData();
-    const workers = viewData?.workers || [];
-    if (emptyEl) emptyEl.classList.toggle('hidden', workers.length > 0);
-    if (canvas) canvas.classList.toggle('hidden', workers.length === 0);
-    if (!workers.length) return;
-    const prep = prepCanvas(canvas);
-    if (!prep) return;
-    const { ctx, w, h } = prep;
-    const pal = themePalette();
-    timelineHitTargets = [];
-    ctx.clearRect(0, 0, w, h);
-
-    const times = resolveWorkerTimes(workers);
-    const minT = Math.min(...times.map(t => t.s));
-    const maxT = Math.max(...times.map(t => t.e), minT + 1000);
-    const span = Math.max(1000, maxT - minT);
-
-    const labelW = 116;
-    const padR = 20;
-    const barAreaW = Math.max(100, w - labelW - padR);
-    const rowH = 42;
-    const topPad = 28;
-
-    // Time axis header
-    ctx.fillStyle = pal.muted;
-    ctx.font = '500 10px ui-monospace, SFMono-Regular, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('0.0s', labelW, 16);
-    ctx.textAlign = 'center';
-    ctx.fillText(fmtMs(span / 2), labelW + barAreaW / 2, 16);
-    ctx.textAlign = 'right';
-    ctx.fillText(fmtMs(span), labelW + barAreaW, 16);
-
-    times.forEach(({ wk, s, e }, idx) => {
-      const y = topPad + idx * rowH;
-      if (y + rowH > h) return;
-      const st = statusInfo(wk.status);
-      const x1 = labelW + ((s - minT) / span) * barAreaW;
-      const fullBw = Math.max(24, ((e - s) / span) * barAreaW);
-      const replayScale = typeof wk._replayFrac === 'number' ? Math.max(0.06, wk._replayFrac) : 1;
-      const bw = Math.max(10, fullBw * replayScale);
-      const color = wk.isMvp ? pal.gold : st.tone === 'sage' ? pal.sage : st.tone === 'amber' ? pal.amber : st.tone === 'gold' ? pal.gold : st.tone === 'coral' ? pal.coral : roleColor(wk.role);
-
-      timelineHitTargets.push({ workerId: wk.workerId, x: 8, y, w: w - 16, h: rowH - 6 });
-
-      // Row divider
-      ctx.strokeStyle = pal.line;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(8, y + rowH - 6);
-      ctx.lineTo(w - 8, y + rowH - 6);
-      ctx.stroke();
-
-      // Label
-      ctx.fillStyle = wk.isMvp ? pal.gold : pal.text;
-      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(`${wk.isMvp ? '★ ' : ''}${String(wk.role || 'worker').toUpperCase()}`, 12, y + 14);
-      ctx.fillStyle = pal.muted;
-      ctx.font = '500 9.5px ui-monospace, SFMono-Regular, monospace';
-      ctx.fillText(shortModel(wk.modelLabel || wk.providerId || 'Auto').slice(0, 14), 12, y + 28);
-
-      // Swimlane bar
-      ctx.fillStyle = color;
-      ctx.globalAlpha = wk.workerId === selectedWorkerId ? 0.98 : 0.78;
-      drawRoundedRect(ctx, x1, y + 7, bw, 22, 6);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      const barTxt = `${st.label} · ${fmtMs(wk.durationMs || (e - s))}`;
-      if (bw > 74) {
-        ctx.fillStyle = pal.isLight ? '#ffffff' : '#0c0d10';
-        ctx.font = '700 10px ui-monospace, SFMono-Regular, monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(barTxt, x1 + 8, y + 21);
-      } else {
-        ctx.fillStyle = pal.muted;
-        ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(barTxt, x1 + bw + 8, y + 21);
-      }
-    });
-
-    // Vertical playhead line during Time-Travel Replay
-    if (typeof viewData?._replayCursorFrac === 'number' && viewData._replayCursorFrac < 1) {
-      const px = labelW + viewData._replayCursorFrac * barAreaW;
-      ctx.save();
-      ctx.strokeStyle = pal.gold;
-      ctx.lineWidth = 1.8;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(px, topPad - 6);
-      ctx.lineTo(px, Math.min(h - 6, topPad + times.length * rowH));
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
+  const { prepCanvas, drawRoundedRect, drawStage, drawDiffRace, drawArenaRace, drawTimeline } = createStageDrawers({
+    getCtx: () => ({ currentTaskId, data, selectedWorkerId, hoveredWorkerId, animPhase, blindMode, blindRevealedRaces, stageHitTargets, timelineHitTargets }),
+    fmtMs, shortModel, roleColor, statusInfo, resolveWorkerTimes, getEffectiveData, raceStateKey,
+  });
   async function loadSnapshot(taskId) {
     if (!taskId || demoMode) return;
     const token = ++fetchToken;
     try {
       const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/conclave`);
-      if (!res.ok || token !== fetchToken) return;
-      data = await res.json();
+      if (!res.ok || token !== fetchToken || taskId !== currentTaskId || demoMode) return;
+      const next = await res.json();
+      if (token !== fetchToken || taskId !== currentTaskId || demoMode) return;
+      data = next;
+      if (data?.arena?.raceId && data.arena.crownedWinnerId) {
+        crownedByRace.set(raceStateKey(taskId, data.arena.raceId), data.arena.crownedWinnerId);
+      }
       renderAll();
       // Auto-open gently if multiple workers or an active arena/crew are running for the first time on this task
       const autoTrigger = (data.stats?.activeWorkers >= 2) || (data.mode === 'crew' && data.crew?.status === 'running') || (data.mode === 'arena' && (data.arena?.status === 'drafting' || data.arena?.status === 'grading'));
@@ -2199,17 +2935,33 @@
   }
 
   function syncTask(task) {
+    window.G0DNativeApps.syncTask(task);
     const nextId = task?.id || null;
     if (nextId !== currentTaskId) {
+      fetchToken += 1;
       currentTaskId = nextId;
       selectedWorkerId = null;
+      const steer = document.getElementById('pi-steer-input');
+      if (steer) steer.value = '';
+      hoveredWorkerId = null;
       forceShowLaunchpad = false;
       replayPlaying = false;
       replayProgress = 100;
-      if (demoMode && nextId) {
-        demoMode = false;
-      }
-      if (!demoMode) data = null;
+      if (demoMode) stopDemo();
+      chamberDemoLocked.clear();
+      chamberDemoNotes = [];
+      chamberDemoResolved.clear();
+      chamberDemoAutonomy = 'balanced';
+      chamberOpenNoteSec = null;
+      cancelInFlightCast();
+      castPersonas = [];
+      castProviders = [];
+      castSource = '';
+      window.G0DConclaveWorkflows?.reset();
+      renderCastRoom();
+      data = null;
+      renderAll();
+      updateHeaderBadge();
     }
     if (nextId && !demoMode) {
       loadSnapshot(nextId);
@@ -2221,8 +2973,9 @@
 
   function ingestStreamEvent(delta) {
     if (!delta || !currentTaskId) return;
+    if (delta.taskId && delta.taskId !== currentTaskId) return;
     if (demoMode && (delta.type === 'subagent.started' || delta.type === 'race.dispatched' || delta.type === 'race.contender')) {
-      demoMode = false;
+      stopDemo();
       data = null;
     }
     if (demoMode) return;
@@ -2252,124 +3005,36 @@
       renderAll();
       return;
     }
-    if (delta.type === 'conclave.update' || delta.type === 'race.dispatched' || delta.type === 'race.result' || delta.type === 'race.completed' || delta.type === 'permission.requested') {
+    if (delta.type === 'conclave.update' || delta.type === 'conclave.steered' || delta.type === 'race.dispatched' || delta.type === 'race.result' || delta.type === 'race.completed' || delta.type === 'race.crowned' || delta.type === 'permission.requested') {
       loadSnapshot(currentTaskId);
     }
   }
 
   // ── Conclave Agent Stats Builder & Cross-Harness Roster ──
-  function drawRadarChart(canvas, stats, { compact = false } = {}) {
-    if (!canvas || !stats?.radar) return;
-    const w = compact ? 92 : 196;
-    const h = compact ? 84 : 176;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    const pal = themePalette();
-    const axes = [
-      { key: 'swe', label: 'SWE' },
-      { key: 'ui', label: 'UI' },
-      { key: 'math', label: 'MATH' },
-      { key: 'sec', label: 'SEC' },
-      { key: 'prose', label: 'PROSE' },
-      { key: 'agency', label: 'AGY' },
-    ];
-    const cx = w / 2;
-    const cy = h / 2;
-    const radius = compact ? 29 : 58;
-    const n = axes.length;
-
-    // Concentric hex web rings (33%, 66%, 100%)
-    [0.33, 0.66, 1].forEach((ring, ri) => {
-      ctx.beginPath();
-      for (let i = 0; i < n; i++) {
-        const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
-        const x = cx + Math.cos(ang) * radius * ring;
-        const y = cy + Math.sin(ang) * radius * ring;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = pal.isLight ? 'rgba(24,25,27,0.12)' : 'rgba(255,255,255,0.11)';
-      ctx.lineWidth = ri === 2 ? 1.2 : 0.8;
-      ctx.stroke();
-    });
-
-    // Radial spokes + axis labels
-    axes.forEach((ax, i) => {
-      const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
-      const x = cx + Math.cos(ang) * radius;
-      const y = cy + Math.sin(ang) * radius;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(x, y);
-      ctx.strokeStyle = pal.isLight ? 'rgba(24,25,27,0.09)' : 'rgba(255,255,255,0.08)';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-
-      const lx = cx + Math.cos(ang) * (radius + (compact ? 11 : 18));
-      const ly = cy + Math.sin(ang) * (radius + (compact ? 9 : 15));
-      ctx.fillStyle = pal.muted;
-      ctx.font = compact ? '600 7.5px ui-monospace, SFMono-Regular, monospace' : '600 9px ui-monospace, SFMono-Regular, monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(compact ? ax.label.slice(0, 3) : `${ax.label} ${stats.radar[ax.key] ?? 0}`, lx, ly);
-    });
-
-    // Data polygon
-    const fillTone = stats.overall >= 92 ? (pal.isLight ? 'rgba(217, 119, 6, 0.24)' : 'rgba(251, 191, 36, 0.24)')
-      : (pal.isLight ? 'rgba(109, 40, 217, 0.22)' : 'rgba(167, 139, 250, 0.28)');
-    const strokeTone = stats.overall >= 92 ? pal.gold : pal.violet;
-
-    ctx.beginPath();
-    axes.forEach((ax, i) => {
-      const val = Math.max(12, Math.min(100, Number(stats.radar[ax.key] ?? 70))) / 100;
-      const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
-      const x = cx + Math.cos(ang) * radius * val;
-      const y = cy + Math.sin(ang) * radius * val;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.fillStyle = fillTone;
-    ctx.fill();
-    ctx.strokeStyle = strokeTone;
-    ctx.lineWidth = compact ? 1.6 : 2.1;
-    ctx.stroke();
-
-    // Glowing vertices
-    axes.forEach((ax, i) => {
-      const val = Math.max(12, Math.min(100, Number(stats.radar[ax.key] ?? 70))) / 100;
-      const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
-      const x = cx + Math.cos(ang) * radius * val;
-      const y = cy + Math.sin(ang) * radius * val;
-      ctx.fillStyle = strokeTone;
-      ctx.beginPath();
-      ctx.arc(x, y, compact ? 2.1 : 3.2, 0, Math.PI * 2);
-      ctx.fill();
-    });
-  }
-
+  let rosterLoadInFlight = null;
   async function loadRoster(force = false) {
     if (rosterData && !force) {
       renderRosterView();
       return true;
     }
-    try {
-      const res = await fetch('/api/conclave/roster');
-      if (!res.ok) return false;
-      rosterData = await res.json();
-      renderRosterView();
-      return true;
-    } catch {
-      return false;
-    }
+    if (rosterLoadInFlight && !force) return rosterLoadInFlight;
+    const mySeq = ++rosterSeq;
+    rosterLoadInFlight = (async () => {
+      try {
+        const res = await fetch('/api/conclave/roster');
+        if (!res.ok) return false;
+        const next = await res.json();
+        if (mySeq !== rosterSeq) return false;
+        rosterData = next;
+        renderRosterView();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        if (mySeq === rosterSeq) rosterLoadInFlight = null;
+      }
+    })();
+    return rosterLoadInFlight;
   }
 
   function openBuilder(slug = null) {
@@ -2412,7 +3077,7 @@
     builderDraft = {
       slug: `${h.id.replace(/[^a-z0-9]+/gi, '-')}-agent`,
       name: `${h.shortName} Specialist`,
-      sigil: '⚡',
+      sigil: 'Δ',
       engineType: 'harness',
       providerId: h.providerId || null,
       harnessId: h.id,
@@ -2435,7 +3100,8 @@
     syncDraftTextFieldsFromDom();
     const arch = (rosterData.archetypes || []).find(a => a.id === archetypeId);
     if (!arch) return;
-    builderDraft.name = builderDraft.name || arch.name;
+    const isArchetypeName = (rosterData.archetypes || []).some(a => a.name === builderDraft.name);
+    if (!builderDraft.name || isArchetypeName) builderDraft.name = arch.name;
     builderDraft.sigil = arch.sigil;
     builderDraft.primarySpecialty = arch.primarySpecialty;
     builderDraft.secondarySpecialty = arch.secondarySpecialty;
@@ -2446,8 +3112,10 @@
     refreshBuilderStats();
   }
 
+  let builderStatsSeq = 0;
   async function refreshBuilderStats() {
     if (!builderDraft) return;
+    const seq = ++builderStatsSeq;
     try {
       const res = await fetch('/api/conclave/stats/preview', {
         method: 'POST',
@@ -2459,8 +3127,9 @@
           secondarySpecialty: builderDraft.secondarySpecialty,
         }),
       });
-      if (!res.ok) return;
+      if (!res.ok || seq !== builderStatsSeq || !builderOpen || !builderDraft) return;
       const json = await res.json();
+      if (seq !== builderStatsSeq || !builderOpen || !builderDraft) return;
       builderStats = json.stats || builderStats;
       builderBestEngine = json.bestEngine || null;
       updateBuilderStatsDom();
@@ -2492,12 +3161,16 @@
   }
 
   async function saveBuilderAgent() {
+    if (pendingActions.has('pb-save')) return;
     syncDraftTextFieldsFromDom();
     if (!builderDraft?.name) {
       if (typeof window.toast === 'function') window.toast('Give your agent a name first.');
       document.getElementById('pb-name')?.focus();
       return;
     }
+    const saveBtn = document.getElementById('pb-save');
+    pendingActions.add('pb-save');
+    if (saveBtn) saveBtn.disabled = true;
     try {
       const res = await fetch('/api/conclave/roster', {
         method: 'POST',
@@ -2510,9 +3183,12 @@
       builderOpen = false;
       builderDraft = null;
       renderRosterView();
-      if (typeof window.toast === 'function') window.toast(`✦ Forged "${json.agent.name}" (OVR ${json.agent.stats?.overall ?? ''}) — ready for agent.spawn & Squad Deploy.`);
+      if (typeof window.toast === 'function') window.toast(`Forged "${json.agent.name}" (OVR ${json.agent.stats?.overall ?? ''}).`);
     } catch (err) {
       if (typeof window.toast === 'function') window.toast(err.message || 'Save failed.');
+    } finally {
+      pendingActions.delete('pb-save');
+      if (saveBtn && saveBtn.isConnected) saveBtn.disabled = false;
     }
   }
 
@@ -2526,9 +3202,11 @@
       if (!res.ok) throw new Error(json.error || 'Could not delete agent.');
       rosterData = json.roster;
       selectedSquad.delete(slug);
+      launchTeam.delete(slug);
       builderOpen = false;
       builderDraft = null;
       renderRosterView();
+      renderStandbyFormations();
       if (typeof window.toast === 'function') window.toast(`Removed custom agent "${slug}".`);
     } catch (err) {
       if (typeof window.toast === 'function') window.toast(err.message || 'Delete failed.');
@@ -2545,7 +3223,7 @@
   function deploySquadSlugs(slugs) {
     const agents = (rosterData?.agents || []).filter(a => slugs.includes(a.slug));
     if (!agents.length) return;
-    const lines = agents.map(a => `- agent.spawn(role: "${a.slug}"${a.resolvedProviderId ? `, model: "${a.resolvedProviderId}"` : ''}) — ${a.name} [${a.engineLabel}, OVR ${a.stats?.overall || 85}, ${a.primarySpecialty.replace(/_/g, ' ')}]`);
+    const lines = agents.map(a => `- agent.spawn(role: "${a.slug}"${a.resolvedProviderId ? `, model: "${a.resolvedProviderId}"` : ''}) — ${a.name} [${a.engineLabel}, OVR ${scoreText(a.stats?.overall)}, ${String(a.primarySpecialty || 'general').replace(/_/g, ' ')}]`);
     const prompt = `Convene a parallel Conclave Squad (${agents.length} specialist${agents.length === 1 ? '' : 's'}) using agent.spawn concurrently:\n${lines.join('\n')}\n\nSynthesize their findings and deliver a verified final result for: `;
     const input = document.getElementById('composer-input');
     if (input) {
@@ -2588,6 +3266,7 @@
   }
 
   async function saveFormationFromForm() {
+    if (pendingActions.has('rf-save')) return;
     const nameEl = document.getElementById('rf-name');
     const goalEl = document.getElementById('rf-goal');
     const name = (nameEl?.value || '').trim();
@@ -2596,12 +3275,15 @@
       nameEl?.focus();
       return;
     }
+    const saveBtn = document.getElementById('rf-save');
     const slugs = selectedSquad.size ? [...selectedSquad] : (rosterData?.agents || []).slice(0, 3).map(a => a.slug);
+    pendingActions.add('rf-save');
+    if (saveBtn) saveBtn.disabled = true;
     try {
       const res = await fetch('/api/conclave/formations', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
-        body: JSON.stringify({ name, sigil: '⚔', agents: slugs, goal: (goalEl?.value || '').trim() }),
+        body: JSON.stringify({ name, sigil: '◈', agents: slugs, goal: (goalEl?.value || '').trim() }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Could not save formation.');
@@ -2609,9 +3291,12 @@
       formationFormOpen = false;
       renderRosterView();
       renderStandbyFormations();
-      if (typeof window.toast === 'function') window.toast(`⚔ Saved formation "${json.formation.name}" (${slugs.length} agents).`);
+      if (typeof window.toast === 'function') window.toast(`Saved formation "${json.formation.name}" (${slugs.length} agents).`);
     } catch (err) {
       if (typeof window.toast === 'function') window.toast(err.message || 'Save formation failed.');
+    } finally {
+      pendingActions.delete('rf-save');
+      if (saveBtn && saveBtn.isConnected) saveBtn.disabled = false;
     }
   }
 
@@ -2632,10 +3317,27 @@
     }
   }
 
-  function deployFormation(id) {
+  async function deployFormation(id) {
+    if (launchInFlight) return;
     const f = (rosterData?.formations || []).find(x => x.id === id);
     if (!f) return;
+    stopDemo();
     const mission = f.goal || launchMission || '';
+    if (f.goal && typeof window.launchNativeConclave === 'function') {
+      launchInFlight = true;
+      try {
+        const launched = await window.launchNativeConclave({ mission: f.goal, agents: f.agents, mode: 'parallel', formationName: f.name });
+        if (!launched) return;
+        if (isExpanded) toggleExpand();
+        forceShowLaunchpad = false;
+        setLens('stage');
+        renderAll();
+        if (typeof window.toast === 'function') window.toast(`Launched "${f.name}" (${f.agents.length} specialists).`);
+        return;
+      } finally {
+        launchInFlight = false;
+      }
+    }
     const prompt = buildMissionPrompt(mission, { slugs: f.agents, mode: 'parallel', formationName: f.name });
     if (f.goal && typeof window.submitConclaveMission === 'function') {
       const sent = window.submitConclaveMission(prompt);
@@ -2679,15 +3381,16 @@
     const st = builderStats;
     if (!st) return;
     const setT = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
-    setT('pb-ovr-num', st.overall ?? 85);
-    setT('pb-tier-badge', st.tier || 'A+');
+    setT('pb-ovr-num', scoreText(st.overall));
+    setT('pb-tier-badge', statsTier(st));
+    document.getElementById('pb-tier-badge')?.classList.toggle('hidden', !statsTier(st));
     setT('pb-family-label', `${st.family || 'Model'} · ${fmtCtx(st.contextWindow)}`);
-    setT('pb-speed-val', `${st.speed ?? 75}`);
-    setT('pb-cost-val', `${st.costIndex ?? 70}`);
+    setT('pb-speed-val', `${scoreText(st.speed)}`);
+    setT('pb-cost-val', `${scoreText(st.costIndex)}`);
     const sp = document.getElementById('pb-speed-bar');
-    if (sp) sp.value = st.speed ?? 75;
+    if (sp) sp.value = Number.isFinite(st.speed) ? st.speed : 0;
     const cp = document.getElementById('pb-cost-bar');
-    if (cp) cp.value = st.costIndex ?? 70;
+    if (cp) cp.value = Number.isFinite(st.costIndex) ? st.costIndex : 0;
     const customWrap = document.getElementById('pb-custom-cmd-wrap');
     if (customWrap) customWrap.classList.toggle('hidden', builderDraft?.engineType !== 'custom_cli');
     drawRadarChart(document.getElementById('pb-radar-canvas'), st, { compact: false });
@@ -2697,7 +3400,7 @@
     const el = document.getElementById('conclave-view-roster');
     if (!el) return;
     if (!rosterData) {
-      el.innerHTML = '<div class="conclave-empty-cards"><p>Loading Conclave Roster &amp; real benchmark matrix…</p></div>';
+      el.innerHTML = '<div class="conclave-empty-cards"><p>Loading Conclave roster &amp; configured model priors…</p></div>';
       return;
     }
     const agents = rosterData.agents || [];
@@ -2715,25 +3418,25 @@
       <section class="pb-panel" id="conclave-builder" aria-label="Agent Stats Builder">
         <header class="pb-head">
           <div>
-            <h3>⚒ Forge Conclave Agent</h3>
-            <p>Stats are calculated live from real benchmark priors &amp; your local per-domain Elo.</p>
+            <h3>Forge Conclave Agent</h3>
+            <p>Estimated model-fit scores use configured priors. Local results may adjust agent scores.</p>
           </div>
           <button type="button" class="button button-quiet" id="pb-best-fit" title="Auto-select highest OVR engine for these specialties">✦ Best Fit</button>
         </header>
         <div class="pb-archetypes">
-          ${archetypes.map(a => `<button type="button" class="pb-arch-pill" data-pb-archetype="${esc(a.id)}">${esc(a.sigil)} ${esc(a.name)}</button>`).join('')}
+          ${archetypes.map(a => `<button type="button" class="pb-arch-pill" data-pb-archetype="${esc(a.id)}">${esc(cleanSigil(a.sigil, '◈'))} ${esc(a.name)}</button>`).join('')}
         </div>
         <div class="pb-hero">
           <canvas id="pb-radar-canvas" class="pb-radar-canvas" width="196" height="176" aria-label="Live 6-axis agent stat radar"></canvas>
           <div class="pb-readout">
             <div class="pb-ovr-row">
               <span class="pb-ovr-label">OVR</span>
-              <strong class="pb-ovr-num" id="pb-ovr-num">${esc(builderStats?.overall ?? 85)}</strong>
-              <span class="pb-tier-badge" id="pb-tier-badge">${esc(builderStats?.tier || 'A+')}</span>
+              <strong class="pb-ovr-num" id="pb-ovr-num">${esc(scoreText(builderStats?.overall))}</strong>
+              <span class="pb-tier-badge${statsTier(builderStats) ? '' : ' hidden'}" id="pb-tier-badge">${esc(statsTier(builderStats))}</span>
             </div>
             <p class="pb-family" id="pb-family-label">${esc(builderStats?.family || 'Model')} · ${fmtCtx(builderStats?.contextWindow)}</p>
-            <div class="pb-meter-row"><span>Speed</span><progress id="pb-speed-bar" max="100" value="${esc(builderStats?.speed ?? 75)}"></progress><strong id="pb-speed-val">${esc(builderStats?.speed ?? 75)}</strong></div>
-            <div class="pb-meter-row"><span>Efficiency</span><progress id="pb-cost-bar" max="100" value="${esc(builderStats?.costIndex ?? 70)}"></progress><strong id="pb-cost-val">${esc(builderStats?.costIndex ?? 70)}</strong></div>
+            <div class="pb-meter-row"><span>Speed</span><progress id="pb-speed-bar" max="100" value="${esc(Number.isFinite(builderStats?.speed) ? builderStats.speed : 0)}"></progress><strong id="pb-speed-val">${esc(scoreText(builderStats?.speed))}</strong></div>
+            <div class="pb-meter-row"><span>Efficiency</span><progress id="pb-cost-bar" max="100" value="${esc(Number.isFinite(builderStats?.costIndex) ? builderStats.costIndex : 0)}"></progress><strong id="pb-cost-val">${esc(scoreText(builderStats?.costIndex))}</strong></div>
           </div>
         </div>
         <form id="pb-form" class="pb-form" autocomplete="off">
@@ -2747,9 +3450,9 @@
           <label>Backing Engine or External Harness
             <select id="pb-engine">
               <option value="" ${!currentEngineVal ? 'selected' : ''}>Auto-Route Best Connected Engine</option>
-              ${engines.length ? `<optgroup label="Connected Raw APIs &amp; Stack Models">${engines.map(e => `<option value="api::${esc(e.id)}" ${currentEngineVal === `api::${e.id}` ? 'selected' : ''}>${esc(e.label)} (OVR ${esc(e.stats?.overall ?? 80)})</option>`).join('')}</optgroup>` : ''}
+              ${engines.length ? `<optgroup label="Connected Raw APIs &amp; Stack Models">${engines.map(e => `<option value="api::${esc(e.id)}" ${currentEngineVal === `api::${e.id}` ? 'selected' : ''}>${esc(e.label)} (OVR ${esc(scoreText(e.stats?.overall))})</option>`).join('')}</optgroup>` : ''}
               <optgroup label="External Harnesses (Codex, Claude Code, Antigravity, Hermes, Grok…)">
-                ${harnesses.map(h => `<option value="harness::${esc(h.id)}" ${currentEngineVal === `harness::${h.id}` ? 'selected' : ''}>${esc(h.name)} · ${h.status === 'connected' ? 'Connected' : h.status === 'installed' ? 'CLI Installed' : 'Bridge'} (OVR ${esc(h.stats?.overall ?? 85)})</option>`).join('')}
+                ${harnesses.map(h => `<option value="harness::${esc(h.id)}" ${currentEngineVal === `harness::${h.id}` ? 'selected' : ''}>${esc(h.name)} · ${h.status === 'connected' ? 'Connected' : h.status === 'installed' ? 'Detected' : 'Bridge'} (OVR ${esc(scoreText(h.stats?.overall))})</option>`).join('')}
               </optgroup>
               <option value="custom_cli" ${currentEngineVal === 'custom_cli' ? 'selected' : ''}>Custom Local CLI Harness Bridge…</option>
             </select>
@@ -2785,12 +3488,14 @@
         </form>
       </section>` : '';
 
+    const prevRfName = document.getElementById('rf-name')?.value ?? null;
+    const prevRfGoal = document.getElementById('rf-goal')?.value ?? null;
     const formations = rosterData.formations || [];
     const formationFormHtml = formationFormOpen ? `
       <form id="rf-form" class="rf-form" autocomplete="off">
         <div class="rf-row">
-          <input type="text" id="rf-name" placeholder="Formation name (e.g. Security Swarm)" maxlength="48" required>
-          <input type="text" id="rf-goal" placeholder="Optional starter mission prompt…" maxlength="400">
+          <input type="text" id="rf-name" placeholder="Formation name (e.g. Security Swarm)" maxlength="48" value="${esc(prevRfName || '')}" required>
+          <input type="text" id="rf-goal" placeholder="Optional starter mission prompt…" maxlength="400" value="${esc(prevRfGoal || '')}">
         </div>
         <div class="rf-actions">
           <span class="rf-hint">Saves ${selectedSquad.size ? `${selectedSquad.size} selected` : 'top 3'} roster agents as a 1-click preset</span>
@@ -2808,59 +3513,61 @@
           <button type="button" class="button button-secondary" id="roster-deploy-squad">✦ Deploy Squad</button>
         </div>
       </div>
+      <p class="conclave-standby-copy" id="conclave-score-provenance">Estimated model-fit scores from configured priors; not a measured harness comparison. Local results may adjust agent scores.</p>
       ${formationFormHtml}
       <div class="roster-formations" aria-label="Saved 1-click formations">
         <span class="roster-strip-label">Formations</span>
         <div class="roster-harness-pills">
-          ${formations.map(f => `<span class="conclave-formation-wrap"><button type="button" class="conclave-formation-chip" data-formation-launch="${esc(f.id)}" title="${esc(`${f.name}: ${f.agents.join(', ')}`)}">${esc(f.sigil || '✦')} ${esc(f.name)} <small>${esc(f.agents.length)}</small></button>${f.custom && !f.builtin ? `<button type="button" class="conclave-formation-del" data-formation-delete="${esc(f.id)}" aria-label="Delete formation ${esc(f.name)}">×</button>` : ''}</span>`).join('')}
+          ${formations.map(f => `<span class="conclave-formation-wrap"><button type="button" class="conclave-formation-chip" data-formation-launch="${esc(f.id)}" title="${esc(`${f.name}: ${f.agents.join(', ')}`)}">${esc(cleanSigil(f.sigil, '◈'))} ${esc(f.name)} <small>${esc(f.agents.length)}</small></button>${f.custom && !f.builtin ? `<button type="button" class="conclave-formation-del" data-formation-delete="${esc(f.id)}" aria-label="Delete formation ${esc(f.name)}">×</button>` : ''}</span>`).join('')}
         </div>
       </div>
-      <div class="roster-harnesses" aria-label="External harnesses and bridges">
-        <span class="roster-strip-label">Harnesses</span>
+      <details class="roster-harnesses roster-harnesses-details" open aria-label="External harnesses and bridges">
+        <summary class="roster-strip-label">Harnesses · ${harnesses.length}</summary>
         <div class="roster-harness-pills">
-          ${harnesses.map(h => `<button type="button" class="roster-harness-pill status-${esc(h.status)}" data-roster-harness="${esc(h.id)}" title="${esc(`${h.name} (${h.status}) — click to forge an agent for this harness`)}"><i class="rh-dot"></i><span>${esc(h.shortName)}</span><small>${esc(h.stats?.overall ?? 85)}</small></button>`).join('')}
+          ${harnesses.map(h => `<button type="button" class="roster-harness-pill status-${esc(h.status)}" data-roster-harness="${esc(h.id)}" aria-describedby="conclave-score-provenance" title="${esc(`${h.name} (${h.status}) — click to forge an agent for this harness`)}"><i class="rh-dot"></i><span>${esc(h.shortName)}</span><small>Est. OVR ${esc(scoreText(h.stats?.overall))}</small></button>`).join('')}
         </div>
-      </div>
+      </details>
       ${builderHtml}
       <div class="roster-grid" id="conclave-roster-grid">
         ${agents.map(ag => {
           const inSquad = selectedSquad.has(ag.slug);
           const r = ag.stats?.radar || {};
+          const tier = statsTier(ag.stats);
           const xp = ag.xp || { level: 1, xp: 0, runs: 0 };
           return `<article class="roster-card ${inSquad ? 'is-in-squad' : ''}">
             <header class="roster-card-head">
               <div class="roster-card-id">
-                <span class="roster-sigil">${esc(ag.sigil || '✦')}</span>
+                <span class="roster-sigil">${esc(cleanSigil(ag.sigil, '✦'))}</span>
                 <div>
                   <strong>${esc(ag.name)}</strong>
                   <small>${esc(ag.engineLabel)}</small>
                 </div>
               </div>
               <div class="roster-badges-col">
-                <span class="roster-ovr-pill tier-${esc(String(ag.stats?.tier || 'A').replace('+', 'p'))}">OVR ${esc(ag.stats?.overall ?? 85)} · ${esc(ag.stats?.tier || 'A')}</span>
+                <span class="roster-ovr-pill tier-${esc((tier || 'unknown').replace('+', 'p'))}">OVR ${esc(scoreText(ag.stats?.overall))}${tier ? ` · ${esc(tier)}` : ''}</span>
                 <span class="roster-xp-pill" title="${esc(`${xp.xp} XP · ${xp.runs} runs`)}">Lv.${esc(xp.level)}${xp.runs ? ` · ${xp.runs}r` : ''}</span>
               </div>
             </header>
             <div class="roster-card-body">
               <canvas class="roster-mini-radar" data-mini-radar="${esc(ag.slug)}" width="92" height="84" aria-hidden="true"></canvas>
               <div class="roster-stat-grid">
-                <span>SWE <strong>${esc(r.swe ?? 80)}</strong></span>
-                <span>UI <strong>${esc(r.ui ?? 78)}</strong></span>
-                <span>MTH <strong>${esc(r.math ?? 78)}</strong></span>
-                <span>SEC <strong>${esc(r.sec ?? 75)}</strong></span>
-                <span>WRI <strong>${esc(r.prose ?? 78)}</strong></span>
-                <span>AGY <strong>${esc(r.agency ?? 72)}</strong></span>
+                <span>SWE <strong>${esc(scoreText(r.swe))}</strong></span>
+                <span>UI <strong>${esc(scoreText(r.ui))}</strong></span>
+                <span>MATH <strong>${esc(scoreText(r.math))}</strong></span>
+                <span>SEC <strong>${esc(scoreText(r.sec))}</strong></span>
+                <span>PROSE <strong>${esc(scoreText(r.prose))}</strong></span>
+                <span>AGY <strong>${esc(scoreText(r.agency))}</strong></span>
               </div>
             </div>
             <div class="roster-tags">
-              <span class="conclave-file-chip">${esc(ag.primarySpecialty.replace(/_/g, ' '))}</span>
+              <span class="conclave-file-chip">${esc(String(ag.primarySpecialty || 'general').replace(/_/g, ' '))}</span>
               <span class="conclave-file-chip">${esc(ag.autonomy === 'external_harness' ? 'harness' : ag.autonomy === 'workspace_builder' ? 'builder' : 'read-only')}</span>
-              <span class="conclave-status-pill tone-${ag.ready ? 'sage' : 'amber'}">${ag.ready ? 'Ready' : 'Bridge'}</span>
+              ${ag.ready ? '' : '<span class="conclave-status-pill tone-amber">Bridge</span>'}
             </div>
             <footer class="roster-card-foot">
               <button type="button" class="button ${inSquad ? 'button-primary' : 'button-secondary'}" data-roster-squad="${esc(ag.slug)}">${inSquad ? '✓ In Squad' : '+ Squad'}</button>
               <button type="button" class="button button-quiet" data-roster-edit="${esc(ag.slug)}">Edit</button>
-              <button type="button" class="button button-quiet" data-roster-spawn="${esc(ag.slug)}">Spawn →</button>
+              <button type="button" class="button button-quiet" data-roster-spawn="${esc(ag.slug)}">Spawn</button>
             </footer>
           </article>`;
         }).join('')}
@@ -2877,15 +3584,174 @@
     });
   }
 
+  async function crownContender(providerId, raceId = null) {
+    const taskId = currentTaskId;
+    const key = `crown:${taskId}:${providerId}`;
+    if (demoMode || !taskId || !providerId || pendingActions.has(key)) return;
+    pendingActions.add(key);
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/race-crown`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+        body: JSON.stringify({ winnerId: providerId, raceId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Could not crown contender.');
+      const rKey = raceStateKey(taskId, json.raceId || raceId || '');
+      if (json.raceId || raceId) {
+        crownedByRace.set(rKey, providerId);
+        blindRevealedRaces.add(rKey);
+      }
+      playTactileCue('conclave');
+      const deltaTxt = json.delta >= 0 ? `+${json.delta}` : String(json.delta);
+      const label = (taskId === currentTaskId ? (data?.arena?.contenders || []).find(c => c.providerId === providerId)?.label : null) || providerId;
+      if (typeof window.toast === 'function') {
+        window.toast(`♛ Crowned ${label} (${deltaTxt} Elo → ${json.eloAfter} · ${json.tier?.label || 'Ranked'})`);
+      }
+      if (taskId === currentTaskId && !demoMode) renderCards();
+      loadLeaderboard();
+    } catch (err) {
+      if (typeof window.toast === 'function') window.toast(err.message || 'Crown failed.');
+    } finally {
+      pendingActions.delete(key);
+    }
+  }
+
+  function copyMatchCard() {
+    const arena = data?.arena;
+    if (!arena?.contenders?.length) return;
+    const lines = [
+      `## ✦ G0DM0D3 Conclave Match Card`,
+      `**Judge:** ${arena.judge?.label || 'Blind Judge'}`,
+      '',
+      '| Slot | Model | Score | Fidelity | Complete | Clarity | Latency |',
+      '|---|---|---:|---:|---:|---:|---:|',
+      ...arena.contenders.map(c => {
+        const rKey = raceStateKey(currentTaskId, arena.raceId || '');
+        const crown = (crownedByRace.get(rKey) || arena.crownedWinnerId || arena.winnerId) === c.providerId ? ' ♛' : '';
+        const g = c.grade;
+        return `| ${c.slot} | ${c.label}${crown} | ${g ? `${g.total}/15` : c.status} | ${g ? g.fidelity : '—'} | ${g ? g.completeness : '—'} | ${g ? g.clarity : '—'} | ${fmtMs(c.durationMs)} |`;
+      }),
+    ];
+    const md = lines.join('\n');
+    navigator.clipboard?.writeText(md).then(
+      () => { if (typeof window.toast === 'function') window.toast('Copied Conclave Match Card to clipboard.'); },
+      () => { if (typeof window.toast === 'function') window.toast('Clipboard unavailable.'); }
+    );
+  }
+
+  let leaderboardSeq = 0;
+  async function loadLeaderboard() {
+    const seq = ++leaderboardSeq;
+    const el = document.getElementById('conclave-view-ranks');
+    if (el && !leaderboardData) {
+      delete el.dataset.lastHtml;
+      el.innerHTML = '<div class="conclave-empty-cards"><p>Loading local Elo leaderboard…</p></div>';
+    }
+    try {
+      const res = await fetch('/api/conclave/leaderboard', { headers: { 'x-g0d-request': '1' } });
+      if (!res.ok) throw new Error('Could not load leaderboard.');
+      const next = await res.json();
+      if (seq !== leaderboardSeq) return;
+      leaderboardData = next;
+      renderRanksView();
+    } catch (err) {
+      if (seq !== leaderboardSeq) return;
+      if (el) {
+        delete el.dataset.lastHtml;
+        el.innerHTML = `<div class="conclave-empty-cards"><p>${esc(err.message || 'Leaderboard unavailable.')}</p><button type="button" class="button button-quiet" id="conclave-ranks-refresh">Retry</button></div>`;
+      }
+    }
+  }
+
+  function renderRanksView() {
+    const el = document.getElementById('conclave-view-ranks');
+    if (!el) return;
+    const lb = leaderboardData || { rankings: [], domainTop: {}, totals: { models: 0, matches: 0, refusals: 0, topStreak: null } };
+    const rows = lb.rankings || [];
+    const streakBanner = lb.totals?.topStreak
+      ? `<span class="conclave-streak-pill">▲ ${esc(lb.totals.topStreak.label)} · ${esc(lb.totals.topStreak.streak)}W streak</span>`
+      : '';
+    const html = `
+      <div class="conclave-ranks-head">
+        <div>
+          <h3>Local Conclave Ranks</h3>
+          <p>Real Elo, Grit (non-refusal), and streaks computed purely from your local runs — zero telemetry.</p>
+        </div>
+        <div class="conclave-ranks-actions">
+          ${streakBanner}
+          <button type="button" class="button button-secondary" id="conclave-ranks-refresh">Refresh</button>
+        </div>
+      </div>
+      ${rows.length ? `<ol class="conclave-ranks-list">${rows.map((r, i) => `
+        <li class="conclave-rank-row">
+          <span class="conclave-rank-pos">#${i + 1}</span>
+          <div class="conclave-rank-id">
+            <strong>${esc(r.label)}</strong>
+            <small>${esc(`${r.wins}W – ${r.losses}L · ${r.winRate}% win · Grit ${r.gritPct}%`)}</small>
+          </div>
+          <div class="conclave-rank-badges">
+            ${r.streak >= 2 ? `<span class="conclave-streak-pill">▲ ${esc(r.streak)}W</span>` : ''}
+            <span class="elo-tier-badge tier-${esc(r.tier?.id || 'obsidian')}">${esc(cleanSigil(r.tier?.sigil, '◆'))} ${esc(r.tier?.label || 'Obsidian')}</span>
+            <strong class="conclave-rank-elo">${esc(r.elo)}</strong>
+          </div>
+        </li>`).join('')}</ol>` : '<div class="conclave-empty-cards"><p>Run a <strong>Blind Race</strong> or <strong>Conclave</strong> session to build your local Elo leaderboard.</p></div>'}
+    `;
+    if (el.dataset.lastHtml !== html) {
+      el.dataset.lastHtml = html;
+      el.innerHTML = html;
+    }
+  }
+
+  function handleEscape() {
+    if (!isOpenState) return false;
+    if (chamberOpenNoteSec) {
+      const prevSec = chamberOpenNoteSec;
+      chamberOpenNoteSec = null;
+      renderChamber();
+      dockEl()?.querySelector(`[data-chamber-note-open="${CSS.escape(prevSec)}"]`)?.focus();
+      return true;
+    }
+    if (formationFormOpen) {
+      formationFormOpen = false;
+      renderRosterView();
+      document.getElementById('roster-save-formation-toggle')?.focus();
+      return true;
+    }
+    if (forceShowLaunchpad) {
+      forceShowLaunchpad = false;
+      renderAll();
+      return true;
+    }
+    if (builderOpen) {
+      builderOpen = false;
+      renderRosterView();
+      return true;
+    }
+    if (selectedWorkerId) {
+      selectWorker(null);
+      return true;
+    }
+    if (isExpanded) {
+      toggleExpand();
+      return true;
+    }
+    return false;
+  }
+
   window.G0DConclave = {
     open,
     close,
+    handleEscape,
     toggle,
     setLens,
     syncTask,
+    updateHeaderBadge,
     ingestStreamEvent,
     loadSnapshot,
     loadRoster,
+    loadLeaderboard,
+    crownContender,
     openBuilder,
     startDemo,
     stopDemo,
