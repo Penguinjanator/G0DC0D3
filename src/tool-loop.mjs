@@ -180,12 +180,14 @@ export class ToolLoop {
     const externalChanged = EXTERNAL_STATE_TOOLS.has(call.name) && !isLivePoll(call);
     if (!edited && !externalChanged && call.name !== 'process.run' && call.name !== 'mcp.call') return;
     for (const [key, row] of this.recent) {
-      // A shell or MCP command must never invalidate itself, but a distinct succeeding
-      // command (e.g. `npm install` between `npm test` runs) invalidates earlier commands.
+      // A shell or MCP command must never invalidate itself or peer commands from the same
+      // batch (otherwise repeating an identical multi-command batch bypasses REPEAT_DETECTED),
+      // while a distinct succeeding command on a later turn (e.g. `npm install` between `npm test` runs)
+      // still invalidates earlier commands.
       if (row.tool === 'check.run'
           || ((edited || externalChanged) && (row.tool === 'process.run' || row.tool === 'mcp.call'))
-          || (call.name === 'process.run' && row.tool === 'process.run' && key !== currentSig)
-          || (call.name === 'mcp.call' && row.tool === 'mcp.call' && key !== currentSig)) {
+          || (call.name === 'process.run' && row.tool === 'process.run' && key !== currentSig && row.turn < this.turn)
+          || (call.name === 'mcp.call' && row.tool === 'mcp.call' && key !== currentSig && row.turn < this.turn)) {
         this.recent.delete(key);
         if (row.tool === 'check.run') this.batch.delete(key);
       }

@@ -847,3 +847,30 @@ test('linear unfiltered task.history pagination with advancing afterSeq is inter
   const q3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...q2.recent.values()]);
   assert.equal(q3.take(h('q3', 300, 'proxy')), null);
 });
+
+test('identical multi-command process.run batches cannot self-invalidate peer commands and are caught on turn 2', () => {
+  const cmdA = id => ({ id, name: 'process.run', args: { command: 'python3 cli.py judge-saved --show' } });
+  const cmdB = id => ({ id, name: 'process.run', args: { command: 'python3 cli.py mycelium control' } });
+  const cmdC = id => ({ id, name: 'process.run', args: { command: 'python3 cli.py judge-saved --provider venice' } });
+
+  // Turn 1: three distinct commands in one batch — peer commands must NOT erase each other
+  const t1 = new ToolLoop(READ_ONLY_TOOLS, 1);
+  for (const c of [cmdA('a1'), cmdB('b1'), cmdC('c1')]) {
+    assert.equal(t1.take(c), null);
+    t1.afterEffect(c, { ok: true, exitCode: 0 });
+  }
+
+  // Turn 2: repeating the exact same batch immediately hits REPEAT_DETECTED on cmdA
+  const t2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  assert.equal(t2.take(cmdA('a2'))?.code, 'REPEAT_DETECTED');
+  assert.equal(t2.take(cmdB('b2'))?.code, 'REPEAT_DETECTED');
+  assert.equal(t2.take(cmdC('c2'))?.code, 'REPEAT_DETECTED');
+
+  // Turn 2 with a genuinely new command (e.g. npm install) STILL invalidates earlier-turn commands
+  const t2Fix = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  const install = { id: 'inst', name: 'process.run', args: { command: 'npm install' } };
+  assert.equal(t2Fix.take(install), null);
+  t2Fix.afterEffect(install, { ok: true, exitCode: 0 });
+  const t3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...t2Fix.recent.values()]);
+  assert.equal(t3.take(cmdA('a3')), null);
+});
