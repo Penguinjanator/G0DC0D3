@@ -1548,7 +1548,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             }
             return { path: file.path, sha256: file.sha256, bytes: file.bytes ?? fileBytes, content: null, omitted: true };
           });
-          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getRecentEvents(id,200)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:runtime.getOperations(id).slice(-100).map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(missingBaseline?{missingBaseline:true}:{}),...(snapshotWarning?{snapshotWarning}:{})});
+          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getTimelineEvents(id,200,120)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:runtime.getOperations(id).slice(-100).map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(missingBaseline?{missingBaseline:true}:{}),...(snapshotWarning?{snapshotWarning}:{})});
         }
         if(req.method==='DELETE'&&!action) {
           await readBody(req);

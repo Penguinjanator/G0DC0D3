@@ -551,6 +551,25 @@ export class Store {
     const count = Math.max(1, Math.min(1000, Math.trunc(limit) || 80));
     return this._stmt('SELECT id,data FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?').all(taskId, count).reverse().map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
   }
+  getTimelineEvents(taskId, recentLimit = 200, messageLimit = 120) {
+    const recent = this.getRecentEvents(taskId, recentLimit);
+    const msgCap = Math.max(1, Math.min(500, Math.trunc(messageLimit) || 120));
+    const convoRows = this._stmt(`SELECT id,data FROM events WHERE task_id=? AND (
+      type IN ('user.message','user.messages.applied','model.interrupted','conclave.completed','advisor.interjection','task.created')
+      OR (
+        type='model.response'
+        AND coalesce(json_extract(data,'$.data.superseded'),0)=0
+        AND length(trim(coalesce(json_extract(data,'$.data.response.text'),json_extract(data,'$.data.text'),'')))>0
+      )
+    ) ORDER BY seq DESC LIMIT ?`).all(taskId, msgCap);
+    const bySeq = new Map();
+    for (const row of convoRows) {
+      const ev = { id: Number(row.id), ...JSON.parse(row.data) };
+      bySeq.set(ev.seq ?? ev.id, ev);
+    }
+    for (const ev of recent) bySeq.set(ev.seq ?? ev.id, ev);
+    return [...bySeq.values()].sort((a, b) => (a.seq ?? a.id) - (b.seq ?? b.id));
+  }
   // Worker conversations live in the existing task journal. Keep them out of the hot Stage poll.
   getConclaveTurns(taskId, runId, role, before = 0, limit = 24) {
     return this._stmt(`SELECT seq,data FROM events WHERE task_id=? AND seq < ?
