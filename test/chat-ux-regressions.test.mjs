@@ -209,13 +209,23 @@ test('duplicate receipts stay visible without claiming a successful click or edi
   assert.equal(c.stepIndicator({})[1], '✓');
 });
 
-function previewButtons(events, start = 0) {
-  const context = { URL, location: { origin: 'http://127.0.0.1:4100' }, escapeHTML };
+function previewButtons(events, start = 0, origin = 'http://127.0.0.1:4100') {
+  const context = { URL, location: { origin }, escapeHTML };
   vm.runInNewContext(fn(docks, 'normalizeLocalPreviewUrl') + '\n' + fn(timelineSource, 'turnPreviewChips'), context);
   return context.turnPreviewChips(events, start, events.findLast(e => e.type === 'model.response')).join('');
 }
 const previewTool = (name, result, args = {}) => ({ type: 'tool.completed', data: { name, result, args } });
 const previewReply = text => ({ type: 'model.response', data: { response: { text } } });
+
+test('markdown bold/italic/strikethrough around localhost URLs strips cleanly and deduplicates', () => {
+  const html = previewButtons([
+    previewTool('process.start', { stdout: 'Listening on http://127.0.0.1:8791/' }),
+    previewReply('Live now at **http://127.0.0.1:8791/**, *http://localhost:8791/*, __http://127.0.0.1:8791/__, and ~~http://127.0.0.1:8791/~~.'),
+  ], 0, 'http://localhost:4100');
+  assert.equal(html.match(/data-open-local-preview=/g)?.length, 1);
+  assert.ok(html.includes('data-open-local-preview="http://127.0.0.1:8791/"'));
+  assert.doesNotMatch(html, /8791\/\*/);
+});
 
 test('preview combines process stderr and final reply, dropping redundant HTML only', () => {
   const html = previewButtons([
