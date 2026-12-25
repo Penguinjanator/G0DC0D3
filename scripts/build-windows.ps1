@@ -4,7 +4,7 @@
    1. g0d-win-sandbox.exe (Win32 AppContainer + JobObject + DPAPI + Keep-Awake helper)
    2. G0DM0D3.exe (Native WebView2 host when .NET 8 SDK is installed; zero-SDK Win32
       native launcher compiled via stock csc.exe otherwise)
-   3. g0d.cmd & g0d.ps1 CLI shims
+   3. godmode.cmd & godmode.ps1 CLI shims
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -104,10 +104,10 @@ if ($HasDotnetSdk) {
   if ($LASTEXITCODE -ne 0) { throw "Failed to compile G0DM0D3StandaloneLauncher.cs (exit $LASTEXITCODE)." }
 }
 
-# 3. Emit Windows CLI shims (g0d.cmd + g0d.ps1)
+# 3. Emit Windows CLI shims (godmode.cmd + godmode.ps1)
 $NodeExe = Get-Command node.exe -CommandType Application -ErrorAction Stop
 $NodeBin = (Resolve-Path -LiteralPath $NodeExe.Source).Path
-$CliScript = Join-Path $Root 'bin\g0d.mjs'
+$CliScript = Join-Path $Root 'bin\godmode.mjs'
 $CmdNode = $NodeBin.Replace('%', '%%')
 $CmdCli = $CliScript.Replace('%', '%%')
 $CmdEncoding = if (($NodeBin + $CliScript) -match '[^\x00-\x7f]') { '"%SystemRoot%\System32\chcp.com" 65001 >nul || exit /b 1' } else { '' }
@@ -119,22 +119,22 @@ $CmdShim = @"
 setlocal DisableDelayedExpansion
 $CmdEncoding
 if exist "%~dp0runtime\node.exe" (
-  "%~dp0runtime\node.exe" "%~dp0runtime\bin\g0d.mjs" %*
+  "%~dp0runtime\node.exe" "%~dp0runtime\bin\godmode.mjs" %*
 ) else (
   "$CmdNode" "$CmdCli" %*
 )
 "@ + "`r`n"
-Write-Utf8NoBom (Join-Path $OutDir 'g0d.cmd') $CmdShim
+Write-Utf8NoBom (Join-Path $OutDir 'godmode.cmd') $CmdShim
 
 $PsShim = @"
 `$RuntimeNode = Join-Path `$PSScriptRoot 'runtime\node.exe'
 if (Test-Path `$RuntimeNode) {
-  & `$RuntimeNode (Join-Path `$PSScriptRoot 'runtime\bin\g0d.mjs') @args
+  & `$RuntimeNode (Join-Path `$PSScriptRoot 'runtime\bin\godmode.mjs') @args
 } else {
   & $PsNode $PsCli @args
 }
 exit `$LASTEXITCODE
 "@ + "`r`n"
-Write-Utf8Bom (Join-Path $OutDir 'g0d.ps1') $PsShim
+Write-Utf8Bom (Join-Path $OutDir 'godmode.ps1') $PsShim
 
 Write-Host "Built native Windows desktop bundle in $OutDir"

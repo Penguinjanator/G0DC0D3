@@ -140,7 +140,7 @@ test('Migration CLI preview is read-only and requires review for apply, then sup
   const f = await fixture(t);
   const dir = path.join(f.tmp, 'cli');
   await f.write('custom-claude/projects/sample/one.jsonl', JSON.stringify({ type: 'user', message: { content: 'CLI example' } }));
-  const call = (source, ...args) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../bin/g0d.mjs', import.meta.url)), 'migrate', source, '--data', dir, ...args],
+  const call = (source, ...args) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../bin/godmode.mjs', import.meta.url)), 'migrate', source, '--data', dir, ...args],
     { encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home, CODEX_HOME: path.join(f.home,'.codex'), CLAUDE_CONFIG_DIR: path.join(f.home,'custom-claude') } }));
   for (const source of ['codex', 'claude']) {
     const p = call(source, '--preview');

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promises as fs } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -14,7 +15,7 @@ import {
 } from '../src/cli-daemon.mjs';
 
 const execFileAsync = promisify(execFile);
-const REPO_ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const GODMODE_BIN = path.join(REPO_ROOT, 'bin', 'godmode.mjs');
 
 test('fuzzyMatchModel matches exact, suffix, tokenized, and local shortcuts', () => {

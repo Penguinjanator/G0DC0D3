@@ -44,17 +44,17 @@ The CLI runs in a temporary working folder with telemetry disabled. It can conta
 
 ## Ask an agent to prepare the move
 
-> Preview my local Claude Code workspace with `g0d migrate claude --desktop --preview`. Show me the destination, counts and exceptions. Keep my originals intact. Wait for my review before importing anything.
+> Preview my local Claude Code workspace with `godmode migrate claude --desktop --preview`. Show me the destination, counts and exceptions. Keep my originals intact. Wait for my review before importing anything.
 
 Use `codex`, `claude`, `antigravity`, `gemini` or `pi` consistently. Preview is read-only. Quit Godmode before CLI writes to its data directory. In the app, use `/migrate` without quitting.
 
 ```sh
-g0d migrate claude --desktop --preview
-g0d migrate claude --desktop --apply REVISION
-g0d migrate claude --desktop --sync NEW_REVISION
-g0d migrate claude --desktop --undo BATCH
+godmode migrate claude --desktop --preview
+godmode migrate claude --desktop --apply REVISION
+godmode migrate claude --desktop --sync NEW_REVISION
+godmode migrate claude --desktop --undo BATCH
 ```
 
 Use the reviewed preview’s `revision` and the last import’s `batch`. Preview again before syncing. Apply and sync import chats by default. Append `--all` only after reviewing every skill and eligible schedule. The CLI runs without connected providers, so choose a model when you open the chat.
 
-`--desktop` targets the standard desktop data directory. `--data DIRECTORY` and `G0D_DATA_DIR` take priority. For a source checkout, `node bin/g0d.mjs migrate codex --preview` targets the checkout’s local data directory.
+`--desktop` targets the standard desktop data directory. `--data DIRECTORY` and `G0D_DATA_DIR` take priority. For a source checkout, `node bin/godmode.mjs migrate codex --preview` targets the checkout’s local data directory.

@@ -717,7 +717,7 @@ if (command === 'help' || command === '--help' || command === '-h' || hasFlag('h
   if (hasFlag('json')) print({ taskId, durationMinutes, autopilot: started });
   else process.stdout.write(`Autopilot started on task ${taskId} for ${durationMinutes}m (goal: "${goal.slice(0, 80)}").\nRun \`godmode open\` to watch live in G0DM0D3.app.\n`);
 } else if ((command === 'chat' || command === 'tui') && !hasFlag('standalone') && !option('data') && !option('fixture')) {
-  const piped = await readPipedStdin();
+  const piped = command === 'chat' && !option('prompt') ? '' : await readPipedStdin();
   const session = await discoverDesktopSession();
   if (session) {
     await runDaemonChat(session, piped);
@@ -809,7 +809,7 @@ else if (command === 'bench') {
   process.on('SIGTERM', onSigTerm);
   try {
     if (command === 'chat' || command === 'tui') {
-      await runChat(runtime, providers, await readPipedStdin());
+      await runChat(runtime, providers, command === 'chat' && !option('prompt') ? '' : await readPipedStdin());
     } else if (command === 'run') {
       const workflow = resolveCliWorkflow();
       const policy = buildCliPolicy(workflow);

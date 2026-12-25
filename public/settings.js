@@ -406,7 +406,6 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           </div>
           <div class="mcp-header-actions">
             <span class="meta-chip" id="mcp-count-badge">0 connected</span>
-            <button type="button" class="button button-quiet" id="cli-install-g0d-btn" title="Install g0d interactive terminal CLI to ~/.local/bin/g0d">Install g0d CLI</button>
             <button type="button" class="button button-quiet" id="mcp-discover-btn">Auto-Discover</button>
           </div>
         </div>

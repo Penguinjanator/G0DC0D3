@@ -4,6 +4,7 @@
  */
 import { promises as fs, constants as fsConstants } from 'node:fs';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -188,22 +189,54 @@ function isPathOnEnvPath(dir) {
   return (process.env.PATH || '').split(sep).some(p => p && path.resolve(p) === resolved);
 }
 
+const windows = process.platform === 'win32';
+const commandName = name => windows ? name + '.cmd' : name;
+const wrapperNames = name => windows ? [commandName(name), name + '.ps1'] : [name];
+
+function wrapperSource(name) {
+  if (name.endsWith('.cmd')) {
+    const quote = value => '"' + value.replaceAll('%', '%%') + '"';
+    return `@echo off\r\n:: ${WRAPPER_MARKER}\r\nsetlocal DisableDelayedExpansion\r\nchcp 65001 >nul || exit /b 1\r\n${quote(process.execPath)} ${quote(BIN_SCRIPT)} %*\r\n`;
+  }
+  if (name.endsWith('.ps1')) {
+    const quote = value => "'" + value.replaceAll("'", "''") + "'";
+    return `\uFEFF${WRAPPER_MARKER}\r\n& ${quote(process.execPath)} ${quote(BIN_SCRIPT)} @args\r\nexit $LASTEXITCODE\r\n`;
+  }
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  return `#!/bin/sh\n${WRAPPER_MARKER}\nexec ${quote(process.execPath)} ${quote(BIN_SCRIPT)} "$@"\n`;
+}
+
 async function inspectCommandTarget(filePath) {
   try {
     const stat = await fs.lstat(filePath);
-    if (stat.isSymbolicLink()) {
-      const target = await fs.readlink(filePath);
-      const isOurs = target.includes('godmode.mjs');
-      return { exists: true, isOurs, target };
-    }
-    if (stat.isFile()) {
-      const content = await fs.readFile(filePath, 'utf8').catch(() => '');
-      return { exists: true, isOurs: content.includes(WRAPPER_MARKER), target: filePath };
-    }
-    return { exists: true, isOurs: false, target: filePath };
-  } catch {
-    return { exists: false, isOurs: false, target: null };
+    if (!stat.isFile() || stat.size > 16384) return { exists: true, isOurs: false };
+    const content = await fs.readFile(filePath, 'utf8');
+    const isOurs = content.replace(/^\uFEFF/, '').split(/\r?\n/).slice(0, 2)
+      .some(line => line === WRAPPER_MARKER || line === ':: ' + WRAPPER_MARKER);
+    return { exists: true, isOurs };
+  } catch (error) {
+    if (error.code === 'ENOENT') return { exists: false, isOurs: false };
+    throw error;
   }
+}
+
+async function writeWrappers(dir, name) {
+  const files = wrapperNames(name).map(file => path.join(dir, file));
+  const existing = await Promise.all(files.map(inspectCommandTarget));
+  if (existing.some(file => file.exists && !file.isOurs)) return null;
+  for (const [index, file] of files.entries()) {
+    const content = wrapperSource(file);
+    const options = { flag: 'wx', mode: 0o755 };
+    if (!existing[index].exists) {
+      await fs.writeFile(file, content, options);
+    } else {
+      const staged = file + '.' + randomUUID();
+      await fs.writeFile(staged, content, options);
+      try { await fs.rename(staged, file); }
+      finally { await fs.rm(staged, { force: true }); }
+    }
+  }
+  return files[0];
 }
 
 /**
@@ -224,12 +257,12 @@ export async function getCliInstallStatus({ binDir } = {}) {
   }
 
   for (const dir of dirs) {
-    const gmMain = await inspectCommandTarget(path.join(dir, 'godmode'));
-    if (gmMain.exists && gmMain.isOurs && !installedPath) installedPath = path.join(dir, 'godmode');
-    const gmShort = await inspectCommandTarget(path.join(dir, 'gm'));
+    const gmMain = await inspectCommandTarget(path.join(dir, commandName('godmode')));
+    if (gmMain.exists && gmMain.isOurs && !installedPath) installedPath = path.join(dir, commandName('godmode'));
+    const gmShort = await inspectCommandTarget(path.join(dir, commandName('gm')));
     if (gmShort.exists) {
-      if (gmShort.isOurs && !gmInstalledPath) gmInstalledPath = path.join(dir, 'gm');
-      else if (!gmShort.isOurs && !gmConflict) gmConflict = path.join(dir, 'gm');
+      if (gmShort.isOurs && !gmInstalledPath) gmInstalledPath = path.join(dir, commandName('gm'));
+      else if (!gmShort.isOurs && !gmConflict) gmConflict = path.join(dir, commandName('gm'));
     }
   }
 
@@ -243,6 +276,7 @@ export async function getCliInstallStatus({ binDir } = {}) {
     inPath: isPathOnEnvPath(installedPath ? path.dirname(installedPath) : targetDir),
     nodePath: process.execPath,
     scriptPath: BIN_SCRIPT,
+    available: await fs.stat(BIN_SCRIPT).then(st => st.isFile(), () => false),
   };
 }
 
@@ -251,45 +285,21 @@ export async function getCliInstallStatus({ binDir } = {}) {
  * Uses the app's own Node 22 binary (`process.execPath`) so it works with zero global Node deps.
  */
 export async function installCliToPath({ aliasGm = false, binDir } = {}) {
-  if (process.platform === 'win32') {
-    throw new Error('Automatic PATH symlink install is currently supported on macOS and Linux. Run `node bin/godmode.mjs` on Windows.');
-  }
   const status = await getCliInstallStatus({ binDir });
-  const dir = binDir ? path.resolve(binDir) : status.targetDir;
+  if (!status.available) throw new Error('The godmode CLI entry point is missing.');
+  const dir = status.targetDir;
   await fs.mkdir(dir, { recursive: true, mode: 0o755 });
-
-  const esc = s => `'${String(s).replace(/'/g, "'\\''")}'`;
-  const wrapper = `#!/bin/sh\n${WRAPPER_MARKER}\nexec ${esc(process.execPath)} ${esc(BIN_SCRIPT)} "$@"\n`;
-
-  const mainPath = path.join(dir, 'godmode');
-  const existingMain = await inspectCommandTarget(mainPath);
-  if (existingMain.exists && !existingMain.isOurs) {
-    throw new Error(`Refusing to overwrite existing non-G0DM0D3 binary at ${mainPath}`);
-  }
-  await fs.writeFile(mainPath, wrapper, { mode: 0o755 });
-  await fs.chmod(mainPath, 0o755);
-
-  let gmPath = null;
-  let gmSkippedReason = null;
-  if (aliasGm) {
-    const candidate = path.join(dir, 'gm');
-    const existingGm = await inspectCommandTarget(candidate);
-    if (existingGm.exists && !existingGm.isOurs) {
-      gmSkippedReason = `Skipped \`gm\` alias because ${candidate} already exists (e.g. GraphicsMagick).`;
-    } else {
-      await fs.writeFile(candidate, wrapper, { mode: 0o755 });
-      await fs.chmod(candidate, 0o755);
-      gmPath = candidate;
-    }
-  }
-
+  const mainPath = await writeWrappers(dir, 'godmode');
+  if (!mainPath) throw new Error(`Refusing to overwrite an existing godmode command in ${dir}`);
+  const gmPath = aliasGm && !status.gmConflict ? await writeWrappers(dir, 'gm') : null;
+  const gmSkippedReason = aliasGm && !gmPath ? 'Skipped gm because another command already exists.' : null;
   return {
     installed: true,
     commandPath: mainPath,
     gmPath,
     gmSkippedReason,
     inPath: isPathOnEnvPath(dir),
-    pathHint: isPathOnEnvPath(dir) ? null : `Add \`export PATH="${dir}:$PATH"\` to your ~/.zshrc or ~/.bashrc`,
+    pathHint: isPathOnEnvPath(dir) ? null : windows ? `Add ${dir} to your Windows user PATH.` : `Add \`export PATH="${dir}:$PATH"\` to your ~/.zshrc or ~/.bashrc`,
   };
 }
 
@@ -300,11 +310,11 @@ export async function uninstallCliFromPath({ binDir } = {}) {
   const dirs = binDir ? [path.resolve(binDir)] : defaultPreferredBinDirs();
   const removed = [];
   for (const dir of dirs) {
-    for (const name of ['godmode', 'gm']) {
+    for (const name of ['godmode', 'gm'].flatMap(wrapperNames)) {
       const full = path.join(dir, name);
       const info = await inspectCommandTarget(full);
       if (info.exists && info.isOurs) {
-        await fs.unlink(full).catch(() => {});
+        await fs.unlink(full);
         removed.push(full);
       }
     }
