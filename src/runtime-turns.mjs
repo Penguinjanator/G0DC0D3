@@ -1556,7 +1556,8 @@ export class RuntimeTurnsMixin {
             }, 'task.compacted', { reason: compactReason, calls: stalled.calls, modifiedFiles: summary.modifiedFiles.length, failingChecks: summary.latestFailingChecks.length });
             await this._recover(id, epoch, {
               code: decision.code || 'NO_PROGRESS',
-              preferSwitch: decision.action === 'switch_model',
+              preferSwitch: decision.action === 'switch_model'
+                || (compactReason === 'stall_repeated_observations' && hasEligibleFallback && !stalled.fixtureId && stalled.policy?.mode === 'adaptive'),
               message: decision.reason,
             });
             if (!this._current(id, epoch, controller.signal)) break;

@@ -361,7 +361,7 @@ export async function assertBrowserUrlDnsAllowed(rawUrl, outboundOpts = {}) {
   return safeUrl;
 }
 
-class CdpSession {
+export class CdpSession {
   constructor({ taskId, binaryPath, viewport = { width: 1280, height: 800 }, headless = true, profileDir = null, onEvent = null, onUnexpectedExit = null, getOutboundOptions = null }) {
     this.taskId = taskId;
     this.binaryPath = binaryPath;
@@ -1056,6 +1056,25 @@ class CdpSession {
   }
 
   async act(args, outboundOpts, { assertActive = () => {} } = {}) {
+    try {
+      return await this._actInner(args, outboundOpts, { assertActive });
+    } catch (err) {
+      if (err?.code === 'BROWSER_ELEMENT_NOT_FOUND' && !this.closed && !this.disconnected) {
+        try {
+          const fresh = await this.snapshot(outboundOpts);
+          const refs = (fresh?.elements || []).slice(0, 12)
+            .map(el => `${el.ref} [${el.role || el.tag || 'el'}] ${JSON.stringify(String(el.text || el.name || el.placeholder || '').slice(0, 40))}`)
+            .join(', ');
+          if (refs) {
+            err.message = `${err.message} Fresh snapshot on ${fresh.url || this.lastUrl || 'page'}: ${refs}`;
+          }
+        } catch {}
+      }
+      throw err;
+    }
+  }
+
+  async _actInner(args, outboundOpts, { assertActive = () => {} } = {}) {
     assertActive();
     this.touch();
     this.activeOutboundOpts = outboundOpts || {};
