@@ -92,6 +92,9 @@ function resolveCliWorkflow() {
   return { name, ...preset };
 }
 
+/** --yolo covers work in the current project. A new folder always needs the owner. */
+const approvesUnasked = approval => Boolean(approval) && approval.kind !== 'folder_grant' && !approval.pendingGrant;
+
 function buildCliPolicy(workflow) {
   // Chat inherits the runtime's adaptive defaults. Only batch runs and fixtures
   // start with the smaller fixed budget. Flags and named workflows still win.
@@ -219,7 +222,7 @@ async function runDaemonChat(session, pipedInput = '') {
         }
       }
       if (t?.pendingApproval) {
-        if (yolo) {
+        if (yolo && approvesUnasked(t.pendingApproval)) {
           await client.resolveApproval(id, { decision: 'always', approvalId: t.pendingApproval.id, argsHash: t.pendingApproval.argsHash, resume: true });
           continue;
         }
@@ -594,7 +597,7 @@ async function runChat(runtime, providers, pipedInput = '') {
         });
         try {
           task = await runtime.run(task.id);
-          while (yolo && task.pendingApproval) {
+          while (yolo && approvesUnasked(task.pendingApproval)) {
             const { id: approvalId, argsHash } = task.pendingApproval;
             runtime.resolveApproval(task.id, { decision: 'once', approvalId, argsHash, resume: false });
             runtime.resume(task.id);

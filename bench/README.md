@@ -18,7 +18,12 @@ npm run bench:self-opt
 
 # End-to-end offline smoke suite
 npm run smoke
+
+# Awkward-model suite: any model, real work, nothing broken
+npm run smoke:north-star
 ```
+
+`smoke:north-star` runs the real `godmode` command against a local server that makes the mistakes models make: wrong tool names, wrong paths, tool calls written as text, slow starts and false reports. It checks the saved files and what the owner is told. Add `-- --quick` to skip the 65-second wait, `-- --only yolo` to pick checks by name, or `-- --src ../other-checkout` to compare versions.
 
 ## Live coding benchmark
 

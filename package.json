@@ -32,6 +32,7 @@
     "bench:interventions": "node --import ./test/helpers/isolated-home.mjs bench/interventions.mjs",
     "bench:self-opt": "node --import ./test/helpers/isolated-home.mjs bench/self-opt-eval.mjs",
     "smoke": "node --import ./test/helpers/isolated-home.mjs bench/smoke-e2e.mjs",
+    "smoke:north-star": "node --import ./test/helpers/isolated-home.mjs bench/smoke-north-star.mjs",
     "smoke:browser": "node --import ./test/helpers/isolated-home.mjs bench/smoke-browser.mjs",
     "smoke:features": "node --import ./test/helpers/isolated-home.mjs bench/smoke-features.mjs",
     "smoke:deep": "node --import ./test/helpers/isolated-home.mjs bench/smoke-deep.mjs",

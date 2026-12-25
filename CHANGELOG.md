@@ -13,7 +13,7 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 - Let the model correct a misnamed tool or path instead of stopping the task.
 - Say when a finished reply leaves out a failed command or reports work that was not done.
 - Save files correctly when a local model writes its tool calls as text.
-- Fix `godmode "task"` while the app is open and `--yolo` in standalone runs.
+- Fix `godmode "task"` while the app is open and `--yolo` in standalone runs. `--yolo` never opens a new folder; that still needs your approval.
 
 ## [0.4.7](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.7) — 2026-12-19
 

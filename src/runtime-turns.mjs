@@ -2222,8 +2222,8 @@ export class RuntimeTurnsMixin {
       }
       const pending = this.getTask(id);
       // A model may repeat a claim after being corrected. Show the owner the record.
-      const warning = pending.fixtureId || pending.planMode || pending.workspaceKind === 'conversation' ? null
-        : finishWarning(this.getOperations(id), epoch, READ_ONLY_TOOLS, response.text);
+      const warning = pending.fixtureId || pending.planMode ? null
+        : finishWarning(this.getOperations(id), epoch, pending.workspaceKind === 'conversation' ? null : READ_ONLY_TOOLS, response.text);
       if ((pending.finishWarning || null) !== warning) this.store.updateTask(id, current => { current.finishWarning = warning; return current; });
       if (evaluation.status === 'unknown' && (!pending.fixtureId || pending.followups?.length) && pending.acceptance?.mode === 'owner' && response.finish !== 'continue') return this._status(id, epoch, 'waiting_input', { code: 'UNREGISTERED_ACCEPTANCE', message: 'Ready for review. No independent acceptance checks were registered. You can review the changes or continue chatting.', snapshotHash: evaluation.snapshotHash });
       if (evaluation.status === 'unknown' && !pending.fixtureId && !(pending.checks?.length && pending.checksContractVersion === (pending.contractVersion || 1)) && response.finish !== 'continue' && typeof response.text === 'string' && response.text.trim()) {

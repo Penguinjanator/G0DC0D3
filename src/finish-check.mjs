@@ -41,5 +41,5 @@ export function finishWarning(operations, epoch, readOnly, reply) {
     const command = String(last.args?.command || '').replace(/\s+/g, ' ').slice(0, 200);
     return `Check this reply: the last command, \`${command}\`, failed with exit code ${last.result.exitCode}, and the reply does not say so.`;
   }
-  return unbackedClaim(operations, readOnly, reply) ? 'Check this reply: it reports finished work, but no file was changed and no command was run.' : null;
+  return readOnly && unbackedClaim(operations, readOnly, reply) ? 'Check this reply: it reports finished work, but no file was changed and no command was run.' : null;
 }

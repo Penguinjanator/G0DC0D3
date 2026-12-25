@@ -75,6 +75,10 @@ jobs:
       - name: Run real-world feature smoke suite
         run: npm run smoke:features
 
+      - name: Check that awkward models still finish real work
+        if: runner.os != 'Windows'
+        run: npm run smoke:north-star
+
       - name: Ensure Chromium binary is available for deep browser smoke
         if: runner.os == 'Linux'
         run: |
