@@ -361,7 +361,13 @@ export async function assertBrowserUrlDnsAllowed(rawUrl, outboundOpts = {}) {
   return safeUrl;
 }
 
-class CdpSession {
+// URLs may contain credentials, private paths and sign-in parameters.
+function browserOrigin(raw) {
+  const url = URL.parse(raw);
+  return url && ['http:', 'https:'].includes(url.protocol) ? url.origin : null;
+}
+
+export class CdpSession {
   constructor({ taskId, binaryPath, viewport = { width: 1280, height: 800 }, headless = true, profileDir = null, onEvent = null, onUnexpectedExit = null, getOutboundOptions = null }) {
     this.taskId = taskId;
     this.binaryPath = binaryPath;
@@ -1063,6 +1069,24 @@ class CdpSession {
   }
 
   async act(args, outboundOpts, { assertActive = () => {} } = {}) {
+    try {
+      return await this._actInner(args, outboundOpts, { assertActive });
+    } catch (err) {
+      if (err?.code === 'BROWSER_ELEMENT_NOT_FOUND' && !this.closed && !this.disconnected) {
+        assertActive();
+        const fresh = await this.snapshot().catch(() => null);
+        assertActive();
+        const refs = (fresh?.elements || []).slice(0, 12).map(el => {
+          const label = ['input', 'textarea', 'select'].includes(el.tag) ? el.name : el.text || el.name || el.placeholder;
+          return `${el.ref} [${el.role || el.tag || 'el'}] ${JSON.stringify(String(label || '').slice(0, 40))}`;
+        }).join(', ');
+        if (refs) err.message += ` Fresh snapshot on ${browserOrigin(fresh.url) || 'page'}: ${refs}`;
+      }
+      throw err;
+    }
+  }
+
+  async _actInner(args, outboundOpts, { assertActive = () => {} } = {}) {
     assertActive();
     this.touch();
     this.activeOutboundOpts = outboundOpts || {};
@@ -1477,6 +1501,12 @@ export class BrowserPool {
       };
     }
     return null;
+  }
+
+  agentOrigin(taskId) {
+    if (this.takeoverGates.get(taskId)?.active) return null;
+    const session = this.sessions.get(taskId);
+    return this._isLive(session) ? browserOrigin(session.lastUrl) : null;
   }
 
   getStatus(taskId) {

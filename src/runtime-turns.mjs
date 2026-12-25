@@ -839,7 +839,7 @@ export class RuntimeTurnsMixin {
           // A non-compliant adapter must not bypass a text-only turn.
           const message = 'The model requested more tools during a text-only turn. No calls were executed.';
           closeRemainingBatchCalls(0, 'CIRCUIT_BREAKER_TRIGGERED', message);
-          await this._recover(id, epoch, { code: 'NO_PROGRESS', preferSwitch: true, message });
+          await this._recover(id, epoch, { code: 'NO_PROGRESS', message });
           continue;
         }
         const loop = new ToolLoop(READ_ONLY_TOOLS, task.calls, task.recentToolCalls, response.calls);
@@ -1580,7 +1580,6 @@ export class RuntimeTurnsMixin {
             }, 'task.compacted', { reason: compactReason, calls: stalled.calls, modifiedFiles: summary.modifiedFiles.length, failingChecks: summary.latestFailingChecks.length });
             await this._recover(id, epoch, {
               code: decision.code || 'NO_PROGRESS',
-              preferSwitch: decision.action === 'switch_model',
               message: decision.reason,
             });
             if (!this._current(id, epoch, controller.signal)) break;

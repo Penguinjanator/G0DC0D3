@@ -239,6 +239,17 @@ export class ProcessDaemonPool {
     }
   }
 
+  /** @param {Map<string, any> | undefined} map */
+  _describeKnownProcesses(map) {
+    if (!map || !map.size) return 'No background processes are currently running — start one with process.start.';
+    // A long-lived server can predate every retained exit. Never echo command arguments.
+    const items = [...map.values()].reverse()
+      .sort((a, b) => Number(b.running) - Number(a.running))
+      .slice(0, 6)
+      .map(d => `${d.processId} (${d.running ? 'running' : 'exited ' + (d.exitCode ?? '?')})`);
+    return `Known processes: ${items.join(', ')}.`;
+  }
+
   /**
    * Read ring-buffered logs for a specific background process, or list all processes for the task.
    * @param {string} taskId
@@ -258,7 +269,7 @@ export class ProcessDaemonPool {
       return { ok: true, processes };
     }
     const record = map?.get(processId);
-    if (!record) throw fault('PROCESS_NOT_FOUND', `No background process with id "${processId}" exists for this task.`);
+    if (!record) throw fault('PROCESS_NOT_FOUND', `No background process with id "${processId}" exists for this task. ${this._describeKnownProcesses(map)}`);
     const tokens = record.redactTokens;
     return {
       ok: true,
@@ -279,7 +290,7 @@ export class ProcessDaemonPool {
   async stop(taskId, { processId } = {}) {
     const map = this.byTask.get(String(taskId || 'default'));
     const record = processId ? map?.get(processId) : null;
-    if (!record) throw fault('PROCESS_NOT_FOUND', `No background process with id "${processId}" exists for this task.`);
+    if (!record) throw fault('PROCESS_NOT_FOUND', `No background process with id "${processId}" exists for this task. ${this._describeKnownProcesses(map)}`);
     if (record.starting) {
       await record.starting;
       return this.stop(taskId, { processId });

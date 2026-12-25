@@ -273,6 +273,7 @@ export function decideTurnAction({
       };
     }
     const shouldSwitch = mode === 'switch_model'
+      || (mode === 'adaptive' && !isFixture && hasEligibleFallback)
       || (['adaptive', 'hybrid'].includes(mode) && hasEligibleFallback && state.coachCount >= 1);
     return {
       action: shouldSwitch ? 'switch_model' : 'change_strategy',

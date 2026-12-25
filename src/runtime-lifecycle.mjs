@@ -356,6 +356,25 @@ export class RuntimeLifecycleMixin {
     const doneTodos = todos.filter(t => t.status === 'done').length;
     const remainingTodos = todos.filter(t => t.status !== 'done').slice(0, 12).map(t => ({ id: t.id, status: t.status, text: String(t.text || '').slice(0, 180) }));
     const mergedSemantic = semantic || prevSummary?.semantic || null;
+    // Keep continuity hints without storing command arguments or private browser URLs.
+    const liveDaemons = (this.broker?.daemons?.logs?.(task.id)?.processes || [])
+      .filter(p => p?.running).slice(0, 4).map(p => ({ processId: p.processId }));
+    const liveBrowserUrl = this.broker?.browser?.agentOrigin?.(task.id);
+    const inspectedSet = new Set(Array.isArray(prevSummary?.activeRuntime?.inspectedFiles) ? prevSummary.activeRuntime.inspectedFiles : []);
+    for (const ev of active) {
+      if (ev.type === 'tool.completed' && toolSucceeded(ev.data) && ['repo.read', 'repo.patch', 'repo.write'].includes(ev.data?.name)) {
+        const p = ev.data?.result?.path || ev.data?.args?.path;
+        if (typeof p === 'string' && p.trim()) inspectedSet.add(p.trim().slice(0, 180));
+      }
+    }
+    const inspectedFiles = [...inspectedSet].slice(-15);
+    const activeRuntime = (liveDaemons.length || liveBrowserUrl || inspectedFiles.length)
+      ? {
+        ...(liveDaemons.length ? { daemons: liveDaemons } : {}),
+        ...(liveBrowserUrl ? { browserUrl: liveBrowserUrl } : {}),
+        ...(inspectedFiles.length ? { inspectedFiles } : {}),
+      }
+      : null;
     return {
       compactedAt: new Date().toISOString(),
       reason: String(reason).slice(0, 60),
@@ -372,6 +391,7 @@ export class RuntimeLifecycleMixin {
       recentAttempts,
       recentActions,
       highWater,
+      ...(activeRuntime ? { activeRuntime } : {}),
       ...(highlights.userClarifications.length ? { userClarifications: highlights.userClarifications } : {}),
       ...(highlights.failedApproaches.length ? { failedApproaches: highlights.failedApproaches } : {}),
       ...(highlights.keyFindings.length ? { keyFindings: highlights.keyFindings } : {}),
