@@ -253,13 +253,6 @@ $('#prompt-accept').addEventListener('click',()=>{
 
 let quickCmdCategory = 'all';
 
-function closeQuickCommandsPopover() {
-  const pop = $('#commands-popover');
-  const btn = $('#composer-commands');
-  if (pop) pop.classList.add('hidden');
-  if (btn) btn.setAttribute('aria-expanded', 'false');
-}
-
 function renderQuickCommandsPopover() {
   const catsEl = $('#commands-popover-cats');
   const listEl = $('#commands-popover-list');
@@ -352,6 +345,7 @@ async function openQuickCommandsPopover() {
   if (!pop || !btn) return;
   const opening = pop.classList.contains('hidden');
   if (!opening) { closeQuickCommandsPopover(); return; }
+  closeAllPopovers('commands-popover');
   pop.classList.remove('hidden');
   positionQuickCommandsPopover();
   btn.setAttribute('aria-expanded', 'true');

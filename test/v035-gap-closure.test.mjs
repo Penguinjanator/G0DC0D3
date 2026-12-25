@@ -398,7 +398,7 @@ test('v0.3.5 Cycle 3: empty-rules hard-deny, /api/state hides crewMember, /api/t
   assert.equal(FILE_COPY_STORE.get(finalId), 'export const x = 1;', 'Earlier finalized message copy entry must remain intact');
 });
 
-test('v0.3.5 Call Budget: generous 600 default, automatic +300 headroom on follow-ups, and +300 on paused_budget resume', async () => {
+test('v0.3.5 Call Budget: generous 5000 default, automatic +3000 headroom on follow-ups, +3000 on paused_budget resume, and duration-scaled Autopilot headroom', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-v035-budget-'));
   let srv;
   try {
@@ -414,17 +414,63 @@ test('v0.3.5 Call Budget: generous 600 default, automatic +300 headroom on follo
       title: 'Long chat', objective: 'Start long chat', workspace: realWs, workspaceKind: 'conversation',
       providers: [prov.id], acceptance: { mode: 'owner' }, fixtureId: null,
     });
-    assert.equal(created.policy.maxCalls, 1000, 'Default maxCalls should be 1000');
+    assert.equal(created.policy.maxCalls, 5000, 'Default maxCalls should be 5000');
 
-    // Simulate a chat that used 560/600 calls (40 remaining) -> new follow-up must top up to >= 860 (300 fresh headroom)
-    srv.runtime.store.updateTask(created.id, c => { c.status = 'completed'; c.calls = 560; return c; });
+    // Simulate a chat that used 4600/5000 calls (400 remaining) -> new follow-up must top up to >= 7600 (3000 fresh headroom)
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'completed'; c.calls = 4600; return c; });
     const afterFollowup = await srv.runtime.addMessage(created.id, 'Build the next big module');
-    assert.ok(afterFollowup.policy.maxCalls >= 860, `Expected >= 860 maxCalls after follow-up, got ${afterFollowup.policy.maxCalls}`);
+    assert.ok(afterFollowup.policy.maxCalls >= 7600, `Expected >= 7600 maxCalls after follow-up, got ${afterFollowup.policy.maxCalls}`);
 
-    // Simulate paused_budget at 860/860 -> resume must grant +300 calls (>= 1160)
-    srv.runtime.store.updateTask(created.id, c => { c.status = 'paused_budget'; c.calls = 860; c.policy.maxCalls = 860; return c; });
+    // Simulate paused_budget at 7600/7600 -> resume must grant +3000 calls (>= 10600)
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'paused_budget'; c.calls = 7600; c.policy.maxCalls = 7600; return c; });
     const afterResume = srv.runtime.resume(created.id);
-    assert.ok(afterResume.policy.maxCalls >= 1160, `Expected >= 1160 maxCalls after paused_budget resume, got ${afterResume.policy.maxCalls}`);
+    assert.ok(afterResume.policy.maxCalls >= 10600, `Expected >= 10600 maxCalls after paused_budget resume, got ${afterResume.policy.maxCalls}`);
+
+    // Starting a 4-hour (240m) owner Autopilot must scale call headroom (>= calls + 14400) and default maxTurns (240)
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'waiting_input'; c.calls = 1000; c.policy.maxCalls = 5000; return c; });
+    const withAp = srv.autopilot.configure(created.id, { durationMinutes: 240 });
+    assert.equal(withAp.autopilot.maxTurns, 240, '4h Autopilot should default to 240 maxTurns');
+    assert.ok(withAp.policy.maxCalls >= 15400, `Expected 4h Autopilot to scale maxCalls >= 15400, got ${withAp.policy.maxCalls}`);
+
+    // Starting a longer run must never override a fixed call limit or give an agent more calls.
+    srv.runtime.store.updateTask(created.id, c => { c.policy.maxCalls = 5000; c.policy.explicitMaxCalls = true; return c; });
+    const fixed = srv.autopilot.configure(created.id, { durationMinutes: 240, maxTurns: 500 });
+    assert.equal(fixed.policy.maxCalls, 5000);
+    assert.equal(fixed.autopilot.maxTurns, 500);
+    srv.runtime.store.updateTask(created.id, c => { c.policy.explicitMaxCalls = false; return c; });
+    const agent = srv.autopilot.configure(created.id, { durationMinutes: 360 }, { source: 'agent_tool' });
+    assert.equal(agent.policy.maxCalls, 5000);
+    assert.equal(agent.autopilot.maxTurns, 200, 'Agent runs stay within the tool schema even after an owner window');
+    srv.autopilot.stop(created.id);
+
+    for (const [status, limit, expected] of [['paused_budget', 12000, 15000], ['paused', 99500, 100000]]) {
+      srv.runtime.store.updateTask(created.id, c => {
+        c.status = status;
+        c.calls = c.policy.maxCalls = limit;
+        c.policy.explicitMaxCalls = true;
+        return c;
+      });
+      const extended = srv.runtime.resume(created.id, { increaseBudget: true });
+      assert.equal(extended.policy.maxCalls, expected);
+      assert.equal(extended.policy.explicitMaxCalls, false);
+    }
+    srv.runtime.store.updateTask(created.id, c => {
+      c.status = 'paused_budget';
+      c.calls = c.policy.maxCalls = 7800;
+      return c;
+    });
+    const custom = srv.runtime.resume(created.id, { maxCalls: 9200 });
+    assert.equal(custom.policy.maxCalls, 9200);
+    assert.equal(custom.policy.explicitMaxCalls, true);
+    srv.runtime.store.updateTask(created.id, c => {
+      c.status = 'blocked';
+      c.recoveries = 3;
+      c.totalRecoveries = 2;
+      return c;
+    });
+    const retried = srv.runtime.resume(created.id);
+    assert.equal(retried.recoveries, 0);
+    assert.equal(retried.totalRecoveries, 5);
   } finally {
     if (srv) await srv.close();
     await fs.rm(dir, { recursive: true, force: true });
@@ -1449,7 +1495,15 @@ test('v0.3.6 Wave 6 Behavioral Regressions: draft() sampling clamping, nativeRep
     // Verify right-click quick-start UX & Settings Autonomy toggle exist with zero inline styles
     const svcHubSrc = await fs.readFile(path.resolve('public/services-hub.js'), 'utf8');
     const settingsSrc = await fs.readFile(path.resolve('public/settings.js'), 'utf8');
+    const indexHtmlSrc = await fs.readFile(path.resolve('public/index.html'), 'utf8');
+    const { AUTOPILOT_PRESETS_MIN } = await import('../src/autopilot.mjs');
+    assert.deepEqual([...AUTOPILOT_PRESETS_MIN], [15, 30, 60, 240], 'Default Autopilot presets must be 15m, 30m, 1h, 4h');
     assert.ok(svcHubSrc.includes('Put on Autopilot…') && svcHubSrc.includes('data-autopilot-quick='), 'Right-click menu must prominently show Put on Autopilot + 1-click duration chips');
+    for (const m of ['15', '30', '60', '240']) {
+      assert.ok(svcHubSrc.includes(`data-ap-minutes="${m}"`), `Right-click Autopilot menu must include ${m}m preset`);
+      assert.ok(indexHtmlSrc.includes(`data-ap-preset="${m}"`), `Autopilot dialog must include ${m}m preset`);
+    }
+    assert.ok(!svcHubSrc.includes('data-ap-minutes="5"'), 'Right-click Autopilot menu must replace legacy 5m preset');
     assert.ok(settingsSrc.includes('id="settings-autopilot-default-twin"'), 'Settings -> Autonomy must expose Default Autopilot to Overseer Twin toggle');
 
     // 8. Venice catalog NO_PROGRESS (stall_read_loop) rotates to a different-family fallback model when GODMODƎ is active

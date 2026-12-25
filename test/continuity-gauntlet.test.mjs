@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProcessDaemonPool } from '../src/process-daemons.mjs';
+import { decideTurnAction } from '../src/recovery-controller.mjs';
 import { CdpSession } from '../src/browser-env.mjs';
 import { isSandboxSupportedPlatform } from '../src/runner.mjs';
 import { createApp } from '../src/server.mjs';
@@ -26,7 +27,7 @@ test('Continuity Gauntlet 1: PROCESS_NOT_FOUND returns active daemon IDs inline 
   const started = await pool.start(task, { command: 'node -e "setInterval(() => {}, 10000)"', waitMs: 300 });
   assert.equal(started.running, true);
 
-  // Stale ID on logs() and stop() surfaces the live running processId + command inline
+  // Stale ID on logs() and stop() surfaces the live running processId inline
   assert.throws(
     () => pool.logs(task.id, { processId: 'proc_stale999' }),
     err => err.code === 'PROCESS_NOT_FOUND' && err.message.includes(started.processId) && err.message.includes('running'),
@@ -47,7 +48,7 @@ test('Continuity Gauntlet 2: stale BROWSER_ELEMENT_NOT_FOUND attaches fresh inte
     throw Object.assign(new Error('Snapshot reference is stale; take a new snapshot.'), { code: 'BROWSER_ELEMENT_NOT_FOUND' });
   };
   fakeSession.snapshot = async () => ({
-    url: 'http://127.0.0.1:8666/live',
+    url: 'http://127.0.0.1:8666/live?code=FAKE_VALUE#fragment',
     elements: [
       { ref: '@e1', role: 'button', text: 'Launch Mission' },
       { ref: '@e2', role: 'textbox', placeholder: 'Model ID' },
@@ -57,7 +58,8 @@ test('Continuity Gauntlet 2: stale BROWSER_ELEMENT_NOT_FOUND attaches fresh inte
   await assert.rejects(
     () => fakeSession.act({ action: 'click', ref: '@e99' }, {}),
     err => err.code === 'BROWSER_ELEMENT_NOT_FOUND'
-      && err.message.includes('Fresh snapshot on http://127.0.0.1:8666/live')
+      && err.message.includes('Fresh snapshot on http://127.0.0.1:8666:')
+      && !err.message.includes('FAKE_VALUE')
       && err.message.includes('@e1 [button] "Launch Mission"')
       && err.message.includes('@e2 [textbox] "Model ID"'),
   );
@@ -84,19 +86,27 @@ test('Continuity Gauntlet 3: compaction pins activeRuntime (live daemons, open b
   });
 
   // Simulate an active browser session + previously read files
-  srv.runtime.broker.browser.sessions.set(created.id, { closed: false, lastUrl: 'http://127.0.0.1:8666/live', close: async () => {} });
+  const { browser, daemons } = srv.runtime.broker;
+  browser.sessions.set(created.id, { closed: false, ws: { readyState: WebSocket.OPEN }, consoleLogs: [],
+    lastUrl: 'http://127.0.0.1:8666/live?code=FAKE_VALUE#fragment', touch() {}, close: async () => {} });
+  t.mock.method(daemons, 'logs', () => ({ processes: [{ running: true, processId: 'p1', command: 'demo --key=FAKE_VALUE' }] }));
   t.after(() => srv.runtime.broker.browser.sessions.delete(created.id));
   const events = [
     { seq: 1, type: 'tool.completed', data: { name: 'repo.read', status: 'succeeded', result: { ok: true, path: 'attacker.py' } } },
     { seq: 2, type: 'tool.completed', data: { name: 'repo.patch', status: 'succeeded', result: { ok: true, path: 'server.py' } } },
   ];
   const summary = srv.runtime._buildWorkingSummary(created, { snapshotHash: 'abc', files: [] }, events, 'periodic_checkpoint');
-  assert.equal(summary.activeRuntime?.browserUrl, 'http://127.0.0.1:8666/live');
+  assert.equal(summary.activeRuntime?.browserUrl, 'http://127.0.0.1:8666');
+  assert.deepEqual(summary.activeRuntime.daemons, [{ processId: 'p1' }]);
+  assert.ok(!JSON.stringify(summary).includes('FAKE_VALUE'));
   assert.deepEqual(summary.activeRuntime?.inspectedFiles, ['attacker.py', 'server.py']);
 
   // Second compaction carries prior inspectedFiles forward even when older read events are folded out
   const taskWithPrev = { ...created, workingSummary: summary };
+  browser.setTakeover(created.id, true);
   const summary2 = srv.runtime._buildWorkingSummary(taskWithPrev, { snapshotHash: 'abc', files: [] }, [], 'periodic_checkpoint');
+  assert.equal(summary2.activeRuntime.browserUrl, undefined);
+  browser.setTakeover(created.id, false);
   assert.deepEqual(summary2.activeRuntime?.inspectedFiles, ['attacker.py', 'server.py']);
 });
 
@@ -154,4 +164,48 @@ test('Continuity Gauntlet 4: non-fixture repetition attractor on primary auto-sw
   assert.ok(backupTurns >= 1, 'Expected runtime to auto-switch to healthy backup provider to break repetition attractor');
   const written = await fs.readFile(join(ws, 'result.txt'), 'utf8');
   assert.equal(written, 'recovered-by-backup\n');
+});
+
+test('daemon hints prioritize running IDs and omit command arguments', () => {
+  const pool = new ProcessDaemonPool();
+  const records = new Map();
+  for (let i = 0; i < 9; i++) {
+    const processId = 'p' + i;
+    records.set(processId, { processId, running: i === 0, exitCode: 0, command: 'demo --key=FAKE_VALUE' });
+  }
+  pool.byTask.set('t', records);
+  assert.throws(() => pool.logs('t', { processId: 'missing' }), err =>
+    err.code === 'PROCESS_NOT_FOUND' && err.message.includes('p0 (running)') && !err.message.includes('FAKE_VALUE'));
+});
+
+test('stale browser recovery respects takeover both before and during snapshot', async () => {
+  for (const timing of ['before', 'during']) {
+    const session = Object.create(CdpSession.prototype);
+    let taken = false, snapshots = 0;
+    session._actInner = async () => {
+      taken = timing === 'before';
+      throw Object.assign(new Error('stale'), { code: 'BROWSER_ELEMENT_NOT_FOUND' });
+    };
+    session.snapshot = async () => {
+      snapshots++;
+      taken = true;
+      return { elements: [{ ref: 'e1', text: 'private' }] };
+    };
+    await assert.rejects(session.act({}, {}, { assertActive() {
+      if (taken) throw Object.assign(new Error('owner active'), { code: 'BROWSER_HUMAN_TAKEOVER' });
+    } }), { code: 'BROWSER_HUMAN_TAKEOVER' });
+    assert.equal(snapshots, timing === 'before' ? 0 : 1);
+  }
+});
+
+test('adaptive repeated observations request a fallback even before the first coaching turn', () => {
+  const decide = (mode, hasEligibleFallback = true, fixtureId = null) => decideTurnAction({
+    task: { calls: 3, policy: { mode, maxNoProgressTurns: 3 }, fixtureId },
+    progressState: { noNewObservationTurns: 3, coachCount: 0 },
+    hasEligibleFallback, callsSinceSwitch: 3,
+  }).action;
+  assert.equal(decide('adaptive'), 'switch_model');
+  assert.equal(decide('adaptive', false), 'change_strategy');
+  assert.equal(decide('adaptive', true, 'fixture'), 'change_strategy');
+  assert.equal(decide('ask'), 'stop');
 });

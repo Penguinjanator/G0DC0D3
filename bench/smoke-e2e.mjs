@@ -21,7 +21,7 @@ import { createApp } from '../src/server.mjs';
 import { createScriptedProviders } from './scripted.mjs';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
-const cliPath = path.join(projectRoot, 'src', 'cli.mjs');
+const cliPath = path.join(projectRoot, 'bin', 'godmode.mjs');
 
 function parseArgs(argv) {
   const keep = argv.includes('--keep');
@@ -621,7 +621,10 @@ async function stageCli(rootDir) {
   await fs.mkdir(dir, { recursive: true });
 
   const help = await runCli(['help']);
-  assert.ok(help.stdout.includes('G0DC0D3') && help.stdout.includes('Workflows:'));
+  assert.match(help.stdout, /^GODMODƎ v\d+\./);
+  assert.match(help.stdout, /godmode "fix failing tests"/);
+  assert.match(help.stdout, /godmode install \[--gm\]/);
+  assert.doesNotMatch(help.stdout, /\bg0d\b/);
 
   const fix = await runCli(['fixtures']);
   const fixList = JSON.parse(fix.stdout);
@@ -634,7 +637,7 @@ async function stageCli(rootDir) {
   assert.equal(runTask.blocker?.code, 'PLAN_READY');
   assert.equal(runTask.workflow, 'quick');
 
-  const chat = await runCli(['chat', '--data', path.join(dir, 'chat-data'), '--workflow', 'quick'], {
+  const chat = await runCli(['chat', '--no-source', '--data', path.join(dir, 'chat-data'), '--workflow', 'quick'], {
     stdin: '/help\n/plan\n/build\n/status\n/quit\n'
   });
   assert.ok(chat.stdout.includes('/compact'));

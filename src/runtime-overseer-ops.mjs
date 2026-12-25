@@ -22,6 +22,7 @@ import { normalizeEffort } from './context-builder.mjs';
 import { buildModelGroups } from './model-groups.mjs';
 import { TELEMETRY_POLICY, DEFAULT_PRIVACY_SETTINGS, SECURITY_PROFILES, checkProviderPrivacyAllowed, classifyProviderZdr, normalizePrivacySettings, privacyPolicyTightened } from './privacy.mjs';
 import { active, terminal, fault } from './runtime-helpers.mjs';
+import { ownerRequest } from './permission-review.mjs';
 
 export class RuntimeOverseerOpsMixin {
   _privacyFilteredProviders() {
@@ -1116,7 +1117,7 @@ export class RuntimeOverseerOpsMixin {
         current.policy = { ...current.policy, maxAttempts: Math.min(100, current.recoveries + 3) };
       }
       if ((current.policy?.maxCalls || 0) <= current.calls) {
-        current.policy = { ...current.policy, maxCalls: Math.min(10000, current.calls + 150) };
+        current.policy = { ...current.policy, maxCalls: Math.min(100000, current.calls + 750) };
       }
       return current;
     }, 'owner.refusal_reported', { providerId: task.providerId, reason: String(message || 'Owner flagged response as an over-refusal.').slice(0, 400) });
@@ -1246,6 +1247,7 @@ export class RuntimeOverseerOpsMixin {
         Promise.allSettled(runs),
         this.broker.browser.closeAllSessions(),
         this.broker.daemons.closeAll(),
+        this.broker.mcpPool.closeAll(),
         this.dreams?.pauseAll?.(reason),
         ...(this.northStar?.listRuns?.() || []).filter(run => run.status === 'running').map(run => this.northStar.pauseRun(run.id, reason)),
         ...[...subagentIds].map(id => this._cleanupTaskSubagents(id)),
@@ -1406,7 +1408,7 @@ export class RuntimeOverseerOpsMixin {
     this.store.setLocalState('promptTransparency', next);
     return this.getTransparency(taskId);
   }
-  resetTransparency({ scope = 'all', promptId = null, toolName = null, taskId = null } = {}) {
+  resetTransparency({ scope, promptId = null, toolName = null, taskId = null } = {}) {
     const current = this.getTransparencyConfig();
     let next = current;
     if (promptId) {
@@ -1419,8 +1421,10 @@ export class RuntimeOverseerOpsMixin {
       next = { ...current, tools: {} };
     } else if (scope === 'injections') {
       next = { ...current, injections: { ...DEFAULT_TRANSPARENCY_CONFIG.injections } };
-    } else {
+    } else if (scope === 'all') {
       next = normalizeTransparencyConfig({}, DEFAULT_TRANSPARENCY_CONFIG);
+    } else {
+      throw Object.assign(fault('INVALID_TRANSPARENCY', 'Choose what to reset.'), { status: 400 });
     }
     this.store.setLocalState('promptTransparency', next);
     return this.getTransparency(taskId);
@@ -1454,6 +1458,7 @@ export class RuntimeOverseerOpsMixin {
       if (pendingSidecars.length) await Promise.allSettled(pendingSidecars);
       if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
       await this.nativeSessions.clear(id);
+      await Promise.all([id, ...childTasks.map(child => child.id)].map(taskId => this.broker.mcpPool.closeTask(taskId)));
       const result = this.store.purgeTask(id);
       const purgeIds = [id, ...childTasks.map(c => c.id)];
       for (const pid of purgeIds) {
@@ -1720,7 +1725,7 @@ export class RuntimeOverseerOpsMixin {
       provider: overseer.provider,
       backupProviders: overseer.backupProviders || [],
       approval,
-      objective: task.objective || '',
+      objective: ownerRequest(task).objective,
       customInstructions: overseer.settings?.customInstructions || '',
       ...outbound,
       signal: signal ? AbortSignal.any([policySignal, signal]) : policySignal,
@@ -1798,7 +1803,7 @@ export class RuntimeOverseerOpsMixin {
       provider: overseer.provider,
       backupProviders: overseer.backupProviders || [],
       operation: targetOp,
-      objective: task.objective || '',
+      objective: ownerRequest(task).objective,
       customInstructions: overseer.settings?.customInstructions || '',
       privacy,
       onOutbound,

@@ -239,10 +239,25 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         mark.imageScaling = .scaleProportionallyUpOrDown
         mark.widthAnchor.constraint(equalToConstant: 64).isActive = true
         mark.heightAnchor.constraint(equalToConstant: 64).isActive = true
-        let wordmark = NSTextField(labelWithString: "GODMODƎ")
-        wordmark.setAccessibilityLabel("GodMode")
-        wordmark.font = NSFont(name: "GodModeDisplay-Bold", size: 32) ?? .systemFont(ofSize: 32, weight: .bold)
-        wordmark.textColor = .labelColor
+        let wordmark: NSView
+        if let wmURL = Bundle.main.url(forResource: "wordmark-godmode", withExtension: "png"),
+           let wmImage = NSImage(contentsOf: wmURL) {
+            wmImage.isTemplate = true
+            let wmView = NSImageView(image: wmImage)
+            wmView.imageScaling = .scaleProportionallyUpOrDown
+            wmView.contentTintColor = .labelColor
+            wmView.setAccessibilityLabel("GodMode")
+            wmView.translatesAutoresizingMaskIntoConstraints = false
+            wmView.heightAnchor.constraint(equalToConstant: 27.4).isActive = true
+            wmView.widthAnchor.constraint(equalToConstant: 167.0).isActive = true
+            wordmark = wmView
+        } else {
+            let wmLabel = NSTextField(labelWithString: "GODMODƎ")
+            wmLabel.setAccessibilityLabel("GodMode")
+            wmLabel.font = NSFont(name: "GodModeDisplay-Bold", size: 32) ?? .systemFont(ofSize: 32, weight: .bold)
+            wmLabel.textColor = .labelColor
+            wordmark = wmLabel
+        }
         loadingTitle = NSTextField(labelWithString: "Connecting to the local runtime")
         loadingTitle.font = NSFont.systemFont(ofSize: 15, weight: .medium)
         loadingDetail = NSTextField(wrappingLabelWithString: "Your tasks stay in the portable Node runtime. This window is a native macOS client.")

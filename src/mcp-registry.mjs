@@ -1,12 +1,11 @@
 // @ts-check
-import { networkLocked } from './privacy.mjs';
-import { APP_VERSION } from './version.mjs';
+import { checkTargetScope, networkLocked } from './privacy.mjs';
+import { McpSession, attachHttp, attachStdio, isLoopbackUrl, mcpError, parseMcpUrl } from './mcp-session.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import { withTaskProcess, shellQuote } from './runner.mjs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { StringDecoder } from 'node:string_decoder';
 import { promises as fs, lstatSync, readFileSync } from 'node:fs';
 
 /**
@@ -26,6 +25,8 @@ import { promises as fs, lstatSync, readFileSync } from 'node:fs';
  * @property {string} name
  * @property {string} command
  * @property {string[]} args
+ * @property {string} [url] Streamable HTTP endpoint; replaces command and args.
+ * @property {Record<string, string>} [headers] Values refer to env names, e.g. "Bearer ${MCP_TOKEN}".
  * @property {Record<string, string>} [env]
  * @property {boolean} [enabled]
  * @property {string} [source]
@@ -154,7 +155,6 @@ export const MCP_CATALOG = Object.freeze([
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 export const ALLOWED_COMMANDS = new Set(['npx', 'uvx', 'node', 'python', 'python3', 'deno', 'bun', 'docker']);
 const BLOCKED_MCP_ENV_KEYS = new Set(['PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'NODE_OPTIONS', 'PYTHONSTARTUP', 'PYTHONPATH', 'IFS']);
-const MAX_MCP_STDOUT_BUF = 256 * 1024;
 
 function normalizeMcpCommandBase(command) {
   const base = path.basename(String(command || '').trim());
@@ -171,6 +171,9 @@ function isAllowedMcpCommand(command) {
 
 /** @param {McpServerConfig} server */
 export function isMcpServerLocalOnlySafe(server) {
+  if (server?.url) {
+    try { return isLoopbackUrl(parseMcpUrl(server.url)); } catch { return false; }
+  }
   const cmd = String(server?.command || '').trim();
   if (!isAllowedMcpCommand(cmd)) return false;
   const baseCmd = normalizeMcpCommandBase(cmd);
@@ -310,6 +313,33 @@ export function sanitizeMcpEnv(input) {
     .map(([key, value]) => [key, String(value ?? '')]));
 }
 
+const HEADER_REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]{0,63})\}/g;
+const RESERVED_HEADERS = /^(?:host|content-length|content-type|accept|connection|transfer-encoding|cookie|mcp-.*)$/i;
+/**
+ * Headers hold references, never secrets, so configuration files stay safe to read.
+ * @param {unknown} input @returns {Record<string, string>}
+ */
+export function sanitizeMcpHeaders(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const [name, value] of Object.entries(input).slice(0, 12)) {
+    const text = String(value ?? '');
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(name) || RESERVED_HEADERS.test(name) || /[\r\n\0]/.test(text) || text.length > 500) throw Object.assign(new Error(`Header "${name.slice(0, 64)}" is not allowed.`), { status: 400, code: 'INVALID_MCP_HEADERS' });
+    if (!text.match(HEADER_REFERENCE)) throw Object.assign(new Error(`Header "${name}" must refer to a saved credential, for example Bearer \${MCP_TOKEN}.`), { status: 400, code: 'INVALID_MCP_HEADERS' });
+    out[name] = text;
+  }
+  return out;
+}
+/** @param {McpServerConfig} server @returns {Record<string, string>} */
+function resolveMcpHeaders(server) {
+  return Object.fromEntries(Object.entries(server.headers || {}).map(([name, value]) => [name, value.replace(HEADER_REFERENCE, (_, key) => {
+    const secret = server.env?.[key];
+    if (!secret) throw mcpError('MCP_CREDENTIALS_UNAVAILABLE', 'Reconnect this MCP server in Settings to restore its credentials.');
+    return secret;
+  })]));
+}
+
 /** @param {string} name @returns {string} */
 export function sanitizeMcpName(name) {
   const clean = String(name || '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
@@ -334,11 +364,14 @@ export function hasEnabledMcpServersSync(dataDir) {
     const raw = JSON.parse(readFileSync(filePath, 'utf8'));
     const map = raw?.mcpServers;
     if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
-    return Object.values(map).some((/** @type {any} */ s) => s && typeof s === 'object' && s.enabled !== false && typeof s.command === 'string' && s.command.trim().length > 0);
+    return Object.values(map).some((/** @type {any} */ s) => s && typeof s === 'object' && s.enabled !== false && [s.command, s.url].some(value => typeof value === 'string' && value.trim()));
   } catch {
     return false;
   }
 }
+
+/** A hand-edited file must not stop every other server from loading. @param {unknown} input */
+function safeHeaders(input) { try { return sanitizeMcpHeaders(input); } catch { return {}; } }
 
 /**
  * @param {string} dataDir
@@ -361,6 +394,7 @@ export async function loadMcpServers(dataDir) {
         name: k,
         command: String(v.command || ''),
         args: Array.isArray(v.args) ? v.args.map(String) : [],
+        ...(typeof v.url === 'string' && v.url ? { url: v.url, headers: safeHeaders(v.headers) } : {}),
         env: sanitizeMcpEnv(v.env),
         envKeys: Array.isArray(v.envKeys) ? v.envKeys.filter(k => typeof k === 'string') : [],
         credentialRef: /^mcp_[a-f0-9]{32}$/.test(v.credentialRef) ? v.credentialRef : undefined,
@@ -411,6 +445,7 @@ export function redactMcpServerForApi(server) {
     name: server.name,
     command: server.command,
     args: Array.isArray(server.args) ? [...server.args] : [],
+    ...(server.url ? { url: server.url.replace(/\?.*$/, '?…'), headerNames: Object.keys(server.headers || {}) } : {}),
     envKeys: [...new Set([...(server.envKeys || []), ...Object.keys(server.env || {})])],
     credentialStorage: server.credentialStorage || 'none',
     needsCredentials: Boolean(server.needsCredentials),
@@ -423,7 +458,7 @@ export function redactMcpServerForApi(server) {
 
 /**
  * @param {string} dataDir
- * @param {{ id?: string, name?: string, command?: string, args?: string[], env?: Record<string, string>, enabled?: boolean, source?: string, description?: string }} input
+ * @param {{ id?: string, name?: string, command?: string, url?: string, headers?: Record<string, string>, args?: string[], env?: Record<string, string>, enabled?: boolean, source?: string, description?: string }} input
  * @returns {Promise<McpServerConfig>}
  */
 export async function upsertMcpServer(dataDir, input, registry = null) {
@@ -431,7 +466,10 @@ export async function upsertMcpServer(dataDir, input, registry = null) {
   const name = sanitizeMcpName(input?.name || catalogEntry?.id || '');
   const command = String(input?.command || catalogEntry?.command || '').trim();
   const baseCmd = path.basename(command);
-  if (!isAllowedMcpCommand(command)) {
+  const url = input?.url ? parseMcpUrl(input.url).href : '';
+  const headers = url ? sanitizeMcpHeaders(input?.headers) : {};
+  if (url && (input?.command || catalogEntry)) throw Object.assign(new Error('Choose a URL or a command, not both.'), { status: 400, code: 'INVALID_MCP_COMMAND' });
+  if (!url && !isAllowedMcpCommand(command)) {
     throw Object.assign(new Error(`Unsupported MCP server command "${baseCmd || command}". Allowed: ${[...ALLOWED_COMMANDS].join(', ')}.`), { status: 400, code: 'INVALID_MCP_COMMAND' });
   }
   const args = Array.isArray(input?.args)
@@ -446,7 +484,8 @@ export async function upsertMcpServer(dataDir, input, registry = null) {
   const record = {
     name,
     command,
-    args,
+    args: url ? [] : args,
+    ...(url ? { url, headers } : {}),
     env,
     enabled: input?.enabled !== false,
     source: String(input?.source || (catalogEntry ? 'registry' : 'manual')),
@@ -499,266 +538,249 @@ export async function deleteMcpServer(dataDir, rawName, registry = null) {
 }
 
 /**
- * Live JSON-RPC 2.0 stdio handshake probe (`initialize` + `tools/list`).
- * Bounded to `timeoutMs` and always terminates the child cleanly.
- * @param {McpServerConfig} server
- * @param {number} [timeoutMs]
- * @param {{ privacy?: any, task?: any, signal?: AbortSignal | null }} [opts]
- * @returns {Promise<{ ok: boolean, serverInfo: any, toolCount: number, tools: string[], toolSchemas: Array<{ name: string, description: string, inputSchema: any }>, error?: string }>}
+ * @typedef {{ task?: any, taskId?: string, writablePaths?: string[], privacy?: any, getPrivacy?: any, policySignal?: AbortSignal | null,
+ *   onOutbound?: (entry: any) => void, signal?: AbortSignal | null, timeoutMs?: number, discovery?: boolean, extraSecrets?: Iterable<string> }} McpOptions
  */
-export async function probeMcpServer(server, timeoutMs = 15000, { privacy = null, task = null, signal = null } = {}) {
-  const baseCmd = normalizeMcpCommandBase(server?.command);
-  if (!baseCmd || !ALLOWED_COMMANDS.has(baseCmd)) {
-    return { ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: `Unsupported probe command "${baseCmd || server?.command}".` };
-  }
-  if (networkLocked(privacy) && !isMcpServerLocalOnlySafe(server)) {
-    return { ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: `Blocked by Local-Only Airgap: MCP server "${server?.name || baseCmd}" is not verified local-only safe.` };
-  }
-  return withMcpProcess(server, { privacy, task, signal, timeoutMs, discovery: true }, (executable, args, options) => new Promise((resolve) => {
-    let settled = false;
-    let buffer = '';
-    const decoder = new StringDecoder('utf8');
-    /** @type {any} */
-    let serverInfo = null;
-    /** @type {string[]} */
-    let tools = [];
-    /** @type {Array<{ name: string, description: string, inputSchema: any }>} */
-    let toolSchemas = [];
-    let child;
-    try {
-      child = spawn(executable, args, {
-        cwd: options.cwd,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: options.env,
-        detached: process.platform !== 'win32',
-      });
-    } catch (err) {
-      resolve({ ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: err?.message || 'MCP spawn failed.' });
-      return;
-    }
-    trackMcpChild(child);
-    child.stderr?.resume();
-    child.stdin?.on('error', () => {});
-    const finish = (/** @type {{ ok: boolean, serverInfo: any, toolCount: number, tools: string[], toolSchemas: Array<{ name: string, description: string, inputSchema: any }>, error?: string }} */ result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      killChildGroup(child).then(() => resolve(result));
-    };
-    const timer = setTimeout(() => {
-      finish({ ok: false, serverInfo, toolCount: tools.length, tools, toolSchemas, error: serverInfo ? 'Timed out waiting for MCP tools/list response.' : 'Timed out waiting for MCP initialize response. A cold package install may need more time; preinstall the server in an authorized directory.' });
-    }, Math.max(500, Math.min(15000, timeoutMs)));
-    const onAbort = () => finish({ ok: false, serverInfo, toolCount: 0, tools: [], toolSchemas: [], error: 'MCP discovery cancelled.' });
-    signal?.addEventListener('abort', onAbort, { once: true });
-    if (signal?.aborted) onAbort();
 
-    child.on('error', (err) => {
-      finish({ ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: err.message });
-    });
-    const handleLine = (line) => {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('{')) return;
-      try {
-        const msg = JSON.parse(trimmed);
-        if (msg.id === 1 && msg.error) {
-          finish({ ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: String(msg.error.message || 'MCP initialize failed.').slice(0, 500) });
-        } else if (msg.id === 1 && msg.result) {
-          serverInfo = msg.result.serverInfo || { name: server.name };
-          child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
-          child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
-        } else if (msg.id === 2 && msg.error) {
-          finish({ ok: false, serverInfo, toolCount: 0, tools: [], toolSchemas: [], error: String(msg.error.message || 'MCP tools/list failed.').slice(0, 500) });
-        } else if (msg.id === 2 && msg.result) {
-          const list = Array.isArray(msg.result.tools) ? msg.result.tools : [];
-          tools = list.map((/** @type {any} */ t) => String(t?.name || '')).filter(Boolean).slice(0, 60);
-          toolSchemas = list
-            .filter((/** @type {any} */ t) => t && typeof t.name === 'string' && t.name.trim())
-            .slice(0, 60)
-            .map((/** @type {any} */ t) => ({
-              name: String(t.name).trim().slice(0, 160),
-              description: String(t.description || '').trim().slice(0, 400),
-              inputSchema: boundMcpInputSchema(t.inputSchema),
-            }));
-          finish({ ok: true, serverInfo, toolCount: list.length, tools, toolSchemas });
-        }
-      } catch {}
-    };
-    child.stdout?.on('data', (chunk) => {
-      buffer += decoder.write(chunk);
-      if (buffer.length > MAX_MCP_STDOUT_BUF) {
-        finish({ ok: false, serverInfo, toolCount: tools.length, tools, toolSchemas, error: 'MCP server exceeded stdout buffer limit.' });
-        return;
-      }
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || '';
-      for (const line of lines) handleLine(line);
-    });
-    child.on('close', (code) => {
-      buffer += decoder.end();
-      if (buffer.trim()) {
-        const tail = buffer;
-        buffer = '';
-        handleLine(tail);
-      }
-      if (!settled) {
-        finish({ ok: false, serverInfo, toolCount: tools.length, tools, toolSchemas, error: `Process exited with code ${code ?? 'unknown'} before completing MCP discovery.` });
-      }
-    });
-    try {
-      child.stdin?.write(JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2024-11-05',
-          capabilities: {},
-          clientInfo: { name: 'G0DM0D3', version: APP_VERSION },
-        },
-      }) + '\n');
-    } catch (err) {
-      finish({ ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: /** @type {Error} */ (err).message });
-    }
-  })).catch(err => ({ ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: err?.message || 'MCP sandbox failed.' }));
+/** @param {McpServerConfig} server @param {any} privacy */
+export function assertMcpAllowed(server, privacy) {
+  if (!server.url) {
+    const baseCmd = normalizeMcpCommandBase(server?.command);
+    if (!baseCmd || !ALLOWED_COMMANDS.has(baseCmd)) throw mcpError('MCP_INVALID_COMMAND', `Unsupported MCP command "${baseCmd || server?.command}".`);
+  } else {
+    const scope = checkTargetScope(server.url, privacy || undefined);
+    if (!scope.allowed) throw mcpError(String(scope.code), String(scope.message));
+  }
+  if (networkLocked(privacy) && !isMcpServerLocalOnlySafe(server)) throw mcpError('LOCAL_ONLY_BLOCKED', `Blocked by Local-Only Airgap: MCP server "${server?.name || server.command}" is not verified local-only safe.`);
 }
 
 /**
- * Execute a single MCP tool call over JSON-RPC 2.0 stdio (`initialize` -> `tools/call`).
- * Always bounded by `timeoutMs`, respects AbortSignal, and kills the child cleanly.
+ * Open and initialize one connection. The caller owns it and must close it.
+ * @param {McpServerConfig} server @param {McpOptions} [options]
+ */
+async function openMcpSession(server, options = {}, onLocalStart = () => {}) {
+  const { privacy = null, getPrivacy = () => privacy, policySignal = null, signal = null, timeoutMs = 15000 } = options;
+  assertMcpAllowed(server, privacy);
+  if (server.needsCredentials) throw mcpError('MCP_CREDENTIALS_UNAVAILABLE', 'Reconnect this MCP server in Settings to restore its credentials.');
+  const session = new McpSession(server.name);
+  if (server.url) {
+    const url = parseMcpUrl(server.url);
+    // Re-read policy for every message: settings may tighten while a session is open.
+    attachHttp(session, { url, headers: resolveMcpHeaders(server), signal: policySignal, assertAllowed: () => assertMcpAllowed(server, getPrivacy()) });
+    options.onOutbound?.({ providerId: `mcp:${server.name}`, host: url.host, protocol: 'mcp-http', zdrClass: 'mcp', zdrFlags: [], secretsRedacted: 0, blocked: false, ...(options.taskId ? { taskId: options.taskId } : {}) });
+  } else {
+    await new Promise((resolve, reject) => {
+      // Sandbox resources are held until the child exits, however long that is.
+      const finished = withMcpProcess(server, options, (executable, args, launch) => new Promise((release, refuse) => {
+        let child;
+        try {
+          child = spawn(executable, args, { cwd: launch.cwd, stdio: ['pipe', 'pipe', 'pipe'], env: launch.env, detached: process.platform !== 'win32' });
+        } catch (cause) { refuse(mcpError('MCP_SPAWN_ERROR', /** @type {Error} */ (cause)?.message || 'MCP spawn failed.')); return; }
+        trackMcpChild(child);
+        attachStdio(session, child, async () => { await killChildGroup(child); release(undefined); });
+        const { transport } = session;
+        if (transport) session.transport = { send: transport.send, close: async () => { await transport.close(); await finished.catch(() => {}); } };
+        resolve(undefined);
+      }));
+      finished.catch(reject);
+    });
+    onLocalStart();
+    policySignal?.addEventListener('abort', () => { void session.close(); }, { once: true });
+    if (policySignal?.aborted) await session.close();
+  }
+  try {
+    await session.initialize({ timeoutMs, signal });
+    return session;
+  } catch (cause) {
+    await session.close();
+    const failure = /** @type {any} */ (cause);
+    if (failure.code === 'MCP_REMOTE_ERROR') throw mcpError('MCP_INIT_ERROR', failure.message);
+    if (failure.code === 'MCP_TIMEOUT') throw mcpError('MCP_TIMEOUT', 'Timed out waiting for MCP initialize response. A cold package download can take longer; try again.');
+    throw failure;
+  }
+}
+
+/** @param {any} cause */
+const failureOf = cause => ({ ok: false, error: {
+  code: cause?.code === 'MCP_REMOTE_ERROR' ? 'MCP_TOOL_ERROR' : cause?.code || 'MCP_SANDBOX_ERROR',
+  message: cause?.message || 'MCP sandbox failed.',
+} });
+
+/**
+ * Connect, list what the server offers, and disconnect.
+ * @param {McpServerConfig} server
+ * @param {number} [timeoutMs]
+ * @param {McpOptions} [opts]
+ * @returns {Promise<{ ok: boolean, serverInfo: any, toolCount: number, tools: string[], toolSchemas: Array<{ name: string, description: string, inputSchema: any }>, resources?: Array<{ uri: string, name: string }>, prompts?: string[], error?: string }>}
+ */
+export async function probeMcpServer(server, timeoutMs = 15000, opts = {}) {
+  let session = null, serverInfo = null;
+  const budget = Math.max(500, Math.min(15000, timeoutMs));
+  let deadline = Date.now() + budget;
+  const left = () => ({ timeoutMs: Math.max(1, deadline - Date.now()), signal: opts.signal || null });
+  try {
+    // Local sandbox setup has its own timeout. Start the shared RPC budget at launch.
+    session = await openMcpSession(server, { ...opts, ...left(), discovery: true }, () => { deadline = Date.now() + budget; });
+    serverInfo = session.serverInfo;
+    const list = await session.listTools(left());
+    const optional = async (/** @type {string} */ capability, /** @type {string} */ method) => {
+      if (!session?.capabilities[capability]) return [];
+      return session.listAll(method, capability, left()).catch(() => []); // Extras never fail a working server.
+    };
+    const resources = await optional('resources', 'resources/list'), prompts = await optional('prompts', 'prompts/list');
+    const toolSchemas = list.slice(0, 120).map(tool => ({
+      name: String(tool.name).trim().slice(0, 160),
+      description: String(tool.description || '').trim().slice(0, 400),
+      inputSchema: boundMcpInputSchema(tool.inputSchema),
+    }));
+    return {
+      ok: true, serverInfo, toolCount: list.length, tools: toolSchemas.map(tool => tool.name), toolSchemas,
+      ...(resources.length ? { resources: resources.filter(item => typeof item?.uri === 'string').slice(0, 40).map(item => ({ uri: item.uri.slice(0, 500), name: String(item.name || '').slice(0, 120) })) } : {}),
+      ...(prompts.length ? { prompts: prompts.map(item => String(item?.name || '').slice(0, 120)).filter(Boolean).slice(0, 40) } : {}),
+    };
+  } catch (cause) {
+    const failure = /** @type {any} */ (cause);
+    const error = failure?.code === 'MCP_CANCELLED' ? 'MCP discovery cancelled.'
+      : failure?.code === 'MCP_TIMEOUT' && serverInfo ? 'Timed out waiting for MCP tools/list response.' : failure?.message || 'MCP sandbox failed.';
+    return { ok: false, serverInfo, toolCount: 0, tools: [], toolSchemas: [], error };
+  } finally { await session?.close(); }
+}
+
+/**
+ * One call on its own connection. Tasks use McpPool so servers keep their state.
  * @param {McpServerConfig} server
  * @param {string} toolName
  * @param {Record<string, any>} [toolArgs]
- * @param {{ timeoutMs?: number, signal?: AbortSignal | null, privacy?: any, writablePaths?: string[], task?: any }} [opts]
- * @returns {Promise<{ ok: boolean, content?: string, isError?: boolean, truncated?: boolean, error?: { code: string, message: string } }>}
+ * @param {McpOptions} [opts]
+ * @returns {Promise<{ ok: boolean, content?: string, images?: Array<{ dataUrl: string, mediaType: string }>, isError?: boolean, truncated?: boolean, error?: { code: string, message: string } }>}
  */
-export async function callMcpServerTool(server, toolName, toolArgs = {}, { timeoutMs = 15000, signal = null, privacy = null, writablePaths = [], task = null } = {}) {
-  const baseCmd = normalizeMcpCommandBase(server?.command);
-  if (!baseCmd || !ALLOWED_COMMANDS.has(baseCmd)) {
-    return { ok: false, error: { code: 'MCP_INVALID_COMMAND', message: `Unsupported MCP command "${baseCmd || server?.command}".` } };
-  }
-  if (networkLocked(privacy) && !isMcpServerLocalOnlySafe(server)) {
-    return { ok: false, error: { code: 'LOCAL_ONLY_BLOCKED', message: `Blocked by Local-Only Airgap: MCP server "${server?.name || baseCmd}" is not verified local-only safe.` } };
-  }
-  if (!toolName || typeof toolName !== 'string' || toolName.length > 160) {
-    return { ok: false, error: { code: 'INVALID_TOOL', message: 'MCP toolName must be a nonempty string.' } };
-  }
-  if (signal?.aborted) {
-    return { ok: false, error: { code: 'MCP_CANCELLED', message: 'MCP tool call cancelled before dispatch.' } };
-  }
-  return withMcpProcess(server, { privacy, task, signal, timeoutMs, writablePaths }, (executable, args, options) => new Promise((resolve) => {
-    let settled = false;
-    let buffer = '';
-    const decoder = new StringDecoder('utf8');
-    let child;
-    try {
-      child = spawn(executable, args, {
-        cwd: options.cwd,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: options.env,
-        detached: process.platform !== 'win32',
-      });
-    } catch (err) {
-      resolve({ ok: false, error: { code: 'MCP_SPAWN_ERROR', message: err?.message || 'MCP spawn failed.' } });
-      return;
-    }
-    trackMcpChild(child);
-    child.stderr?.resume();
-    child.stdin?.on('error', () => {});
-    const onAbort = () => finish({ ok: false, error: { code: 'MCP_CANCELLED', message: 'MCP tool call cancelled.' } });
-    /** @param {any} result */
-    const finish = (result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      killChildGroup(child).then(() => resolve(result));
-    };
-    const timer = setTimeout(() => {
-      finish({ ok: false, error: { code: 'MCP_TIMEOUT', message: `MCP tool "${toolName}" timed out after ${timeoutMs}ms.` } });
-    }, Math.max(1000, Math.min(60000, timeoutMs)));
-    signal?.addEventListener('abort', onAbort, { once: true });
-    if (signal?.aborted) onAbort();
+export async function callMcpServerTool(server, toolName, toolArgs = {}, opts = {}) {
+  const pool = new McpPool();
+  try { return await pool.call(server, toolName, toolArgs, opts); } finally { await pool.closeAll(); }
+}
 
-    child.on('error', (err) => {
-      finish({ ok: false, error: { code: 'MCP_SPAWN_ERROR', message: err.message } });
-    });
-    child.stdout?.on('data', (chunk) => {
-      buffer += decoder.write(chunk);
-      if (buffer.length > MAX_MCP_STDOUT_BUF) {
-        finish({ ok: false, error: { code: 'MCP_STDOUT_OVERFLOW', message: 'MCP server exceeded stdout buffer limit.' } });
-        return;
-      }
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || '';
-      const processLine = (line) => {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('{')) return;
-        try {
-          const msg = JSON.parse(trimmed);
-          if (msg.id === 1) {
-            if (msg.error) {
-              finish({ ok: false, error: { code: 'MCP_INIT_ERROR', message: String(msg.error.message || 'MCP server rejected initialize').slice(0, 1000) } });
-              return;
-            }
-            if (msg.result) {
-              child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
-              child.stdin?.write(JSON.stringify({
-                jsonrpc: '2.0',
-                id: 2,
-                method: 'tools/call',
-                params: { name: toolName, arguments: toolArgs && typeof toolArgs === 'object' ? toolArgs : {} },
-              }) + '\n');
-            }
-          } else if (msg.id === 2) {
-            if (msg.error) {
-              finish({ ok: false, error: { code: 'MCP_TOOL_ERROR', message: String(msg.error.message || 'MCP tool returned an error').slice(0, 1000) } });
-            } else {
-              const res = msg.result || {};
-              const parts = Array.isArray(res.content)
-                ? res.content.map((/** @type {any} */ c) => typeof c?.text === 'string' ? c.text : JSON.stringify(c)).join('\n')
-                : (typeof res === 'string' ? res : JSON.stringify(res));
-              const bounded = String(parts || '').slice(0, 24000);
-              finish({ ok: true, content: bounded, isError: Boolean(res.isError), truncated: String(parts || '').length > bounded.length });
-            }
-          }
-        } catch {}
-      };
-      for (const line of lines) processLine(line);
-    });
-    child.on('close', (code) => {
-      buffer += decoder.end();
-      if (!settled && buffer.trim().startsWith('{')) {
-        try {
-          const msg = JSON.parse(buffer.trim());
-          if (msg.id === 2) {
-            if (msg.error) finish({ ok: false, error: { code: 'MCP_TOOL_ERROR', message: String(msg.error.message || 'MCP tool returned an error').slice(0, 1000) } });
-            else {
-              const res = msg.result || {};
-              const parts = Array.isArray(res.content)
-                ? res.content.map((/** @type {any} */ c) => typeof c?.text === 'string' ? c.text : JSON.stringify(c)).join('\n')
-                : (typeof res === 'string' ? res : JSON.stringify(res));
-              finish({ ok: true, content: String(parts || '').slice(0, 24000), isError: Boolean(res.isError), truncated: String(parts || '').length > 24000 });
-            }
-          }
-        } catch {}
-      }
-      if (!settled) {
-        finish({ ok: false, error: { code: 'MCP_EXITED', message: `MCP server exited with code ${code ?? 'unknown'} before returning a tool result.` } });
-      }
-    });
+const IDLE_MS = 5 * 60 * 1000, MAX_SESSIONS = 8;
+// After these, the connection's state is unknown. A fresh one is safer.
+const POISONED = new Set(['MCP_TIMEOUT', 'MCP_CANCELLED', 'MCP_STDOUT_OVERFLOW', 'MCP_BAD_RESPONSE']);
+
+/**
+ * Keeps one connection per task and server, so browsers stay open and
+ * in-memory state survives between calls. A session never outlives the access
+ * it was opened with: any change to folders, network, credentials or
+ * configuration opens a new one, and privacy changes close them all.
+ */
+/** Stop waiting when this caller is cancelled. @param {Promise<any>} work @param {AbortSignal | null | undefined} signal */
+async function untilAborted(work, signal) {
+  if (!signal) return work;
+  let onAbort = () => {};
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(mcpError('MCP_CANCELLED', 'MCP request cancelled.'));
+    if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try { return await Promise.race([work, aborted]); } finally { signal.removeEventListener('abort', onAbort); }
+}
+
+export class McpPool {
+  constructor({ idleMs = IDLE_MS, maxSessions = MAX_SESSIONS } = {}) {
+    this.idleMs = idleMs;
+    this.maxSessions = maxSessions;
+    /** @type {Map<string, any>} One entry per task, server and access; stored before it opens so parallel calls share it. */
+    this.entries = new Map();
+  }
+  /** @param {McpServerConfig} server @param {McpOptions} options */
+  static fingerprint(server, { task = null, writablePaths = [], privacy = null }) {
+    return createHash('sha256').update(JSON.stringify([
+      server.command, server.args, server.url, server.headers, server.env, networkLocked(privacy), writablePaths,
+      task && [task.workspace, task.workspaceMode, task.workspaceIdentity, task.planMode, task.execution, task.extraDirectories],
+    ])).digest('hex');
+  }
+  /**
+   * @param {McpServerConfig} server @param {string} toolName @param {any} [toolArgs] @param {McpOptions} [options]
+   * @returns {Promise<any>}
+   */
+  async call(server, toolName, toolArgs = {}, options = {}) {
+    const timeoutMs = Math.max(1000, Math.min(60000, options.timeoutMs || 15000));
     try {
-      child.stdin?.write(JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2024-11-05',
-          capabilities: {},
-          clientInfo: { name: 'G0DM0D3', version: APP_VERSION },
-        },
-      }) + '\n');
-    } catch (err) {
-      finish({ ok: false, error: { code: 'MCP_WRITE_ERROR', message: /** @type {Error} */ (err).message } });
+      if (!toolName || typeof toolName !== 'string' || toolName.length > 160) throw mcpError('INVALID_TOOL', 'MCP toolName must be a nonempty string.');
+      assertMcpAllowed(server, options.privacy);
+      if (options.signal?.aborted) throw mcpError('MCP_CANCELLED', 'MCP tool call cancelled before dispatch.');
+      if (server.url) {
+        const body = JSON.stringify(toolArgs ?? {}), own = new Set(Object.values(server.env || {}));
+        for (const secret of options.extraSecrets || []) {
+          if (typeof secret === 'string' && secret.length >= 8 && !own.has(secret) && body.includes(secret)) throw mcpError('MCP_SECRET_BLOCKED', 'Blocked: these arguments contain a saved credential that does not belong to this MCP server.');
+        }
+      }
+      for (let attempt = 0; ; attempt++) {
+        const entry = await this.acquire(server, { ...options, timeoutMs });
+        try {
+          return await entry.session.call(toolName, toolArgs, { timeoutMs, signal: options.signal || null });
+        } catch (cause) {
+          const code = /** @type {any} */ (cause)?.code;
+          if (POISONED.has(code) || entry.session.closed) await this.drop(entry);
+          // Only a refusal that proves the call never ran may be sent again.
+          if (code === 'MCP_SESSION_EXPIRED' && attempt === 0) continue;
+          throw cause;
+        } finally { this.release(entry); }
+      }
+    } catch (cause) { return failureOf(cause); }
+  }
+  /** The caller owns one `busy` count and must release it. @param {McpServerConfig} server @param {McpOptions} options */
+  async acquire(server, options) {
+    const taskId = options.taskId || options.task?.id || '', fingerprint = McpPool.fingerprint(server, options);
+    const key = `${taskId}\0${server.name}\0${fingerprint}`;
+    // Access or settings changed: end the old connection, or let its running call finish first.
+    for (const old of [...this.entries.values()]) if (old.taskId === taskId && old.name === server.name && old.key !== key) {
+      if (old.busy) old.stale = true; else await this.drop(old);
     }
-  })).catch(err => ({ ok: false, error: { code: err?.code || 'MCP_SANDBOX_ERROR', message: err?.message || 'MCP sandbox failed.' } }));
+    let entry = this.entries.get(key);
+    if (entry && !entry.session?.closed) {
+      clearTimeout(entry.timer);
+      entry.stale = false;
+      this.entries.delete(key); this.entries.set(key, entry); // Most recently used goes last.
+    } else {
+      // A policy abort marks the session closed before its sandbox releases the workspace.
+      if (entry) { await this.drop(entry); return this.acquire(server, options); }
+      if (this.entries.size >= this.maxSessions) {
+        const idle = [...this.entries.values()].find(item => !item.busy);
+        if (!idle) throw mcpError('MCP_BUSY', 'Too many MCP servers are in use. Try again when one finishes.');
+        await this.drop(idle);
+        return this.acquire(server, options);
+      }
+      // Opening belongs to the pool, not to whichever call came first: cancelling one call must not fail the others.
+      const opening = new AbortController();
+      entry = { key, taskId, name: server.name, busy: 0, stale: false, session: null, opening, timer: null };
+      entry.ready = openMcpSession(server, { ...options, signal: opening.signal }).then(session => { entry.session = session; });
+      entry.ready.catch(() => { if (this.entries.get(key) === entry) this.entries.delete(key); });
+      this.entries.set(key, entry);
+    }
+    entry.busy++;
+    try {
+      await untilAborted(entry.ready, options.signal);
+      return entry;
+    } catch (cause) { this.release(entry); throw cause; }
+  }
+  /** @param {any} entry */
+  release(entry) {
+    entry.busy--;
+    clearTimeout(entry.timer);
+    if (entry.busy || this.entries.get(entry.key) !== entry) return;
+    if (entry.stale) { void this.drop(entry); return; }
+    entry.timer = setTimeout(() => { void this.drop(entry); }, this.idleMs);
+    entry.timer.unref?.();
+  }
+  /** Also ends a connection that is still opening. @param {any} entry */
+  async drop(entry) {
+    clearTimeout(entry.timer);
+    if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
+    entry.opening.abort();
+    await entry.ready.catch(() => {});
+    await entry.session?.close();
+  }
+  /** @param {(entry: any) => boolean} matches */
+  async closeWhere(matches) { await Promise.all([...this.entries.values()].filter(matches).map(entry => this.drop(entry))); }
+  /** @param {string} taskId */
+  closeTask(taskId) { return this.closeWhere(entry => entry.taskId === taskId); }
+  /** @param {string} name */
+  closeServer(name) { return this.closeWhere(entry => entry.name === name); }
+  closeAll() { return this.closeWhere(() => true); }
 }

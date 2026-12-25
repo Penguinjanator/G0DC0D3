@@ -16,7 +16,7 @@ const key = 'synthetic-connection-never-in-child';
 const keychain = { read: async name => ['venice','openrouter'].includes(name) ? { key: key + name, models: ['fixture'] } : null,
   write: async () => {}, delete: async () => {} };
 const privacy = { zdrRouting: true, redactOutboundSecrets: true };
-const execution = { enabled: true, network: true, timeoutMs: 30000 };
+const execution = { enabled: true, network: true, projectApi: true, timeoutMs: 30000 };
 const task = { id: 'chat-a', execution };
 const approve = (access, t, name) => access.prepareGrant(t, { ...access.request(t, name, privacy), args: { connection: name } }, privacy)();
 async function fixture(t) {
@@ -162,6 +162,87 @@ test('agent discovers a saved connection, requests approval in the UI and loses 
   assert.equal(hits,2);
 });
 
+test('process.start supports approved project connections, redacts tokens, and closes proxy on stop/revoke', { skip: !isSandboxSupportedPlatform(), timeout: 90000 }, async t => {
+  const { ProcessDaemonPool } = await import('../src/process-daemons.mjs');
+  const daemons = new ProcessDaemonPool();
+  t.after(() => daemons.closeAll());
+  const { workspace } = await fixture(t);
+  const calls = [];
+  const settings = await createProviderSettings(new Map(), keychain, {
+    fetchImpl: async (url, options) => {
+      calls.push({ url, auth: options.headers.authorization, body: JSON.parse(options.body) });
+      return Response.json({ choices: [{ message: { content: 'daemon-ok' } }] });
+    },
+  });
+  const access = settings.projectConnections;
+  const current = { ...task, workspace, objective: 'Start server with Venice', constraints: [], checks: [], policy: { maxAttempts: 3 }, calls: 0, recoveries: 0, contractVersion: 1 };
+
+  // Context builder advertises connection on process.start when network is enabled and omits when offline
+  const onlineCtx = buildContext({ task: current, history: [], files: [], snapshotHash: 'abc', projectConnections: access.list(current, privacy, { includeOffline: true }) });
+  const startToolOnline = onlineCtx.tools.find(tool => tool.name === 'process.start');
+  assert.deepEqual(startToolOnline?.parameters?.properties?.connection?.enum, ['venice', 'openrouter']);
+  const offlineTask = { ...current, execution: { ...current.execution, network: false } };
+  const offlineCtx = buildContext({ task: offlineTask, history: [], files: [], snapshotHash: 'abc', projectConnections: access.list(offlineTask, privacy, { includeOffline: true }) });
+  const startToolOffline = offlineCtx.tools.find(tool => tool.name === 'process.start');
+  assert.equal(startToolOffline?.parameters?.properties?.connection, undefined);
+
+  await writeFile(join(workspace, 'daemon_client.cjs'), `
+    const token = process.env.VENICE_API_KEY, base = process.env.VENICE_BASE_URL;
+    console.log('TOKEN=' + token);
+    console.log('BASE=' + base);
+    (async () => {
+      const res = await fetch(base + '/chat/completions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'qwen3-next-80b', messages: [{ role: 'user', content: 'ping' }] }),
+      });
+      console.log('STATUS=' + res.status);
+      console.log('BODY=' + await res.text());
+      setInterval(() => {}, 10000);
+    })().catch(e => { console.error(e.message); process.exit(1); });
+  `);
+
+  await assert.rejects(access.acquire(current, 'venice', { outbound: { privacy } }), { code: 'PROJECT_ACCESS_REQUIRED' });
+  approve(access, current, 'venice');
+  const proxy = await access.acquire(current, 'venice', { outbound: { privacy } });
+  const started = await daemons.start(current, { command: 'node daemon_client.cjs', waitMs: 1200 }, {
+    privacy,
+    processEnv: proxy.processEnv,
+    redactTokens: [proxy.token],
+    onCleanup: proxy.close,
+  });
+  assert.equal(started.ok, true);
+  assert.equal(started.running, true);
+  assert.ok(!started.stdout.includes(proxy.token), 'temporary token must be redacted from process.start stdout');
+  assert.ok(!started.stdout.includes(key), 'real key must never appear in stdout');
+  // A started daemon may still be waiting for its first response.
+  const readLogs = () => daemons.logs(current.id, { processId: started.processId });
+  let logs = readLogs();
+  const deadline = Date.now() + 10000;
+  while (logs.running && !logs.stdout.includes('BODY=') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    logs = readLogs();
+  }
+  assert.match(logs.stdout, /STATUS=200/);
+  assert.match(logs.stdout, /daemon-ok/);
+  assert.ok(!logs.stdout.includes(key), 'real key must never appear in process.logs');
+  assert.ok(!logs.stdout.includes(proxy.token), 'temporary token must be redacted from process.logs');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.venice.ai/api/v1/chat/completions');
+  assert.equal(calls[0].auth, 'Bearer ' + key + 'venice');
+
+  // Stopping the daemon immediately closes its loopback proxy
+  const base = proxy.processEnv.VENICE_BASE_URL;
+  await daemons.stop(current.id, { processId: started.processId });
+  await assert.rejects(fetch(base + '/chat/completions'));
+
+  // Revoking access immediately closes an active daemon's loopback proxy
+  const proxy2 = await access.acquire(current, 'venice', { outbound: { privacy } });
+  const base2 = proxy2.processEnv.VENICE_BASE_URL;
+  access.revoke(current.id, 'venice');
+  await assert.rejects(fetch(base2 + '/chat/completions'));
+});
+
 test('revocation aborts a pending project request and blocks reuse', {skip:!isSandboxSupportedPlatform(),timeout:45000}, async t => {
   const { workspace } = await fixture(t);
   const started = Promise.withResolvers();
@@ -248,4 +329,47 @@ test('saved projectConnections surface in Environment, compact context, taskCont
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://api.venice.ai/api/v1/chat/completions');
   assert.deepEqual(calls[0].body.venice_parameters, { include_venice_system_prompt: false });
+});
+
+test('projectConnections supports GET /v1/models readiness probes and env-configured VENICE_API_KEY', { skip: !isSandboxSupportedPlatform(), timeout: 60000 }, async t => {
+  const { workspace } = await fixture(t);
+  const prevEnv = process.env.VENICE_API_KEY;
+  process.env.VENICE_API_KEY = 'env-venice-secret-999';
+  t.after(() => {
+    if (prevEnv === undefined) delete process.env.VENICE_API_KEY;
+    else process.env.VENICE_API_KEY = prevEnv;
+  });
+  const emptyKeychain = { async read() { return null; }, async write() {}, async remove() {} };
+  const settings = await createProviderSettings(new Map(), emptyKeychain, {
+    fetchImpl: async (url, options) => {
+      if (url.endsWith('/models') && options.method === 'GET') {
+        assert.equal(options.headers.authorization, 'Bearer env-venice-secret-999');
+        return Response.json({ data: [{ id: 'venice-uncensored-1-2' }] });
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 });
+    },
+  });
+  const access = settings.projectConnections;
+  const current = { ...task, workspace };
+  assert.ok(access.list(current, privacy).some(c => c.name === 'venice'));
+  approve(access, current, 'venice');
+  await writeFile(join(workspace, 'models_probe.cjs'), `
+    fetch(process.env.VENICE_BASE_URL + '/models', { headers: { authorization: 'Bearer ' + process.env.VENICE_API_KEY } })
+      .then(r => r.json()).then(d => console.log(JSON.stringify(d))).catch(e => { console.error(e.message); process.exitCode = 1; });
+  `);
+  const res = await access.run(current, { command: 'node models_probe.cjs', connection: 'venice' }, { outbound: { privacy } });
+  assert.equal(res.exitCode, 0, res.stderr);
+  assert.deepEqual(JSON.parse(res.stdout.trim()), { data: [{ id: 'venice-uncensored-1-2' }] });
+});
+
+test('projectApi toggle defaults to off, hiding projectConnections from agent prompt and blocking requests until enabled', async t => {
+  const { workspace } = await fixture(t);
+  const settings = await createProviderSettings(new Map(), keychain);
+  const access = settings.projectConnections;
+  const offTask = { id: 'chat-off', workspace, execution: { enabled: true, network: true, timeoutMs: 30000 } };
+  // UI list (includeOffline: true) still detects saved connections so Privacy modal can render the toggle
+  assert.ok(access.list(offTask, privacy, { includeOffline: true }).some(c => c.name === 'venice'));
+  // Active runtime list & request are disabled while projectApi is off
+  assert.deepEqual(access.list(offTask, privacy), []);
+  assert.equal(access.request(offTask, 'venice', privacy), null);
 });

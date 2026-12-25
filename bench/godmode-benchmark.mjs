@@ -12,7 +12,6 @@ import { runCommand } from '../src/runner.mjs';
 import { createApp } from '../src/server.mjs';
 import { turnFinished } from '../src/runtime-helpers.mjs';
 import { missingDeliverables, scoreGrade, ungraded } from './grade.mjs';
-import { nativeKeychain } from '../src/provider-settings.mjs';
 
 
 
@@ -83,14 +82,12 @@ async function createClient({ url, savedConnections }) {
     finally { await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 3 }); }
   };
   try {
-    let keychain;
     if (savedConnections) {
       await seedEphemeralConfig(tmpDir);
-      const appBin = path.resolve('dist/G0DM0D3.app/Contents/MacOS/G0DM0D3');
-      try { await fs.access(appBin); keychain = nativeKeychain(appBin); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      // The app's keychain helper answers only the app itself, by design.
+      if (process.platform === 'darwin') console.warn('Keys saved in the macOS app are not available here. Set them in the environment, or use the live coding benchmark in the app.');
     }
-    app = await createApp({ dataDir: tmpDir, auth: true, startScheduler: false, keychain });
+    app = await createApp({ dataDir: tmpDir, auth: true, startScheduler: false });
     const baseUrl = await app.listen(0);
     const session = new URL(app.accessUrl).hash.replace(/^#session=/, '');
     return { api: apiAt(baseUrl, session), close };

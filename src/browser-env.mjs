@@ -361,6 +361,12 @@ export async function assertBrowserUrlDnsAllowed(rawUrl, outboundOpts = {}) {
   return safeUrl;
 }
 
+// URLs may contain credentials, private paths and sign-in parameters.
+function browserOrigin(raw) {
+  const url = URL.parse(raw);
+  return url && ['http:', 'https:'].includes(url.protocol) ? url.origin : null;
+}
+
 export class CdpSession {
   constructor({ taskId, binaryPath, viewport = { width: 1280, height: 800 }, headless = true, profileDir = null, onEvent = null, onUnexpectedExit = null, getOutboundOptions = null }) {
     this.taskId = taskId;
@@ -389,6 +395,7 @@ export class CdpSession {
     this.screencastActive = false;
     this.screencastDesired = false;
     this.lastAction = null;
+    this.actionSeq = 0;
     this.lastUrl = 'about:blank';
     this.lastTitle = '';
     this.lastUsedAt = Date.now();
@@ -407,6 +414,14 @@ export class CdpSession {
 
   touch() { this.lastUsedAt = Date.now(); }
 
+  // An action is reported when it starts and again when the page settles.
+  // Both reports share one id, so two real clicks stay two entries.
+  _reportAction(details, finished = false) {
+    const continues = finished && this.lastAction?.pending && this.lastAction.action === details.action;
+    const id = continues ? this.lastAction.id : ++this.actionSeq;
+    this.lastAction = { ...details, id, pending: !finished, time: Date.now() };
+    this._emit({ type: 'browser.activity', active: true, ...this.lastAction, actionId: id });
+  }
   _emit(evt) {
     if (!this.onEvent) return;
     try { this.onEvent({ taskId: this.taskId, headless: this.headless, viewport: this.viewport, ...evt }); } catch {}
@@ -966,8 +981,7 @@ export class CdpSession {
       }
     }
     this.activeOutboundOpts = outboundOpts || {};
-    this.lastAction = { action: 'navigate', label: safeUrl, x: null, y: null, url: safeUrl, time: Date.now() };
-    this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+    this._reportAction({ action: 'navigate', label: safeUrl, x: null, y: null, url: safeUrl });
     this.lastBlockedNavError = null;
     const targetIsLoopback = isLoopbackHost(new URL(safeUrl).hostname);
     this.explicitLoopbackNavPending = targetIsLoopback;
@@ -1012,8 +1026,7 @@ export class CdpSession {
       throw blocked;
     }
     const snap = await this.observeAfterAction(outboundOpts, assertActive);
-    this.lastAction = { action: 'navigate', label: snap.title || snap.url, x: null, y: null, url: snap.url, title: snap.title, time: Date.now() };
-    this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+    this._reportAction({ action: 'navigate', label: snap.title || snap.url, x: null, y: null, url: snap.url, title: snap.title }, true);
     return { ok: true, ...snap };
   }
 
@@ -1060,15 +1073,14 @@ export class CdpSession {
       return await this._actInner(args, outboundOpts, { assertActive });
     } catch (err) {
       if (err?.code === 'BROWSER_ELEMENT_NOT_FOUND' && !this.closed && !this.disconnected) {
-        try {
-          const fresh = await this.snapshot(outboundOpts);
-          const refs = (fresh?.elements || []).slice(0, 12)
-            .map(el => `${el.ref} [${el.role || el.tag || 'el'}] ${JSON.stringify(String(el.text || el.name || el.placeholder || '').slice(0, 40))}`)
-            .join(', ');
-          if (refs) {
-            err.message = `${err.message} Fresh snapshot on ${fresh.url || this.lastUrl || 'page'}: ${refs}`;
-          }
-        } catch {}
+        assertActive();
+        const fresh = await this.snapshot().catch(() => null);
+        assertActive();
+        const refs = (fresh?.elements || []).slice(0, 12).map(el => {
+          const label = ['input', 'textarea', 'select'].includes(el.tag) ? el.name : el.text || el.name || el.placeholder;
+          return `${el.ref} [${el.role || el.tag || 'el'}] ${JSON.stringify(String(label || '').slice(0, 40))}`;
+        }).join(', ');
+        if (refs) err.message += ` Fresh snapshot on ${browserOrigin(fresh.url) || 'page'}: ${refs}`;
       }
       throw err;
     }
@@ -1136,8 +1148,7 @@ export class CdpSession {
       if (action === 'click' && pt.nonSubmitButton) dialogBeforeClick = this.dialogOpen;
       assertActive();
       actPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
-      this.lastAction = { action, label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle, time: Date.now() };
-      this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+      this._reportAction({ action, label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle });
       await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
       assertActive();
       if (action === 'click' || action === 'double_click') {
@@ -1154,8 +1165,7 @@ export class CdpSession {
         const pt = await this.resolveTargetPoint({ ...args, focus: true });
         assertActive();
         actPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
-        this.lastAction = { action: 'type', label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle, time: Date.now() };
-        this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+        this._reportAction({ action: 'type', label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle });
         await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
         assertActive();
         await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
@@ -1224,8 +1234,7 @@ export class CdpSession {
       throw blocked;
     }
     const snap = await this.observeAfterAction(outboundOpts, assertActive);
-    this.lastAction = { action, label: actLabel, x: actPt?.x ?? null, y: actPt?.y ?? null, url: snap.url, title: snap.title, time: Date.now() };
-    this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
+    this._reportAction({ action, label: actLabel, x: actPt?.x ?? null, y: actPt?.y ?? null, url: snap.url, title: snap.title }, true);
     const dialogChanged = typeof dialogBeforeClick === 'boolean' && typeof snap.dialogOpen === 'boolean' && snap.dialogOpen !== dialogBeforeClick;
     return { ok: true, action, ...snap, ...(dialogChanged ? { dialogChanged: true } : {}) };
   }
@@ -1492,6 +1501,12 @@ export class BrowserPool {
       };
     }
     return null;
+  }
+
+  agentOrigin(taskId) {
+    if (this.takeoverGates.get(taskId)?.active) return null;
+    const session = this.sessions.get(taskId);
+    return this._isLive(session) ? browserOrigin(session.lastUrl) : null;
   }
 
   getStatus(taskId) {

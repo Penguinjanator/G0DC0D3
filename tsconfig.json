@@ -68,6 +68,6 @@
     "src/recall-time.mjs",
     "bench/grade.mjs",
     "bench/reliability.mjs",
-    "bin/g0d.mjs"
+    "bin/godmode.mjs"
   ]
 }

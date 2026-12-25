@@ -51,6 +51,8 @@ test('v0.3.1 Phase 1 Declutter: Settings consolidation, aliases, unified catalog
   assert.ok(indexHtml.includes('class="sidebar-utility-strip"'));
   for (const id of ['theme-toggle', 'overseer-toggle', 'loops-sidebar-btn', 'about-open', 'settings-open']) {
     assert.ok(indexHtml.includes(`id="${id}"`), `Sidebar control #${id} must remain in DOM`);
+    const tag = indexHtml.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0] || '';
+    assert.doesNotMatch(tag, /class="[^"]*\bhidden\b|\shidden[\s>]/, `Sidebar control #${id} must stay reachable, not just present`);
   }
 
   // Zero inline style= attributes in newly touched HTML/JS templates
