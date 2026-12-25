@@ -73,6 +73,7 @@ Hover above the message box in a new chat and choose **✦ Customize** to pick y
 [Download a prebuilt release](https://github.com/elder-plinius/G0DC0D3/releases/latest) or build from source with **Node.js 22.13+** and **Git**. No `npm install` needed.
 
 **macOS 12+** *(native Hardened Runtime app + Seatbelt sandbox; requires Xcode CLT)*:
+
 ```sh
 git clone https://github.com/elder-plinius/G0DC0D3.git
 cd G0DC0D3
@@ -81,6 +82,7 @@ open "dist/G0DM0D3.app"
 ```
 
 **Linux** *(local web UI + CLI + `bubblewrap` sandbox)*:
+
 ```sh
 sudo apt install bubblewrap libsecret-tools   # or dnf/pacman equivalent
 git clone https://github.com/elder-plinius/G0DC0D3.git

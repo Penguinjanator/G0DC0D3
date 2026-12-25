@@ -136,7 +136,9 @@ test('agent discovers a saved connection, requests approval in the UI and loses 
   assert.throws(()=>rt.resolveApproval(id,{approvalId:approval.id,argsHash:approval.argsHash,decision:'once'}),{code:'INVALID_APPROVAL'});
   const read=async expression=>JSON.parse((await pool.evaluate(sid,{expression:'JSON.stringify('+expression+')'})).result);
   await pool.open(sid,{url:await app.listen(0),viewport:{width:1100,height:800}});
-  await waitFor(()=>read('!!window.G0DApp && !refreshing'),'ready');
+  // Background polling may already be refreshing again after the first task list renders.
+  await waitFor(() => read(`document.readyState === 'complete' && !!window.G0DApp &&
+    state.tasks.some(task => task.id === '${id}')`), 'project task in the connected workspace', 20000);
   await read(`(selectTask('${id}'),true)`);
   await waitFor(()=>read("$('#approval-once').offsetWidth && $('#approval-once').textContent==='Allow for this chat'"),'project approval');
   assert.match(await read("$('#approval-reason').textContent"),/Venice.*credits/);
