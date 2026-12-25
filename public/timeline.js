@@ -205,12 +205,31 @@ function formatCompactBytes(bytes) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const _opArgsMapCache = new WeakMap();
+function lookupOperationArgs(data) {
+  if (data?.args && typeof data.args === 'object' && Object.keys(data.args).length > 0) return data.args;
+  const opId = data?.operationId;
+  const ops = typeof selectedData !== 'undefined' && Array.isArray(selectedData?.operations) ? selectedData.operations : null;
+  if (!opId || !ops) return data?.args && typeof data.args === 'object' ? data.args : {};
+  let map = _opArgsMapCache.get(ops);
+  if (!map) {
+    map = new Map();
+    for (const op of ops) {
+      if (op?.id && op.args && typeof op.args === 'object') map.set(op.id, op.args);
+    }
+    _opArgsMapCache.set(ops, map);
+  }
+  return map.get(opId) || {};
+}
+
 function humanizeToolStep(event) {
   const data = event?.data || {};
   const isErr = event?.type === 'tool.failed' || event?.type === 'model.error' || data?.ok === false || data?.status === 'failed' || data?.result?.ok === false;
   const isRun = event?.type?.endsWith('.started');
   const name = String(data.name || '');
-  const args = data.args && typeof data.args === 'object' ? data.args : {};
+  const args = typeof lookupOperationArgs === 'function'
+    ? lookupOperationArgs(data)
+    : (data.args && typeof data.args === 'object' ? data.args : {});
   const res = data.result && typeof data.result === 'object' ? data.result : {};
   const durMs = Number(data.durationMs || res.durationMs || 0);
   const durBadge = durMs >= 1000 ? `${(durMs / 1000).toFixed(1)}s` : '';
@@ -932,7 +951,7 @@ function renderTimeline(events, total, task) {
       : task.status === 'verifying'
         ? 'Verifying changes & tests'
         : streamToolName
-          ? toolPhaseLabel(streamToolName).replace(/…$/, '')
+          ? toolPhaseLabel(streamToolName, streamToolArgs).replace(/…$/, '')
           : streamTaskId === task.id && typeof streamDraftTool === 'object' && streamDraftTool?.name
             ? (typeof formatDraftToolPhase === 'function' ? formatDraftToolPhase(streamDraftTool) : `Preparing ${streamDraftTool.name}`)
             : streamTaskId === task.id && streamText
@@ -942,7 +961,7 @@ function renderTimeline(events, total, task) {
               : recent?.type === 'routing.auto_continued'
                 ? 'Continuing output'
                 : recent?.type === 'tool.started'
-                  ? toolPhaseLabel(recent.data?.name || 'tool').replace(/…$/, '')
+                  ? toolPhaseLabel(recent.data?.name || 'tool', lookupOperationArgs(recent.data)).replace(/…$/, '')
                   : task.status === 'recovering'
                     ? `Recovering${activeProvLabel ? ` · ${activeProvLabel}` : ''}`
                     : 'Thinking';
