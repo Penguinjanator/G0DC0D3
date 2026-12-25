@@ -215,10 +215,17 @@ test('process.start supports approved project connections, redacts tokens, and c
   assert.equal(started.running, true);
   assert.ok(!started.stdout.includes(proxy.token), 'temporary token must be redacted from process.start stdout');
   assert.ok(!started.stdout.includes(key), 'real key must never appear in stdout');
-  assert.match(started.stdout, /STATUS=200/);
-  assert.match(started.stdout, /daemon-ok/);
-
-  const logs = daemons.logs(current.id, { processId: started.processId });
+  // A started daemon may still be waiting for its first response.
+  const readLogs = () => daemons.logs(current.id, { processId: started.processId });
+  let logs = readLogs();
+  const deadline = Date.now() + 10000;
+  while (logs.running && !logs.stdout.includes('BODY=') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    logs = readLogs();
+  }
+  assert.match(logs.stdout, /STATUS=200/);
+  assert.match(logs.stdout, /daemon-ok/);
+  assert.ok(!logs.stdout.includes(key), 'real key must never appear in process.logs');
   assert.ok(!logs.stdout.includes(proxy.token), 'temporary token must be redacted from process.logs');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://api.venice.ai/api/v1/chat/completions');

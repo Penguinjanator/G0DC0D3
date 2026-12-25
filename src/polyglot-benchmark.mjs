@@ -206,12 +206,18 @@ async function runWithGrader(python, { dir, provider, exercises, limit = Infinit
   await save('checking', { current: '' });
 
   // Prove the grader works here before spending anything: reference answers pass, empty stubs fail.
-  const expected = new Map();
+  const expected = new Map(), verified = new Map();
   for (const item of chosen) {
     if (signal?.aborted) { await save('stopped', { stoppedBecause: 'Stopped by you.' }); return report; }
+    if (report.results.some((/** @type {any} */ row) => row.id === item.id)) continue;
+    // Only identical reference files, stubs and tests can share a preflight in
+    // this run. Every model attempt still gets its own fresh sandbox.
+    const inputs = JSON.stringify([item.example, item.solution, item.test]);
+    if (verified.has(inputs)) { expected.set(item.id, verified.get(inputs)); continue; }
     const good = item.example.length ? await gradeSolution(python, item, item.example, { signal }) : { passed: false, ran: 0, output: 'no reference answer' };
     const empty = await gradeSolution(python, item, item.solution, { signal, expected: good.ran });
     if (!good.passed || empty.passed) throw new Error(`The grader does not work on this computer (${item.id}), so nothing was run or charged. Python 3 is required. ${good.output.trim().split('\n').at(-1) || ''}`.trim());
+    verified.set(inputs, good.ran);
     expected.set(item.id, good.ran);
   }
 
