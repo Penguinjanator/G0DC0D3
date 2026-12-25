@@ -4,7 +4,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { HttpProvider } from './providers.mjs';
 import { localEffortHints } from './provider-reasoning.mjs';
-import { sanitizeDefaultParameters } from './providers-http.mjs';
+import { sanitizeDefaultParameters, extractTextToolCalls, buildPlainTextToolInstruction } from './providers-http.mjs';
 import { networkLocked, isLoopbackUrl, isPrivateLanUrl, privateRoute } from './privacy.mjs';
 
 const MAX_LOCAL_MODELS = 64;
@@ -822,21 +822,30 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
       }
       if (!allowed(id)) throw fault('Reconnect the model or check your routing settings.', 403);
       const signal = AbortSignal.timeout(45000);
-      const probe = async tools => {
+      const pingToolDefs = [{
+        name: 'ping',
+        description: 'Return a test value.',
+        parameters: { type: 'object', properties: { value: { type: 'string', enum: ['OK'] } }, required: ['value'] },
+      }];
+      const probe = async mode => {
         if (entry !== entries.get(id) || !allowed(id)) return { error: 'Connection changed. Refresh and try again.' };
-        const body = { model: entry.model, stream: false, max_tokens: 512, temperature: 0,
-          messages: [{ role: 'user', content: tools ? 'Call the ping tool once with value OK.' : 'Reply with just OK.' }] };
-        if (tools) body.tools = [{ type: 'function', function: { name: 'ping', description: 'Return a test value.',
-          parameters: { type: 'object', properties: { value: { type: 'string', enum: ['OK'] } }, required: ['value'] } } }];
+        const messages = mode === 'text'
+          ? [
+            { role: 'system', content: buildPlainTextToolInstruction(pingToolDefs) },
+            { role: 'user', content: 'Call the ping tool once with value OK.' },
+          ]
+          : [{ role: 'user', content: mode === 'native' ? 'Call the ping tool once with value OK.' : 'Reply with just OK.' }];
+        const body = { model: entry.model, stream: false, max_tokens: 512, temperature: 0, messages };
+        if (mode === 'native') body.tools = [{ type: 'function', function: pingToolDefs[0] }];
         try {
           const res = await fetchImpl(entry.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
             method: 'POST', redirect: 'error', signal, body: JSON.stringify(body),
             headers: { 'content-type': 'application/json', ...(entry.apiKey ? { authorization: 'Bearer ' + entry.apiKey } : {}) },
           });
           if (!res.ok) {
-            await res.body?.cancel?.().catch(() => {});
+            const errText = res.status === 400 ? await res.text().catch(() => '') : (await res.body?.cancel?.().catch(() => {}), '');
             if (res.status === 401 || res.status === 403) return { error: 'Authentication failed. Reconnect the key.' };
-            return { error: `Server returned HTTP ${res.status}. Check the model and server settings.` };
+            return { status: res.status, rawError: errText, error: `Server returned HTTP ${res.status}. Check the model and server settings.` };
           }
           const json = await readCappedJson(res, 64 * 1024);
           const choice = json?.choices?.[0];
@@ -847,21 +856,36 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
           return { error: signal.aborted ? 'Timed out. Load the model and retry.' : 'Cannot reach the server. Check its address and retry.' };
         }
       };
-      const chat = await probe(false);
+      const chat = await probe('chat');
       if (chat.error || !/^ok[.!]?$/i.test(String(chat.message?.content || '').trim())) {
         return { chat: false, tools: null, detail: chat.error || 'Expected a short OK reply. Check the chat template.' };
       }
-      const tool = await probe(true);
-      const calls = tool.message?.tool_calls;
-      const fn = calls?.[0]?.function;
-      let verified = false;
-      if (Array.isArray(calls) && calls.length === 1 && fn?.name === 'ping') {
-        try {
-          const args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : fn.arguments;
-          verified = args?.value === 'OK' && Object.keys(args).length === 1;
-        } catch {}
+      const verifyMessage = (msg) => {
+        const calls = msg?.tool_calls;
+        const fn = calls?.[0]?.function;
+        if (Array.isArray(calls) && calls.length === 1 && fn?.name === 'ping') {
+          try {
+            const args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : fn.arguments;
+            if (args?.value === 'OK' && Object.keys(args).length === 1) return { ok: true, rescued: false };
+          } catch {}
+        }
+        const rescued = extractTextToolCalls(String(msg?.content || ''), null, pingToolDefs);
+        if (rescued.length === 1 && rescued[0].name === 'ping' && rescued[0].args?.value === 'OK' && Object.keys(rescued[0].args || {}).length === 1) {
+          return { ok: true, rescued: true };
+        }
+        return { ok: false, rescued: false };
+      };
+      let tool = await probe('native');
+      let checkResult = verifyMessage(tool.message);
+      if (!checkResult.ok && tool.status === 400 && /(?:does not support tools|not support tool|tools? (?:are |is )?not supported|function calling is not supported)/i.test(tool.rawError || '')) {
+        tool = await probe('text');
+        checkResult = verifyMessage(tool.message);
       }
-      return { chat: true, tools: verified, detail: verified ? '' : tool.error || 'Check tool calling and the chat template.' };
+      return {
+        chat: true,
+        tools: checkResult.ok,
+        detail: checkResult.ok ? (checkResult.rescued ? 'Verified via text tool-call rescue.' : '') : (tool.error || 'Check tool calling and the chat template.'),
+      };
     },
 
     register(input, engineAlive) { return serialize(async () => {
