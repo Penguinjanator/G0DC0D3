@@ -1009,7 +1009,13 @@ export class Broker {
         throw error('INVALID_TOOL', 'Read batch accepts valid read-only tool calls only.');
       }
       if (!allowed.has(call.name)) throw error('PERMISSION_DENIED', 'Tool is not permitted in the current task mode.');
-      validateTool(call.name, call.args);
+      let validationError = null;
+      try {
+        validateTool(call.name, call.args);
+      } catch (cause) {
+        if (cause?.code === 'INVALID_TOOL') validationError = cause;
+        else throw cause;
+      }
       const argsHash = sha256(stableJson(call.args));
       const id = `${taskId}:${call.id}`;
       if (batchSeen.has(id)) {
@@ -1022,7 +1028,7 @@ export class Broker {
       if (existing && (existing.name !== call.name || existing.argsHash !== argsHash)) {
         throw error('OPERATION_ID_COLLISION', 'A tool call ID was reused with different arguments.');
       }
-      const entry = { call, id, argsHash, existing, reused: false, operation: null, result: null };
+      const entry = { call, id, argsHash, existing, reused: false, operation: null, result: null, validationError };
       batchSeen.set(id, { name: call.name, argsHash, entry });
       planned.push(entry);
     }
@@ -1061,6 +1067,7 @@ export class Broker {
     // so parallel duplicate hallucinations (e.g. 6x identical web.fetch) only run once.
     const firstIds = new Map();
     const outcomes = await Promise.all(freshEntries.map(async entry => {
+      if (entry.validationError) return { entry, ok: false, cause: entry.validationError };
       const sig = `${entry.call.name}:${entry.argsHash}`;
       if (firstIds.has(sig)) return { entry, ok: true, result: deduped(firstIds.get(sig)) };
       firstIds.set(sig, entry.call.id);
