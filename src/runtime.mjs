@@ -1436,14 +1436,14 @@ export class Runtime {
       const ensured = this._ensureLiveProviderTask(current);
       const curMax = Number(current.policy?.maxCalls || defaultPolicy.maxCalls);
       let nextPolicy = ensured.policy;
-      if (current.status === 'paused_budget' && current.calls >= curMax) {
+      if ((current.status === 'paused_budget' || explicitBudgetIncrease) && current.calls >= curMax) {
         if (explicitBudgetIncrease) {
           const requestedMax = Number.isInteger(options?.maxCalls)
-            ? Math.min(10000, Math.max(curMax, options.maxCalls))
-            : Math.min(10000, Math.max(curMax, current.calls + 300));
+            ? Math.min(50000, Math.max(curMax, options.maxCalls))
+            : Math.min(50000, Math.max(curMax, current.calls + 1500));
           nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: requestedMax };
         } else if (!current.fixtureId && !current.policy?.explicitMaxCalls) {
-          nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: Math.min(10000, Math.max(curMax, current.calls + 300)) };
+          nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: Math.min(50000, Math.max(curMax, current.calls + 1500)) };
         }
       }
       const promoteDeferred = turnFinished(current) && !ensured.pendingMessages?.length && ensured.deferredMessages?.length;

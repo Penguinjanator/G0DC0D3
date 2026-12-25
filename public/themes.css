@@ -442,12 +442,12 @@ html[data-theme-animated="true"] .welcome:not(:has(.welcome-dash-grid:not(.hidde
 }
 :root[data-theme-skin="psychedelic"] .brand-name.wordmark,
 :root[data-theme-skin="psychedelic"] #composer-ultra-label.wordmark {
+  filter: drop-shadow(0 0 12px rgba(255, 77, 184, 0.35));
+}
+:root[data-theme-skin="psychedelic"] .brand-name.wordmark::before,
+:root[data-theme-skin="psychedelic"] #composer-ultra-label.wordmark::before {
   background: linear-gradient(90deg, #ff4db8, #ffd166, #00f5d4, #a78bfa, #ff4db8);
   background-size: 200% auto;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 0 12px rgba(255, 77, 184, 0.35));
   animation: g0d-psy-hue 7s linear infinite;
 }
 
@@ -478,8 +478,8 @@ html[data-theme-animated="true"] .welcome:not(:has(.welcome-dash-grid:not(.hidde
   --blue: #34d399;
   --on-accent: #021208;
   --radius: 3px;
-  --font: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
-  --display: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --font: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --display: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   --glass-header: rgba(3, 12, 6, 0.78);
   --glass-sidebar: rgba(3, 11, 6, 0.82);
   --glass-canvas-tint: rgba(2, 9, 4, 0.42);
@@ -812,14 +812,14 @@ html[data-theme-animated="true"] .welcome:not(:has(.welcome-dash-grid:not(.hidde
 /* ── Reduced motion accessibility ──────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme-skin="psychedelic"] .composer-form,
-  :root[data-theme-skin="psychedelic"] .brand-name.wordmark,
-  :root[data-theme-skin="psychedelic"] #composer-ultra-label.wordmark {
+  :root[data-theme-skin="psychedelic"] .brand-name.wordmark::before,
+  :root[data-theme-skin="psychedelic"] #composer-ultra-label.wordmark::before {
     animation: none !important;
   }
 }
 :root[data-theme-motion="paused"][data-theme-skin="psychedelic"] .composer-form,
-:root[data-theme-motion="paused"][data-theme-skin="psychedelic"] .brand-name.wordmark,
-:root[data-theme-motion="paused"][data-theme-skin="psychedelic"] #composer-ultra-label.wordmark {
+:root[data-theme-motion="paused"][data-theme-skin="psychedelic"] .brand-name.wordmark::before,
+:root[data-theme-motion="paused"][data-theme-skin="psychedelic"] #composer-ultra-label.wordmark::before {
   animation: none !important;
 }
 

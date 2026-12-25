@@ -181,7 +181,7 @@ export class RuntimeTurnsMixin {
     let observedWorkspace = task.lastSnapshotHash;
     while (this._current(id, epoch, controller.signal)) {
       task = this.getTask(id);
-      if (!task.approvedOnceCall?.call && task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: 'Paused at this turn’s call checkpoint so runaway loops cannot spin forever. Click Continue (+300 calls) to keep going.' });
+      if (!task.approvedOnceCall?.call && task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: task.policy.maxCalls >= 50000 ? 'This chat reached the 50,000-call limit. Start a new chat to continue.' : 'Call limit reached. Choose Continue to add up to 1,500 calls.' });
       let provider = this.selectedProvider(task.providerId, task.workspaceKind);
       if (!provider && !task.answerRace) {
         // Auto-heal stale/removed provider IDs on resumed long-form tasks by falling back to an available live provider.
@@ -1992,8 +1992,8 @@ export class RuntimeTurnsMixin {
             // Optional Budget Boost Mode: scale call budget headroom for multi-round consensus revisions
             const mult = Number(cSettings.consensusBudgetMultiplier || 1);
             if (mult > 1 && !task.routing?.consensusBudgetBoosted) {
-              const curMax = Number(task.policy?.maxCalls || 1000);
-              const boosted = Math.min(10000, Math.max(curMax + 20, Math.round(curMax * mult)));
+              const curMax = Number(task.policy?.maxCalls || 5000);
+              const boosted = Math.min(50000, Math.round(curMax * mult));
               task = this.store.updateTask(id, current => {
                 current.policy = { ...(current.policy || {}), maxCalls: boosted };
                 current.routing ||= {};

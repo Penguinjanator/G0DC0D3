@@ -398,7 +398,7 @@ test('v0.3.5 Cycle 3: empty-rules hard-deny, /api/state hides crewMember, /api/t
   assert.equal(FILE_COPY_STORE.get(finalId), 'export const x = 1;', 'Earlier finalized message copy entry must remain intact');
 });
 
-test('v0.3.5 Call Budget: generous 600 default, automatic +300 headroom on follow-ups, and +300 on paused_budget resume', async () => {
+test('v0.3.5 Call Budget: generous 5000 default, automatic +1500 headroom on follow-ups, +1500 on paused_budget resume, and duration-scaled Autopilot headroom', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-v035-budget-'));
   let srv;
   try {
@@ -414,17 +414,46 @@ test('v0.3.5 Call Budget: generous 600 default, automatic +300 headroom on follo
       title: 'Long chat', objective: 'Start long chat', workspace: realWs, workspaceKind: 'conversation',
       providers: [prov.id], acceptance: { mode: 'owner' }, fixtureId: null,
     });
-    assert.equal(created.policy.maxCalls, 1000, 'Default maxCalls should be 1000');
+    assert.equal(created.policy.maxCalls, 5000, 'Default maxCalls should be 5000');
 
-    // Simulate a chat that used 560/600 calls (40 remaining) -> new follow-up must top up to >= 860 (300 fresh headroom)
-    srv.runtime.store.updateTask(created.id, c => { c.status = 'completed'; c.calls = 560; return c; });
+    // Simulate a chat that used 4600/5000 calls (400 remaining) -> new follow-up must top up to >= 6100 (1500 fresh headroom)
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'completed'; c.calls = 4600; return c; });
     const afterFollowup = await srv.runtime.addMessage(created.id, 'Build the next big module');
-    assert.ok(afterFollowup.policy.maxCalls >= 860, `Expected >= 860 maxCalls after follow-up, got ${afterFollowup.policy.maxCalls}`);
+    assert.ok(afterFollowup.policy.maxCalls >= 6100, `Expected >= 6100 maxCalls after follow-up, got ${afterFollowup.policy.maxCalls}`);
 
-    // Simulate paused_budget at 860/860 -> resume must grant +300 calls (>= 1160)
-    srv.runtime.store.updateTask(created.id, c => { c.status = 'paused_budget'; c.calls = 860; c.policy.maxCalls = 860; return c; });
+    // Simulate paused_budget at 6100/6100 -> resume must grant +1500 calls (>= 7600)
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'paused_budget'; c.calls = 6100; c.policy.maxCalls = 6100; return c; });
     const afterResume = srv.runtime.resume(created.id);
-    assert.ok(afterResume.policy.maxCalls >= 1160, `Expected >= 1160 maxCalls after paused_budget resume, got ${afterResume.policy.maxCalls}`);
+    assert.ok(afterResume.policy.maxCalls >= 7600, `Expected >= 7600 maxCalls after paused_budget resume, got ${afterResume.policy.maxCalls}`);
+
+    // Starting a 4-hour (240m) owner Autopilot must scale call headroom (>= calls + 14400) and default maxTurns (240)
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'waiting_input'; c.calls = 1000; c.policy.maxCalls = 5000; return c; });
+    const withAp = srv.autopilot.configure(created.id, { durationMinutes: 240 });
+    assert.equal(withAp.autopilot.maxTurns, 240, '4h Autopilot should default to 240 maxTurns');
+    assert.ok(withAp.policy.maxCalls >= 15400, `Expected 4h Autopilot to scale maxCalls >= 15400, got ${withAp.policy.maxCalls}`);
+
+    // Starting a longer run must never override a fixed call limit or give an agent more calls.
+    srv.runtime.store.updateTask(created.id, c => { c.policy.maxCalls = 5000; c.policy.explicitMaxCalls = true; return c; });
+    const fixed = srv.autopilot.configure(created.id, { durationMinutes: 240, maxTurns: 500 });
+    assert.equal(fixed.policy.maxCalls, 5000);
+    assert.equal(fixed.autopilot.maxTurns, 500);
+    srv.runtime.store.updateTask(created.id, c => { c.policy.explicitMaxCalls = false; return c; });
+    const agent = srv.autopilot.configure(created.id, { durationMinutes: 360 }, { source: 'agent_tool' });
+    assert.equal(agent.policy.maxCalls, 5000);
+    assert.equal(agent.autopilot.maxTurns, 200, 'Agent runs stay within the tool schema even after an owner window');
+    srv.autopilot.stop(created.id);
+
+    for (const [status, limit, expected] of [['paused_budget', 12000, 13500], ['paused', 49500, 50000]]) {
+      srv.runtime.store.updateTask(created.id, c => {
+        c.status = status;
+        c.calls = c.policy.maxCalls = limit;
+        c.policy.explicitMaxCalls = true;
+        return c;
+      });
+      const extended = srv.runtime.resume(created.id, { increaseBudget: true });
+      assert.equal(extended.policy.maxCalls, expected);
+      assert.equal(extended.policy.explicitMaxCalls, true);
+    }
   } finally {
     if (srv) await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

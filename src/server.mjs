@@ -127,6 +127,8 @@ const STATIC_FILES = Object.freeze({
   '/alerts.js': ['alerts.js', 'text/javascript'],
   '/lysios-mark-canonical-ink.svg': ['lysios-mark-canonical-ink.svg', 'image/svg+xml'],
   '/lysios-mark-reverse-white.svg': ['lysios-mark-reverse-white.svg', 'image/svg+xml'],
+  '/wordmark-godmode.svg': ['wordmark-godmode.svg', 'image/svg+xml'],
+  '/wordmark-godcode.svg': ['wordmark-godcode.svg', 'image/svg+xml'],
   '/brand-wordmark.ttf': ['brand-wordmark.ttf', 'font/ttf'],
 });
 const STATIC_ASSET_CACHE = new Map();
