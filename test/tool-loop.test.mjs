@@ -848,6 +848,34 @@ test('linear unfiltered task.history pagination with advancing afterSeq is inter
   assert.equal(q3.take(h('q3', 300, 'proxy')), null);
 });
 
+test('identical multi-command process.run batches cannot self-invalidate peer commands and are caught on turn 2', () => {
+  const cmdA = id => ({ id, name: 'process.run', args: { command: 'python3 cli.py judge-saved --show' } });
+  const cmdB = id => ({ id, name: 'process.run', args: { command: 'python3 cli.py mycelium control' } });
+  const cmdC = id => ({ id, name: 'process.run', args: { command: 'python3 cli.py judge-saved --provider venice' } });
+
+  // Turn 1: three distinct commands in one batch — peer commands must NOT erase each other
+  const batch1 = [cmdA('a1'), cmdB('b1'), cmdC('c1')];
+  const t1 = new ToolLoop(READ_ONLY_TOOLS, 1, [], batch1);
+  for (const c of batch1) {
+    assert.equal(t1.take(c), null);
+    t1.afterEffect(c, { ok: true, exitCode: 0 });
+  }
+
+  // Turn 2: repeating the exact same batch immediately hits REPEAT_DETECTED on cmdA
+  const t2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()], [cmdA('a2'), cmdB('b2'), cmdC('c2')]);
+  assert.equal(t2.take(cmdA('a2'))?.code, 'REPEAT_DETECTED');
+  assert.equal(t2.take(cmdB('b2'))?.code, 'REPEAT_DETECTED');
+  assert.equal(t2.take(cmdC('c2'))?.code, 'REPEAT_DETECTED');
+
+  // Turn 2 with a genuinely new command (e.g. npm install) STILL invalidates earlier-turn commands
+  const t2Fix = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  const install = { id: 'inst', name: 'process.run', args: { command: 'npm install' } };
+  assert.equal(t2Fix.take(install), null);
+  t2Fix.afterEffect(install, { ok: true, exitCode: 0 });
+  const t3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...t2Fix.recent.values()]);
+  assert.equal(t3.take(cmdA('a3')), null);
+});
+
 test('targeted history searches are never treated as paging, including after coaching', () => {
   const h = (id, query, afterSeq) => ({ id, name: 'task.history', args: { ...(query ? { query } : {}), ...(afterSeq === undefined ? {} : { afterSeq }) } });
   const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
@@ -882,4 +910,30 @@ test('status commands may be repeated while they wait, other commands may not', 
   };
   for (const command of ['gh run view 123', 'sleep 10 && gh pr checks 5', 'docker ps', 'tail -n 20 build.log', 'kubectl get pods -A', 'curl -s http://localhost:3000/health', 'date']) assert.equal(again(command), true, command);
   for (const command of ['npm test', 'tail a > b', 'date; rm x', 'docker rm x', 'gh pr merge 5', 'gh run view 1 && git push', 'curl -s https://example.com', 'curl -X POST http://localhost:3000/x', 'kubectl delete pod x', 'psql -c x', 'tail $(rm x)']) assert.equal(again(command), false, command);
+});
+
+test('only an exact command batch replay can reuse results predating a later command', () => {
+  const shell = command => ({ name: 'process.run', args: { command } });
+  const mcp = tool => ({ name: 'mcp.call', args: { server: 'fixture', tool, arguments: {} } });
+  for (const [check, build] of [[shell('npm test'), shell('npm run build')],
+    [mcp('get_status'), mcp('update_status')], [shell('npm test'), mcp('update_status')]]) {
+    const calls = [check, build].map((c, i) => ({ ...c, id: 'a' + i }));
+    const first = new ToolLoop(READ_ONLY_TOOLS, 1, [], calls);
+    for (const c of calls) {
+      assert.equal(first.take(c), null);
+      first.afterEffect(c, { ok: true });
+    }
+    const recent = [...first.recent.values()];
+    const again = calls.map((c, i) => ({ ...c, id: 'b' + i }));
+    const replay = new ToolLoop(READ_ONLY_TOOLS, 2, recent, again);
+    for (const c of again) assert.equal(replay.take(c)?.code, 'REPEAT_DETECTED');
+    const third = new ToolLoop(READ_ONLY_TOOLS, 3, [...replay.recent.values()], again);
+    assert.equal(third.take(again[0])?.error?.code, 'CIRCUIT_BREAKER_TRIGGERED');
+    for (const changed of [[again[0]], [again[0], shell('npm run lint')]]) {
+      const retry = new ToolLoop(READ_ONLY_TOOLS, 2, recent, changed);
+      assert.equal(retry.take(again[0], () => assert.fail('stale result')), null);
+    }
+    const last = new ToolLoop(READ_ONLY_TOOLS, 2, recent, [again[1]]);
+    assert.equal(last.take(again[1])?.code, 'REPEAT_DETECTED', 'protect the final side effect');
+  }
 });

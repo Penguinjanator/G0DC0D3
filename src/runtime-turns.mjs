@@ -842,7 +842,7 @@ export class RuntimeTurnsMixin {
           await this._recover(id, epoch, { code: 'NO_PROGRESS', preferSwitch: true, message });
           continue;
         }
-        const loop = new ToolLoop(READ_ONLY_TOOLS, task.calls, task.recentToolCalls);
+        const loop = new ToolLoop(READ_ONLY_TOOLS, task.calls, task.recentToolCalls, response.calls);
         const saveLoop = () => this.store.updateTask(id, current => {
           current.recentToolCalls = [...loop.recent.values()];
           return current;

@@ -1238,7 +1238,7 @@ export async function driveSubagentSession(session, {
       const MAX_SUBAGENT_BATCH = 32;
       const batch = res.calls.slice(0, MAX_SUBAGENT_BATCH);
       const overflowCalls = res.calls.slice(MAX_SUBAGENT_BATCH);
-      const loop = new ToolLoop(SUBAGENT_READ_TOOLS, session.totalCalls, recentCalls);
+      const loop = new ToolLoop(SUBAGENT_READ_TOOLS, session.totalCalls, recentCalls, batch);
       const runOneCall = async (tc) => {
         if (!allowedToolsSet.has(tc.name)) {
           return {

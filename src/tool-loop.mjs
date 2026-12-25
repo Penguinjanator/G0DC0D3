@@ -1,6 +1,7 @@
 import { sha256, stableJson } from './stable-json.mjs';
 
 const WINDOW = 8;
+const COMMANDS = new Set(['process.run', 'mcp.call']);
 // These observations can change without a workspace edit or an agent action.
 // Deduplicate them within a batch, then let the progress tracker compare actual results.
 const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'browser.screenshot']);
@@ -38,12 +39,16 @@ export function deduped(firstCallId) {
 // One entry per signature, scoped to the current owner request. Keep pointers,
 // never full results, in task state. A batch can contain at most 32 calls.
 export class ToolLoop {
-  constructor(readOnly, turn, recent = []) {
+  constructor(readOnly, turn, recent = [], calls = []) {
     this.readOnly = readOnly;
     this.turn = turn;
-    this.recent = new Map(recent.filter(r => r.turn > turn - WINDOW).map(r => [r.sig, r]));
     this.batch = new Map();
     this.signatures = new WeakMap();
+    // Only exact ordered replays may reuse results from before a later command.
+    this.batchKey = calls.length > 1 && calls.some(c => COMMANDS.has(c.name))
+      ? sha256(stableJson(calls.map(c => this.signature(c)))) : null;
+    this.recent = new Map(recent.filter(r => r.turn > turn - WINDOW
+      && (!r.batchKey || r.batchKey === this.batchKey)).map(r => [r.sig, r]));
     this.tripped = null;
   }
   signature(call) {
@@ -182,16 +187,18 @@ export class ToolLoop {
     const edited = (FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash))
       || (call.name === 'agent.adopt' && Boolean(result.appliedPaths?.length || result.deletedPaths?.length));
     const externalChanged = EXTERNAL_STATE_TOOLS.has(call.name) && !isLivePoll(call);
-    if (!edited && !externalChanged && call.name !== 'process.run' && call.name !== 'mcp.call') return;
+    const command = COMMANDS.has(call.name) && !isLivePoll(call);
+    if (!edited && !externalChanged && !command) return;
     for (const [key, row] of this.recent) {
-      // A shell or MCP command must never invalidate itself, but a distinct succeeding
-      // command (e.g. `npm install` between `npm test` runs) invalidates earlier commands.
-      if (row.tool === 'check.run'
-          || ((edited || externalChanged) && (row.tool === 'process.run' || row.tool === 'mcp.call'))
-          || (call.name === 'process.run' && row.tool === 'process.run' && key !== currentSig)
-          || (call.name === 'mcp.call' && row.tool === 'mcp.call' && key !== currentSig)) {
+      if (row.tool === 'check.run') {
         this.recent.delete(key);
-        if (row.tool === 'check.run') this.batch.delete(key);
+        this.batch.delete(key);
+      } else if (COMMANDS.has(row.tool) && key !== currentSig) {
+        if (command && row.turn === this.turn && this.batchKey) {
+          this.recent.set(key, { ...row, batchKey: this.batchKey });
+        } else {
+          this.recent.delete(key);
+        }
       }
     }
   }
