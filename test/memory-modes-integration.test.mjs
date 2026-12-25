@@ -177,3 +177,22 @@ test('Clean Slate failure recovery cannot save learned outcomes', async t => {
   await runtime._recover(task.id, task.epoch, { code: 'NETWORK_ERROR', kind: 'transport', message: 'Synthetic connection failure.', retryable: true });
   assert.deepEqual(runtime.getLearning(), before);
 });
+
+test('Twin keeps quoted style examples in the active chat and out of its saved profile', async t => {
+  const { runtime, task, twin, autopilot, ap, seen } = await fixture(t, 'unified');
+  const privateText = 'OTHER_CHAT_CANARY please verify the summary.';
+  const other = { id: 'other', objective: privateText };
+  assert.doesNotMatch(JSON.stringify(analyzeUserHistory([other])), /OTHER_CHAT_CANARY/);
+  await runtime.updatePrivacy({ recallOtherChats: false });
+  // Simulate a stale profile written by an earlier build.
+  twin.state.profile.voiceSamples = [privateText];
+  twin.state.profile.sampleCount = 1;
+  twin.state.lastSynthesizedAt = new Date(0).toISOString();
+  let refreshes = 0;
+  twin.synthesize = async () => { refreshes++; return twin.getState(); };
+  await autopilot._generateNextDecision(task, ap, null);
+  assert.equal(refreshes, 0);
+  const draft = JSON.stringify(seen.drafts);
+  assert.doesNotMatch(draft, /OTHER_CHAT_CANARY/);
+  assert.match(draft, /Check only the current conversation/);
+});

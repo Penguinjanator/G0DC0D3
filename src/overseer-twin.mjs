@@ -17,7 +17,7 @@ const DIRECTIVE_SIGNALS = [
   { id: 'ship_fast', regex: /\b(ship|merge|pr|push|build|let's do it|make it happen)\b/i, directive: 'Bias toward shipping working, tested increments over endless discussion.' },
 ];
 
-function extractVoiceSamples(prompts = []) {
+export function extractVoiceSamples(prompts = []) {
   const seen = new Set();
   const samples = [];
   for (const raw of prompts) {
@@ -132,8 +132,6 @@ export function analyzeUserHistory(tasks = [], getEvents = () => []) {
     ? `${cadenceDesc}. ${toneNote} Typical mode: ${topMode}, effort: ${topEffort}.`
     : 'No local prompt history analyzed yet. Click Synthesize after a few conversations, or write your own directives below.';
 
-  const voiceSamples = extractVoiceSamples(prompts);
-
   return {
     sampleCount,
     avgPromptChars: avgLength,
@@ -141,7 +139,6 @@ export function analyzeUserHistory(tasks = [], getEvents = () => []) {
     preferredMode: topMode,
     favoriteCommands,
     personaSummary,
-    voiceSamples,
     styleDirectives: detectedDirectives.slice(0, 6),
     avoidPatterns: [
       'Do not pad replies with unnecessary preamble or repetition.',
@@ -193,6 +190,7 @@ export class OverseerTwinManager {
       const raw = await fs.readFile(this.filePath, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
+        if (parsed.profile) delete parsed.profile.voiceSamples;
         this.state = {
           ...this.state,
           ...parsed,
