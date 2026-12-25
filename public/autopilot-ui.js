@@ -184,7 +184,7 @@
     const stopCmdEl = $('#autopilot-stop-cmd');
     if (stopCmdEl) stopCmdEl.value = ap?.stopCommand || '';
     const pauseHumanEl = $('#autopilot-pause-human');
-    if (pauseHumanEl) pauseHumanEl.checked = ap?.pauseOnUserMessage !== false;
+    if (pauseHumanEl) pauseHumanEl.checked = Boolean(ap?.pauseOnUserMessage);
     const stopBtn = $('#autopilot-stop-btn');
     if (stopBtn) stopBtn.classList.toggle('hidden', !ap?.active);
     const submitBtn = $('#autopilot-submit');
