@@ -1651,30 +1651,26 @@ body.visualizer-open.sidebar-collapsed .visualizer-dock { grid-column: 2; }
 .approval-inbox-item strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .approval-inbox-item span, .approval-inbox-item small { color: var(--text-secondary); overflow-wrap: anywhere; }
 .task-item-row.is-approval-waiting .task-item {
-  border-left: 2px solid #a83c54;
-  background: linear-gradient(90deg, rgba(168, 60, 84, 0.09) 0%, rgba(255, 255, 255, 0.015) 100%);
+  border-left: 2px solid color-mix(in srgb, var(--amber) 72%, var(--line));
+  background: color-mix(in srgb, var(--amber) 6%, transparent);
 }
 .task-item-row.is-approval-waiting .status-dot {
-  background: #c44d66;
-  box-shadow: 0 0 0 2px rgba(196, 77, 102, 0.24);
+  background: var(--amber);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber) 24%, transparent);
 }
 .task-approval-pill {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: 5px;
+  font-family: var(--mono);
   font-size: 9.5px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.04em;
-  background: rgba(244, 244, 245, 0.92);
-  color: #09090b;
-  border: 1px solid rgba(196, 77, 102, 0.34);
+  background: color-mix(in srgb, var(--amber) 12%, var(--panel-soft));
+  color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 36%, var(--line));
   flex: 0 0 auto;
-}
-:root[data-theme="light"] .task-approval-pill {
-  background: #be123c;
-  color: #fff1f2;
-  border-color: #9f1239;
 }
 #main-content:has(#approval-banner:not(.hidden)) .jump-latest {
   opacity: 0;
@@ -1719,23 +1715,6 @@ body.visualizer-open.sidebar-collapsed .visualizer-dock { grid-column: 2; }
   max-height: 88px;
   overflow-y: auto;
 }
-.task-item-row.is-approval-waiting .task-item {
-  border-left: 2px solid #f59e0b;
-  background: rgba(245, 158, 11, 0.08);
-}
-.task-approval-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  background: #f59e0b;
-  color: #18181b;
-  flex: 0 0 auto;
-}
-
 /* Updates share the Settings card. Only the current action needs emphasis. */
 #settings-updates-card .update-version { padding-top: 0; }
 .update-status-card {
