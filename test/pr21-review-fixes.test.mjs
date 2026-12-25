@@ -261,7 +261,7 @@ test('[P2-2] MCP discovery preserves bounded tool descriptions & inputSchema for
     assert.equal(digestSchema.inputSchema?.properties?.payload?.type, 'string');
     assert.equal(callResultContent, 'digest:v1:hello-world');
   } finally {
-    runtime.close();
+    await runtime.close();
     await fs.rm(dir, { recursive: true, force: true });
   }
 });

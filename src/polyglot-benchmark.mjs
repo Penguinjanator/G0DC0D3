@@ -9,6 +9,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { Runtime } from './runtime.mjs';
 import { runCommand } from './runner.mjs';
+import { validateCandidateDirectory } from './workspace-grants.mjs';
 import { priceFor } from './spend.mjs';
 import { turnFinished } from './runtime-helpers.mjs';
 import { createImportedTask } from './workspaces.mjs';
@@ -56,6 +57,28 @@ export async function loadExercises(root) {
   return exercises;
 }
 
+// AppContainer intentionally has no host PATH. Only the offline grader gets
+// read-only access to a full CPython runtime, never the caller's other tools.
+async function windowsGrader() {
+  for (const dir of (process.env.PATH || '').split(';')) {
+    if (!/^[a-z]:[\\/]/i.test(dir) || !/(?:^|[\\/])Python(?:3[\d.]*)?(?:[\\/]|$)/i.test(dir)) continue;
+    try {
+      const root = (await validateCandidateDirectory(dir)).path;
+      const names = (await fs.readdir(root, { withFileTypes: true })).filter(entry => entry.isFile()).map(entry => entry.name);
+      if (!names.includes('python.exe') || !names.some(name => /^python3\d+t?\.dll$/i.test(name))) continue;
+      const libs = await Promise.all(['Lib', 'DLLs'].map(name => validateCandidateDirectory(path.join(root, name))));
+      await fs.access(path.join(root, 'Lib', 'unittest', '__init__.py'));
+      const directExe = path.join(root, 'python.exe');
+      const dlls = names.filter(name => /^(python3[\dt]*|vcruntime140(?:_1)?)\.dll$/i.test(name));
+      return {
+        extraDirectories: libs.map(lib => ({ ...lib, access: 'ro' })),
+        directExe, readFiles: [directExe, ...dlls.map(name => path.join(root, name))],
+      };
+    } catch { /* Not a complete local CPython installation. */ }
+  }
+  throw new Error('The offline grader needs a Python 3 installation on PATH with Lib and DLLs.');
+}
+
 /**
  * Run the original tests against a solution in a new folder. An exit code alone is
  * not proof: a solution could end the process early, so the full test count must be reported.
@@ -66,7 +89,13 @@ export async function gradeExercise(exercise, solution, { expected = 0, signal }
   try {
     for (const file of [...solution, ...exercise.test]) await fs.writeFile(path.join(workspace, path.basename(file.name)), file.content);
     const modules = exercise.test.map((/** @type {any} */ file) => path.basename(file.name)).filter((/** @type {string} */ name) => name.endsWith('_test.py')).map((/** @type {string} */ name) => name.slice(0, -3));
-    const result = await runCommand({ workspace, execution: { enabled: true, network: false, timeoutMs: 60000 } }, { command: `python3 -B -m unittest ${modules.join(' ')}`, timeoutMs: 60000 }, { readOnly: true, authenticateGh: false, signal });
+    const python = process.platform === 'win32' ? await windowsGrader() : null;
+    const result = await runCommand({
+      workspace, extraDirectories: python?.extraDirectories, execution: { enabled: true, network: false, timeoutMs: 60000 },
+    }, { command: `python3 -B -m unittest ${modules.join(' ')}`, timeoutMs: 60000 }, {
+      readOnly: true, authenticateGh: false, signal,
+      ...(python && { directExe: python.directExe, readFiles: python.readFiles, directArgs: ['-E', '-S', '-B', '-m', 'unittest', ...modules] }),
+    });
     const output = String(result.stderr || '') + String(result.stdout || '');
     const ran = Number(/^Ran (\d+) tests? in /m.exec(output)?.[1] || 0);
     return { passed: result.exitCode === 0 && !result.timedOut && /^OK\b/m.test(output) && ran > 0 && (!expected || ran === expected), ran, timedOut: Boolean(result.timedOut), output: output.replaceAll(workspace, '.').slice(-6000) };

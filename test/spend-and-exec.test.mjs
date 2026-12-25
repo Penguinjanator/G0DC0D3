@@ -97,6 +97,7 @@ test('the godmode command works end to end against a model server, and its patch
   await fs.mkdir(source); await fs.writeFile(path.join(source, 'a.txt'), 'a\n');
   const git = (...args) => promisify(execFile)('git', args, { cwd: source });
   await git('init', '-q');
+  await git('config', 'core.autocrlf', 'false'); // Keep this synthetic repository's LF bytes on every OS.
   const requests = [];
   const server = http.createServer(async (req, res) => {
     let text = ''; for await (const chunk of req) text += chunk;
