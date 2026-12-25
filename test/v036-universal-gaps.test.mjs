@@ -19,8 +19,8 @@ import { APP_VERSION } from '../src/version.mjs';
 
 const execFileAsync = promisify(execFile);
 
-test('g0d CLI wrapper reports version and executes one-shot prompt cleanly', async () => {
-  const { stdout } = await execFileAsync(process.execPath, [path.resolve('bin/g0d.mjs'), '--version'], { timeout: 10000 });
+test('godmode CLI wrapper reports version and executes one-shot prompt cleanly', async () => {
+  const { stdout } = await execFileAsync(process.execPath, [path.resolve('bin/godmode.mjs'), '--version'], { timeout: 10000 });
   assert.match(stdout.trim(), new RegExp(`G0DM0D3\\s+${APP_VERSION.replace(/\./g, '\\.')}`));
 });
 

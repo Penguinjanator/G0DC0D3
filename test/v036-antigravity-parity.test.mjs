@@ -173,7 +173,7 @@ process.stdin.on('data', chunk => {
   assert.equal(called.untrustedExternalContent, true);
 });
 
-test('v0.3.6 Parity: permissions gate process.start & mcp.call, and /api/cli/g0d-status responds cleanly', async (t) => {
+test('v0.3.6 Parity: permissions gate process.start & mcp.call, and /api/cli/status responds cleanly', async (t) => {
   // process.start inherits semantic hard-deny even with empty rules
   assert.equal(evaluatePermission([], 'process.start', { command: 'rm -rf /' }).action, 'deny');
   assert.equal(evaluatePermission(DEFAULT_SAFE_PRESET, 'process.start', { command: 'node srv.mjs' }).action, 'ask');
@@ -188,11 +188,11 @@ test('v0.3.6 Parity: permissions gate process.start & mcp.call, and /api/cli/g0d
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  const res = await fetch(`${baseUrl}/api/cli/g0d-status`);
+  const res = await fetch(`${baseUrl}/api/cli/status`);
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(typeof body.installed, 'boolean');
-  assert.ok(body.binTarget.endsWith(path.join('bin', 'g0d.mjs')));
+  assert.ok(body.scriptPath.endsWith(path.join('bin', 'godmode.mjs')));
 });
 
 test('v0.3.6 Rubric P0 Regressions: MCP airgap/allowlist/env-scrub, process.start metachar/derivePatternRule, shell RCE removal, PNG magic validation', async (t) => {

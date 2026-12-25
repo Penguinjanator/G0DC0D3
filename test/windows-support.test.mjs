@@ -149,7 +149,7 @@ test('Windows path comparison, protected subtrees, and Task Scheduler XML work c
 
   const xml = renderWindowsTaskXml(
     { id: 'job-win-1', name: 'Nightly Audit', expression: '30 2 * * *' },
-    { cliPath: 'C:\\G0DM0D3\\bin\\g0d.mjs', nodePath: 'C:\\Program Files\\nodejs\\node.exe' }
+    { cliPath: 'C:\\G0DM0D3\\bin\\godmode.mjs', nodePath: 'C:\\Program Files\\nodejs\\node.exe' }
   );
   assert.match(xml, /<Task version="1\.2"/);
   assert.match(xml, /G0DM0D3 scheduled job: Nightly Audit/);
