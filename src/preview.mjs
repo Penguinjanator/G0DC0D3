@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { scopedPath, readBoundedFile } from './broker.mjs';
 import { resolveTaskTargetRoot } from './workspace-grants.mjs';
+import { networkLocked } from './privacy.mjs';
 import { injectIntoHtmlHead } from './html-utils.mjs';
 import { renderMarkdownToHtml, wrapSvgAsHtml, wrapImageAsHtml } from './artifact-render.mjs';
 
@@ -10,6 +11,7 @@ const MAX_SESSIONS = 32;
 const MAX_BUNDLE_FILES = 256;
 const SESSION_TTL_MS = 60 * 60 * 1000;
 const MAX_PREVIEW_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_PREVIEW_PDF_BYTES = 50 * 1024 * 1024;
 const MAX_SNIPPET_BYTES = 2 * 1024 * 1024;
 // JSON escaping can take six bytes per input byte. Enforce decoded sizes below.
 export const MAX_PREVIEW_REQUEST_BYTES = MAX_PREVIEW_FILE_BYTES * 6 + 64 * 1024;
@@ -58,15 +60,18 @@ export function classifyPreviewMediaKind(entryName = '') {
 // Let local JS handle form events, but forbid native submissions, downloads and dialogs.
 export const PREVIEW_CSP = "sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'";
 
-export function buildPreviewCsp(token, host = null) {
+export function buildPreviewCsp(token, host = null, { localOnly = false } = {}) {
   const cleanHost = typeof host === 'string' && /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/i.test(host.trim()) ? host.trim() : '';
   const cleanToken = typeof token === 'string' && /^[a-f0-9]{16,64}$/i.test(token) ? token : '';
   if (!cleanHost || !cleanToken) return PREVIEW_CSP;
   // Sandboxed preview iframes intentionally omit allow-same-origin, giving an opaque (null) origin where
   // CSP 'self' never matches sibling assets. Scoping explicitly to this preview session path lets
-  // multi-file HTML/CSS/JS/JSON/image bundles load while keeping APIs, other tokens, and external hosts blocked.
+  // multi-file HTML/CSS/JS/JSON/image bundles load while keeping APIs, other tokens, and fetch/XHR blocked.
+  // When Local-Only airgap is off, allow https: static assets/CDNs (Tailwind, Chart.js, KaTeX, fonts)
+  // so generated HTML artifacts render reliably instead of blank white.
   const scope = `http://${cleanHost}/preview/${cleanToken}/`;
-  return `sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src ${scope} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src ${scope} 'unsafe-inline' data:; img-src ${scope} data: blob:; font-src ${scope} data:; media-src ${scope} data: blob:; connect-src ${scope} data: blob:; frame-ancestors 'self'`;
+  const ext = localOnly ? '' : ' https:';
+  return `sandbox allow-scripts allow-pointer-lock allow-forms; form-action 'none'; default-src 'none'; script-src ${scope}${ext} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src ${scope}${ext} 'unsafe-inline' data:; img-src ${scope}${ext} data: blob:; font-src ${scope}${ext} data:; media-src ${scope}${ext} data: blob:; connect-src ${scope} data: blob:; frame-ancestors 'self'`;
 }
 
 function buildConsoleBridge(token) {
@@ -94,6 +99,44 @@ function buildConsoleBridge(token) {
 
 export function injectPreviewBridge(html, token) {
   return injectIntoHtmlHead(html, buildConsoleBridge(token));
+}
+
+/**
+ * Rewrite root-relative asset URLs (`href="/static/styles.css"`, `src="/app.js"`)
+ * inside static HTML previews so they resolve under `/preview/<token>/...` instead
+ * of 404ing against G0DM0D3's own server root.
+ */
+async function rewriteRootRelativePreviewAssets(html, token, entryRelPath, existsFn) {
+  const raw = String(html || '');
+  if (!raw || !token) return raw;
+  const dirParts = path.posix.dirname(String(entryRelPath || '').replace(/\\/g, '/')).split('/').filter(p => p && p !== '.');
+  // Candidate base prefixes from deepest directory up to workspace root
+  const prefixes = [];
+  for (let i = dirParts.length; i >= 0; i--) {
+    prefixes.push(dirParts.slice(0, i).join('/'));
+  }
+  const attrRe = /(\b(?:href|src|poster)\s*=\s*)(["'])(\/(?!\/|preview\/|api\/)[^"'#\s>]+)(\2)/gi;
+  const matches = [...raw.matchAll(attrRe)];
+  if (!matches.length) return raw;
+  const resolvedMap = new Map();
+  for (const m of matches) {
+    const origUrl = m[3];
+    if (resolvedMap.has(origUrl)) continue;
+    const qIdx = origUrl.indexOf('?');
+    const cleanPath = (qIdx >= 0 ? origUrl.slice(0, qIdx) : origUrl).replace(/^\/+/, '');
+    const suffix = qIdx >= 0 ? origUrl.slice(qIdx) : '';
+    if (!cleanPath || cleanPath.includes('..')) { resolvedMap.set(origUrl, null); continue; }
+    let hit = null;
+    for (const pref of prefixes) {
+      const candidate = pref ? `${pref}/${cleanPath}` : cleanPath;
+      if (await existsFn(candidate)) { hit = candidate; break; }
+    }
+    resolvedMap.set(origUrl, hit ? `/preview/${token}/${hit.split('/').map(encodeURIComponent).join('/')}${suffix}` : null);
+  }
+  return raw.replace(attrRe, (full, head, quote, origUrl, tail) => {
+    const mapped = resolvedMap.get(origUrl);
+    return mapped ? `${head}${quote}${mapped}${tail}` : full;
+  });
 }
 
 export function createPreviewRegistry(runtime) {
@@ -125,6 +168,13 @@ export function createPreviewRegistry(runtime) {
       const snap = await runtime.snapshotTask(task.id);
       const htmlFiles = snap.files.map(f => f.path).filter(p => /\.(?:html?|svg)$/i.test(p));
       let rawEntry = typeof entry === 'string' && entry.trim() ? entry.trim() : '';
+      let entryFragment = '';
+      const hashIdx = rawEntry.indexOf('#');
+      if (hashIdx > 0) {
+        const frag = rawEntry.slice(hashIdx + 1).replace(/[^A-Za-z0-9=&._-]/g, '');
+        if (frag) entryFragment = `#${frag}`;
+        rawEntry = rawEntry.slice(0, hashIdx);
+      }
       let chosen = rawEntry;
       if (!chosen) {
         chosen = htmlFiles.find(p => /^index\.html?$/i.test(p))
@@ -167,7 +217,7 @@ export function createPreviewRegistry(runtime) {
       remember(token, { kind: 'workspace', mediaKind, taskId: task.id, workspace: targetScope.root, extraAlias, isArtifacts, entry: cleanRel, createdAt: Date.now() });
       const encodedPath = cleanRel.split('/').map(encodeURIComponent).join('/');
       const entryLabel = isArtifacts ? `@artifacts/${cleanRel}` : (extraAlias ? `@extra/${extraAlias}/${cleanRel}` : cleanRel);
-      return { token, url: `/preview/${token}/${encodedPath}`, entry: entryLabel, kind: 'workspace', mediaKind };
+      return { token, url: `/preview/${token}/${encodedPath}${entryFragment}`, entry: entryLabel, kind: 'workspace', mediaKind };
     }
     if (files && typeof files === 'object' && !Array.isArray(files)) {
       const map = new Map();
@@ -249,8 +299,12 @@ export function createPreviewRegistry(runtime) {
     sessions.delete(token);
     record.lastAccessAt = now;
     sessions.set(token, record);
+    const privacy = runtime.getPrivacy?.()?.settings;
+    // Browser-loaded assets bypass the HTTP broker. Do not grant blanket HTTPS
+    // access when the owner restricts outbound hosts or requires private routing.
+    const localOnly = !privacy || networkLocked(privacy) || privacy.strictZdr || privacy.scopeAllow?.length > 0 || privacy.scopeDeny?.length > 0;
     const commonHeaders = {
-      'content-security-policy': buildPreviewCsp(token, host),
+      'content-security-policy': buildPreviewCsp(token, host, { localOnly }),
       'x-frame-options': 'SAMEORIGIN',
       'cross-origin-resource-policy': 'cross-origin',
       'x-content-type-options': 'nosniff',
@@ -283,8 +337,9 @@ export function createPreviewRegistry(runtime) {
       }
       const ext = path.extname(relPath).toLowerCase();
       if (ext === '.html' || ext === '.htm') {
+        const rewritten = await rewriteRootRelativePreviewAssets(content, token, relPath, async cand => record.files.has(cand));
         res.writeHead(200, { ...commonHeaders, 'content-type': 'text/html; charset=utf-8' });
-        res.end(injectPreviewBridge(content, token));
+        res.end(injectPreviewBridge(rewritten, token));
         return;
       }
       if (ext === '.svg' && relPath === record.entry) {
@@ -349,7 +404,8 @@ export function createPreviewRegistry(runtime) {
         }
         const resolved = await scopedPath(targetScope.root, targetScope.relPath, { withStat: true });
         target = resolved.target;
-        return readBoundedFile(target, MAX_PREVIEW_FILE_BYTES, 'PREVIEW_SIZE', { expectedIdentity: resolved.stat });
+        const sizeCap = ext === '.pdf' ? MAX_PREVIEW_PDF_BYTES : MAX_PREVIEW_FILE_BYTES;
+        return readBoundedFile(target, sizeCap, 'PREVIEW_SIZE', { expectedIdentity: resolved.stat });
       };
       const bytes = typeof runtime.broker?.serialize === 'function'
         ? await runtime.broker.serialize(record.taskId, readFileSafe)
@@ -358,7 +414,15 @@ export function createPreviewRegistry(runtime) {
       const wantDownload = searchParams?.get?.('download') === '1';
       const safeFileName = path.basename(relPath).replace(/[^A-Za-z0-9._-]+/g, '_') || 'artifact';
       if ((ext === '.html' || ext === '.htm') && !wantRaw && !wantDownload) {
-        const injected = injectPreviewBridge(bytes.toString('utf8'), token);
+        const lookupRoot = record.isArtifacts ? '@artifacts/' : (record.extraAlias ? `@extra/${record.extraAlias}/` : '');
+        const rewritten = await rewriteRootRelativePreviewAssets(bytes.toString('utf8'), token, relPath, async cand => {
+          try {
+            const sc = await resolveTaskTargetRoot(liveTask, `${lookupRoot}${cand}`, { writing: false, dataDir: runtime.store?.dataDir });
+            const resolvedCand = await scopedPath(sc.root, sc.relPath);
+            return (await fs.stat(resolvedCand)).isFile();
+          } catch { return false; }
+        });
+        const injected = injectPreviewBridge(rewritten, token);
         res.writeHead(200, { ...commonHeaders, 'content-type': 'text/html; charset=utf-8' });
         res.end(injected);
         return;
@@ -385,12 +449,17 @@ export function createPreviewRegistry(runtime) {
         return;
       }
       if (ext === '.pdf') {
+        // Avoid `default-src 'none'` on application/pdf: macOS WKWebView's built-in PDFPlugin
+        // needs internal styles/blobs to paint PDF pages instead of rendering a blank white frame.
         const pdfHeaders = {
-          'content-security-policy': "default-src 'none'; object-src 'self'; frame-ancestors 'self'",
+          'content-security-policy': "frame-ancestors 'self'",
           'x-frame-options': 'SAMEORIGIN',
+          'cross-origin-resource-policy': 'same-origin',
           'x-content-type-options': 'nosniff',
           'referrer-policy': 'no-referrer',
           'cache-control': 'no-store',
+          'accept-ranges': 'bytes',
+          'content-length': String(bytes.length),
           'content-type': 'application/pdf',
           'content-disposition': `${wantDownload ? 'attachment' : 'inline'}; filename="${safeFileName}"`,
         };

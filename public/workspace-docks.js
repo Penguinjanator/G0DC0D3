@@ -2161,6 +2161,7 @@ function manageStream(task) {
     streamThinkingSegments = 0;
     streamThinkingActive = false;
     streamToolName = '';
+    streamToolArgs = null;
     streamTextStartedAt = 0;
     streamThinkingStartedAt = 0;
     streamThinkingEndedAt = 0;
@@ -2211,6 +2212,7 @@ function manageStream(task) {
         streamThinkingActive = false;
         streamThinkingSegments = 0;
         streamToolName = '';
+        streamToolArgs = null;
         streamTextStartedAt = 0;
         streamThinkingPinned = true;
         streamThinkingTall = false;
@@ -2230,6 +2232,7 @@ function manageStream(task) {
             streamText = '';
             streamThinkingActive = false;
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             streamTextStartedAt = 0;
             updateLiveStreamSlot();
@@ -2250,6 +2253,7 @@ function manageStream(task) {
               streamThinking = '…[earlier reasoning trimmed]…\n' + streamThinking.slice(-120000);
             }
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             const liveHead = $('#live-rail-core > .live-work-head');
             if (liveHead && liveHead.dataset.phase !== 'thinking') liveHead.dataset.phase = 'thinking';
@@ -2312,6 +2316,7 @@ function manageStream(task) {
             streamThinkingActive = false;
             streamText += delta.text;
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             const liveHead = $('#live-rail-core > .live-work-head');
             if (liveHead && liveHead.dataset.phase !== 'responding') liveHead.dataset.phase = 'responding';
@@ -2347,6 +2352,7 @@ function manageStream(task) {
             }
             if (streamThinkingStartedAt && !streamThinkingEndedAt) streamThinkingEndedAt = Date.now();
             streamToolName = delta.name || '';
+            streamToolArgs = delta.args && typeof delta.args === 'object' ? delta.args : null;
             streamDraftTool = null;
             streamText = '';
             streamThinkingActive = false;
@@ -2393,6 +2399,7 @@ function manageStream(task) {
               updateLiveDraftDock(artifactDockState.lastDraft, delta.ok === false ? 'Failed' : 'Saved');
             }
             streamToolName = '';
+            streamToolArgs = null;
             $('#panel-commands')?.querySelectorAll('.terminal-live-block').forEach(el => el.remove());
             syncEnginePresence(selectedData?.task || task);
             window.G0DVisualizer?.scheduleTelemetryPush(task.id);
@@ -2477,6 +2484,7 @@ function disconnectStream() {
   streamThinkingTall = false;
   streamThinkingPinned = true;
   streamToolName = '';
+  streamToolArgs = null;
   streamTurnStartedAt = 0;
   streamTextStartedAt = 0;
   streamThinkingStartedAt = 0;
@@ -2958,18 +2966,18 @@ async function taskAction(action, payload = {}) {
   actionBusy = true;
   if (selectedData?.task) renderControls(selectedData.task);
   try {
-    let endpointAction = action;
-    if (action === 'resume-budget') {
-      const current = selectedData?.task;
-      const nextMaxCalls = Math.min(10000, Math.max(Number(current?.policy?.maxCalls || 0), Number(current?.calls || 0)) + 300);
-      await api(`/api/tasks/${encodeURIComponent(taskId)}/policy`, { method: 'PATCH', body: JSON.stringify({ maxCalls: nextMaxCalls }) });
-      endpointAction = 'resume';
-    }
-    const body = action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : payload;
+    const extending = action === 'resume-budget';
+    const previousLimit = Number(selectedData?.task?.policy?.maxCalls || 0);
+    const endpointAction = extending ? 'resume' : action;
+    const body = extending ? { increaseBudget: true }
+      : action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : payload;
     const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: JSON.stringify(body) });
     if (selectedData && selectedId === taskId && task) renderSelected({ ...selectedData, task }, true);
     await refresh();
-    if (action === 'resume-budget') toast('Added +300 calls and resumed.');
+    if (extending) {
+      const added = Number(task?.policy?.maxCalls) - previousLimit;
+      toast(added > 0 ? `Added ${added} calls and resumed.` : 'Resumed.');
+    }
     if (action === 'accept') toast(task?.sourcePath && task.workspaceMode === 'copy'
       ? 'Accepted. This step did not apply files or run checks.'
       : 'Owner acceptance recorded. Check outcomes remain unchanged.');

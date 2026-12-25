@@ -65,6 +65,7 @@ function syncStreamConversation(version) {
   streamThinkingTall = false;
   streamThinkingPinned = true;
   streamToolName = '';
+  streamToolArgs = null;
   streamTextStartedAt = 0;
   streamTurnStartedAt = Date.now();
   for (const selector of ['#live-rail-reasoning', '#stream-slot']) {
@@ -77,6 +78,7 @@ function syncStreamConversation(version) {
 let streamThinkingSegments = 0;
 let streamThinkingActive = false;
 let streamToolName = '';
+let streamToolArgs = null;
 let streamTurnStartedAt = 0;
 let streamTextStartedAt = 0;
 let godmodeSurgeTimer = null;
@@ -538,14 +540,17 @@ function toolPhaseLabel(name, args) {
   if (name === 'repo.patch') return `Patching ${args?.path ? args.path.split('/').pop() : 'file'}…`;
   if (name === 'repo.search') return `Searching${args?.query ? ' for ' + args.query.slice(0, 30) : ''}…`;
   if (name === 'repo.list') return 'Listing files…';
-  if (name === 'process.run') return `Running ${args?.command ? args.command.split(/\s/)[0].slice(0, 20) : 'command'}…`;
+  if (name === 'process.run') {
+    const cmd = String(args?.command || '').trim().replace(/\s+/g, ' ');
+    return `Running ${cmd ? (cmd.length > 36 ? `${cmd.slice(0, 35)}…` : cmd) : 'command'}…`;
+  }
   if (name === 'check.run') return 'Running checks…';
   if (name === 'git.diff') return 'Checking diff…';
   if (name === 'git.log') return 'Reading git log…';
   if (name === 'git.commit') return 'Committing…';
   if (name === 'task.history') return 'Searching history…';
   if (name === 'web.search') return `Searching web${args?.query ? `: ${String(args.query).slice(0, 28)}` : ''}…`;
-  if (name === 'web.fetch') return 'Reading web page…';
+  if (name === 'web.fetch') return `Reading ${args?.url ? String(args.url).replace(/^https?:\/\//i, '').slice(0, 32) : 'web page'}…`;
   if (name === 'browser.open') return `Opening browser${args?.url ? `: ${String(args.url).replace(/^https?:\/\//i, '').slice(0, 32)}` : ''}…`;
   if (name === 'browser.snapshot') return 'Inspecting browser page…';
   if (name === 'browser.act') return `Browser ${args?.action || 'action'}${args?.ref ? ` (${args.ref})` : ''}…`;

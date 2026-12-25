@@ -1159,7 +1159,7 @@ export class Broker {
         : 'Tool is not permitted in the current task mode.');
     }
     validateTool(call.name, call.args);
-    if (call.name === 'process.run' && call.args.connection &&
+    if (['process.run', 'process.start'].includes(call.name) && call.args.connection &&
       !this.projectConnections?.list(task, outbound?.privacy).some(c => c.name === call.args.connection && c.granted)) {
       throw error('PROJECT_ACCESS_REQUIRED', 'This command needs Shell network and an approved saved connection for this chat.');
     }
@@ -1320,7 +1320,21 @@ export class Broker {
         if (this.store.requireTask(taskId).verification) {
           this.store.updateTask(taskId, current => { current.verification = null; return current; });
         }
-        result = await this.daemons.start(task, call.args || {}, { signal, privacy: outbound?.privacy || null });
+        const proxy = call.args?.connection
+          ? await this.projectConnections.acquire(task, call.args.connection, { outbound })
+          : null;
+        try {
+          result = await this.daemons.start(task, call.args || {}, {
+            signal,
+            privacy: outbound?.privacy || null,
+            processEnv: proxy?.processEnv || null,
+            redactTokens: proxy ? [proxy.token] : [],
+            onCleanup: proxy?.close || null,
+          });
+        } catch (startErr) {
+          proxy?.close?.();
+          throw startErr;
+        }
       } else if (call.name === 'process.stop') {
         this.assertCurrent(taskId, epoch, signal);
         result = await this.daemons.stop(taskId, call.args || {});
