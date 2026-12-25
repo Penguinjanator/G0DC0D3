@@ -24,11 +24,12 @@ const previewPage = url => typeof url === 'string' && /^https?:\/\/(?:localhost|
 const FILE_EDITS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
 const EXTERNAL_STATE_TOOLS = new Set(['browser.open', 'browser.act', 'browser.eval', 'process.start', 'process.stop']);
 const SYNTHESIZE = 'Synthesize your answer now from prior results. Reply in text without tools. State any remaining uncertainty.';
+export const toolSignature = call => sha256(stableJson([call.name, call.args ?? {}]));
+
 // Paging means repeating one search with a new cursor. Different queries are
 // separate lookups and never count against each other.
 const historySearch = call => call.name === 'task.history' ? String(call.args?.query || '').trim().toLowerCase() : null;
 const pageLimit = search => search ? 4 : 2;
-export const toolSignature = call => sha256(stableJson([call.name, call.args ?? {}]));
 
 export function deduped(firstCallId) {
   return { ok: true, skipped: true, code: 'DEDUPED_IN_BATCH', firstCallId, message: 'Use the first result in this batch.' };
