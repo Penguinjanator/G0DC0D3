@@ -1173,7 +1173,7 @@ test('v0.3.6 Wave 6 Behavioral Regressions: draft() sampling clamping, nativeRep
     assert.equal(respReq.max_output_tokens, 500, 'Responses draft() must clamp max_output_tokens to bound');
     assert.equal(respReq.top_k, undefined, 'Responses draft() must strip unsupported Anthropic top_k');
 
-    // 2. Turn 2+ native replay preserves detectedStack & projectGuidance in volatile tail while keeping stable contract immutable
+    // 2. Turn 2+ native replay keeps detectedStack & projectGuidance in the stable opening message
     const taskId = 'task-w6-guidance';
     const ctx = buildContext({
       task: { id: taskId, objective: 'Inspect repo', constraints: [], checks: [], calls: 2, recoveries: 0, contractVersion: 1, providerId: 'anthropic:claude-sonnet-4-6', workspaceKind: 'project', policy: { maxCalls: 600 } },
@@ -1196,9 +1196,9 @@ test('v0.3.6 Wave 6 Behavioral Regressions: draft() sampling clamping, nativeRep
       formatUserContent: (_protocol, text) => [{ type: 'text', text: String(text) }],
     });
     assert.ok(replay, 'buildNativeReplay must succeed');
-    const tailText = replay.messages.at(-1).content.map(b => b.text || '').join('\n');
-    assert.ok(tailText.includes('ALWAYS_OBEY_W6_RULE'), 'Turn 2+ native replay volatile tail must retain AGENTS.md projectGuidance');
-    assert.ok(tailText.includes('Node.js (package.json)'), 'Turn 2+ native replay volatile tail must retain detectedStack');
+    const briefing = replay.messages[0].content.map(b => b.text || '').join('\n');
+    assert.ok(briefing.includes('ALWAYS_OBEY_W6_RULE'), 'Turn 2+ native replay must keep AGENTS.md projectGuidance');
+    assert.ok(briefing.includes('Node.js (package.json)'), 'Turn 2+ native replay must keep detectedStack');
 
     // 3. /api/state O(1) cache returns 304 on idle poll AND immediately invalidates when in-memory outboundAudit changes
     const prov = { id: 'mock:w6', label: 'Mock', model: 'mock', kind: 'http', available: true, async turn() { return { type: 'message', finish: 'done', text: 'ok' }; } };

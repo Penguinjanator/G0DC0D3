@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { StringDecoder } from 'node:string_decoder';
 import { appendThinking, createThinkTagSplitter, formatThinking, splitInlineThinkTags } from './provider-thinking.mjs';
 import { hasIncompatibleSamplingParams, hasOptionalSamplingParams, sanitizeDefaultParameters, sanitizeSamplingParams, stripOptionalSamplingParams } from './provider-sampling.mjs';
@@ -15,7 +16,9 @@ import { STRICT_DEFAULT_PRESET } from './permissions.mjs';
 import { resolveCatalogEntry } from './model-catalog.mjs';
 import { classifyProviderFailure } from './outcomes.mjs';
 import { cycleGuidance, compilePrompt, compileInstructions, compileInstructionBlocks, compileTaskContext, formatCompactTurnContext, formatPersistentMemoryBlock, formatUnifiedContextBlock, extractProjectGuidance, buildToolPlaybook, effortInstructions, PROMPT_VERSION, PERSONAS, resolvePersona } from './prompts.mjs';
-import { buildNativeReplay } from './native-replay.mjs';
+import { buildNativeReplay, rememberOpening } from './native-replay.mjs';
+import { findTextToolCalls, typeTextArguments } from './text-tool-calls.mjs';
+import { familiarArguments, familiarCall } from './familiar-tools.mjs';
 import { retainFollowupsForContext } from './context-builder.mjs';
 import { applyMessageInjections, buildCatalogSystemPrompt, stitchPrefillIntoText } from './prompt-transparency.mjs';
 import { detectRefusal, isSafetyBlockError } from './routing.mjs';
@@ -121,17 +124,23 @@ export function parseToolArgsJson(raw) {
   return JSON.parse(noTrailingComma);
 }
 
-function normalizeCalls(calls, aliases, tools = canonicalTools) {
+// With `keepUnknown`, a call to a tool that does not exist is passed on so the
+// model is told so and can choose again. It is never run.
+function normalizeCalls(calls, aliases, tools = canonicalTools, { keepUnknown = false } = {}) {
   assertToolCallBatch(calls);
   const seen = new Set();
   return calls.map((call) => {
     if (!call || typeof call !== 'object') throw Object.assign(new Error('Invalid tool call'), { code: 'tool_protocol' });
-    const name=aliases.reverse.get(call.name)||call.name;
-    if (!tools.some(t=>t.name===name)) throw Object.assign(new Error(`Unknown or unadvertised tool ${call.name}`),{code:'tool_protocol'});
+    let name=aliases.reverse.get(call.name)||call.name;
+    const missing=!tools.some(t=>t.name===name);
+    const familiar=missing?familiarCall(name,tools):null;
+    if (familiar) name=familiar;
+    else if (missing&&!(keepUnknown&&/^[\w.-]{1,64}$/.test(String(name)))) throw Object.assign(new Error(`Unknown or unadvertised tool ${call.name}`),{code:'tool_protocol'});
     let args;
     try { args=typeof call.arguments==='string'?parseToolArgsJson(call.arguments):(call.arguments??call.args??{}); }
     catch { throw Object.assign(new Error('Tool arguments must be valid JSON'), { code: 'tool_protocol' }); }
     if (!args || typeof args!=='object' || Array.isArray(args)) throw Object.assign(new Error('Tool arguments must be an object'),{code:'tool_protocol'});
+    args=familiarArguments(args,tools.find(t=>t.name===name)?.parameters);
     const id=call.id||randomUUID();
     if(typeof id!=='string'||id.length>200||seen.has(id))throw Object.assign(new Error('Tool call identifiers must be unique strings of at most 200 characters'),{code:'tool_protocol'});
     seen.add(id);
@@ -146,6 +155,7 @@ function normalizeCalls(calls, aliases, tools = canonicalTools) {
       id,
       name,
       args,
+      ...(missing && !familiar ? { unknown: true } : {}),
       ...(extraContent ? { extra_content: extraContent } : {}),
       ...(thoughtSignature ? { thoughtSignature } : {}),
     };
@@ -173,66 +183,6 @@ function sanitizeSchemaForGemini(schema) {
   return out;
 }
 
-function coerceTextToolArgValue(raw) {
-  const s = String(raw ?? '').trim();
-  if (!s) return '';
-  if (s === 'true') return true;
-  if (s === 'false') return false;
-  if (s === 'null') return null;
-  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(s)) {
-    const n = Number(s);
-    if (Number.isSafeInteger(n) || (s.includes('.') && Number.isFinite(n))) return n;
-  }
-  if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
-    try { return JSON.parse(s); } catch {}
-  }
-  return s;
-}
-
-function parseXmlTagParams(body, tagRegex) {
-  const args = {};
-  for (const m of body.matchAll(tagRegex)) {
-    const k = m[1]?.trim();
-    if (!k) continue;
-    args[k] = coerceTextToolArgValue(m[2]);
-  }
-  return args;
-}
-
-function parseInnerToolCallPayload(inner) {
-  const trimmed = String(inner || '').trim();
-  if (!trimmed) return [];
-  // 1. Standard JSON object or array
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (Array.isArray(parsed)) return parsed;
-    if (parsed && typeof parsed === 'object') return [parsed];
-  } catch {}
-  // 2. Qwen3-Coder XML inside <tool_call>: <function=name><parameter=k>v</parameter></function>
-  const qwenFns = [...trimmed.matchAll(/<function\s*=\s*([^\s>]+)\s*>([\s\S]*?)<\/function\s*>/gi)];
-  if (qwenFns.length) {
-    return qwenFns.map(m => ({
-      name: m[1].trim().replace(/^["']|["']$/g, ''),
-      arguments: parseXmlTagParams(m[2], /<parameter\s*=\s*([^\s>]+)\s*>([\s\S]*?)<\/parameter\s*>/gi),
-    }));
-  }
-  // 3. GLM-4 / Zhipu XML inside <tool_call>: name\n<arg_key>k</arg_key><arg_value>v</arg_value>
-  if (/<arg_key\s*>/i.test(trimmed)) {
-    const nameMatch = /^([a-zA-Z0-9_.:-]+)\s*(?:<arg_key\s*>)/i.exec(trimmed);
-    if (nameMatch) {
-      const args = {};
-      for (const m of trimmed.matchAll(/<arg_key\s*>([\s\S]*?)<\/arg_key\s*>\s*<arg_value\s*>([\s\S]*?)<\/arg_value\s*>/gi)) {
-        const k = m[1]?.trim();
-        if (k) args[k] = coerceTextToolArgValue(m[2]);
-      }
-      return [{ name: nameMatch[1].trim(), arguments: args }];
-    }
-  }
-  return [];
-}
-
-// Scan left to right. An outer Markdown fence wins over examples inside it,
-// but a real call can itself contain fenced JSON (DeepSeek) or source code.
 const codeFence = /(?<fence>`{3,}|~{3,})[\s\S]*?(?:\k<fence>|$)/g;
 function* outsideCodeFences(text, pattern) {
   const scanner = new RegExp(pattern.source + '|' + codeFence.source, pattern.flags);
@@ -246,26 +196,9 @@ function* outsideCodeFences(text, pattern) {
  * Llama, Hermes) that emit tool calls in text formats instead of structured OpenAI `tool_calls`.
  * Strictly validated against advertised tools via normalizeCalls().
  */
-export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
+export function extractTextToolCalls(text, aliases, tools = canonicalTools, { trailing = false } = {}) {
   if (typeof text !== 'string' || !text.trim() || !Array.isArray(tools) || !tools.length) return [];
-  const rawEntries = [];
-  const scanRegex = /<(?:tool_call|function_call)\s*>([\s\S]*?)<\/(?:tool_call|function_call)\s*>/gi;
-  for (const match of outsideCodeFences(text, scanRegex)) {
-    rawEntries.push(...parseInnerToolCallPayload(match[1]));
-  }
-  // DeepSeek <｜tool▁call▁begin｜>function<｜tool▁sep｜>name\n```json\n{...}\n```<｜tool▁call▁end｜>
-  if (!rawEntries.length && text.includes('tool▁call▁begin')) {
-    const dsRe = /<[｜|]tool▁call▁begin[｜|]>\s*(?:function\s*<[｜|]tool▁sep[｜|]>\s*)?([^\s<\n]+)\s*(?:```(?:json)?\s*([\s\S]*?)```|(\{[\s\S]*?\}))\s*<[｜|]tool▁call▁end[｜|]>/gi;
-    for (const m of outsideCodeFences(text, dsRe)) {
-      const name = m[1]?.trim();
-      const jsonStr = (m[2] ?? m[3] ?? '').trim();
-      if (!name) continue;
-      try {
-        const parsed = jsonStr ? JSON.parse(jsonStr) : {};
-        rawEntries.push({ name, arguments: parsed });
-      } catch {}
-    }
-  }
+  const rawEntries = findTextToolCalls(text, { parse: parseToolArgsJson, trailing });
   // DeepSeek DSML XML: <｜DSML｜invoke name="..."><｜DSML｜parameter name="...">...</｜DSML｜parameter></｜DSML｜invoke>
   if (!rawEntries.length && text.includes('DSML')) {
     const dsmlRe = /<[｜|]DSML[｜|]invoke\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]invoke\s*>/gi;
@@ -275,81 +208,9 @@ export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
       const args = {};
       for (const pm of m[2].matchAll(/<[｜|]DSML[｜|]parameter\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]parameter\s*>/gi)) {
         const k = pm[1]?.trim();
-        if (k) args[k] = coerceTextToolArgValue(pm[2]);
+        if (k) args[k] = pm[2].replace(/^\r?\n|\r?\n$/g, '');
       }
-      rawEntries.push({ name, arguments: args });
-    }
-  }
-  // Kimi: <|tool_call_begin|>functions.name:0<|tool_call_argument_begin|>{...}<|tool_call_end|>
-  if (!rawEntries.length && text.includes('tool_call_begin')) {
-    const kimiRe = /<\|tool_call_begin\|>\s*([^\s<]+)\s*<\|tool_call_argument_begin\|>\s*([\s\S]*?)\s*<\|tool_call_end\|>/gi;
-    for (const m of outsideCodeFences(text, kimiRe)) {
-      const rawName = m[1].trim().replace(/^functions\./, '').replace(/:\d+$/, '');
-      const jsonStr = m[2].trim();
-      try {
-        const parsed = jsonStr ? JSON.parse(jsonStr) : {};
-        rawEntries.push({ name: rawName, arguments: parsed });
-      } catch {}
-    }
-  }
-  const unfenced = !rawEntries.length ? text.replace(codeFence, m => ' '.repeat(m.length)) : '';
-  // Bare Qwen3-Coder <function=name><parameter=k>v</parameter></function> outside markdown fences
-  if (!rawEntries.length && /<function\s*=/i.test(unfenced)) {
-    for (const m of unfenced.matchAll(/<function\s*=\s*([^\s>]+)\s*>([\s\S]*?)<\/function\s*>/gi)) {
-      rawEntries.push({
-        name: m[1].trim().replace(/^["']|["']$/g, ''),
-        arguments: parseXmlTagParams(m[2], /<parameter\s*=\s*([^\s>]+)\s*>([\s\S]*?)<\/parameter\s*>/gi),
-      });
-    }
-  }
-  // Mistral: [TOOL_CALLS] [...] or [TOOL_CALLS] name {"..."} or [TOOL_CALLS]name[ARGS]{...}
-  if (!rawEntries.length && /\[TOOL_CALLS\]/i.test(unfenced)) {
-    for (const m of unfenced.matchAll(/\[TOOL_CALLS\]\s*([\s\S]*?)(?=\[TOOL_CALLS\]|$)/gi)) {
-      const seg = m[1].trim();
-      if (!seg) continue;
-      if (seg.startsWith('[') || seg.startsWith('{')) {
-        // Extract balanced JSON array/object from start of segment
-        const openCh = seg[0], closeCh = openCh === '[' ? ']' : '}';
-        let depth = 0, inStr = false, esc = false, endIdx = -1;
-        for (let i = 0; i < seg.length; i++) {
-          const ch = seg[i];
-          if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
-          if (ch === '"') { inStr = true; continue; }
-          if (ch === openCh) depth++;
-          else if (ch === closeCh && --depth === 0) { endIdx = i; break; }
-        }
-        if (endIdx > 0) {
-          try {
-            const parsed = JSON.parse(seg.slice(0, endIdx + 1));
-            if (Array.isArray(parsed)) rawEntries.push(...parsed);
-            else if (parsed && typeof parsed === 'object') rawEntries.push(parsed);
-          } catch {}
-        }
-      } else {
-        const named = /^([a-zA-Z0-9_.:-]+)\s*(?:\[ARGS\]\s*)?(\{[\s\S]*\})$/i.exec(seg);
-        if (named) {
-          try {
-            rawEntries.push({ name: named[1].trim(), arguments: JSON.parse(named[2]) });
-          } catch {}
-        }
-      }
-    }
-  }
-  if (!rawEntries.length) {
-    // Also handle a single standalone JSON or ```json fenced tool-call object matching an advertised tool name
-    const trimmed = text.trim();
-    const fence = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
-    const candidate = fence ? fence[1].trim() : trimmed;
-    if (candidate.startsWith('{') && candidate.endsWith('}')) {
-      try {
-        const parsed = JSON.parse(candidate);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.name === 'string') {
-          const resolved = aliases?.reverse?.get(parsed.name) || parsed.name;
-          if (tools.some(t => t.name === resolved) && (parsed.arguments !== undefined || parsed.parameters !== undefined || parsed.args !== undefined)) {
-            rawEntries.push(parsed);
-          }
-        }
-      } catch {}
+      rawEntries.push({ name, arguments: args, strings: true });
     }
   }
   if (!rawEntries.length) return [];
@@ -358,7 +219,9 @@ export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
     .map(item => ({
       id: typeof item.id === 'string' && item.id ? item.id : `txt_tc_${randomUUID()}`,
       name: item.name,
-      arguments: item.arguments ?? item.parameters ?? item.args ?? {},
+      // XML forms carry every value as text. The tool's schema decides its type, never its look.
+      arguments: item.strings ? typeTextArguments(item.arguments, tools.find(tool => tool.name === (aliases?.reverse?.get(item.name) || familiarCall(item.name, tools) || item.name))?.parameters)
+        : item.arguments ?? item.parameters ?? item.args ?? {},
     }));
   if (!shaped.length) return [];
   try {
@@ -1877,6 +1740,9 @@ export class HttpProvider {
     });
     const useCompactLocalTurn1 = this.tier === 'local' && !isFixtureTask && !context.task?.crewMember && !context.task?.codeWorkspace && (!Array.isArray(context.history) || context.history.length === 0);
     let prompt = nativeReplay ? '' : (useCompactLocalTurn1 ? formatCompactTurnContext(effectiveContext) : compileTaskContext(effectiveContext));
+    if (prompt && !(context.history || []).some(event => event?.type === 'model.response' || event?.type === 'tool.completed')) {
+      rememberOpening({ ...context, tools }, this.protocol, prompt);
+    }
     if (shouldRedactTurn) {
       const cleaned = redactOutboundValue([staticInstructions, dynamicInstructions], turnSecrets);
       [staticInstructions, dynamicInstructions] = cleaned.value;
@@ -1963,6 +1829,14 @@ export class HttpProvider {
       recordRequest(adapted, 'Compatibility retry: local template explicitly requires xhigh reasoning effort.');
       return sendRequest(endpoint, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers, body: JSON.stringify(adapted) });
     });
+    // A local server answers 503 while it reads the model from disk, often for a
+    // minute or more. That is waiting, not failing.
+    for (const patience = Date.now() + 10 * 60_000; this.tier === 'local' && response.status === 503 && Date.now() < patience;) {
+      const detail = await readBoundedTextResponse(response, 16 * 1024, 'Provider error').catch(() => '');
+      if (!/\bloading\b/i.test(detail)) { response = new Response(detail, { status: 503, headers: response.headers }); break; }
+      await delay(1000, undefined, { signal });
+      response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+    }
     // Stage-1 graceful HTTP 400 downgrade: preserve reasoning.effort & prompt_cache_key if only summary/xhigh/extra_body/chat_template_kwargs/enable_thinking/reasoning_budget was rejected.
     if (response.status === 400 && (body.reasoning?.summary || body.reasoning?.effort === 'xhigh' || body.thinking || body.extra_body || body.chat_template_kwargs || body.enable_thinking !== undefined || body.reasoning_effort === 'none' || body.reasoning_budget_tokens !== undefined || body.thinking_token_budget !== undefined || body.output_config?.effort !== undefined)) {
       await response.body?.cancel?.().catch(() => {});
@@ -2420,11 +2294,11 @@ export class HttpProvider {
         throw Object.assign(new Error('Provider returned no text or complete tool calls'),{code:'tool_protocol'});
       }
       if (!calls.length && tools.length) {
-        const extractedCalls = extractTextToolCalls(text, aliases, tools);
+        const extractedCalls = extractTextToolCalls(text, aliases, tools, { trailing: this.tier === 'local' });
         if (extractedCalls.length) return { type: 'tool', calls: extractedCalls, ...meta };
       }
       const finalStreamText = !calls.length && prefillMeta ? stitchPrefillIntoText(text, prefillMeta) : text;
-      return calls.length?{type:'tool',calls:normalizeCalls(calls,aliases,tools),...(text?{text}:{}),...meta}:{type:'message',text:finalStreamText,finish:'done',...meta};
+      return calls.length?{type:'tool',calls:normalizeCalls(calls,aliases,tools,{keepUnknown:true}),...(text?{text}:{}),...meta}:{type:'message',text:finalStreamText,finish:'done',...meta};
     }
     const raw = await readBoundedTextResponse(response, 8 * 1024 * 1024, 'Provider response');
     let data;try{data=JSON.parse(raw);}catch{if(response.ok)throw Object.assign(new Error(`Provider returned invalid JSON (${response.status})`),{code:'tool_protocol'});data={};}
@@ -2509,11 +2383,11 @@ export class HttpProvider {
       throw Object.assign(new Error('Provider returned no text or complete tool calls'), { code: 'tool_protocol', retryable: true });
     }
     if (!calls.length && tools.length) {
-      const extractedCalls = extractTextToolCalls(text, aliases, tools);
+      const extractedCalls = extractTextToolCalls(text, aliases, tools, { trailing: this.tier === 'local' });
       if (extractedCalls.length) return { type: 'tool', calls: extractedCalls, ...meta };
     }
     const finalJsonText = !calls.length && prefillMeta ? stitchPrefillIntoText(text, prefillMeta) : text;
-    return calls.length?{type:'tool',calls:normalizeCalls(calls,aliases,tools),...(text?{text}:{}),...meta}:{type:'message',text:finalJsonText,finish:'done',...meta};
+    return calls.length?{type:'tool',calls:normalizeCalls(calls,aliases,tools,{keepUnknown:true}),...(text?{text}:{}),...meta}:{type:'message',text:finalJsonText,finish:'done',...meta};
   }
   async continueTurn(context, partialText, signal, { policySignal, requestProfile, onDelta, turnTimeoutMs, privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, extraSecrets } = {}) {
     signal = withPolicySignal(signal, policySignal);

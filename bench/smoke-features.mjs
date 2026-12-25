@@ -110,10 +110,10 @@ await scenario('1 · Workspace File Handling CRUD (write, read, patch, glob, sea
     const rm = await call('repo.delete', { path: 'docs/archive/notes-v2.md' });
     assert.equal(rm.ok, true, `repo.delete failed: ${JSON.stringify(rm)}`);
 
-    // Directory-root path returns clear PATH_DENIED guidance (not cryptic repository-relative message)
+    // Directory-root path returns clear, correctable guidance (not cryptic repository-relative message)
     const dirRead = await call('repo.read', { path: '' });
     assert.equal(dirRead.ok, false);
-    assert.equal(dirRead.error.code, 'PATH_DENIED');
+    assert.equal(dirRead.error.code, 'PATH_IS_FOLDER');
     assert.match(dirRead.error.message, /directory root|Specify a file path/i);
 
     return 'write/read/patch/glob/search/move/delete + dir-root guard clean';

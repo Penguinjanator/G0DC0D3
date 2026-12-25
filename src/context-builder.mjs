@@ -906,7 +906,10 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     ...prioritizedPaths.map(p => fileIndexByPath.get(p)).filter(idx => idx !== undefined),
     ...indexedSourceFiles.map((_, idx) => idx).filter(idx => !prioritizedSet.has(indexedSourceFiles[idx].path))
   ];
-  const opportunisticCap = task.fixtureId ? byteLimit * 0.7 : byteLimit * 0.42;
+  // A small project is shown whole. From a larger one, whichever files sort first
+  // (a licence, a CI config) say nothing about the request, so only relevant ones go in.
+  const unmentionedBytes = indexedSourceFiles.reduce((sum, file) => sum + (prioritizedSet.has(file.path) || file.content === null ? 0 : Buffer.byteLength(file.content)), 0);
+  const opportunisticCap = task.fixtureId ? byteLimit * 0.7 : unmentionedBytes > Math.min(24 * 1024, byteLimit * 0.42) ? 0 : byteLimit * 0.42;
   for (const i of orderedFileIndices) {
     const file = indexedSourceFiles[i];
     if (file.content === null) continue;

@@ -328,6 +328,7 @@ export async function uninstallCliFromPath({ binDir } = {}) {
 export function createDaemonClient({ baseUrl, token, fetchImpl = globalThis.fetch }) {
   const headers = (extra = {}) => ({
     Authorization: `Bearer ${token}`,
+    'X-G0D-Request': '1',
     'Content-Type': 'application/json',
     ...extra,
   });

@@ -293,12 +293,12 @@ export async function evaluateBounded(evaluator, task, /** @type {{signal?: Abor
 
 export async function scopedPath(workspace, relative, { writing = false, withStat = false } = {}) {
   if (typeof relative !== 'string' || relative.includes('\0') || relative.includes('\\')) throw error('PATH_DENIED', 'Use a valid file path without null bytes or backslashes.');
-  if (!relative) throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
+  if (!relative) throw error('PATH_IS_FOLDER', 'Path points to a directory root, not a file. Add the file name, for example "notes.txt". Specify a file path or use repo.glob / repo.search.');
   if (path.isAbsolute(relative)) throw error('PATH_DENIED', 'Path must be workspace-relative or inside a granted session folder.');
   const cleaned = relative.replace(/\/+/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
-  if (!cleaned || cleaned === '.') throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
+  if (!cleaned || cleaned === '.') throw error('PATH_IS_FOLDER', 'Path points to a directory root, not a file. Add the file name, for example "notes.txt". Specify a file path or use repo.glob / repo.search.');
   const components = cleaned.split('/').filter(part => part !== '.');
-  if (!components.length) throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
+  if (!components.length) throw error('PATH_IS_FOLDER', 'Path points to a directory root, not a file. Add the file name, for example "notes.txt". Specify a file path or use repo.glob / repo.search.');
   const blocked = writing ? writeProtectedComponents : protectedComponents;
   const badPart = components.find(part => {
     const lower = part.toLowerCase();
@@ -1753,7 +1753,7 @@ export class Broker {
       this.store.putOperation(operation, 'tool.completed', { operationId: id, name: operation.name, result });
       return result;
     } catch (cause) {
-      const preDispatchFailure = ['EXECUTION_DENIED', 'ISOLATION_UNAVAILABLE', 'INVALID_EXECUTION', 'INVALID_TOOL', 'PATH_DENIED', 'ENOENT', 'ENOTDIR', 'SYMLINK_DENIED', 'GH_BINARY_UNAVAILABLE', 'GH_ARGUMENTS_UNSUPPORTED', 'WORKSPACE_CHANGED', 'WORKSPACE_READ_ONLY', 'WORKSPACE_IDENTITY_CHANGED', 'EXTRA_DIR_REVOKED', 'EXTRA_DIR_UNAVAILABLE', 'PROTECTED_DIRECTORY', 'CROSS_ROOT_MOVE_DENIED', 'EXECUTION_CANCELLED', 'MCP_NOT_FOUND', 'MCP_INVALID_COMMAND', 'LOCAL_ONLY_BLOCKED', 'MCP_SPAWN_ERROR', 'MCP_INIT_ERROR', 'MCP_WRITE_ERROR', 'MCP_TOOL_ERROR', 'MCP_SANDBOX_ERROR', 'MCP_CANCELLED'].includes(cause.code);
+      const preDispatchFailure = ['EXECUTION_DENIED', 'ISOLATION_UNAVAILABLE', 'INVALID_EXECUTION', 'INVALID_TOOL', 'PATH_DENIED', 'PATH_IS_FOLDER', 'ENOENT', 'ENOTDIR', 'SYMLINK_DENIED', 'GH_BINARY_UNAVAILABLE', 'GH_ARGUMENTS_UNSUPPORTED', 'WORKSPACE_CHANGED', 'WORKSPACE_READ_ONLY', 'WORKSPACE_IDENTITY_CHANGED', 'EXTRA_DIR_REVOKED', 'EXTRA_DIR_UNAVAILABLE', 'PROTECTED_DIRECTORY', 'CROSS_ROOT_MOVE_DENIED', 'EXECUTION_CANCELLED', 'MCP_NOT_FOUND', 'MCP_INVALID_COMMAND', 'LOCAL_ONLY_BLOCKED', 'MCP_SPAWN_ERROR', 'MCP_INIT_ERROR', 'MCP_WRITE_ERROR', 'MCP_TOOL_ERROR', 'MCP_SANDBOX_ERROR', 'MCP_CANCELLED'].includes(cause.code);
       const uncertain = operation.effectObserved || operation.status === 'dispatching' && !preDispatchFailure && !cause.noEffect || (call.name === 'process.run' || operation.customCommands) && operation.status === 'effect_recorded';
       const boundaryCategory = classifyBoundaryError(cause);
       const isToolTimeout = !signal?.aborted && (

@@ -943,6 +943,7 @@ function renderTimeline(events, total, task) {
   if (typeof renderConversationQueue === 'function') messages.push(renderConversationQueue(task, openDetails));
   const visiblePartial = task.outcome?.kind === 'partial' && conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded)?.data?.replyOutcome?.kind === 'partial';
   const inlineDecision = task.pendingApproval || task.pendingQuestion || (task.status === 'waiting_input' && needsOwnerReview(task));
+  if (task.finishWarning && ['waiting_input', 'completed'].includes(task.status)) messages.push(conversationMessage({ role: 'system', text: task.finishWarning, time: task.updatedAt, key: `finish-warning-${task.id}` }, openDetails));
   if (task.blocker?.message && !inlineDecision && !visiblePartial && !ACTIVE.has(task.status) && !TERMINAL.has(task.status)) messages.push(conversationMessage({ role: 'system', text: task.outcome ? `${task.outcome.label}\n\n${task.outcome.detail}` : task.blocker.message, raw: task.outcome ? task.blocker : null, time: task.updatedAt, key: `blocker-${task.id}` }, openDetails));
   // Keep background context compaction silent in main chat prose (auditable in Activity/Details inspector)
   if (ACTIVE.has(task.status)) {

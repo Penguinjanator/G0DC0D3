@@ -102,6 +102,8 @@ function buildCliPolicy(workflow) {
   if (option('calls') !== undefined) base.maxCalls = Number(option('calls'));
   if (option('recoveries') !== undefined) base.maxAttempts = Number(option('recoveries'));
   if (option('timeout') !== undefined) base.requestTimeoutMs = Number(option('timeout'));
+  // A workflow's time limit is a default for hosted models. Local ones may need minutes to start.
+  base.explicitRequestTimeout = option('timeout') !== undefined;
   if (option('max-cost') !== undefined) base.maxCostUsd = Number(option('max-cost'));
   return base;
 }
@@ -309,6 +311,7 @@ async function runDaemonChat(session, pipedInput = '') {
       } else {
         if (text) out(oneShotPrompt ? text : `\n${text}\n`);
         statusOut(c.dim(`[${finished?.status || 'done'} · ${finished?.providerId || providerIds[0]} · calls ${finished?.calls ?? 0}]`));
+        if (finished?.finishWarning) statusOut(c.yellow(finished.finishWarning));
         if (finished?.blocker?.message) statusOut(c.yellow(`Note: ${finished.blocker.message}`));
       }
       if (isTTY && !oneShotPrompt) { rl.setPrompt(promptText()); rl.prompt(); }
@@ -326,7 +329,6 @@ async function runChat(runtime, providers, pipedInput = '') {
     policy.maxAttempts = 0;
   }
   const yolo = hasFlag('yolo') || hasFlag('yes');
-  if (yolo) policy.permissionPreset = 'yolo';
   const jsonMode = hasFlag('json');
   const sourcePath = !hasFlag('no-source') && option('source') ? path.resolve(option('source')) : undefined;
   const rawWsMode = (option('workspace-mode') || 'copy').trim().toLowerCase().replace(/-/g, '_');
@@ -398,6 +400,7 @@ async function runChat(runtime, providers, pipedInput = '') {
     }
     if (text) out(oneShotPrompt ? text : `\n${text}\n`);
     statusOut(c.dim(`[${currentTask.status} · ${currentTask.providerId} · calls ${currentTask.calls}/${currentTask.policy?.maxCalls} · ${currentTask.planMode ? 'plan' : 'build'}]`));
+    if (currentTask.finishWarning) statusOut(c.yellow(currentTask.finishWarning));
     if (currentTask.blocker?.message) statusOut(c.yellow(`Note: ${currentTask.blocker.message}`));
   };
 
@@ -591,6 +594,12 @@ async function runChat(runtime, providers, pipedInput = '') {
         });
         try {
           task = await runtime.run(task.id);
+          while (yolo && task.pendingApproval) {
+            const { id: approvalId, argsHash } = task.pendingApproval;
+            runtime.resolveApproval(task.id, { decision: 'once', approvalId, argsHash, resume: false });
+            runtime.resume(task.id);
+            task = await runtime.run(task.id);
+          }
         } finally {
           unsub();
         }
@@ -599,6 +608,7 @@ async function runChat(runtime, providers, pipedInput = '') {
         if (!streamedAny) printLatestResponse(task);
         else {
           out(dim(`[status=${task.status} provider=${task.providerId} calls=${task.calls}/${task.policy?.maxCalls} mode=${task.planMode ? 'plan' : 'build'}]`));
+          if (task.finishWarning) out(yellow(task.finishWarning));
           if (task.blocker?.message) out(yellow(`Note: ${task.blocker.message}`));
         }
         while (task.pendingApproval && isTTY) {

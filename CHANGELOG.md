@@ -8,6 +8,12 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 - Browse code, review changes and run checks in the coding workspace.
 - Explain pending approvals with Overseer and make shell network access easier to configure.
 - Keep large projects usable when a workspace snapshot reaches its limit.
+- Describe a project to the model once and send only what is new after that. Long jobs read far less and slow local models answer sooner.
+- Wait for a local model that is still loading or reading its first message.
+- Let the model correct a misnamed tool or path instead of stopping the task.
+- Say when a finished reply leaves out a failed command or reports work that was not done.
+- Save files correctly when a local model writes its tool calls as text.
+- Fix `godmode "task"` while the app is open and `--yolo` in standalone runs.
 
 ## [0.4.7](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.7) — 2026-12-19
 
