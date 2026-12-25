@@ -413,7 +413,13 @@ export async function snapshotWorkspace(workspace, limits = {}) {
   let truncatedFileCount = 0;
   const visit = async relative => {
     const directory = path.join(root, relative);
-    if (!pathsEqual(await fs.realpath(directory), directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory was redirected.');
+    let realDir;
+    try { realDir = await fs.realpath(directory); }
+    catch (err) {
+      if (!strictSymlinks && relative && err?.code === 'ENOENT') return;
+      throw err;
+    }
+    if (!pathsEqual(realDir, directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory was redirected.');
     let rawSnapEntries;
     try { rawSnapEntries = await fs.readdir(directory, { withFileTypes: true }); }
     catch (err) {
@@ -421,7 +427,13 @@ export async function snapshotWorkspace(workspace, limits = {}) {
       throw err;
     }
     const entries = rawSnapEntries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
-    if (!pathsEqual(await fs.realpath(directory), directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory changed during enumeration.');
+    let realDirAfter;
+    try { realDirAfter = await fs.realpath(directory); }
+    catch (err) {
+      if (!strictSymlinks && relative && err?.code === 'ENOENT') return;
+      throw err;
+    }
+    if (!pathsEqual(realDirAfter, directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory changed during enumeration.');
     for (const entry of entries) {
       const lowerName = entry.name.toLowerCase();
       const name = relative ? relative + '/' + entry.name : entry.name;
@@ -445,8 +457,15 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         continue;
       }
       const filename = path.join(root, name);
-      if (!pathsEqual(await fs.realpath(filename), filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
-      const inspected = await fs.lstat(filename);
+      let realFile, inspected;
+      try {
+        realFile = await fs.realpath(filename);
+        if (!pathsEqual(realFile, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
+        inspected = await fs.lstat(filename);
+      } catch (err) {
+        if (!strictSymlinks && err?.code === 'ENOENT') continue;
+        throw err;
+      }
       if (!strictLimits && (inspected.size > maxFileBytes || totalBytes + inspected.size > maxTotalBytes)) {
         oversizedCount += 1;
         files.push({
@@ -484,8 +503,15 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         files.push({ path: name, content: cached.content, sha256: cached.sha256, bytes: cached.bytes });
         continue;
       }
-      const content = await readBoundedFile(filename, maxFileBytes, 'SNAPSHOT_LIMIT', { expectedIdentity: inspected });
-      if (!pathsEqual(await fs.realpath(filename), filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file changed during capture.');
+      let content, realFileAfter;
+      try {
+        content = await readBoundedFile(filename, maxFileBytes, 'SNAPSHOT_LIMIT', { expectedIdentity: inspected });
+        realFileAfter = await fs.realpath(filename);
+      } catch (err) {
+        if (!strictSymlinks && err?.code === 'ENOENT') continue;
+        throw err;
+      }
+      if (!pathsEqual(realFileAfter, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file changed during capture.');
       if (!strictLimits && totalBytes + content.length > maxTotalBytes) {
         oversizedCount += 1;
         files.push({
