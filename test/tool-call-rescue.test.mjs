@@ -77,6 +77,14 @@ test('extractTextToolCalls parses Qwen3-Coder, GLM, Mistral, DeepSeek, and Kimi 
   const fencedExample = 'Example:\n```xml\n<function=repo_read><parameter=path>secret.txt</parameter></function>\n```\n```text\n[TOOL_CALLS] [{"name":"repo_read","arguments":{"path":"secret.txt"}}]\n```';
   assert.deepEqual(extractTextToolCalls(fencedExample, aliases, tools), []);
 
+  for (const example of [kimi, dsml, deepseek, glm, mistralArr, qwenWrapped]) {
+    for (const fence of ['```', '~~~', '````']) {
+      const shown = 'Example:\n' + fence + 'text\n' + example + '\n' + fence;
+      assert.deepEqual(extractTextToolCalls(shown, aliases, tools), []);
+      assert.deepEqual(extractTextToolCalls(shown + '\n' + qwenBare, aliases, tools).map(c => c.args), [{ path: 'README.md' }]);
+    }
+  }
+
   // 8. Unadvertised tools remain strictly rejected
   const unadvertised = '<|tool_call_begin|>functions.process_run:0<|tool_call_argument_begin|>{"command":"id"}<|tool_call_end|>';
   assert.deepEqual(extractTextToolCalls(unadvertised, aliases, tools), []);

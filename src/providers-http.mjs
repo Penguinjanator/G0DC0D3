@@ -231,9 +231,14 @@ function parseInnerToolCallPayload(inner) {
   return [];
 }
 
-function stripOuterCodeFences(text) {
-  // Replace markdown fenced code blocks with spaces so non-tool examples inside ```...``` are never executed.
-  return text.replace(/```[\s\S]*?```/g, m => ' '.repeat(m.length));
+// Scan left to right. An outer Markdown fence wins over examples inside it,
+// but a real call can itself contain fenced JSON (DeepSeek) or source code.
+const codeFence = /(?<fence>`{3,}|~{3,})[\s\S]*?(?:\k<fence>|$)/g;
+function* outsideCodeFences(text, pattern) {
+  const scanner = new RegExp(pattern.source + '|' + codeFence.source, pattern.flags);
+  for (const match of text.matchAll(scanner)) {
+    if (!match.groups?.fence) yield match;
+  }
 }
 
 /**
@@ -244,17 +249,14 @@ function stripOuterCodeFences(text) {
 export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
   if (typeof text !== 'string' || !text.trim() || !Array.isArray(tools) || !tools.length) return [];
   const rawEntries = [];
-  // Scan left-to-right so markdown fenced blocks outside tool tags are ignored while backticks inside <tool_call> payloads are preserved.
-  const scanRegex = /(```[\s\S]*?```)|<(?:tool_call|function_call)\s*>([\s\S]*?)<\/(?:tool_call|function_call)\s*>/gi;
-  for (const match of text.matchAll(scanRegex)) {
-    if (match[1]) continue;
-    rawEntries.push(...parseInnerToolCallPayload(match[2]));
+  const scanRegex = /<(?:tool_call|function_call)\s*>([\s\S]*?)<\/(?:tool_call|function_call)\s*>/gi;
+  for (const match of outsideCodeFences(text, scanRegex)) {
+    rawEntries.push(...parseInnerToolCallPayload(match[1]));
   }
   // DeepSeek <｜tool▁call▁begin｜>function<｜tool▁sep｜>name\n```json\n{...}\n```<｜tool▁call▁end｜>
-  // (Scanned on raw text because DeepSeek deliberately wraps its JSON arguments in ```json fences inside the tags.)
   if (!rawEntries.length && text.includes('tool▁call▁begin')) {
     const dsRe = /<[｜|]tool▁call▁begin[｜|]>\s*(?:function\s*<[｜|]tool▁sep[｜|]>\s*)?([^\s<\n]+)\s*(?:```(?:json)?\s*([\s\S]*?)```|(\{[\s\S]*?\}))\s*<[｜|]tool▁call▁end[｜|]>/gi;
-    for (const m of text.matchAll(dsRe)) {
+    for (const m of outsideCodeFences(text, dsRe)) {
       const name = m[1]?.trim();
       const jsonStr = (m[2] ?? m[3] ?? '').trim();
       if (!name) continue;
@@ -267,7 +269,7 @@ export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
   // DeepSeek DSML XML: <｜DSML｜invoke name="..."><｜DSML｜parameter name="...">...</｜DSML｜parameter></｜DSML｜invoke>
   if (!rawEntries.length && text.includes('DSML')) {
     const dsmlRe = /<[｜|]DSML[｜|]invoke\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]invoke\s*>/gi;
-    for (const m of text.matchAll(dsmlRe)) {
+    for (const m of outsideCodeFences(text, dsmlRe)) {
       const name = m[1]?.trim();
       if (!name) continue;
       const args = {};
@@ -281,7 +283,7 @@ export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
   // Kimi: <|tool_call_begin|>functions.name:0<|tool_call_argument_begin|>{...}<|tool_call_end|>
   if (!rawEntries.length && text.includes('tool_call_begin')) {
     const kimiRe = /<\|tool_call_begin\|>\s*([^\s<]+)\s*<\|tool_call_argument_begin\|>\s*([\s\S]*?)\s*<\|tool_call_end\|>/gi;
-    for (const m of text.matchAll(kimiRe)) {
+    for (const m of outsideCodeFences(text, kimiRe)) {
       const rawName = m[1].trim().replace(/^functions\./, '').replace(/:\d+$/, '');
       const jsonStr = m[2].trim();
       try {
@@ -290,7 +292,7 @@ export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
       } catch {}
     }
   }
-  const unfenced = !rawEntries.length ? stripOuterCodeFences(text) : '';
+  const unfenced = !rawEntries.length ? text.replace(codeFence, m => ' '.repeat(m.length)) : '';
   // Bare Qwen3-Coder <function=name><parameter=k>v</parameter></function> outside markdown fences
   if (!rawEntries.length && /<function\s*=/i.test(unfenced)) {
     for (const m of unfenced.matchAll(/<function\s*=\s*([^\s>]+)\s*>([\s\S]*?)<\/function\s*>/gi)) {
