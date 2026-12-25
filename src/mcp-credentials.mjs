@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { loadMcpServers, persistMcpServers, upsertMcpServer, updateMcpServer, deleteMcpServer } from './mcp-registry.mjs';
 
-const binding = server => createHash('sha256').update(JSON.stringify([server.name, server.command, server.args])).digest('hex');
+const binding = server => createHash('sha256').update(JSON.stringify([server.name, server.command, server.args, ...(server.url ? [server.url, server.headers || {}] : [])])).digest('hex');
 const recordFor = server => ({ binding: binding(server), env: server.env || {} });
 const valid = (server, record) => record?.binding === binding(server) && record.env && typeof record.env === 'object' && !Array.isArray(record.env);
 

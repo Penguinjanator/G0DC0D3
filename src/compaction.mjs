@@ -296,12 +296,17 @@ function sanitizeStringList(value, maxItems = 6, maxChars = 220) {
   return out;
 }
 
-function formatTranscriptForDistillation(foldedEvents = [], maxChars = 14000) {
+function formatTranscriptForDistillation(foldedEvents = [], maxChars = 14000, followups = []) {
   const rendered = [];
+  // Messages sent during a turn are applied by ID only. Their text is on the task.
+  const sent = new Map((followups || []).filter(item => item?.source !== 'import').map(item => [item.id, item.originalMessage || item.message]));
+  const owner = text => `USER: ${String(text || '').replace(/\s+/g, ' ').slice(0, 600)}`;
   for (const ev of foldedEvents) {
     let line = '';
     if (ev.type === 'user.message' || ev.type === 'user.followup') {
-      line = `USER: ${String(ev.data?.message || ev.data?.text || '').replace(/\s+/g, ' ').slice(0, 600)}`;
+      line = owner(ev.data?.message || ev.data?.text);
+    } else if (ev.type === 'user.messages.applied') {
+      line = (ev.data?.ids || []).map(id => sent.get(id)).filter(Boolean).map(owner).join('\n');
     } else if (ev.type === 'model.response') {
       const r = ev.data?.response;
       if (r?.type === 'message' && r.text) {
@@ -321,21 +326,33 @@ function formatTranscriptForDistillation(foldedEvents = [], maxChars = 14000) {
     if (line) rendered.push(line);
   }
   if (!rendered.length) return '';
-  // Preserve earliest 2 anchor lines + newest folded events (never silently drop the freshest turns!)
   const totalLen = rendered.reduce((sum, l) => sum + l.length + 1, 0);
   if (totalLen <= maxChars) return rendered.join('\n');
-  const head = rendered.slice(0, 2);
-  let budget = maxChars - head.reduce((s, l) => s + l.length + 1, 0) - 48;
-  const tail = [];
-  for (let i = rendered.length - 1; i >= 2; i--) {
-    const line = rendered[i];
-    if (line.length + 1 > budget) break;
-    tail.push(line);
-    budget -= line.length + 1;
-  }
-  tail.reverse();
-  const omitted = rendered.length - head.length - tail.length;
-  return [...head, ...(omitted > 0 ? [`[…${omitted} middle folded events omitted; searchable via task.history…]`] : []), ...tail].join('\n');
+  // Too long: keep the opening and the newest events, then what the owner said, then
+  // replies and failures. Routine tool lines go first. Order and gaps stay visible.
+  const kept = new Set(), size = index => rendered[index].length + 1;
+  let budget = maxChars - 600; // Room for the gap markers.
+  const take = (indexes, share) => {
+    let left = Math.min(budget, share);
+    for (const index of indexes) {
+      if (kept.has(index)) continue;
+      if (size(index) > left) break;
+      kept.add(index); left -= size(index); budget -= size(index);
+    }
+  };
+  const newest = rendered.map((_, index) => index).reverse();
+  take([0, 1], budget);
+  take(newest, budget * 0.4);
+  take(newest.filter(index => rendered[index].startsWith('USER:')), budget * 0.7);
+  take(newest.filter(index => /^ASSISTANT:|^CHECK:|^TOOL .*\(fail\)/.test(rendered[index])), budget);
+  take(newest, budget);
+  const lines = [];
+  let gap = 0;
+  const close = () => { if (gap && lines.length) lines.push(`[…${gap} folded events omitted; searchable via task.history…]`); gap = 0; };
+  rendered.forEach((line, index) => { if (kept.has(index)) { close(); lines.push(line); } else gap++; });
+  close();
+  const text = lines.join('\n');
+  return text.length <= maxChars ? text : lines.filter(line => !line.startsWith('[…')).join('\n');
 }
 
 /**
@@ -539,6 +556,7 @@ export async function distillSemanticSummary({
   signal,
   getPrivacy,
   policySignal,
+  onResponse = null,
   // CLI planners also pay process startup and session negotiation costs.
   timeoutMs = ['codex', 'antigravity-cli', 'acp'].includes(provider?.kind) ? 35000 : 18000,
 }) {
@@ -548,7 +566,9 @@ export async function distillSemanticSummary({
   const gate = checkProviderPrivacyAllowed(provider, privacy);
   if (!gate.allowed) return null;
 
-  const transcript = formatTranscriptForDistillation(foldedEvents, 14000);
+  // About 8k tokens for models with room for it, 3.5k otherwise.
+  const window = Number(provider.contextWindow || provider.modelMetadata?.contextWindow || 0);
+  const transcript = formatTranscriptForDistillation(foldedEvents, window >= 64000 ? 32000 : 14000, task?.followups);
   if (!transcript && !previousSemantic) return null;
 
   const userPayload = JSON.stringify({
@@ -622,6 +642,7 @@ export async function distillSemanticSummary({
     }
 
     const res = await Promise.race([pending, cancelled]);
+    if (res) onResponse?.(res);
     if (!res || requestSignal.aborted || res.type === 'error') return null;
     const json = parseJsonObject(res.text);
     if (!json) return null;

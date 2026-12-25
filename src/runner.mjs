@@ -461,10 +461,10 @@ export async function nodeRuntimePaths(executable = process.execPath) {
   return { nodeFile, npmRoot, runtimeFiles };
 }
 
-/** @param {{enabled?: boolean, network?: boolean, sshAgent?: boolean, timeoutMs?: number}} [value] @param {{maxTimeoutMs?: number}} [options] */
+/** @param {{enabled?: boolean, network?: boolean, sshAgent?: boolean, projectApi?: boolean, timeoutMs?: number}} [value] @param {{maxTimeoutMs?: number}} [options] */
 export function validateExecution(value = {}, { maxTimeoutMs = RUNNER_LIMITS.maxTimeoutMs } = {}) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['enabled', 'network', 'sshAgent', 'timeoutMs'].includes(key))) throw fault('INVALID_EXECUTION', 'Execution settings contain unsupported fields.');
-  if (value.enabled !== undefined && typeof value.enabled !== 'boolean' || value.network !== undefined && typeof value.network !== 'boolean' || value.sshAgent !== undefined && typeof value.sshAgent !== 'boolean') throw fault('INVALID_EXECUTION', 'Execution grants must be booleans.');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['enabled', 'network', 'sshAgent', 'projectApi', 'timeoutMs'].includes(key))) throw fault('INVALID_EXECUTION', 'Execution settings contain unsupported fields.');
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean' || value.network !== undefined && typeof value.network !== 'boolean' || value.sshAgent !== undefined && typeof value.sshAgent !== 'boolean' || value.projectApi !== undefined && typeof value.projectApi !== 'boolean') throw fault('INVALID_EXECUTION', 'Execution grants must be booleans.');
   const limit = Number.isInteger(maxTimeoutMs) && maxTimeoutMs >= RUNNER_LIMITS.maxTimeoutMs && maxTimeoutMs <= 3_600_000
     ? maxTimeoutMs
     : RUNNER_LIMITS.maxTimeoutMs;
@@ -472,7 +472,13 @@ export function validateExecution(value = {}, { maxTimeoutMs = RUNNER_LIMITS.max
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > limit) throw fault('INVALID_EXECUTION', `Execution timeout must be 100–${limit} ms.`);
   const enabled = value.enabled === true;
   const network = value.network === true;
-  return { enabled, network, ...(enabled && network && value.sshAgent === true ? { sshAgent: true } : {}), timeoutMs };
+  return {
+    enabled,
+    network,
+    ...(enabled && network && value.sshAgent === true ? { sshAgent: true } : {}),
+    ...(enabled && network && value.projectApi === true ? { projectApi: true } : {}),
+    timeoutMs,
+  };
 }
 export function validateChecks(checks = []) {
   if (!Array.isArray(checks) || checks.length > 8) throw fault('INVALID_CHECKS', 'Configure at most eight checks.');

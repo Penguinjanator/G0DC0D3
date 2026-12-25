@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createProjectConnections } from './project-connections.mjs';
-import { HttpProvider } from './providers.mjs';
+import { HttpProvider, getHttpProviderCredential } from './providers-http.mjs';
 import { networkLocked, checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { windowsDpapiKeychain } from './win-native.mjs';
 export { windowsDpapiKeychain };
@@ -187,7 +187,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
   const savedModels = new Map();
   const savedKeys = new Map();
   const disabledProfiles = new Set();
-  const projectConnections = createProjectConnections({ profiles, savedKeys, disabledProfiles, fetchImpl });
+  const projectConnections = createProjectConnections({ profiles, savedKeys, disabledProfiles, providers, getHttpProviderCredential, fetchImpl });
   const catalogCache = new Map();
   const togglesFile = dataDir ? path.join(dataDir, 'provider-toggles.json') : null;
   let pending = Promise.resolve();

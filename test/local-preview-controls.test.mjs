@@ -34,11 +34,13 @@ test('local preview keeps titles literal and supports reload, fullscreen and clo
   await new Promise(r => preview.listen(0, '127.0.0.1', r));
   t.after(() => preview.close());
   const href = 'http://127.0.0.1:' + preview.address().port + '/';
+  // Shown on the other loopback name so the app session cookie stays private.
+  const shown = href.replace('127.0.0.1', 'localhost');
   await run("openLocalUrlPreview(" + JSON.stringify(href) + ", 'Report <b>literal</b>')");
   await waitFor(() => loads > 0, 'local page loads');
   assert.equal(await read("document.querySelector('#artifact-dock .artifact-title').textContent"), "Report <b>literal</b>");
-  assert.equal(await read("document.querySelector('#artifact-dock iframe').src"), href);
-  assert.equal(await read("document.querySelector('#artifact-dock [data-preview-link]').href"), href);
+  assert.equal(await read("document.querySelector('#artifact-dock iframe').src"), shown);
+  assert.equal(await read("document.querySelector('#artifact-dock [data-preview-link]').href"), shown);
   const before = loads;
   await click('[data-local-preview-reload]');
   await waitFor(() => loads > before, 'preview reloads');

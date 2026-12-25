@@ -65,6 +65,7 @@ function syncStreamConversation(version) {
   streamThinkingTall = false;
   streamThinkingPinned = true;
   streamToolName = '';
+  streamToolArgs = null;
   streamTextStartedAt = 0;
   streamTurnStartedAt = Date.now();
   for (const selector of ['#live-rail-reasoning', '#stream-slot']) {
@@ -77,6 +78,7 @@ function syncStreamConversation(version) {
 let streamThinkingSegments = 0;
 let streamThinkingActive = false;
 let streamToolName = '';
+let streamToolArgs = null;
 let streamTurnStartedAt = 0;
 let streamTextStartedAt = 0;
 let godmodeSurgeTimer = null;
@@ -538,14 +540,17 @@ function toolPhaseLabel(name, args) {
   if (name === 'repo.patch') return `Patching ${args?.path ? args.path.split('/').pop() : 'file'}…`;
   if (name === 'repo.search') return `Searching${args?.query ? ' for ' + args.query.slice(0, 30) : ''}…`;
   if (name === 'repo.list') return 'Listing files…';
-  if (name === 'process.run') return `Running ${args?.command ? args.command.split(/\s/)[0].slice(0, 20) : 'command'}…`;
+  if (name === 'process.run') {
+    const cmd = String(args?.command || '').trim().replace(/\s+/g, ' ');
+    return `Running ${cmd ? (cmd.length > 36 ? `${cmd.slice(0, 35)}…` : cmd) : 'command'}…`;
+  }
   if (name === 'check.run') return 'Running checks…';
   if (name === 'git.diff') return 'Checking diff…';
   if (name === 'git.log') return 'Reading git log…';
   if (name === 'git.commit') return 'Committing…';
   if (name === 'task.history') return 'Searching history…';
   if (name === 'web.search') return `Searching web${args?.query ? `: ${String(args.query).slice(0, 28)}` : ''}…`;
-  if (name === 'web.fetch') return 'Reading web page…';
+  if (name === 'web.fetch') return `Reading ${args?.url ? String(args.url).replace(/^https?:\/\//i, '').slice(0, 32) : 'web page'}…`;
   if (name === 'browser.open') return `Opening browser${args?.url ? `: ${String(args.url).replace(/^https?:\/\//i, '').slice(0, 32)}` : ''}…`;
   if (name === 'browser.snapshot') return 'Inspecting browser page…';
   if (name === 'browser.act') return `Browser ${args?.action || 'action'}${args?.ref ? ` (${args.ref})` : ''}…`;
@@ -2020,8 +2025,16 @@ function formatCompactPrice(n, currency = 'USD') {
   return `${amount} ${currency || '(currency unavailable)'}`;
 }
 
+// Exchange rates and conversions span many magnitudes; never round a real value to 0.00.
+function formatConverted(n) {
+  const num = Number(n);
+  if (n == null || n === '' || !Number.isFinite(num)) return '—';
+  return num !== 0 && Math.abs(num) < 1 ? String(Number(num.toPrecision(4))) : num.toFixed(2);
+}
+
 function formatCompactCount(n) {
-  const num = Number(n || 0);
+  if (n == null || n === '' || !Number.isFinite(Number(n))) return '—';
+  const num = Number(n);
   if (num >= 1e6) return `${(num / 1e6).toFixed(1)}M`;
   if (num >= 1e3) return `${(num / 1e3).toFixed(1)}k`;
   return String(num);
@@ -2069,7 +2082,7 @@ function computeConverterOutput(cfg) {
   const factor = Number(cfg?.factor || 1);
   const offset = Number(cfg?.offset || 0);
   const out = input * factor + offset;
-  const formatted = Math.abs(out) >= 100 ? out.toFixed(1) : out.toFixed(2).replace(/\.00$/, '');
+  const formatted = Math.abs(out) >= 100 ? out.toFixed(1) : formatConverted(out).replace(/\.00$/, '');
   return `${formatted} ${cfg?.toUnit || ''}`.trim();
 }
 
@@ -2146,7 +2159,7 @@ function renderRichLiveCard(id, title, icon, kind, config, isPreset) {
       const metaRight = [hl, d.humidity != null ? `${d.humidity}%` : ''].filter(Boolean).join(' · ');
       bodyHtml = `<div class="wd-rich-head"><span class="wd-rich-title"><span aria-hidden="true">${escapeHTML(d.icon || icon)}</span><span>${escapeHTML(title)}</span></span><span class="wd-rich-actions">${unitBtn}${refreshBtn}</span></div>`
         + `<div class="wd-wx-main"><span class="wd-wx-temp">${escapeHTML(d.temp == null ? '—' : String(d.temp))}°${escapeHTML(d.unit)}</span><span class="wd-wx-cond">${escapeHTML(d.condition)}</span></div>`
-        + `<div class="wd-wx-meta"><button type="button" class="wd-link-btn" data-wd-wx-city="${escapeHTML(id)}" title="Click to change city">${escapeHTML(d.city)}${d.region ? `, ${escapeHTML(d.region)}` : ''} ✎</button><span>${escapeHTML(metaRight)}</span></div>`
+        + `<div class="wd-wx-meta"><button type="button" class="wd-link-btn" data-wd-wx-city="${escapeHTML(id)}" title="Click to change city">${escapeHTML(d.city)}${d.region && d.region !== d.city ? `, ${escapeHTML(d.region)}` : ''}${d.country ? `, ${escapeHTML(d.country)}` : ''} ✎</button><span>${escapeHTML(metaRight)}</span></div>`
         + (Array.isArray(d.forecast) && d.forecast.length ? '<div class="wd-forecast-scroll" tabindex="0" role="region" aria-label="Daily weather forecast"><table class="wd-forecast"><thead><tr><th scope="col">Date</th><th scope="col">Weather</th><th scope="col">High</th><th scope="col">Low</th></tr></thead><tbody>' + d.forecast.slice(0, 14).map(day =>
           `<tr><th scope="row">${escapeHTML(day.date)}</th><td><span aria-hidden="true">${escapeHTML(day.icon || '')}</span> ${escapeHTML(day.condition || 'Unavailable')}</td><td>${day.high == null ? '—' : escapeHTML(String(day.high)) + '°' + escapeHTML(d.unit)}</td><td>${day.low == null ? '—' : escapeHTML(String(day.low)) + '°' + escapeHTML(d.unit)}</td></tr>`
         ).join('') + '</tbody></table></div>' : '');
@@ -2161,7 +2174,8 @@ function renderRichLiveCard(id, title, icon, kind, config, isPreset) {
   } else if (kind === 'crypto' || kind === 'stock') {
     const syms = Array.isArray(config?.symbols) ? config.symbols : [];
     const rows = live?.status === 'ready' && Array.isArray(live.data?.quotes)
-      ? live.data.quotes.map(q => `<div class="wd-row"><span class="wd-row-sym">${escapeHTML(q.symbol)}</span><span class="wd-row-val">${escapeHTML(formatCompactPrice(q.price, kind === 'stock' ? q.currency ?? '' : 'USD'))}</span>${formatDeltaBadge(kind === 'crypto' ? q.change24h : q.changePct)}</div>`).join('')
+      ? live.data.quotes.map(q => `<div class="wd-row"><span class="wd-row-sym">${escapeHTML(q.symbol)}</span><span class="wd-row-val">${escapeHTML(formatCompactPrice(q.price, kind === 'stock' ? q.currency ?? '' : 'USD'))}</span>${formatDeltaBadge(kind === 'crypto' ? q.change24h : q.changePct)}</div>${q.name && q.name.toUpperCase() !== q.symbol ? `<div class="wd-row-name">${escapeHTML(q.name)}</div>` : ''}${q.note ? `<div class="wd-truth">${escapeHTML(q.symbol)}: ${escapeHTML(q.note)}${q.asOf ? ` (last ${escapeHTML(formatAsOf(q.asOf))})` : ''}</div>` : ''}`).join('')
+        + (Array.isArray(live.data.missing) ? live.data.missing : []).map(m => `<div class="wd-truth">${escapeHTML(m.symbol)}: ${escapeHTML(m.reason)}</div>`).join('')
       : live?.status === 'error'
         ? `<div class="wd-sub-muted">${escapeHTML(live.error || 'Feed unavailable')}</div>`
         : `<div class="wd-sub-muted">Fetching ${escapeHTML(syms.join(', '))}…</div>`;
@@ -2170,7 +2184,7 @@ function renderRichLiveCard(id, title, icon, kind, config, isPreset) {
     const d = live?.status === 'ready' ? live.data : null;
     const amt = Number(config?.amount ?? 1);
     const valLine = d
-      ? `<div class="wd-inline-row"><input type="number" class="wd-conv-input" data-wd-fx-amt="${escapeHTML(id)}" value="${escapeHTML(String(amt))}" aria-label="FX amount"> <span class="wd-conv-out">${escapeHTML((d.rate * amt).toFixed(2))} ${escapeHTML(d.target)}</span></div><div class="wd-sub-muted">1 ${escapeHTML(d.base)} = ${escapeHTML(d.rate.toFixed(4))} ${escapeHTML(d.target)}</div>`
+      ? `<div class="wd-inline-row"><input type="number" class="wd-conv-input" data-wd-fx-amt="${escapeHTML(id)}" value="${escapeHTML(String(amt))}" aria-label="FX amount"> <span class="wd-conv-out">${escapeHTML(formatConverted(d.rate * amt))} ${escapeHTML(d.target)}</span></div><div class="wd-sub-muted">1 ${escapeHTML(d.base)} = ${escapeHTML(d.rate < 1 ? String(Number(d.rate.toPrecision(5))) : d.rate.toFixed(4))} ${escapeHTML(d.target)}</div>`
       : live?.status === 'error'
         ? `<div class="wd-sub-muted">${escapeHTML(live.error)}</div>`
         : `<div class="wd-sub-muted">Fetching ${escapeHTML(config?.base || 'USD')} → ${escapeHTML(config?.target || 'EUR')}…</div>`;
@@ -2178,7 +2192,7 @@ function renderRichLiveCard(id, title, icon, kind, config, isPreset) {
   } else if (kind === 'github_repo') {
     const d = live?.status === 'ready' ? live.data : null;
     const content = d
-      ? `<div class="wd-wx-main"><span class="wd-wx-temp">★ ${escapeHTML(formatCompactCount(d.stars))}</span><span class="wd-wx-cond">${escapeHTML(d.language || 'GitHub')}</span></div><div class="wd-wx-meta"><span>⑂ ${escapeHTML(formatCompactCount(d.forks))} · ◎ ${escapeHTML(formatCompactCount(d.issues))} issues</span></div>`
+      ? `<div class="wd-wx-main"><span class="wd-wx-temp">★ ${escapeHTML(formatCompactCount(d.stars))}</span><span class="wd-wx-cond">${escapeHTML(d.language || 'GitHub')}</span></div><div class="wd-wx-meta"><span>⑂ ${escapeHTML(formatCompactCount(d.forks))} · ◎ ${escapeHTML(formatCompactCount(d.issues))} issues + PRs</span></div>`
       : live?.status === 'error'
         ? `<div class="wd-sub-muted">${escapeHTML(live.error)}</div>`
         : `<div class="wd-sub-muted">Fetching ${escapeHTML(config?.repo || '')}…</div>`;
@@ -2197,8 +2211,8 @@ function renderRichLiveCard(id, title, icon, kind, config, isPreset) {
       ? items.map(it => {
           const href = safeFeedHref(it.url);
           return href
-            ? `<a class="wd-feed-item" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer"><span class="wd-feed-title">${escapeHTML(it.title)}</span><span class="wd-feed-pts">▲${escapeHTML(String(it.points || 0))}</span></a>`
-            : `<span class="wd-feed-item"><span class="wd-feed-title">${escapeHTML(it.title)}</span><span class="wd-feed-pts">▲${escapeHTML(String(it.points || 0))}</span></span>`;
+            ? `<a class="wd-feed-item" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer"><span class="wd-feed-title">${escapeHTML(it.title)}</span><span class="wd-feed-pts">▲${escapeHTML(it.points == null ? '—' : String(it.points))}</span></a>`
+            : `<span class="wd-feed-item"><span class="wd-feed-title">${escapeHTML(it.title)}</span><span class="wd-feed-pts">▲${escapeHTML(it.points == null ? '—' : String(it.points))}</span></span>`;
         }).join('')
       : live?.status === 'error'
         ? `<div class="wd-sub-muted">${escapeHTML(live.error)}</div>`
@@ -2206,7 +2220,32 @@ function renderRichLiveCard(id, title, icon, kind, config, isPreset) {
     bodyHtml = `<div class="wd-rich-head"><span class="wd-rich-title"><span aria-hidden="true">${escapeHTML(icon)}</span><span>${escapeHTML(title)}</span></span><span class="wd-rich-actions">${refreshBtn}</span></div><div class="wd-feed-list">${listHtml}</div>`;
   }
 
-  return `<div class="welcome-dash-card is-rich" data-dash-card="${escapeHTML(id)}" data-dash-kind="${escapeHTML(kind)}">${bodyHtml}${rmBtn}</div>`;
+  const truth = live?.status === 'ready' && live.data ? renderWidgetTruth(live.data) : '';
+  return `<div class="welcome-dash-card is-rich" data-dash-card="${escapeHTML(id)}" data-dash-kind="${escapeHTML(kind)}">${bodyHtml}${truth}${rmBtn}</div>`;
+}
+
+function formatAsOf(asOf) {
+  // A bare date is a published day, not a moment: format it without shifting time zones.
+  const dayOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(asOf || ''));
+  const at = new Date(asOf || NaN);
+  if (!Number.isFinite(at.getTime())) return '';
+  if (dayOnly) return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(at);
+  const recent = Math.abs(Date.now() - at.getTime()) < 20 * 3600000;
+  return new Intl.DateTimeFormat(undefined, { ...(recent ? {} : { month: 'short', day: 'numeric' }), hour: '2-digit', minute: '2-digit' }).format(at);
+}
+
+// Where the numbers came from, when the source says they were true, and any caveat.
+function renderWidgetTruth(data) {
+  const asOf = formatAsOf(data.asOf);
+  const quotes = Array.isArray(data.quotes) ? data.quotes : [];
+  const closed = quotes.length > 0 && quotes.every(q => q.marketOpen === false);
+  const parts = [data.source || '', asOf ? `as of ${asOf}` : (data.source && data.source !== 'Same currency' ? 'source gives no time' : ''), closed ? 'market closed' : ''].filter(Boolean);
+  const lines = [
+    data.stale ? `Saved copy, not current: ${data.staleReason || 'the source is unavailable.'}` : '',
+    data.notice || '',
+    parts.join(' · '),
+  ].filter(Boolean);
+  return lines.map((line, index) => `<div class="wd-truth${data.stale && index === 0 ? ' is-stale' : ''}">${escapeHTML(line)}</div>`).join('');
 }
 
 function renderRichInteractiveCard(cw, isPreset = false) {
@@ -2497,7 +2536,7 @@ function renderHomeDashboard({ tickOnly = false } = {}) {
       const idx = Math.max(0, Number(cw.config.index || 0)) % cw.config.quotes.length;
       const q = cw.config.quotes[idx];
       value = q.text || value;
-      sub = q.author ? `${q.author}${cw.config.quotes.length > 1 ? ' · click next' : ''}` : (cw.config.quotes.length > 1 ? 'Click for next quote' : sub);
+      sub = q.author ? `${q.author}${cw.config.unverified ? ' (unverified)' : ''}${cw.config.quotes.length > 1 ? ' · click next' : ''}` : (cw.config.quotes.length > 1 ? 'Click for next quote' : sub);
     } else if (cw.kind === 'note') {
       value = cw.config?.text || value || 'Click to edit';
       sub = 'Click to edit note';
@@ -2783,7 +2822,7 @@ function wireHomeDashboard() {
         cw.config.amount = Number.isFinite(amt) && amt >= 0 ? amt : 1;
         const live = homeDashLive.get(cw.id);
         const outEl = fxIn.closest('[data-dash-card]')?.querySelector('.wd-conv-out');
-        if (outEl && live?.data?.rate) outEl.textContent = `${(live.data.rate * cw.config.amount).toFixed(2)} ${live.data.target}`;
+        if (outEl && live?.data?.rate) outEl.textContent = `${formatConverted(live.data.rate * cw.config.amount)} ${live.data.target}`;
         saveHomeDashState();
       }
     }

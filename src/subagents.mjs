@@ -6,6 +6,7 @@ import path from 'node:path';
 import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { routineAction, evaluatePermission, isToolUnconditionallyDenied, HARD_DENY_SHELL_RULES } from './permissions.mjs';
 import { runLifecycleHooks } from './hooks.mjs';
+import { chargeTask, spendBlocker } from './spend.mjs';
 import { judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, scoreOverseerSuitability } from './overseer.mjs';
 import { buildStarterRoster, runExternalHarnessSubagent } from './conclave-roster.mjs';
 import { TOOLS, validateTool } from './tool-schema.mjs';
@@ -1111,14 +1112,18 @@ export async function driveSubagentSession(session, {
       try {
         const generation = sanitizeParametersForProviders([prov], parentTask.generation || {}).generation;
         context.task.generation = agentSampling(prov, generation, parentTask.generation, recentCalls.length);
+        // Workers spend the parent chat's budget, so they stop at the same limit.
+        const overspent = spendBlocker(runtime.getTask(parentTask.id), [prov], runtime.modelCatalog);
+        if (overspent) throw Object.assign(new Error(overspent.message), { code: overspent.code });
         res = await prov.turn(context, { signal: activeSignal, onDelta, ...outbound });
+        if (res) runtime.store.updateTask(parentTask.id, current => chargeTask(current, prov, res, runtime.modelCatalog));
         if (res?.type === 'tool') assertToolCallBatch(res.calls);
       } catch (err) {
         turnErr = err;
         res = null;
       }
       if (activeSignal?.aborted) break;
-      if ((turnErr || res)?.code === 'TOOL_BATCH_LIMIT') break;
+      if (['TOOL_BATCH_LIMIT', 'COST_LIMIT'].includes((turnErr || res)?.code)) break;
       const isRefusal = res?.type === 'message' && (res.finish === 'refusal' || Boolean(detectRefusal(res)));
       const isProvError = Boolean(turnErr) || res?.type === 'error';
       if (!isRefusal && !isProvError) break;
@@ -1330,7 +1335,8 @@ export async function driveSubagentSession(session, {
             ? await runtime.broker._runReadOnly(liveSubTaskProxy, `${parentTask.id}:subagent:${session.workerId || 'worker'}`, tc, { signal: activeSignal, outbound })
             : await executeWorktreeTool(effectiveWorkspace, baseParent, tc, { signal: activeSignal, privacy: outbound?.privacy || null });
           loop.afterEffect(tc, toolRes, tc.args?.expectedHash);
-          await runLifecycleHooks('PostToolUse', liveParent || parentTask, tc.name, tc.args || {}, { signal: activeSignal }).catch(() => {});
+          const postHook = await runLifecycleHooks('PostToolUse', liveParent || parentTask, tc.name, tc.args || {}, { signal: activeSignal, response: toolRes }).catch(() => null);
+          if (postHook?.context && toolRes && typeof toolRes === 'object') toolRes.hookFeedback = postHook.context;
           if (Array.isArray(toolRes?.files)) {
             for (const f of toolRes.files.slice(0, 4)) {
               const p = typeof f === 'string' ? f : f?.path;

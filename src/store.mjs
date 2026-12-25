@@ -21,6 +21,10 @@ const safeParse = row => {
   try { return JSON.parse(row.data); } catch { return undefined; }
 };
 
+// Chats opened in an editor share its folder. One that is waiting for its owner
+// does not hold the folder against the others; a working one does.
+export const editorChatAtRest = (status, approval = null) => !approval && ['waiting_input', 'paused', 'paused_budget', 'blocked', 'failed'].includes(status);
+
 export class Store {
   constructor(dataDir) {
     mkdirSync(resolve(dataDir), { recursive: true, mode: 0o700 });
@@ -338,14 +342,15 @@ export class Store {
   createTask(task) {
     return this.transaction(() => {
       // Lightweight indexed/columnar workspace-overlap check (never parses full task snapshots under BEGIN IMMEDIATE)
-      const existingRows = this._stmt("SELECT id, json_extract(data,'$.workspace') AS workspace, json_extract(data,'$.status') AS status FROM tasks").all();
+      const existingRows = this._stmt("SELECT id, json_extract(data,'$.workspace') AS workspace, json_extract(data,'$.status') AS status, json_extract(data,'$.editorSession.id') AS editor, json_extract(data,'$.pendingApproval.id') AS approval FROM tasks").all();
       for (const existing of existingRows) {
         if (!existing.workspace || !task.workspace) continue;
         const overlaps = existing.workspace === task.workspace || existing.workspace.startsWith(task.workspace + sep) || task.workspace.startsWith(existing.workspace + sep);
         if (!overlaps) continue;
         const unresolved = this.getOperations(existing.id).some(operation => !['succeeded', 'failed'].includes(operation.status));
         const crewOwns = ['preparing','running','verifying','applying','ready','paused'].includes(this.latestCrew(existing.id)?.status);
-        if (!['completed', 'cancelled'].includes(existing.status) || unresolved || crewOwns) throw Object.assign(new Error('Another unfinished task owns this workspace or an overlapping directory.'), { code: 'WORKSPACE_BUSY' });
+        const steppedAside = task.editorSession && existing.editor && editorChatAtRest(existing.status, existing.approval);
+        if ((!['completed', 'cancelled'].includes(existing.status) && !steppedAside) || unresolved || crewOwns) throw Object.assign(new Error('Another unfinished task owns this workspace or an overlapping directory.'), { code: 'WORKSPACE_BUSY' });
       }
       if (task.crewMember) {
         const crew = this.getCrew(task.crewMember.runId), parent = crew && this.requireTask(crew.parentId);
@@ -550,6 +555,25 @@ export class Store {
   getRecentEvents(taskId, limit = 80) {
     const count = Math.max(1, Math.min(1000, Math.trunc(limit) || 80));
     return this._stmt('SELECT id,data FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?').all(taskId, count).reverse().map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
+  }
+  getTimelineEvents(taskId, recentLimit = 200, messageLimit = 120) {
+    const recent = this.getRecentEvents(taskId, recentLimit);
+    const msgCap = Math.max(1, Math.min(500, Math.trunc(messageLimit) || 120));
+    const convoRows = this._stmt(`SELECT id,data FROM events WHERE task_id=? AND (
+      type IN ('user.message','user.messages.applied','model.interrupted','conclave.completed','advisor.interjection','task.created')
+      OR (
+        type='model.response'
+        AND coalesce(json_extract(data,'$.data.superseded'),0)=0
+        AND length(trim(coalesce(json_extract(data,'$.data.response.text'),json_extract(data,'$.data.text'),'')))>0
+      )
+    ) ORDER BY seq DESC LIMIT ?`).all(taskId, msgCap);
+    const bySeq = new Map();
+    for (const row of convoRows) {
+      const ev = { id: Number(row.id), ...JSON.parse(row.data) };
+      bySeq.set(ev.seq ?? ev.id, ev);
+    }
+    for (const ev of recent) bySeq.set(ev.seq ?? ev.id, ev);
+    return [...bySeq.values()].sort((a, b) => (a.seq ?? a.id) - (b.seq ?? b.id));
   }
   // Worker conversations live in the existing task journal. Keep them out of the hot Stage poll.
   getConclaveTurns(taskId, runId, role, before = 0, limit = 24) {

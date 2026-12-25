@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { attachmentLimits, queuedMedia } from './attachment-limits.mjs';
 import { isArtifactCheck } from './artifact-checks.mjs';
 import { NativeSessions } from './native-sessions.mjs';
@@ -10,7 +11,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { promises as fs } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Store } from './store.mjs';
+import { editorChatAtRest, Store } from './store.mjs';
 import { CronScheduler } from './cron.mjs';
 import { TaskTimerManager } from './task-timers.mjs';
 import { Broker, sha256, taskTools, conversationWithoutChecks, bindVerification, stableJson, evaluateBounded, scopedPath, READ_ONLY_TOOLS } from './broker.mjs';
@@ -261,7 +262,7 @@ export class Runtime {
     const sanitizedGen = sanitizeParametersForProviders(targetProviders, input.generation || {});
     if (typeof input.workspace !== 'string') throw fault('INVALID_TASK', 'Workspace path is required.');
     const workspace = await fs.realpath(resolve(input.workspace));
-    if (this.store.listTaskSummaries().some(task => task.workspace === workspace && !terminal.has(task.status))) throw fault('WORKSPACE_BUSY', 'Another unfinished task owns this workspace.');
+    if (this.store.listTaskSummaries().some(task => task.workspace === workspace && !terminal.has(task.status) && !(input.editorSession && task.editorSession && editorChatAtRest(task.status, task.pendingApproval)))) throw fault('WORKSPACE_BUSY', 'Another unfinished task owns this workspace.');
     const constraints = input.constraints || [];
     if (!Array.isArray(constraints) || constraints.some(value => typeof value !== 'string') || JSON.stringify(constraints).length > 20000) throw fault('INVALID_TASK', 'Constraints must be a bounded string array.');
     const initial = await taskSnapshot(workspace);
@@ -285,6 +286,7 @@ export class Runtime {
       workspaceMode,
       ...(workspaceIdentity ? { workspaceIdentity } : {}),
       ...(workspaceGitInfo ? { workspaceGitInfo } : {}),
+      ...(input.editorSession ? { editorSession: { id: String(input.editorSession.id), mode: String(input.editorSession.mode) } } : {}),
       extraDirectories,
       verification: null, completionKind: null, createdAt: now, updatedAt: now, version: 1, eventSeq: 0,
       initialSnapshot: initial, failures: {}, contractVersion: 1,
@@ -312,6 +314,23 @@ export class Runtime {
     const task = this.store._getTaskSlim ? this.store._getTaskSlim(id) : this.getTask(id);
     if (!task) throw fault('TASK_NOT_FOUND', `Unknown task ${id}`);
     return task.historyExclusions?.length ? activeHistory(task, this.getEvents(id)).slice(-limit) : this.store.getRecentEvents(id, limit);
+  }
+  getTimelineEvents(id, recentLimit = 200, messageLimit = 120) {
+    const task = this.store._getTaskSlim ? this.store._getTaskSlim(id) : this.getTask(id);
+    if (!task) throw fault('TASK_NOT_FOUND', `Unknown task ${id}`);
+    if (task.historyExclusions?.length) {
+      const active = activeHistory(task, this.getEvents(id));
+      const recent = active.slice(-recentLimit);
+      const convo = active.filter(e =>
+        ['user.message', 'user.messages.applied', 'model.interrupted', 'conclave.completed', 'advisor.interjection', 'task.created'].includes(e.type)
+        || (e.type === 'model.response' && !e.data?.superseded && String(e.data?.response?.text || e.data?.text || '').trim())
+      ).slice(-messageLimit);
+      const bySeq = new Map();
+      for (const e of convo) bySeq.set(e.seq ?? e.id, e);
+      for (const e of recent) bySeq.set(e.seq ?? e.id, e);
+      return [...bySeq.values()].sort((a, b) => (a.seq ?? a.id) - (b.seq ?? b.id));
+    }
+    return this.store.getTimelineEvents(id, recentLimit, messageLimit);
   }
   getOperations(id) { return this.store.getOperations(id); }
   async snapshotTask(id) { return taskSnapshot(this.getTask(id).workspace); }
@@ -555,7 +574,9 @@ export class Runtime {
   _buildDispatchContext(id, { task, snapshot, provider, trackMemoryAccess = false } = {}) {
     const privacy = this.getPrivacy().settings;
     let context = buildContext({
-      projectConnections: this.broker.projectConnections?.list(task, privacy, { includeOffline: true }) || [],
+      projectConnections: task.execution?.projectApi === true
+        ? (this.broker.projectConnections?.list(task, privacy, { includeOffline: true }) || [])
+        : [],
       allowChatRecall: allowsCrossChatRecall(task, privacy),
       permissionRules: this._effectivePermissionRules(task),
       task: { ...task, calls: task.calls + 1, ...(privacy.ephemeralSession ? { contextMode: 'clean' } : {}) },
@@ -568,7 +589,7 @@ export class Runtime {
       memories: this._memoriesForTask(task, { trackAccess: trackMemoryAccess }),
       unifiedContext: this._unifiedContextForTask(task),
       transparency: task.fixtureId ? null : this.getTransparencyConfig(),
-      hasEnabledMcpServers: hasEnabledMcpServersSync(this.store?.dataDir),
+      hasEnabledMcpServers: hasEnabledMcpServersSync(this.store?.dataDir) || Boolean(this.broker.mcpRegistry?.hasFor?.(task.id)),
     });
     if (task.visualizerActive) {
       const vizHint = 'Live Visualizer is open — optionally write live domain metrics JSON (charts/tables/progress) to .g0dc0d3/viz-metrics.json.';
@@ -859,7 +880,8 @@ export class Runtime {
           && ['completed', 'waiting_input', 'blocked', 'paused_budget'].includes(result.status)
         );
         const hasQueuedAfterTurn = Boolean(canDrainPending || (turnFinished(result) && result.deferredMessages?.length));
-        if (controller.signal.aborted || !hasQueuedAfterTurn) break;
+        // A refused message waits for its owner. Do not take it from the queue here.
+        if (controller.signal.aborted || !hasQueuedAfterTurn || result.blocker?.code === 'HOOK_BLOCKED') break;
         const snapshot = await taskSnapshot(result.workspace);
         const current = this.getTask(id);
         const canDrainCurrent = Boolean(
@@ -873,6 +895,16 @@ export class Runtime {
         const queueField = usePending ? 'pendingMessages' : 'deferredMessages';
         const [message, ...rest] = current[queueField] || [];
         if (!message) break;
+        if ((await discoverHooks(current)).UserPromptSubmit.length) {
+          // Leave it queued: the next run clears it with the hooks before applying it.
+          const requeued = this.store.updateTask(id, live => {
+            if (live.epoch !== current.epoch || live.pendingApproval || live.pendingQuestion || active.has(live.status) || !live[queueField]?.some(item => item.id === message.id)) return live;
+            return { ...this._ensureLiveProviderTask(live), status: 'queued', blocker: null, completionKind: null,
+              ...(usePending ? {} : { pendingMessages: [...(live.pendingMessages || []), message], deferredMessages: live.deferredMessages.filter(item => item.id !== message.id) }) };
+          });
+          if (requeued.status !== 'queued') break;
+          continue;
+        }
         const { attachments: msgAttachments, ...msgRest } = message;
         const followup = { ...msgRest, appliedAt: new Date().toISOString(), contractVersion: current.contractVersion + 1 };
         const pendingRoute = this._resolvePendingProviders(current);
@@ -1014,6 +1046,43 @@ export class Runtime {
     const updated = this.store.updateTask(id, () => proposed, 'user.messages.applied', { ids: additions.map(message => message.id), contractVersion: proposed.contractVersion, source: 'owner', ...(pendingRoute ? { providerId: pendingRoute[0], providers: pendingRoute } : {}) });
     if (task.crewMember) this._emitStream(task.crewMember.parentId, { type: 'conclave.update', kind: 'crew' });
     return updated;
+  }
+  // Checks every message the model has not been cleared to see, before it leaves the
+  // queue. A refused one stays there, so later messages cannot carry it along.
+  async _runPromptHooks(id, epoch, signal) {
+    const hooks = await discoverHooks(this.getTask(id));
+    if (!hooks.SessionStart.length && !hooks.UserPromptSubmit.length) return null;
+    const row = (key, text, queued = false) => ({ key: `${key}:${createHash('sha256').update(String(text)).digest('hex').slice(0, 16)}`, text, queued });
+    const accepted = task => [row('objective', task.routing?.originalObjective || task.objective),
+      ...(task.followups || []).filter(item => item.source !== 'import').map(item => row(item.id, item.originalMessage || item.message))];
+    for (;;) {
+      const task = this.getTask(id);
+      if (signal.aborted || task.epoch !== epoch) return null;
+      if (!task.hookedPrompts) {
+        // Hooks added to a chat already under way start with its next message.
+        const started = Boolean(task.calls);
+        if (!started) {
+          const { context } = await runLifecycleHooks('SessionStart', task, '', {}, { signal });
+          if (signal.aborted || this.getTask(id).epoch !== epoch) return null;
+          if (context) this.store.appendEvent(id, 'hook.context', { hook: 'SessionStart', text: context });
+        }
+        this.store.updateTask(id, current => { current.hookedPrompts = started ? accepted(current).map(item => item.key) : []; return current; });
+        continue;
+      }
+      const all = [...accepted(task), ...(task.pendingMessages || []).map(item => row(item.id, item.message, true))];
+      const next = all.find(item => !task.hookedPrompts.includes(item.key));
+      if (!next) return null;
+      const result = await runLifecycleHooks('UserPromptSubmit', task, '', {}, { signal, prompt: next.text });
+      if (signal.aborted || this.getTask(id).epoch !== epoch) return null;
+      if (result.context) this.store.appendEvent(id, 'hook.context', { hook: 'UserPromptSubmit', text: result.context });
+      if (result.blocked) {
+        const reason = result.reason || 'no reason given';
+        this.store.appendEvent(id, 'hook.blocked', { tool: 'UserPromptSubmit', reason, results: result.results });
+        return `A hook stopped this message: ${reason} ${next.queued ? 'Edit or remove it from the queue to continue.' : 'Edit it to continue.'}`;
+      }
+      const live = new Set(all.map(item => item.key));
+      this.store.updateTask(id, current => { current.hookedPrompts = [...(current.hookedPrompts || []).filter(key => live.has(key)), next.key]; return current; });
+    }
   }
   _status(id, epoch, status, blocker = null) {
     if (this.getTask(id).epoch !== epoch) return this.getTask(id);
@@ -1386,14 +1455,14 @@ export class Runtime {
       const ensured = this._ensureLiveProviderTask(current);
       const curMax = Number(current.policy?.maxCalls || defaultPolicy.maxCalls);
       let nextPolicy = ensured.policy;
-      if (current.status === 'paused_budget' && current.calls >= curMax) {
+      if ((current.status === 'paused_budget' || explicitBudgetIncrease) && current.calls >= curMax) {
         if (explicitBudgetIncrease) {
           const customCap = Number.isInteger(options?.maxCalls);
           const requestedMax = customCap
             ? Math.min(100000, Math.max(curMax, options.maxCalls))
             : Math.min(100000, Math.max(curMax, current.calls + 3000));
           // Clicking Continue (+3000) clears a stale explicitMaxCalls lock so future turns auto-extend cleanly.
-          nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: requestedMax, ...(customCap ? {} : { explicitMaxCalls: false }) };
+          nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: requestedMax, explicitMaxCalls: customCap };
         } else if (!current.fixtureId && !current.policy?.explicitMaxCalls) {
           nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: Math.min(100000, Math.max(curMax, current.calls + 3000)) };
         }
@@ -1434,7 +1503,7 @@ export class Runtime {
   }
   updateExecution(id, patch) {
     const task = this._assertOwnerSettingsIdle(id), execution = normalizeExecution(patch, task.execution);
-    if (!execution.enabled || !execution.network) this.broker.projectConnections?.revoke(id);
+    if (!execution.enabled || !execution.network || !execution.projectApi) this.broker.projectConnections?.revoke(id);
     this._autoPermissionCache?.delete(id);
     return this.store.updateTask(id, current => {
       current.execution = execution; current.executionSource = 'session'; current.epoch += 1; current.verification = null;

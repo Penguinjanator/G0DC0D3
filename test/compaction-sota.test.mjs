@@ -336,3 +336,22 @@ console.log(JSON.stringify({goalAndState: effort}));
     assert.equal(JSON.parse((await provider.draft([])).text).goalAndState, normal);
   }
 });
+
+test('a long chat summary keeps what the owner said over routine tool logs', async () => {
+  let payload = '';
+  const provider = { id: 'http:s', kind: 'http', available: true, model: 'summarizer', baseUrl: 'https://api.example.com/v1', async draft(messages) { payload = messages[1].content; return { type: 'message', text: '{"goalAndState":"ok"}', usage: { prompt_tokens: 5 } }; } };
+  const events = [{ seq: 1, type: 'user.message', data: { message: 'Build the importer.' } }], followups = [];
+  for (let i = 0; i < 400; i++) {
+    events.push({ seq: events.length + 1, type: 'tool.completed', data: { name: 'repo.read', args: { path: `src/some/long/folder/name/file-${i}.mjs` }, result: { ok: true, path: `src/some/long/folder/name/file-${i}.mjs` } } });
+    if (i === 90) events.push({ seq: events.length + 1, type: 'user.message', data: { message: 'Never touch the billing table.' } });
+    if (i === 150) { followups.push({ id: 'q1', message: 'Use port 8088, sent while you were working.' }); events.push({ seq: events.length + 1, type: 'user.messages.applied', data: { ids: ['q1'] } }); }
+    if (i === 200) events.push({ seq: events.length + 1, type: 'tool.completed', data: { name: 'process.run', args: { command: 'npm test' }, result: { ok: false, error: { code: 'E_MIGRATION', message: 'column missing' } } } });
+  }
+  let responded = null;
+  await distillSemanticSummary({ provider, task: { objective: 'x', followups }, structuralSummary: {}, foldedEvents: events, onResponse: value => { responded = value; } });
+  const transcript = JSON.parse(payload).foldedTranscript;
+  assert.ok(transcript.length <= 14000);
+  for (const expected of ['Build the importer', 'Never touch the billing table', 'Use port 8088', 'E_MIGRATION', 'file-399.mjs', 'omitted']) assert.ok(transcript.includes(expected), expected);
+  assert.ok(transcript.indexOf('billing') < transcript.indexOf('8088') && transcript.indexOf('8088') < transcript.indexOf('file-399'), 'order is kept');
+  assert.equal(responded.usage.prompt_tokens, 5, 'its cost can be counted');
+});

@@ -84,6 +84,8 @@ test('Zero-Telemetry Structural Audit: zero analytics SDKs, zero phone-home URLs
   const UPDATES_ONLY_HOSTS = new Set(['api.github.com', 'github.com', 'godcode.gg']);
   // User-triggered HuggingFace Hub metadata inspection, strictly scoped to src/local-providers.mjs (gated by privacy.localOnly, zero telemetry)
   const LOCAL_HF_ONLY_HOSTS = new Set(['huggingface.co']);
+  // User-started live benchmark: downloads one public repository at a pinned commit (blocked by Local-Only, zero telemetry)
+  const POLYGLOT_ONLY_HOSTS = new Set(['github.com']);
   // User-triggered live dashboard widget hosts, strictly scoped to src/widget-engine.mjs (gated by privacy.localOnly, zero telemetry)
   const WIDGET_ONLY_HOSTS = new Set([
     'geocoding-api.open-meteo.com',
@@ -111,6 +113,7 @@ test('Zero-Telemetry Structural Audit: zero analytics SDKs, zero phone-home URLs
       const permitted = ALLOWED_HOSTS.has(host)
         || (name === 'updates.mjs' && UPDATES_ONLY_HOSTS.has(host))
         || (name === 'local-providers.mjs' && LOCAL_HF_ONLY_HOSTS.has(host))
+        || (name === 'polyglot-benchmark.mjs' && POLYGLOT_ONLY_HOSTS.has(host))
         || (name === 'widget-engine.mjs' && WIDGET_ONLY_HOSTS.has(host))
         || (name === 'win-native.mjs' && host === 'schemas.microsoft.com');
       assert.equal(permitted, true, `Unexpected outbound host "${host}" in src/${name}`);

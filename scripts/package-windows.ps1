@@ -127,19 +127,19 @@ setlocal
   Write-Utf8NoBom (Join-Path $StageDir 'G0DM0D3.cmd') $PortableCmd
 }
 
-# 5. Emit g0d.cmd & g0d.ps1 CLI shims for Windows terminals
+# 5. Emit godmode.cmd & godmode.ps1 CLI shims for Windows terminals
 $CliCmd = @"
 @echo off
 setlocal
-"%~dp0runtime\node.exe" "%~dp0runtime\bin\g0d.mjs" %*
+"%~dp0runtime\node.exe" "%~dp0runtime\bin\godmode.mjs" %*
 "@ + "`r`n"
-Write-Utf8NoBom (Join-Path $StageDir 'g0d.cmd') $CliCmd
+Write-Utf8NoBom (Join-Path $StageDir 'godmode.cmd') $CliCmd
 
 $CliPs = @"
-& (Join-Path `$PSScriptRoot 'runtime\node.exe') (Join-Path `$PSScriptRoot 'runtime\bin\g0d.mjs') @args
+& (Join-Path `$PSScriptRoot 'runtime\node.exe') (Join-Path `$PSScriptRoot 'runtime\bin\godmode.mjs') @args
 exit `$LASTEXITCODE
 "@ + "`r`n"
-Write-Utf8Bom (Join-Path $StageDir 'g0d.ps1') $CliPs
+Write-Utf8Bom (Join-Path $StageDir 'godmode.ps1') $CliPs
 
 $ZipPath = Join-Path $OutDir "G0DM0D3-$Version-windows-x64.zip"
 Remove-Item -Force $ZipPath -ErrorAction SilentlyContinue
