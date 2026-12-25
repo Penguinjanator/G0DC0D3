@@ -327,6 +327,12 @@ $('#settings-import-back').addEventListener('click', () => {
   void selectSettingsPane('memory');
   $('#settings-import-open').focus();
 });
+$('#settings-memory-sys-prompts')?.addEventListener('click', () => {
+  void selectSettingsPane('developer', { subtab: 'prompts', scrollTo: '#settings-transparency-section' });
+});
+$('#settings-memory-prefills')?.addEventListener('click', () => {
+  void selectSettingsPane('developer', { subtab: 'lab', scrollTo: '#settings-transparency-section' });
+});
 $('#settings-memory-controls').addEventListener('click', () => {
   void selectSettingsPane('tools', { scrollTo: '#privacy-ephemeral-session' });
 });
