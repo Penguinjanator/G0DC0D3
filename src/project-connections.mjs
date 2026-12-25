@@ -21,14 +21,31 @@ async function boundedText(stream, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createProjectConnections({ profiles, savedKeys, disabledProfiles, fetchImpl = globalThis.fetch }) {
+export function createProjectConnections({ profiles, savedKeys, disabledProfiles, providers = null, getHttpProviderCredential = null, fetchImpl = globalThis.fetch }) {
   // Grants and approval bindings never survive a restart, provider change or privacy tightening.
   const grants = new Map();
   const revisions = new Map(supported.map(name => [name, randomUUID()]));
+  const resolveKey = name => {
+    const saved = savedKeys.get(name);
+    if (saved) return saved;
+    const envKey = profiles[name]?.apiKeyEnv ? String(process.env[profiles[name].apiKeyEnv] || '').trim() : '';
+    if (envKey) return envKey;
+    const targetEndpoint = profiles[name]?.endpoint?.replace(/\/$/, '');
+    if (providers && getHttpProviderCredential && targetEndpoint) {
+      for (const item of providers.values()) {
+        if (!item || item.available === false || item.closed) continue;
+        if (String(item.baseUrl || '').replace(/\/$/, '') === targetEndpoint) {
+          const cred = getHttpProviderCredential(item);
+          if (cred) return cred;
+        }
+      }
+    }
+    return '';
+  };
   function available(task, name, privacy, includeOffline = false) {
-    return Boolean(task?.id && supported.includes(name) && savedKeys.has(name) && !disabledProfiles.has(name)
+    return Boolean(task?.id && supported.includes(name) && resolveKey(name) && !disabledProfiles.has(name)
       && !task.fixtureId && !task.crewMember && !task.parentTaskId && !task.planMode && task.status !== 'cancelled'
-      && task.execution?.enabled && (includeOffline || task.execution.network) && privacy && !networkLocked(privacy)
+      && task.execution?.enabled && (includeOffline || (task.execution.network && task.execution.projectApi === true)) && privacy && !networkLocked(privacy)
       && !privacy.strictZdr && !privacy.scopeAllow?.length && !privacy.scopeDeny?.length);
   }
   function revoke(taskId = null, provider = null) {
@@ -78,12 +95,31 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
         if (!res.destroyed && !res.headersSent) res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message } }));
       };
       if (stop.aborted || req.headers.origin || req.headers.authorization !== 'Bearer ' + token) return fail(403, 'Access denied');
-      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return fail(404, 'Only POST /v1/chat/completions is available');
+      const isModelsGet = req.method === 'GET' && (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'));
+      const isChatPost = req.method === 'POST' && req.url === '/v1/chat/completions';
+      if (!isModelsGet && !isChatPost) return fail(404, 'Only GET /v1/models and POST /v1/chat/completions are available');
       if (active >= 4) return fail(429, 'Too many concurrent requests');
       active++;
       const client = new AbortController();
       res.once('close', () => client.abort());
       try {
+        const policy = privacy();
+        const key = resolveKey(name);
+        if (isModelsGet) {
+          const modelsUrl = profile.endpoint + '/models';
+          if (stop.aborted || !key || !available(task, name, policy) || !checkTargetScope(modelsUrl, policy).allowed) return fail(403, 'Access revoked');
+          const response = await fetchImpl(modelsUrl, { method: 'GET', redirect: 'error',
+            headers: { authorization: 'Bearer ' + key },
+            signal: AbortSignal.any([stop, client.signal, AbortSignal.timeout(30000)]) });
+          if (!response.ok) {
+            await response.body?.cancel();
+            return fail(response.status >= 400 ? response.status : 502, 'Provider rejected the request');
+          }
+          const output = await boundedText(response.body, 4 * 1024 * 1024);
+          if (stop.aborted || output.includes(key) || JSON.stringify(JSON.parse(output)).includes(key)) return fail(502, 'Response withheld');
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(output);
+          return;
+        }
         const body = JSON.parse(await boundedText(req, 4 * 1024 * 1024));
         const allowedFields = name === 'venice' ? veniceFields : fields;
         if (!body || typeof body.model !== 'string' || !body.model.trim() || !Array.isArray(body.messages)
@@ -95,9 +131,7 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
             return fail(400, 'venice_parameters supports boolean include_venice_system_prompt and strip_thinking_response only');
           }
         }
-        const policy = privacy();
-        if (stop.aborted || !available(task, name, policy) || !checkTargetScope(url, policy).allowed) return fail(403, 'Access revoked');
-        const key = savedKeys.get(name);
+        if (stop.aborted || !key || !available(task, name, policy) || !checkTargetScope(url, policy).allowed) return fail(403, 'Access revoked');
         const payload = prepareOutboundRequest({ id: 'project:' + name, kind: 'http', protocol: profile.protocol, baseUrl: profile.endpoint }, body,
           { ...outbound, privacy: policy, extraSecrets: [...(outbound.extraSecrets || []), key, token] });
         const json = JSON.stringify(payload);

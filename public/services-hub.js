@@ -1146,13 +1146,23 @@ function syncSecurityPostureChrome(privacyData = null) {
     : 'Let sandboxed ssh sign logins via your host ssh-agent without exposing ~/.ssh private keys.');
   const connections = activeTask?.projectConnections || [];
   const granted = connections.filter(c => c.granted).map(c => c.label);
-  setVisible('#net-pop-project', !restricted && !s.strictZdr && !activeTask?.planMode && connections.length > 0);
+  const showProjectRow = !restricted && !s.strictZdr && !activeTask?.planMode && connections.length > 0;
+  const projectApiOn = Boolean(shellNetOn && activeTask?.execution?.projectApi);
+  setVisible('#net-pop-project', showProjectRow);
+  const projToggle = $('#net-pop-project-api');
+  if (projToggle) {
+    projToggle.checked = projectApiOn;
+    projToggle.disabled = Boolean(!shellNetOn || shellPermissionBusy || !showProjectRow);
+  }
+  setVisible('#net-pop-revoke-row', showProjectRow && granted.length > 0);
   setVisible('#net-pop-revoke', granted.length > 0);
   setText('#net-pop-project-note', !shellNetOn
-    ? `Turn on Shell command network to let commands request ${connections.map(c => c.label).join(' or ')} access.`
+    ? `Turn on Shell command network first to allow ${connections.map(c => c.label).join(' or ')} API access in this chat.`
+    : !projectApiOn
+    ? `Off by default. Turn on to let this agent request ${connections.map(c => c.label).join(' or ')} access (saved keys stay in Godmode).`
     : granted.length
-    ? `${granted.join(', ')} enabled for this chat until you revoke access or quit. Requests can cost credits.`
-    : `Commands can ask to use ${connections.map(c => c.label).join(' or ')}. Saved keys stay in Godmode.`);
+    ? `${granted.join(', ')} enabled for this chat until you toggle off, revoke, or quit. Requests can cost credits.`
+    : `On — commands can ask to use ${connections.map(c => c.label).join(' or ')}. Saved keys stay in Godmode.`);
   if (!pill) return;
   const show = prof !== 'standard' || hasScope || Boolean(s.strictZdr);
   pill.classList.toggle('hidden', !show);
@@ -2488,7 +2498,7 @@ function renderTasks(force = false) {
     const tLabel = escapeHTML(task.title || 'Untitled task');
     const apSectionHtml = apActive
       ? `<div class="task-row-menu-section-label is-live" role="presentation">∞ Autopilot · ${escapeHTML(apRem)} left</div><button type="button" class="task-row-menu-item is-autopilot-primary" role="menuitem" data-autopilot-task="${tid}">${autopilotSvg}<span>Configure Autopilot…</span></button><button type="button" class="task-row-menu-item is-danger" role="menuitem" data-stop-autopilot-task="${tid}">${autopilotSvg}<span>Stop Autopilot</span></button><div class="task-row-menu-sep" role="separator"></div>`
-      : `<div class="task-row-menu-section-label" role="presentation">Autopilot · Self-prompt</div><button type="button" class="task-row-menu-item is-autopilot-primary" role="menuitem" data-autopilot-task="${tid}">${autopilotSvg}<span>Put on Autopilot…</span><span class="task-row-menu-hint">Custom</span></button><div class="task-row-ap-quick" role="group" aria-label="Quick start Autopilot for ${tLabel}"><button type="button" class="task-row-ap-chip" role="menuitem" data-autopilot-quick="${tid}" data-ap-minutes="5" title="Start Autopilot immediately for 5 minutes">5m</button><button type="button" class="task-row-ap-chip" role="menuitem" data-autopilot-quick="${tid}" data-ap-minutes="15" title="Start Autopilot immediately for 15 minutes">15m</button><button type="button" class="task-row-ap-chip" role="menuitem" data-autopilot-quick="${tid}" data-ap-minutes="30" title="Start Autopilot immediately for 30 minutes">30m</button><button type="button" class="task-row-ap-chip" role="menuitem" data-autopilot-quick="${tid}" data-ap-minutes="60" title="Start Autopilot immediately for 1 hour">1h</button></div><div class="task-row-menu-sep" role="separator"></div>`;
+      : `<div class="task-row-menu-section-label" role="presentation">Autopilot · Self-prompt</div><button type="button" class="task-row-menu-item is-autopilot-primary" role="menuitem" data-autopilot-task="${tid}">${autopilotSvg}<span>Put on Autopilot…</span><span class="task-row-menu-hint">Custom</span></button><div class="task-row-ap-quick" role="group" aria-label="Quick start Autopilot for ${tLabel}"><button type="button" class="task-row-ap-chip" role="menuitem" data-autopilot-quick="${tid}" data-ap-minutes="15" title="Start Autopilot immediately for 15 minutes">15m</button><button type="button" class="task-row-ap-chip" role="menuitem" data-autopilot-quick="${tid}" data-ap-minutes="30" title="Start Autopilot immediately for 30 minutes">30m</button><button type="button" class="task-row-ap-chip" role="menuitem" data-autopilot-quick="${tid}" data-ap-minutes="60" title="Start Autopilot immediately for 1 hour">1h</button><button type="button" class="task-row-ap-chip" role="menuitem" data-autopilot-quick="${tid}" data-ap-minutes="240" title="Start Autopilot immediately for 4 hours">4h</button></div><div class="task-row-menu-sep" role="separator"></div>`;
     const menuHtml = `<div class="task-row-menu hidden" role="menu" aria-label="Actions for ${tLabel}" data-task-menu-panel="${tid}">${apSectionHtml}<button type="button" class="task-row-menu-item" role="menuitem" data-overwatch-scan-task="${tid}" title="Run a read-only Overwatch recon &amp; permissions scan for this chat">${overwatchSvg}<span>Overwatch Scan</span><span class="task-row-menu-hint">Recon</span></button><div class="task-row-menu-sep" role="separator"></div><button type="button" class="task-row-menu-item" role="menuitem" data-pin-task="${tid}">${pinSvg}<span>${isPinned ? 'Unpin' : 'Pin'}</span></button><button type="button" class="task-row-menu-item" role="menuitem" data-rename-task="${tid}">${renameSvg}<span>Rename</span></button>${!busy ? `<button type="button" class="task-row-menu-item is-danger" role="menuitem" data-delete-task="${tid}">${deleteSvg}<span>Delete</span></button>` : ''}</div>`;
     return `<div class="task-item-row ${task.id === selectedId ? 'selected' : ''}${isPinned ? ' is-pinned' : ''}${apActive ? ' is-autopilot' : ''}${task.pendingApproval ? ' is-approval-waiting' : ''}" data-task-row="${tid}"><button type="button" class="task-item ${task.id === selectedId ? 'selected' : ''}" data-select-task="${tid}" draggable="true" aria-current="${task.id === selectedId ? 'true' : 'false'}" aria-label="${tLabel} — ${escapeHTML(apActive ? `Autopilot active (${apRem} left)` : task.pendingApproval ? 'Approval required' : taskStatusLabel(task))}" title="${escapeHTML(task.title)} · Right-click for Autopilot, Overwatch Scan, Pin, Rename, Delete"><span class="task-item-top"><span class="status-dot ${escapeHTML(task.pendingApproval ? 'waiting_input' : task.outcome?.kind === 'review' ? 'completed' : task.status)}" aria-hidden="true"></span><span class="task-item-name">${tLabel}</span>${apActive ? `<span class="task-autopilot-badge" title="${escapeHTML(`Autopilot active · ${apRem} left${task.autopilot.useTwin ? ' · Overseer Twin' : ''}`)}">∞ ${escapeHTML(apRem)}</span>` : ''}${task.importedFrom?.shortLabel ? `<span class="task-import-badge" title="Imported from ${escapeHTML(task.importedFrom.harnessLabel || task.importedFrom.shortLabel)}">${escapeHTML(task.importedFrom.shortLabel)}</span>` : ''}${task.pendingApproval ? '<span class="task-approval-pill" title="Approval required — click to review">APPROVAL</span>' : ''}</span><time class="task-item-date">${escapeHTML(shortDate(task.lastMessageAt ?? task.updatedAt ?? task.createdAt))}</time></button><span class="task-item-actions"><button type="button" class="icon-button task-row-action task-row-more" data-task-menu-trigger="${tid}" aria-haspopup="menu" aria-expanded="false" title="Autopilot, Overwatch Scan, pin, rename, or delete (or right-click)" aria-label="Actions for ${tLabel}">${moreSvg}</button></span>${menuHtml}</div>`;
   }).join('')}</section>`).join('') : `<p class="sidebar-empty">${query ? 'No matching conversations.' : 'Your conversations will appear here.'}</p>`;
@@ -2524,8 +2534,11 @@ function renderControls(task) {
   const decisionPending = task.pendingApproval || task.pendingQuestion || hasUnresolvedStep || needsOwnerReview(task) || (task.planMode && task.blocker?.code === 'PLAN_READY');
   if (RESUMABLE.has(task.status) && !decisionPending) {
     const budgetExhausted = task.status === 'paused_budget' || (Number(task.policy?.maxCalls || 0) > 0 && Number(task.calls || 0) >= Number(task.policy.maxCalls));
-    if (budgetExhausted && Number(task.policy?.maxCalls || 0) < 10000) {
-      controls += `<button type="button" class="button button-primary" data-action="resume-budget" title="Add 300 calls to this chat’s call budget and resume">${playSvg}<span>Continue (+300 calls)</span></button>`;
+    if (budgetExhausted && Number(task.policy?.maxCalls || 0) >= 50000) {
+      controls += '<span class="field-help">Call limit reached. Start a new chat to continue.</span>';
+    } else if (budgetExhausted) {
+      const extra = Math.min(1500, 50000 - Number(task.policy?.maxCalls || 0));
+      controls += `<button type="button" class="button button-primary" data-action="resume-budget" title="Add ${extra} calls to this chat’s call budget and resume">${playSvg}<span>Continue (+${extra} calls)</span></button>`;
     } else {
       controls += `<button type="button" class="button button-primary" data-action="resume">${playSvg}<span>Resume</span></button>`;
     }

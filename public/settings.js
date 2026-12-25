@@ -132,6 +132,24 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         </div>
       </div>
 
+      <div class="settings-card" id="settings-cli-card">
+        <div class="setting-row">
+          <div>
+            <h4>Terminal CLI (<code>godmode</code>)</h4>
+            <p id="settings-cli-status">Run <code>godmode</code> in any terminal — shares your desktop keys, Memory 3.0, and live chats.</p>
+          </div>
+          <div class="update-links">
+            <button type="button" class="button button-quiet hidden" id="settings-cli-uninstall">Remove</button>
+            <button type="button" class="button button-secondary" id="settings-cli-install">Install CLI</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <label for="settings-cli-alias-gm">Also install short alias <code>gm</code><small>Skips automatically if another <code>gm</code> binary (like GraphicsMagick) is already installed.</small></label>
+          <input type="checkbox" role="switch" class="toggle" id="settings-cli-alias-gm">
+        </div>
+        <p class="form-feedback" id="settings-cli-feedback" role="status"></p>
+      </div>
+
       <div id="settings-section-notifications" class="settings-subsection">
         <div class="settings-card">
           <div class="settings-card-head alert-heading">
@@ -279,7 +297,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <summary>Advanced recovery limits, timeouts &amp; strategies</summary>
           <div class="settings-limits">
             <label>Retry limit<span class="settings-field-hint">Max recovery attempts before asking you</span><input id="settings-attempts" data-policy="maxAttempts" type="number" min="0" max="100" required></label>
-            <label>Model call limit<span class="settings-field-hint">Defaults to 1000 calls with up to 300 more on follow-ups. Set a fixed limit here.</span><input id="settings-calls" data-policy="maxCalls" type="number" min="1" max="10000" required></label>
+            <label>Model call limit<span class="settings-field-hint">Defaults to 5000 calls with up to 1500 more on follow-ups (Autopilot scales higher with duration). Set a fixed limit here.</span><input id="settings-calls" data-policy="maxCalls" type="number" min="1" max="50000" required></label>
           </div>
           <fieldset class="plain-fieldset"><legend>Recovery behavior</legend><div class="recovery-choices">${[['adaptive','GODMODƎ enabled (Recommended — adapts strategy & model)'],['ask','Ask me before switching or retrying'],['switch_model','Switch models only'],['prompt_strategies','Change prompt approach only'],['hybrid','Change approach first, then switch model']].map(([value,label])=>choice('settings-mode',value,label)).join('')}</div></fieldset>
           <div class="setting-row"><label for="settings-auto-continue">Auto-continue truncated replies<small>Automatically stitch follow-up continuations when a model hits its single-turn output token limit.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-auto-continue" data-policy="autoContinue"></div>
@@ -388,7 +406,6 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           </div>
           <div class="mcp-header-actions">
             <span class="meta-chip" id="mcp-count-badge">0 connected</span>
-            <button type="button" class="button button-quiet" id="cli-install-g0d-btn" title="Install g0d interactive terminal CLI to ~/.local/bin/g0d">Install g0d CLI</button>
             <button type="button" class="button button-quiet" id="mcp-discover-btn">Auto-Discover</button>
           </div>
         </div>
@@ -764,6 +781,8 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <h3>Memory &amp; instructions</h3>
         <p>Manage saved notes, personal instructions and reusable commands.</p>
         <div class="settings-shortcuts">
+          <button type="button" class="button button-secondary" id="settings-memory-sys-prompts">System prompts ↗</button>
+          <button type="button" class="button button-secondary" id="settings-memory-prefills">Prefills ↗</button>
           <button type="button" class="button button-secondary" id="settings-memory-controls">Memory controls</button>
           <button type="button" class="button button-secondary" id="settings-import-open">Import workspace</button>
         </div>

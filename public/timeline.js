@@ -1094,8 +1094,9 @@ function renderTimeline(events, total, task) {
   } else if (task.draining) {
     messages.__liveRailHtml = '<div class="conversation-state">Stopping the previous request…</div>';
   }
-  if (task.status === 'paused_budget' && !ACTIVE.has(task.status) && !task.draining && Number(task.policy?.maxCalls || 0) < 10000) {
-    messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-action="resume-budget" title="Add 300 more calls and keep going">▶ Continue (+300 calls)</button></div>`;
+  if (task.status === 'paused_budget' && !ACTIVE.has(task.status) && !task.draining && Number(task.policy?.maxCalls || 0) < 50000) {
+    const extra = Math.min(1500, 50000 - Number(task.policy?.maxCalls || 0));
+    messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="report-refusal-bar"><button type="button" class="button button-primary report-refusal-btn" data-action="resume-budget" title="Add ${extra} more calls and keep going">▶ Continue (+${extra} calls)</button></div>`;
   }
   if (['configuration', 'authentication'].includes(task.outcome?.kind) && RESUMABLE.has(task.status)
       && !task.draining && !inlineDecision && task.status !== 'paused_budget') {
