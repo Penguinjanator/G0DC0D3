@@ -191,4 +191,12 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   assert.ok(nestedHtml.includes(`href="/preview/${nested.token}/app/static/styles.css?v=1"`));
   assert.ok(nestedHtml.includes(`src="/preview/${nested.token}/app/static/app.js"`));
   assert.ok(nestedHtml.includes('href="/api/live"'));
+
+  const defaults = app.runtime.getPrivacy().settings;
+  for (const policy of [{ privateOnly: true }, { localOnly: true }, { strictZdr: true }, { scopeAllow: ['example.org'] }, { scopeDeny: ['example.org'] }]) {
+    app.runtime.store.setLocalState('privacySettings', { ...defaults, ...policy });
+    const restricted = await fetch(root + nested.url);
+    assert.equal(restricted.status, 200);
+    assert.doesNotMatch(restricted.headers.get('content-security-policy'), /https:/, JSON.stringify(policy));
+  }
 });

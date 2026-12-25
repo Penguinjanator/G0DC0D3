@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { scopedPath, readBoundedFile } from './broker.mjs';
 import { resolveTaskTargetRoot } from './workspace-grants.mjs';
+import { networkLocked } from './privacy.mjs';
 import { injectIntoHtmlHead } from './html-utils.mjs';
 import { renderMarkdownToHtml, wrapSvgAsHtml, wrapImageAsHtml } from './artifact-render.mjs';
 
@@ -298,7 +299,10 @@ export function createPreviewRegistry(runtime) {
     sessions.delete(token);
     record.lastAccessAt = now;
     sessions.set(token, record);
-    const localOnly = Boolean(runtime?.getPrivacy?.()?.settings?.localOnly);
+    const privacy = runtime.getPrivacy?.()?.settings;
+    // Browser-loaded assets bypass the HTTP broker. Do not grant blanket HTTPS
+    // access when the owner restricts outbound hosts or requires private routing.
+    const localOnly = !privacy || networkLocked(privacy) || privacy.strictZdr || privacy.scopeAllow?.length > 0 || privacy.scopeDeny?.length > 0;
     const commonHeaders = {
       'content-security-policy': buildPreviewCsp(token, host, { localOnly }),
       'x-frame-options': 'SAMEORIGIN',
