@@ -1146,13 +1146,23 @@ function syncSecurityPostureChrome(privacyData = null) {
     : 'Let sandboxed ssh sign logins via your host ssh-agent without exposing ~/.ssh private keys.');
   const connections = activeTask?.projectConnections || [];
   const granted = connections.filter(c => c.granted).map(c => c.label);
-  setVisible('#net-pop-project', !restricted && !s.strictZdr && !activeTask?.planMode && connections.length > 0);
+  const showProjectRow = !restricted && !s.strictZdr && !activeTask?.planMode && connections.length > 0;
+  const projectApiOn = Boolean(shellNetOn && activeTask?.execution?.projectApi);
+  setVisible('#net-pop-project', showProjectRow);
+  const projToggle = $('#net-pop-project-api');
+  if (projToggle) {
+    projToggle.checked = projectApiOn;
+    projToggle.disabled = Boolean(!shellNetOn || shellPermissionBusy || !showProjectRow);
+  }
+  setVisible('#net-pop-revoke-row', showProjectRow && granted.length > 0);
   setVisible('#net-pop-revoke', granted.length > 0);
   setText('#net-pop-project-note', !shellNetOn
-    ? `Turn on Shell command network to let commands request ${connections.map(c => c.label).join(' or ')} access.`
+    ? `Turn on Shell command network first to allow ${connections.map(c => c.label).join(' or ')} API access in this chat.`
+    : !projectApiOn
+    ? `Off by default. Turn on to let this agent request ${connections.map(c => c.label).join(' or ')} access (saved keys stay in Godmode).`
     : granted.length
-    ? `${granted.join(', ')} enabled for this chat until you revoke access or quit. Requests can cost credits.`
-    : `Commands can ask to use ${connections.map(c => c.label).join(' or ')}. Saved keys stay in Godmode.`);
+    ? `${granted.join(', ')} enabled for this chat until you toggle off, revoke, or quit. Requests can cost credits.`
+    : `On — commands can ask to use ${connections.map(c => c.label).join(' or ')}. Saved keys stay in Godmode.`);
   if (!pill) return;
   const show = prof !== 'standard' || hasScope || Boolean(s.strictZdr);
   pill.classList.toggle('hidden', !show);
