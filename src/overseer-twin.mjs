@@ -17,6 +17,29 @@ const DIRECTIVE_SIGNALS = [
   { id: 'ship_fast', regex: /\b(ship|merge|pr|push|build|let's do it|make it happen)\b/i, directive: 'Bias toward shipping working, tested increments over endless discussion.' },
 ];
 
+export function extractVoiceSamples(prompts = []) {
+  const seen = new Set();
+  const samples = [];
+  for (const raw of prompts) {
+    const cleaned = String(raw || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/(?:\/[A-Za-z0-9._-]+){2,}/g, '')
+      .replace(/\b[a-f0-9]{20,}\b/gi, '')
+      .replace(/\b(?:sk|pk|ghp|gho|xoxb|AIza)[A-Za-z0-9_-]{8,}\b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length < 10 || cleaned.length > 180) continue;
+    if (/^\[(?:Autopilot|Overseer Twin)\b/i.test(cleaned)) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    samples.push(cleaned);
+    if (samples.length >= 8) break;
+  }
+  return samples;
+}
+
 export function analyzeUserHistory(tasks = [], getEvents = () => []) {
   const prompts = [];
   const commandCounts = new Map();
@@ -167,6 +190,7 @@ export class OverseerTwinManager {
       const raw = await fs.readFile(this.filePath, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
+        if (parsed.profile) delete parsed.profile.voiceSamples;
         this.state = {
           ...this.state,
           ...parsed,

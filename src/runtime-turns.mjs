@@ -25,6 +25,7 @@ import { effectiveTurnTimeoutMs, normalizeEffort, extractFileWrites, buildContex
 import { checkProviderPrivacyAllowed } from './privacy.mjs';
 import { active, reconcileTodosForStatus, catalogWaitKey, fault, taskSnapshot } from './runtime-helpers.mjs';
 import { ToolLoop, synthesisTurn } from './tool-loop.mjs';
+import { chargeTask, spendBlocker } from './spend.mjs';
 import { agentSampling } from './provider-sampling.mjs';
 import { assertToolCallBatch, MAX_TOOL_CALLS_PER_RESPONSE } from './tool-batch.mjs';
 import { validateTool } from './tool-schema.mjs';
@@ -172,6 +173,7 @@ export class RuntimeTurnsMixin {
     const unknown = await this.broker.reconcileTask(id);
     if (unknown.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
     let lastTurnProvider = null;
+    let stopHolds = 0;
     let repeatedText = null;
     let checkAttempts = 0;
     let deniedOnly = 0;
@@ -179,7 +181,7 @@ export class RuntimeTurnsMixin {
     let observedWorkspace = task.lastSnapshotHash;
     while (this._current(id, epoch, controller.signal)) {
       task = this.getTask(id);
-      if (!task.approvedOnceCall?.call && task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: 'Paused at this turn’s call checkpoint so runaway loops cannot spin forever. Click Continue (+300 calls) to keep going.' });
+      if (!task.approvedOnceCall?.call && task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: task.policy.maxCalls >= 100000 ? 'This chat reached the 100,000-call limit. Start a new chat to continue.' : 'Call limit reached. Choose Continue to add up to 3,000 calls.' });
       let provider = this.selectedProvider(task.providerId, task.workspaceKind);
       if (!provider && !task.answerRace) {
         // Auto-heal stale/removed provider IDs on resumed long-form tasks by falling back to an available live provider.
@@ -199,9 +201,16 @@ export class RuntimeTurnsMixin {
           return this._status(id, epoch, 'blocked', { code: 'PROVIDER_UNAVAILABLE', message: 'The configured provider is no longer available.' });
         }
       }
+      const overspent = spendBlocker(task, task.answerRace ? [...task.answerRace.models, task.answerRace.judge].map(model => this.selectedProvider(model, task.workspaceKind)) : [provider], this.modelCatalog);
+      if (overspent) return this._status(id, epoch, 'paused_budget', overspent);
       if (!await this._waitForRetry(id, epoch, controller.signal)) break;
       const snapshot = await taskSnapshot(task.workspace);
       if (!this._current(id, epoch, controller.signal)) break;
+      if (!task.fixtureId) {
+        const held = await this._runPromptHooks(id, epoch, controller.signal);
+        if (!this._current(id, epoch, controller.signal)) break;
+        if (held) return this._status(id, epoch, 'waiting_input', { code: 'HOOK_BLOCKED', message: held });
+      }
       try { this._applyPending(id, snapshot); }
       catch (cause) { return this._status(id, epoch, 'blocked', { code: cause.code || 'MESSAGE_ERROR', message: `${cause.message} Queued messages are retained; remove them or resolve the blocker, then resume.` }); }
       task = this.getTask(id);
@@ -639,16 +648,21 @@ export class RuntimeTurnsMixin {
           };
         }
         superseded = superseded || Boolean(this.getTask(id).pendingMessages?.length);
-        // Some local providers restart read IDs at call_0 on every turn.
-        // Give repeated reads distinct journal IDs before recording the response
-        // so replay stays paired and the broker cannot reuse a pre-edit result.
+        // Some local providers restart tool IDs at call_0 on every turn. Give a
+        // new request its own journal ID before recording the response, so replay
+        // stays paired and the broker cannot refuse it or return an old result.
+        // For anything but a read, an exact repeat with nothing in between is still
+        // treated as a duplicate, and an unresolved operation is never bypassed.
         if (!superseded && response?.type === 'tool' && Array.isArray(response.calls)
             && response.calls.length <= MAX_TOOL_CALLS_PER_RESPONSE && task.calls > 1) {
           response = { ...response, calls: response.calls.map(call => {
-            if (!READ_ONLY_TOOLS.has(call?.name) || typeof call.id !== 'string' || !call.id || call.id.length > 240) return call;
+            if (typeof call?.id !== 'string' || !call.id || call.id.length > 240) return call;
             const old = this.store.getOperation(`${id}:${call.id}`);
-            return READ_ONLY_TOOLS.has(old?.name) && ['succeeded', 'failed'].includes(old.status)
-              ? { ...call, id: randomUUID() } : call;
+            if (!old || !['succeeded', 'failed'].includes(old.status)) return call;
+            const fresh = READ_ONLY_TOOLS.has(call.name) || old.name !== call.name
+              || old.argsHash !== sha256(stableJson(call.args || {}))
+              || this.store.getOperations(id).some(other => other.id !== old.id && other.createdAt > (old.updatedAt || old.createdAt));
+            return fresh ? { ...call, id: randomUUID() } : call;
           }) };
         }
         // Save the deadline with the receipt, even if newer owner input supersedes this response.
@@ -664,6 +678,7 @@ export class RuntimeTurnsMixin {
           if (synthesize && response?.type !== 'error') {
             for (const row of current.recentToolCalls || []) delete row.escape;
           }
+          chargeTask(current, provider, response, this.modelCatalog);
           current.routing ||= {}; current.routing.lastTurnDurationMs = turnDurationMs;
           const kvCtx = Number(provider?.contextWindow || provider?.modelMetadata?.contextWindow || 0);
           const u = response?.usage || null;
@@ -735,6 +750,14 @@ export class RuntimeTurnsMixin {
         } else repeatedText = null;
       }
       if (response.type !== 'tool' || synthesize) deniedOnly = 0;
+      // A Stop hook can send the agent back with a reason, a few times at most.
+      if (response.type === 'message' && response.finish === 'done' && !synthesize && !task.fixtureId && !task.planMode && stopHolds < 3) {
+        const stop = await runLifecycleHooks('Stop', task, '', {}, { signal: controller.signal, stopHookActive: stopHolds > 0, reply: response.text });
+        if (!this._current(id, epoch, controller.signal)) break;
+        const said = [stop.reason, stop.context].filter(Boolean).join('\n');
+        if (said) this.store.appendEvent(id, 'hook.context', { hook: 'Stop', text: said });
+        if (stop.blocked) { stopHolds++; continue; }
+      }
       // Use the ordinary tool path, including hooks, Overwatch and the durable
       // journal. A successful probe needs no extra model completion.
       const check = response.type === 'message' && response.finish === 'done' && !synthesize &&
@@ -756,7 +779,7 @@ export class RuntimeTurnsMixin {
         let writes = false;
         let deniedInTurn = false;
         let softBatchErrorsOnly = true;
-        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED']);
+        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED', 'PROCESS_NOT_FOUND', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_TIMEOUT']);
         const failedPaths = new Set();
         const observedHashes = new Map(snapshot.files.map(file => [file.path, file.sha256]));
         const streamArgsFor = call => call.name === 'repo.read' || call.name === 'repo.write' || call.name === 'repo.patch' || call.name === 'repo.delete' ? { path: call.args?.path }
@@ -819,7 +842,7 @@ export class RuntimeTurnsMixin {
           await this._recover(id, epoch, { code: 'NO_PROGRESS', preferSwitch: true, message });
           continue;
         }
-        const loop = new ToolLoop(READ_ONLY_TOOLS, task.calls, task.recentToolCalls);
+        const loop = new ToolLoop(READ_ONLY_TOOLS, task.calls, task.recentToolCalls, response.calls);
         const saveLoop = () => this.store.updateTask(id, current => {
           current.recentToolCalls = [...loop.recent.values()];
           return current;
@@ -991,7 +1014,7 @@ export class RuntimeTurnsMixin {
           if (perm.action !== 'deny' && permTask.planMode && !PLAN_MODE_TOOLS.has(call.name)) {
             perm.action = 'deny';
             perm.reason = 'Plan mode is read-only. Switch to Build to make changes.';
-          } else if (['ask', 'auto'].includes(perm.action) && call.name === 'mcp.call' && !hasEnabledMcpServersSync(this.store.dataDir)) {
+          } else if (['ask', 'auto'].includes(perm.action) && call.name === 'mcp.call' && !hasEnabledMcpServersSync(this.store.dataDir) && !this.broker.mcpRegistry.hasFor?.(id)) {
             perm.action = 'deny';
             perm.reason = 'No MCP servers are enabled.';
           }
@@ -1231,7 +1254,7 @@ export class RuntimeTurnsMixin {
             }
           }
           // Connection consent never substitutes for command approval, including in auto mode.
-          const connectionRequest = call.name === 'process.run' && call.args?.connection && effectiveAction !== 'deny'
+          const connectionRequest = ['process.run', 'process.start'].includes(call.name) && call.args?.connection && effectiveAction !== 'deny'
             ? this.broker.projectConnections?.request(permTask, call.args.connection, this.getPrivacy().settings) : null;
           // A duplicate cannot execute. Avoid prompting for it, and withhold
           // the cached output when a fresh call would require permission.
@@ -1285,7 +1308,7 @@ export class RuntimeTurnsMixin {
               const hookMsg = preHook.reason || `PreToolUse hook blocked ${call.name}.`;
               this.store.appendEvent(id, 'hook.blocked', { callId: call.id, tool: call.name, reason: hookMsg, results: preHook.results });
               this._emitStream(id, { type: 'hook.blocked', callId: call.id, tool: call.name, reason: hookMsg });
-              this._recordInterceptedToolError(id, call, epoch, 'HOOK_BLOCKED', hookMsg);
+              this._recordInterceptedToolError(id, call, epoch, 'HOOK_BLOCKED', preHook.context ? `${hookMsg}\n${preHook.context}` : hookMsg);
               closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Skipped trailing call because an earlier call in this batch was blocked by a PreToolUse hook.');
               deniedInTurn = true;
               break;
@@ -1405,10 +1428,11 @@ export class RuntimeTurnsMixin {
             }
             trackResult(call, result);
             try {
-              const postHook = await runLifecycleHooks('PostToolUse', this.getTask(id), call.name, call.args || {}, { signal: controller.signal });
+              const postHook = await runLifecycleHooks('PostToolUse', this.getTask(id), call.name, call.args || {}, { signal: controller.signal, response: result });
               if (postHook.results?.length) {
                 this.store.appendEvent(id, 'hook.post_tool', { callId: call.id, tool: call.name, results: postHook.results });
               }
+              if (postHook.context) this.store.appendEvent(id, 'hook.context', { hook: 'PostToolUse', tool: call.name, text: postHook.context });
             } catch (hookCause) {
               if (!this._current(id, epoch, controller.signal)) break;
               failure = { code: hookCause.code || 'HOOK_ERROR', message: hookCause.message };
@@ -1968,8 +1992,8 @@ export class RuntimeTurnsMixin {
             // Optional Budget Boost Mode: scale call budget headroom for multi-round consensus revisions
             const mult = Number(cSettings.consensusBudgetMultiplier || 1);
             if (mult > 1 && !task.routing?.consensusBudgetBoosted) {
-              const curMax = Number(task.policy?.maxCalls || 1000);
-              const boosted = Math.min(10000, Math.max(curMax + 20, Math.round(curMax * mult)));
+              const curMax = Number(task.policy?.maxCalls || 5000);
+              const boosted = Math.min(100000, Math.round(curMax * mult));
               task = this.store.updateTask(id, current => {
                 current.policy = { ...(current.policy || {}), maxCalls: boosted };
                 current.routing ||= {};

@@ -854,14 +854,15 @@ test('identical multi-command process.run batches cannot self-invalidate peer co
   const cmdC = id => ({ id, name: 'process.run', args: { command: 'python3 cli.py judge-saved --provider venice' } });
 
   // Turn 1: three distinct commands in one batch — peer commands must NOT erase each other
-  const t1 = new ToolLoop(READ_ONLY_TOOLS, 1);
-  for (const c of [cmdA('a1'), cmdB('b1'), cmdC('c1')]) {
+  const batch1 = [cmdA('a1'), cmdB('b1'), cmdC('c1')];
+  const t1 = new ToolLoop(READ_ONLY_TOOLS, 1, [], batch1);
+  for (const c of batch1) {
     assert.equal(t1.take(c), null);
     t1.afterEffect(c, { ok: true, exitCode: 0 });
   }
 
   // Turn 2: repeating the exact same batch immediately hits REPEAT_DETECTED on cmdA
-  const t2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  const t2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()], [cmdA('a2'), cmdB('b2'), cmdC('c2')]);
   assert.equal(t2.take(cmdA('a2'))?.code, 'REPEAT_DETECTED');
   assert.equal(t2.take(cmdB('b2'))?.code, 'REPEAT_DETECTED');
   assert.equal(t2.take(cmdC('c2'))?.code, 'REPEAT_DETECTED');
@@ -873,4 +874,66 @@ test('identical multi-command process.run batches cannot self-invalidate peer co
   t2Fix.afterEffect(install, { ok: true, exitCode: 0 });
   const t3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...t2Fix.recent.values()]);
   assert.equal(t3.take(cmdA('a3')), null);
+});
+
+test('targeted history searches are never treated as paging, including after coaching', () => {
+  const h = (id, query, afterSeq) => ({ id, name: 'task.history', args: { ...(query ? { query } : {}), ...(afterSeq === undefined ? {} : { afterSeq }) } });
+  const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
+  assert.equal(loop.take(h('p1', '', 0)), null);
+  assert.equal(loop.take(h('p2', '', 5)), null);
+  assert.equal(loop.take(h('p3', '', 9)).code, 'HISTORY_PAGINATION_LIMIT');
+  for (const query of ['auth', 'login', 'token', 'cookie', 'port', 'proxy']) assert.equal(loop.take(h(query, query)), null, query);
+  assert.equal(loop.tripped, null);
+  // The same search with only a new cursor is paging, with room for real multi-page results.
+  for (const cursor of [1, 2, 3]) assert.equal(loop.take(h('a' + cursor, 'Auth ', cursor)), null);
+  assert.equal(loop.take(h('a4', 'auth', 4)).code, 'HISTORY_PAGINATION_LIMIT');
+  assert.equal(loop.take(h('a5', 'auth', 5)).error.code, 'CIRCUIT_BREAKER_TRIGGERED');
+});
+
+test('a parallel batch stops before the page over the limit, so finished reads cannot trip the breaker', () => {
+  const page = i => ({ id: 'p' + i, name: 'task.history', args: { afterSeq: i } });
+  const search = i => ({ id: 's' + i, name: 'task.history', args: { query: 'topic ' + i } });
+  const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
+  const searches = [0, 1, 2, 3, 4, 5].map(search);
+  assert.equal(loop.freshEnd(searches, 0, 6), 6);
+  for (const call of searches) loop.take(call);
+  assert.equal(loop.tripped, null);
+  assert.equal(loop.freshEnd([page(0), page(1), page(2), page(3)], 0, 4), 2);
+});
+
+test('status commands may be repeated while they wait, other commands may not', () => {
+  const again = command => {
+    const call = id => ({ id, name: 'process.run', args: { command } });
+    const first = new ToolLoop(new Set(), 1, []);
+    first.take(call('a'), () => null);
+    return new ToolLoop(new Set(), 2, [...first.recent.values()]).take(call('b'), () => ({ ok: true })) === null;
+  };
+  for (const command of ['gh run view 123', 'sleep 10 && gh pr checks 5', 'docker ps', 'tail -n 20 build.log', 'kubectl get pods -A', 'curl -s http://localhost:3000/health', 'date']) assert.equal(again(command), true, command);
+  for (const command of ['npm test', 'tail a > b', 'date; rm x', 'docker rm x', 'gh pr merge 5', 'gh run view 1 && git push', 'curl -s https://example.com', 'curl -X POST http://localhost:3000/x', 'kubectl delete pod x', 'psql -c x', 'tail $(rm x)']) assert.equal(again(command), false, command);
+});
+
+test('only an exact command batch replay can reuse results predating a later command', () => {
+  const shell = command => ({ name: 'process.run', args: { command } });
+  const mcp = tool => ({ name: 'mcp.call', args: { server: 'fixture', tool, arguments: {} } });
+  for (const [check, build] of [[shell('npm test'), shell('npm run build')],
+    [mcp('get_status'), mcp('update_status')], [shell('npm test'), mcp('update_status')]]) {
+    const calls = [check, build].map((c, i) => ({ ...c, id: 'a' + i }));
+    const first = new ToolLoop(READ_ONLY_TOOLS, 1, [], calls);
+    for (const c of calls) {
+      assert.equal(first.take(c), null);
+      first.afterEffect(c, { ok: true });
+    }
+    const recent = [...first.recent.values()];
+    const again = calls.map((c, i) => ({ ...c, id: 'b' + i }));
+    const replay = new ToolLoop(READ_ONLY_TOOLS, 2, recent, again);
+    for (const c of again) assert.equal(replay.take(c)?.code, 'REPEAT_DETECTED');
+    const third = new ToolLoop(READ_ONLY_TOOLS, 3, [...replay.recent.values()], again);
+    assert.equal(third.take(again[0])?.error?.code, 'CIRCUIT_BREAKER_TRIGGERED');
+    for (const changed of [[again[0]], [again[0], shell('npm run lint')]]) {
+      const retry = new ToolLoop(READ_ONLY_TOOLS, 2, recent, changed);
+      assert.equal(retry.take(again[0], () => assert.fail('stale result')), null);
+    }
+    const last = new ToolLoop(READ_ONLY_TOOLS, 2, recent, [again[1]]);
+    assert.equal(last.take(again[1])?.code, 'REPEAT_DETECTED', 'protect the final side effect');
+  }
 });

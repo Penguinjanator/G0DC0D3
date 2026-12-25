@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
-import { RUNNER_LIMITS, withTaskProcess, validateExecution, isSandboxSupportedPlatform } from './runner.mjs';
+import { RUNNER_LIMITS, withTaskProcess, validateExecution, isSandboxSupportedPlatform, redactCredentialOutput } from './runner.mjs';
 import { executionNetworkPolicy } from './execution-network.mjs';
 
 const MAX_DAEMONS_PER_TASK = 4;
@@ -71,156 +71,172 @@ export class ProcessDaemonPool {
    * Launch a sandboxed background process (e.g. dev server) and wait briefly for startup output.
    * @param {any} task
    * @param {{ command?: string, cwd?: string, waitMs?: number }} args
-   * @param {{ signal?: AbortSignal | null, privacy?: any }} [opts]
+   * @param {{ signal?: AbortSignal | null, privacy?: any, processEnv?: Record<string, string> | null, redactTokens?: string[], onCleanup?: (() => void) | null }} [opts]
    */
-  async start(task, { command, cwd = '.', waitMs = 1500 } = {}, { signal = null, privacy = null } = {}) {
-    const grant = validateExecution(task.execution);
-    if (!grant.enabled) throw fault('EXECUTION_DENIED', 'The owner has not enabled command execution for this task.');
-    if (!isSandboxSupportedPlatform()) {
-      throw fault('ISOLATION_UNAVAILABLE', 'Sandboxed background daemons require macOS Seatbelt, Linux bubblewrap or Windows AppContainer.');
-    }
-    if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > RUNNER_LIMITS.maxCommandChars) {
-      throw fault('INVALID_TOOL', 'Command must be nonempty and at most 16000 characters.');
-    }
-    if (signal?.aborted) throw fault('EXECUTION_CANCELLED', 'Background process cancelled before dispatch.');
-    const taskId = String(task.id || 'default');
-    let map = this.byTask.get(taskId);
-    if (!map) {
-      map = new Map();
-      this.byTask.set(taskId, map);
-    }
-    const activeCount = [...map.values()].filter(d => d.running).length;
-    if (activeCount >= MAX_DAEMONS_PER_TASK) {
-      throw fault('DAEMON_LIMIT', `At most ${MAX_DAEMONS_PER_TASK} concurrent background processes are allowed per task; stop one first.`);
-    }
-
-    const networkPolicy = executionNetworkPolicy(grant, privacy);
-    const effectiveNetwork = networkPolicy.mode !== 'offline';
-    registerDaemonExitReaper();
-    const processId = `proc_${randomUUID().slice(0, 8)}`;
-    let readyResolve, readyReject;
-    const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
-    // Reserve before asynchronous setup so simultaneous starts share the limit
-    // and task cleanup can see a job even while its boundary is being prepared.
-    map.set(processId, { processId, command, startedAt: Date.now(), running: true, starting: ready, stdout: '', stderr: '', exitCode: null });
-    const completion = withTaskProcess(task, { command, cwd }, { signal, privacy, allowLoopback: true, authenticateGh: false }, (executable, args, options) => new Promise((resolve, reject) => {
-      const isWin = process.platform === 'win32';
-      const proc = spawn(executable, args, {
-        cwd: options.cwd,
-        env: options.env,
-        stdio: [isWin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-        detached: !isWin,
-        windowsHide: true,
-      });
-      proc.once('error', reject);
-      proc.once('close', () => resolve({}));
-      readyResolve(proc);
-    })).catch(err => { readyReject(err); });
-    let child;
-    try { child = await ready; }
-    catch (error) { map.delete(processId); throw error; }
-    if (child.pid) {
-      ACTIVE_DAEMON_PIDS.add(child.pid);
-      child.once('exit', () => ACTIVE_DAEMON_PIDS.delete(child.pid));
-    }
-
-    const record = {
-      processId,
-      command,
-      cwd,
-      pid: child.pid ?? null,
-      child,
-      completion,
-      startedAt: Date.now(),
-      running: true,
-      exitCode: null,
-      signal: null,
-      stdout: '',
-      stderr: '',
-      ttlTimer: null,
+  async start(task, { command, cwd = '.', waitMs = 1500 } = {}, { signal = null, privacy = null, processEnv = null, redactTokens = [], onCleanup = null } = {}) {
+    let cleanedUp = false;
+    const runCleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      try { onCleanup?.(); } catch {}
     };
-
-    const stdoutDecoder = new StringDecoder('utf8');
-    const stderrDecoder = new StringDecoder('utf8');
-    const flushDecoders = () => {
-      const remOut = stdoutDecoder.end();
-      if (remOut) record.stdout = appendRing(record.stdout, remOut);
-      const remErr = stderrDecoder.end();
-      if (remErr) record.stderr = appendRing(record.stderr, remErr);
-    };
-
-    child.stdout?.on('data', chunk => {
-      const text = Buffer.isBuffer(chunk) ? stdoutDecoder.write(chunk) : String(chunk);
-      if (text) record.stdout = appendRing(record.stdout, text);
-    });
-    child.stderr?.on('data', chunk => {
-      const text = Buffer.isBuffer(chunk) ? stderrDecoder.write(chunk) : String(chunk);
-      if (text) record.stderr = appendRing(record.stderr, text);
-    });
-    child.on('exit', (code, sig) => {
-      record.running = false;
-      record.exitCode = code;
-      record.signal = sig || null;
-      if (record.ttlTimer) { clearTimeout(record.ttlTimer); record.ttlTimer = null; }
-      if (Number.isInteger(record.pid) && process.platform !== 'win32') {
-        try { process.kill(-record.pid, 'SIGKILL'); } catch {}
+    const safeRedact = (text) => redactTokens?.length ? redactCredentialOutput(text, redactTokens) : text;
+    try {
+      const grant = validateExecution(task.execution);
+      if (!grant.enabled) throw fault('EXECUTION_DENIED', 'The owner has not enabled command execution for this task.');
+      if (!isSandboxSupportedPlatform()) {
+        throw fault('ISOLATION_UNAVAILABLE', 'Sandboxed background daemons require macOS Seatbelt, Linux bubblewrap or Windows AppContainer.');
       }
-    });
-    child.on('close', () => {
-      flushDecoders();
+      if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > RUNNER_LIMITS.maxCommandChars) {
+        throw fault('INVALID_TOOL', 'Command must be nonempty and at most 16000 characters.');
+      }
+      if (signal?.aborted) throw fault('EXECUTION_CANCELLED', 'Background process cancelled before dispatch.');
+      const taskId = String(task.id || 'default');
+      let map = this.byTask.get(taskId);
+      if (!map) {
+        map = new Map();
+        this.byTask.set(taskId, map);
+      }
+      const activeCount = [...map.values()].filter(d => d.running).length;
+      if (activeCount >= MAX_DAEMONS_PER_TASK) {
+        throw fault('DAEMON_LIMIT', `At most ${MAX_DAEMONS_PER_TASK} concurrent background processes are allowed per task; stop one first.`);
+      }
 
-      // Evict oldest exited records to prevent unbounded log memory retention
-      evictExitedDaemons(map);
-    });
-    child.on('error', err => {
-      flushDecoders();
-      record.running = false;
-      if (record.ttlTimer) { clearTimeout(record.ttlTimer); record.ttlTimer = null; }
-      record.stderr = appendRing(record.stderr, `\n[spawn error] ${err.message}`);
+      const networkPolicy = executionNetworkPolicy(grant, privacy);
+      const effectiveNetwork = networkPolicy.mode !== 'offline';
+      registerDaemonExitReaper();
+      const processId = `proc_${randomUUID().slice(0, 8)}`;
+      let readyResolve, readyReject;
+      const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
+      // Reserve before asynchronous setup so simultaneous starts share the limit
+      // and task cleanup can see a job even while its boundary is being prepared.
+      map.set(processId, { processId, command, startedAt: Date.now(), running: true, starting: ready, stdout: '', stderr: '', exitCode: null, redactTokens, cleanup: runCleanup });
+      const completion = withTaskProcess(task, { command, cwd }, { signal, privacy, processEnv, allowLoopback: true, authenticateGh: false }, (executable, args, options) => new Promise((resolve, reject) => {
+        const isWin = process.platform === 'win32';
+        const proc = spawn(executable, args, {
+          cwd: options.cwd,
+          env: options.env,
+          stdio: [isWin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+          detached: !isWin,
+          windowsHide: true,
+        });
+        proc.once('error', reject);
+        proc.once('close', () => resolve({}));
+        readyResolve(proc);
+      })).catch(err => { readyReject(err); });
+      let child;
+      try { child = await ready; }
+      catch (error) { map.delete(processId); throw error; }
+      if (child.pid) {
+        ACTIVE_DAEMON_PIDS.add(child.pid);
+        child.once('exit', () => ACTIVE_DAEMON_PIDS.delete(child.pid));
+      }
 
-      evictExitedDaemons(map);
-    });
-
-    record.ttlTimer = setTimeout(() => {
-      this.stop(taskId, { processId }).catch(() => {});
-    }, MAX_DAEMON_TTL_MS);
-    record.ttlTimer.unref?.();
-
-    map.set(processId, record);
-
-    const boundedWait = Math.max(150, Math.min(5000, Number.isFinite(waitMs) ? Number(waitMs) : 1500));
-    let abortedDuringWait = false;
-    await new Promise(resolve => {
-      const done = () => {
-        clearTimeout(t);
-        child.off('close', done);
-        child.off('error', done);
-        signal?.removeEventListener('abort', onAbort);
-        resolve(undefined);
+      const record = {
+        processId,
+        command,
+        cwd,
+        pid: child.pid ?? null,
+        child,
+        completion,
+        startedAt: Date.now(),
+        running: true,
+        exitCode: null,
+        signal: null,
+        stdout: '',
+        stderr: '',
+        ttlTimer: null,
+        redactTokens: Array.isArray(redactTokens) ? redactTokens : [],
+        cleanup: runCleanup,
       };
-      const onAbort = () => { abortedDuringWait = true; done(); };
-      const t = setTimeout(done, boundedWait);
-      child.once('close', done);
-      child.once('error', done);
-      signal?.addEventListener('abort', onAbort, { once: true });
-    });
-    if (abortedDuringWait || signal?.aborted) {
-      await this.stop(taskId, { processId }).catch(() => {});
-      throw fault('EXECUTION_CANCELLED', 'Background process cancelled during startup.');
-    }
 
-    return {
-      ok: true,
-      processId,
-      pid: record.pid,
-      running: record.running,
-      exitCode: record.exitCode,
-      stdout: record.stdout.slice(-4000),
-      stderr: record.stderr.slice(-4000),
-      cwd,
-      network: effectiveNetwork,
-      networkMode: networkPolicy.mode,
-    };
+      const stdoutDecoder = new StringDecoder('utf8');
+      const stderrDecoder = new StringDecoder('utf8');
+      const flushDecoders = () => {
+        const remOut = stdoutDecoder.end();
+        if (remOut) record.stdout = appendRing(record.stdout, remOut);
+        const remErr = stderrDecoder.end();
+        if (remErr) record.stderr = appendRing(record.stderr, remErr);
+      };
+
+      child.stdout?.on('data', chunk => {
+        const text = Buffer.isBuffer(chunk) ? stdoutDecoder.write(chunk) : String(chunk);
+        if (text) record.stdout = appendRing(record.stdout, text);
+      });
+      child.stderr?.on('data', chunk => {
+        const text = Buffer.isBuffer(chunk) ? stderrDecoder.write(chunk) : String(chunk);
+        if (text) record.stderr = appendRing(record.stderr, text);
+      });
+      child.on('exit', (code, sig) => {
+        record.running = false;
+        record.exitCode = code;
+        record.signal = sig || null;
+        if (record.ttlTimer) { clearTimeout(record.ttlTimer); record.ttlTimer = null; }
+        runCleanup();
+        if (Number.isInteger(record.pid) && process.platform !== 'win32') {
+          try { process.kill(-record.pid, 'SIGKILL'); } catch {}
+        }
+      });
+      child.on('close', () => {
+        flushDecoders();
+        runCleanup();
+        // Evict oldest exited records to prevent unbounded log memory retention
+        evictExitedDaemons(map);
+      });
+      child.on('error', err => {
+        flushDecoders();
+        record.running = false;
+        if (record.ttlTimer) { clearTimeout(record.ttlTimer); record.ttlTimer = null; }
+        runCleanup();
+        record.stderr = appendRing(record.stderr, `\n[spawn error] ${err.message}`);
+
+        evictExitedDaemons(map);
+      });
+
+      record.ttlTimer = setTimeout(() => {
+        this.stop(taskId, { processId }).catch(() => {});
+      }, MAX_DAEMON_TTL_MS);
+      record.ttlTimer.unref?.();
+
+      map.set(processId, record);
+
+      const boundedWait = Math.max(150, Math.min(5000, Number.isFinite(waitMs) ? Number(waitMs) : 1500));
+      let abortedDuringWait = false;
+      await new Promise(resolve => {
+        const done = () => {
+          clearTimeout(t);
+          child.off('close', done);
+          child.off('error', done);
+          signal?.removeEventListener('abort', onAbort);
+          resolve(undefined);
+        };
+        const onAbort = () => { abortedDuringWait = true; done(); };
+        const t = setTimeout(done, boundedWait);
+        child.once('close', done);
+        child.once('error', done);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+      if (abortedDuringWait || signal?.aborted) {
+        await this.stop(taskId, { processId }).catch(() => {});
+        throw fault('EXECUTION_CANCELLED', 'Background process cancelled during startup.');
+      }
+
+      return {
+        ok: true,
+        processId,
+        pid: record.pid,
+        running: record.running,
+        exitCode: record.exitCode,
+        stdout: safeRedact(record.stdout.slice(-4000)),
+        stderr: safeRedact(record.stderr.slice(-4000)),
+        cwd,
+        network: effectiveNetwork,
+        networkMode: networkPolicy.mode,
+      };
+    } catch (err) {
+      runCleanup();
+      throw err;
+    }
   }
 
   /**
@@ -243,13 +259,14 @@ export class ProcessDaemonPool {
     }
     const record = map?.get(processId);
     if (!record) throw fault('PROCESS_NOT_FOUND', `No background process with id "${processId}" exists for this task.`);
+    const tokens = record.redactTokens;
     return {
       ok: true,
       processId: record.processId,
       running: record.running,
       exitCode: record.exitCode,
-      stdout: record.stdout.slice(-limit),
-      stderr: record.stderr.slice(-limit),
+      stdout: tokens?.length ? redactCredentialOutput(record.stdout.slice(-limit), tokens) : record.stdout.slice(-limit),
+      stderr: tokens?.length ? redactCredentialOutput(record.stderr.slice(-limit), tokens) : record.stderr.slice(-limit),
       durationMs: Date.now() - record.startedAt,
     };
   }
@@ -305,6 +322,7 @@ export class ProcessDaemonPool {
       }
     }
     record.running = false;
+    try { record.cleanup?.(); } catch {}
     await record.completion;
     return { ok: true, processId: record.processId, stopped: true, exitCode: record.exitCode };
   }

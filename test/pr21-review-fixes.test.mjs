@@ -261,7 +261,7 @@ test('[P2-2] MCP discovery preserves bounded tool descriptions & inputSchema for
     assert.equal(digestSchema.inputSchema?.properties?.payload?.type, 'string');
     assert.equal(callResultContent, 'digest:v1:hello-world');
   } finally {
-    runtime.close();
+    await runtime.close();
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
@@ -558,28 +558,28 @@ test('[P1-5] Windows launcher uses server-issued #session= URL and authenticates
 });
 
 // ── [P2-1] Bundle CLI in macOS/Linux packages & validate install target ──
-test('[P2-1] Release packaging includes bin/g0d wrapper and /api/cli/g0d-status validates target', async () => {
+test('[P2-1] Release packaging includes bin/godmode wrapper and /api/cli/status validates target', async () => {
   const macSh = await fs.readFile(path.join(ROOT, 'scripts', 'package-macos.sh'), 'utf8');
   const linSh = await fs.readFile(path.join(ROOT, 'scripts', 'package-linux.sh'), 'utf8');
   assert.match(macSh, /cp -R src public data bin/, 'package-macos.sh must include bin/');
-  assert.match(macSh, /cat > "\$rt\/bin\/g0d"/, 'package-macos.sh must emit bundled-Node g0d launcher');
+  assert.match(macSh, /cat > "\$rt\/bin\/godmode"/, 'package-macos.sh must emit bundled-Node godmode launcher');
   assert.match(linSh, /cp -R src public data bin/, 'package-linux.sh must include bin/');
-  assert.match(linSh, /cat > "\$bundle\/bin\/g0d"/, 'package-linux.sh must emit bundled-Node g0d launcher');
+  assert.match(linSh, /cat > "\$bundle\/bin\/godmode"/, 'package-linux.sh must emit bundled-Node godmode launcher');
 
-  // Verify g0d CLI runs cleanly
-  const { stdout } = await execFileAsync(process.execPath, [path.join(ROOT, 'bin', 'g0d.mjs'), '--version']);
+  // Verify godmode CLI runs cleanly
+  const { stdout } = await execFileAsync(process.execPath, [path.join(ROOT, 'bin', 'godmode.mjs'), '--version']);
   assert.match(stdout, /G0DM0D3\s+\d+\.\d+/i);
 
-  // Verify /api/cli/g0d-status reports available: true and target exists
+  // Verify /api/cli/status reports available: true and target exists
   const dir = await makeTempDir('g0d-p2-cli-');
   const app = await createApp({ dataDir: path.join(dir, 'data'), auth: false });
   const baseUrl = await app.listen(0);
   try {
-    const res = await fetch(`${baseUrl}/api/cli/g0d-status`);
+    const res = await fetch(`${baseUrl}/api/cli/status`);
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.available, true);
-    assert.ok(body.binTarget && (body.binTarget.endsWith('g0d.mjs') || body.binTarget.endsWith('g0d')));
+    assert.ok(body.scriptPath.endsWith(path.join('bin', 'godmode.mjs')));
   } finally {
     await app.close();
     await fs.rm(dir, { recursive: true, force: true });

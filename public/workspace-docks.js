@@ -296,9 +296,21 @@ function normalizeLocalPreviewUrl(rawUrl) {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
   const host = parsed.hostname.toLowerCase();
   if (!['127.0.0.1', 'localhost', '0.0.0.0', '[::1]', '::1'].includes(host)) return null;
-  if (host === '0.0.0.0' || host === '[::1]' || host === '::1') parsed.hostname = '127.0.0.1';
-  if (!parsed.port || parsed.origin === location.origin) return null;
+  // Cookies ignore ports. Never open a task's server on the app's own hostname,
+  // or that server receives the app session cookie.
+  const app = new URL(location.origin);
+  if (!parsed.port || parsed.port === app.port) return null;
+  parsed.hostname = app.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
   return parsed;
+}
+
+// Modified clicks and the context menu bypass the sidebar, so make their target safe too.
+for (const type of ['click', 'auxclick', 'contextmenu']) {
+  document.addEventListener(type, event => {
+    const anchor = event.target.closest?.('a[href]');
+    const safe = anchor && normalizeLocalPreviewUrl(anchor.href);
+    if (safe && anchor.href !== safe.href) anchor.href = safe.href;
+  }, true);
 }
 
 function openLocalUrlPreview(rawUrl, title = '') {
@@ -2161,6 +2173,7 @@ function manageStream(task) {
     streamThinkingSegments = 0;
     streamThinkingActive = false;
     streamToolName = '';
+    streamToolArgs = null;
     streamTextStartedAt = 0;
     streamThinkingStartedAt = 0;
     streamThinkingEndedAt = 0;
@@ -2211,6 +2224,7 @@ function manageStream(task) {
         streamThinkingActive = false;
         streamThinkingSegments = 0;
         streamToolName = '';
+        streamToolArgs = null;
         streamTextStartedAt = 0;
         streamThinkingPinned = true;
         streamThinkingTall = false;
@@ -2230,6 +2244,7 @@ function manageStream(task) {
             streamText = '';
             streamThinkingActive = false;
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             streamTextStartedAt = 0;
             updateLiveStreamSlot();
@@ -2250,6 +2265,7 @@ function manageStream(task) {
               streamThinking = '…[earlier reasoning trimmed]…\n' + streamThinking.slice(-120000);
             }
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             const liveHead = $('#live-rail-core > .live-work-head');
             if (liveHead && liveHead.dataset.phase !== 'thinking') liveHead.dataset.phase = 'thinking';
@@ -2312,6 +2328,7 @@ function manageStream(task) {
             streamThinkingActive = false;
             streamText += delta.text;
             streamToolName = '';
+            streamToolArgs = null;
             streamDraftTool = null;
             const liveHead = $('#live-rail-core > .live-work-head');
             if (liveHead && liveHead.dataset.phase !== 'responding') liveHead.dataset.phase = 'responding';
@@ -2347,6 +2364,7 @@ function manageStream(task) {
             }
             if (streamThinkingStartedAt && !streamThinkingEndedAt) streamThinkingEndedAt = Date.now();
             streamToolName = delta.name || '';
+            streamToolArgs = delta.args && typeof delta.args === 'object' ? delta.args : null;
             streamDraftTool = null;
             streamText = '';
             streamThinkingActive = false;
@@ -2393,6 +2411,7 @@ function manageStream(task) {
               updateLiveDraftDock(artifactDockState.lastDraft, delta.ok === false ? 'Failed' : 'Saved');
             }
             streamToolName = '';
+            streamToolArgs = null;
             $('#panel-commands')?.querySelectorAll('.terminal-live-block').forEach(el => el.remove());
             syncEnginePresence(selectedData?.task || task);
             window.G0DVisualizer?.scheduleTelemetryPush(task.id);
@@ -2477,6 +2496,7 @@ function disconnectStream() {
   streamThinkingTall = false;
   streamThinkingPinned = true;
   streamToolName = '';
+  streamToolArgs = null;
   streamTurnStartedAt = 0;
   streamTextStartedAt = 0;
   streamThinkingStartedAt = 0;
@@ -2958,18 +2978,18 @@ async function taskAction(action, payload = {}) {
   actionBusy = true;
   if (selectedData?.task) renderControls(selectedData.task);
   try {
-    let endpointAction = action;
-    if (action === 'resume-budget') {
-      const current = selectedData?.task;
-      const nextMaxCalls = Math.min(10000, Math.max(Number(current?.policy?.maxCalls || 0), Number(current?.calls || 0)) + 300);
-      await api(`/api/tasks/${encodeURIComponent(taskId)}/policy`, { method: 'PATCH', body: JSON.stringify({ maxCalls: nextMaxCalls }) });
-      endpointAction = 'resume';
-    }
-    const body = action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : payload;
+    const extending = action === 'resume-budget';
+    const previousLimit = Number(selectedData?.task?.policy?.maxCalls || 0);
+    const endpointAction = extending ? 'resume' : action;
+    const body = extending ? { increaseBudget: true }
+      : action === 'accept' ? { expectedSnapshotHash: selectedData?.snapshotHash } : payload;
     const { task } = await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpointAction}`, { method: 'POST', body: JSON.stringify(body) });
     if (selectedData && selectedId === taskId && task) renderSelected({ ...selectedData, task }, true);
     await refresh();
-    if (action === 'resume-budget') toast('Added +300 calls and resumed.');
+    if (extending) {
+      const added = Number(task?.policy?.maxCalls) - previousLimit;
+      toast(added > 0 ? `Added ${added} calls and resumed.` : 'Resumed.');
+    }
     if (action === 'accept') toast(task?.sourcePath && task.workspaceMode === 'copy'
       ? 'Accepted. This step did not apply files or run checks.'
       : 'Owner acceptance recorded. Check outcomes remain unchanged.');
@@ -3146,8 +3166,57 @@ async function openBenchmark() {
   setVisible('#benchmark-error', false);
   renderBenchmark(state.benchmark, true);
   if (!$('#benchmark-dialog').open) $('#benchmark-dialog').showModal();
+  void refreshLiveBench(true);
   try { state.benchmark = await api('/api/bench'); renderBenchmark(state.benchmark, true); }
   catch (error) { errorIn('#benchmark-error', error); }
+}
+
+let liveBenchTimer = 0;
+function renderLiveBench(view, fillModels = false) {
+  const select = $('#live-bench-model'), running = view.status === 'running', report = view.report, summary = report?.summary;
+  if (fillModels) {
+    const models = liveProviders().filter(provider => provider.kind === 'http' && provider.capabilities?.tools !== false);
+    const chosen = select.value || report?.providerId || state.veniceConnectionId;
+    select.replaceChildren(...models.map(provider => new Option(provider.label || provider.id, provider.id, false, provider.id === chosen)));
+    if (!models.length) select.replaceChildren(new Option('Connect a model with an API key first', ''));
+  }
+  for (const id of ['model', 'limit', 'cost']) $('#live-bench-' + id).disabled = running;
+  $('#live-bench-start').disabled = running || !select.value;
+  setText('#live-bench-start', running ? 'Running…' : 'Start');
+  $('#live-bench-stop').hidden = !running;
+  $('#live-bench-continue').hidden = !view.canContinue;
+  $('#live-bench-copy').hidden = !summary || running;
+  const parts = [];
+  if (view.error) parts.push(view.error);
+  if (running) parts.push(!report ? 'Downloading the exercises…' : report.status === 'checking' ? 'Checking the grader. Nothing is charged yet…' : `Exercise ${Math.min(report.results.length + 1, summary.planned)} of ${summary.planned}: ${report.current}`);
+  else if (report?.stoppedBecause) parts.push(report.stoppedBecause);
+  if (summary?.graded) parts.push(`Passed first try: ${summary.passedFirstTry} of ${summary.graded} (${summary.firstTryPercent}%). Within two tries: ${summary.passedWithinTwo} (${summary.withinTwoPercent}%).`);
+  if (summary) parts.push(`About $${summary.costUsd.toFixed(2)} spent${summary.errors ? `, ${summary.errors} not graded` : ''}.`);
+  setText('#live-bench-status', parts.join(' '));
+  $('#live-bench-results').replaceChildren(...(report?.results || []).map(row => {
+    const item = document.createElement('li'), name = document.createElement('span'), result = document.createElement('span');
+    name.textContent = row.id;
+    result.textContent = row.error ? `Not graded: ${row.error}` : row.passedAt === 1 ? 'Passed' : row.passedAt === 2 ? 'Passed on second try' : 'Failed';
+    result.className = row.error ? '' : row.passedAt ? 'is-pass' : 'is-fail';
+    item.append(name, result);
+    return item;
+  }));
+}
+async function refreshLiveBench(fillModels = false) {
+  clearTimeout(liveBenchTimer);
+  try {
+    const view = await api('/api/bench/live');
+    renderLiveBench(view, fillModels);
+    if (view.status === 'running' && $('#benchmark-dialog').open) liveBenchTimer = setTimeout(refreshLiveBench, 2000);
+  } catch (error) { setText('#live-bench-status', error.message); }
+}
+async function startLiveBench(resume = false) {
+  $('#live-bench-start').disabled = true;
+  $('#live-bench-continue').hidden = true;
+  try {
+    await api('/api/bench/live', { method: 'POST', body: JSON.stringify({ resume, providerId: $('#live-bench-model').value, limit: Number($('#live-bench-limit').value), maxCostUsd: Number($('#live-bench-cost').value) }) });
+    await refreshLiveBench();
+  } catch (error) { await refreshLiveBench(); setText('#live-bench-status', error.message); }
 }
 
 async function runBenchmark() {

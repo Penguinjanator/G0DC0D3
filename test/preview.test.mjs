@@ -153,4 +153,50 @@ test('Sandboxed live preview serves multi-file HTML/CSS/JS workspaces and chat s
   assert.doesNotMatch(nonVisualSys, /Live Preview Canvas/i);
   const convSys = compileInstructions({ task, files: [], tools: [] });
   assert.match(convSys, /split-screen preview canvas/i);
+
+  // 9. PDF previews preserve #page=N fragments and omit restrictive default-src 'none' that breaks macOS WKWebView PDFPlugin
+  await writeFile(path.join(task.workspace, 'report.pdf'), '%PDF-1.4\n%%EOF\n');
+  const pdfSessRes = await fetch(root + '/api/preview/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+    body: JSON.stringify({ taskId: task.id, entry: 'report.pdf#page=62' })
+  });
+  assert.equal(pdfSessRes.status, 201);
+  const pdfSess = await pdfSessRes.json();
+  assert.equal(pdfSess.mediaKind, 'pdf');
+  assert.match(pdfSess.url, /\/report\.pdf#page=62$/);
+  const pdfRes = await fetch(root + pdfSess.url.split('#')[0]);
+  assert.equal(pdfRes.status, 200);
+  assert.equal(pdfRes.headers.get('content-type'), 'application/pdf');
+  assert.equal(pdfRes.headers.get('content-security-policy'), "frame-ancestors 'self'");
+  assert.equal(pdfRes.headers.get('accept-ranges'), 'bytes');
+
+  // 10. buildPreviewCsp allows https: static assets when online, and strips https: in Local-Only airgap mode
+  assert.match(buildPreviewCsp(sess.token, new URL(root).host, { localOnly: false }), /script-src [^\n;]* https:/);
+  assert.doesNotMatch(buildPreviewCsp(sess.token, new URL(root).host, { localOnly: true }), /https:/);
+
+  // 11. Nested static HTML with root-relative /static/styles.css & /static/app.js resolves inside /preview/<token>/
+  await mkdir(path.join(task.workspace, 'app', 'static'), { recursive: true });
+  await writeFile(path.join(task.workspace, 'app', 'static', 'styles.css'), 'body { color: #f0f; }');
+  await writeFile(path.join(task.workspace, 'app', 'static', 'app.js'), 'console.log("ok");');
+  await writeFile(path.join(task.workspace, 'app', 'static', 'index.html'), '<!doctype html><link rel="stylesheet" href="/static/styles.css?v=1"><script src="/static/app.js"></script><a href="/api/live">API</a>');
+  const nestedRes = await fetch(root + '/api/preview/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
+    body: JSON.stringify({ taskId: task.id, entry: 'app/static/index.html' })
+  });
+  assert.equal(nestedRes.status, 201);
+  const nested = await nestedRes.json();
+  const nestedHtml = await (await fetch(root + nested.url)).text();
+  assert.ok(nestedHtml.includes(`href="/preview/${nested.token}/app/static/styles.css?v=1"`));
+  assert.ok(nestedHtml.includes(`src="/preview/${nested.token}/app/static/app.js"`));
+  assert.ok(nestedHtml.includes('href="/api/live"'));
+
+  const defaults = app.runtime.getPrivacy().settings;
+  for (const policy of [{ privateOnly: true }, { localOnly: true }, { strictZdr: true }, { scopeAllow: ['example.org'] }, { scopeDeny: ['example.org'] }]) {
+    app.runtime.store.setLocalState('privacySettings', { ...defaults, ...policy });
+    const restricted = await fetch(root + nested.url);
+    assert.equal(restricted.status, 200);
+    assert.doesNotMatch(restricted.headers.get('content-security-policy'), /https:/, JSON.stringify(policy));
+  }
 });

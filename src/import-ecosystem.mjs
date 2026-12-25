@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseSkillMarkdown, saveUserSkill } from './skills.mjs';
+import { parseMcpUrl } from './mcp-session.mjs';
 import { ALLOWED_COMMANDS, sanitizeMcpName, loadMcpServers, persistMcpServers } from './mcp-registry.mjs';
 
 const MAX_SKILL_BYTES = 64 * 1024;
@@ -181,11 +182,15 @@ export async function importEcosystem({ dataDir, homeDir = os.homedir(), skillNa
       if (Object.hasOwn(servers, cleanName)) continue;
       const cmd = typeof srv.command === 'string' ? srv.command.trim() : '';
       const baseCmd = path.basename(cmd);
-      if (!cmd || /[\r\n\0]/.test(cmd) || !ALLOWED_COMMANDS.has(baseCmd)) continue;
+      let url = '';
+      // Remote servers import without their headers; those usually hold a secret in plain text.
+      if (!cmd && srv.url) { try { url = parseMcpUrl(srv.url).href; } catch { continue; } }
+      if (!url && (!cmd || /[\r\n\0]/.test(cmd) || !ALLOWED_COMMANDS.has(baseCmd))) continue;
       servers[cleanName] = {
         name: cleanName,
         command: cmd,
         args: Array.isArray(srv.args) ? srv.args.map(String).slice(0, 40) : [],
+        ...(url ? { url, headers: {} } : {}),
         enabled: true,
         source: String(srv.source || 'import'),
         description: `Imported from ${srv.source || 'external config'}`,

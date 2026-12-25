@@ -1,12 +1,17 @@
 import { sha256, stableJson } from './stable-json.mjs';
 
 const WINDOW = 8;
+const COMMANDS = new Set(['process.run', 'mcp.call']);
 // These observations can change without a workspace edit or an agent action.
 // Deduplicate them within a batch, then let the progress tracker compare actual results.
 const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'browser.screenshot']);
+// Commands that only report on something that moves by itself: a build, a deploy,
+// a log. One plain command, with an optional wait first, and no shell operators.
+const STATUS_COMMAND = /^(?:sleep \d{1,3}(?:\.\d)?s?\s*(?:&&|;)\s*)?(?:gh run (?:view|list|watch)|gh pr (?:checks|status|view)|gh workflow view|docker (?:ps|logs|inspect|compose (?:ps|logs))|kubectl (?:get|describe|logs|top|rollout status)|systemctl status|tail|ps|pgrep|date|uptime|lsof|curl (?:-[sSfIi]+ )*https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/[\w./-]*)?$)(?![\w-])[^;&|`$<>()\r\n]*$/;
+const isStatusCommand = call => call.name === 'process.run' && typeof call.args?.command === 'string' && STATUS_COMMAND.test(call.args.command.trim());
 // A status lookup may change between turns. General JS can click or submit,
 // so keep the normal repeat guard for calls, assignments and other expressions.
-const isLivePoll = call => LIVE_POLLS.has(call.name) || (call.name === 'browser.eval' &&
+const isLivePoll = call => LIVE_POLLS.has(call.name) || isStatusCommand(call) || (call.name === 'browser.eval' &&
   typeof call.args?.expression === 'string' &&
   /^(?:window|document|globalThis)(?:\??\.[$\w]+)+;?$/.test(call.args.expression.trim()))
   || (call.name === 'browser.act' && (call.args?.action === 'scroll' || (call.args?.action === 'press' && !call.args?.submit)));
@@ -19,8 +24,13 @@ const previewPage = url => typeof url === 'string' && /^https?:\/\/(?:localhost|
   ? sha256(url) : null;
 const FILE_EDITS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
 const EXTERNAL_STATE_TOOLS = new Set(['browser.open', 'browser.act', 'browser.eval', 'process.start', 'process.stop']);
-const SYNTHESIZE = 'Synthesize your answer now from prior results. Reply in text without tools. State any remaining uncertainty.';
+const SYNTHESIZE = 'Tool loop paused because an identical tool call repeated. Your tools and shell/network permissions are NOT disabled — for this reply only, synthesize your progress from prior results without calling tools, and state any remaining uncertainty or next step.';
 export const toolSignature = call => sha256(stableJson([call.name, call.args ?? {}]));
+
+// Paging means repeating one search with a new cursor. Different queries are
+// separate lookups and never count against each other.
+const historySearch = call => call.name === 'task.history' ? String(call.args?.query || '').trim().toLowerCase() : null;
+const pageLimit = search => search ? 4 : 2;
 
 export function deduped(firstCallId) {
   return { ok: true, skipped: true, code: 'DEDUPED_IN_BATCH', firstCallId, message: 'Use the first result in this batch.' };
@@ -29,24 +39,40 @@ export function deduped(firstCallId) {
 // One entry per signature, scoped to the current owner request. Keep pointers,
 // never full results, in task state. A batch can contain at most 32 calls.
 export class ToolLoop {
-  constructor(readOnly, turn, recent = []) {
+  constructor(readOnly, turn, recent = [], calls = []) {
     this.readOnly = readOnly;
     this.turn = turn;
-    this.recent = new Map(recent.filter(r => r.turn > turn - WINDOW).map(r => [r.sig, r]));
     this.batch = new Map();
     this.signatures = new WeakMap();
+    // Only exact ordered replays may reuse results from before a later command.
+    this.batchKey = calls.length > 1 && calls.some(c => COMMANDS.has(c.name))
+      ? sha256(stableJson(calls.map(c => this.signature(c)))) : null;
+    this.recent = new Map(recent.filter(r => r.turn > turn - WINDOW
+      && (!r.batchKey || r.batchKey === this.batchKey)).map(r => [r.sig, r]));
     this.tripped = null;
   }
   signature(call) {
     if (!this.signatures.has(call)) this.signatures.set(call, toolSignature(call));
     return this.signatures.get(call);
   }
+  historyPages(search) {
+    let count = 0;
+    for (const row of this.recent.values()) if (row.search === search) count++;
+    return count;
+  }
   // Keep the parallel fast path for independent calls. An intercept is
   // processed in order so every provider call ID gets its own receipt.
   freshEnd(calls, start, end) {
-    const seen = new Set();
+    const seen = new Set(), pages = new Map();
     for (let i = start; i < end; i++) {
       const sig = this.signature(calls[i]);
+      // A page over the limit must be stopped before it runs, not after.
+      const search = historySearch(calls[i]);
+      if (search !== null && !seen.has(sig)) {
+        const count = pages.get(search) ?? this.historyPages(search);
+        if (count >= pageLimit(search)) return i;
+        pages.set(search, count + 1);
+      }
       // The read broker coalesces duplicates without serializing unrelated reads.
       if (this.batch.has(sig) || this.recent.has(sig) || (!this.readOnly.has(calls[i].name) && seen.has(sig))) return i;
       seen.add(sig);
@@ -60,38 +86,22 @@ export class ToolLoop {
     this.batch.set(sig, call);
     if (isLivePoll(call)) return null;
     const prior = this.recent.get(sig);
+    const search = historySearch(call);
     // A reused operation ID can return an old batch skip after an edit.
     // Only a different ID may request the command that never ran.
     if (!prior || (prior.batchSkipped && prior.callId !== call.id)) {
-      if (call.name === 'task.history') {
-        let historyCalls = 0;
-        let unfilteredHistoryCalls = 0;
-        for (const row of this.recent.values()) {
-          if (row.tool === 'task.history') {
-            historyCalls += 1;
-            if (row.unfiltered) unfilteredHistoryCalls += 1;
-          }
-        }
-        const isUnfiltered = !String(call.args?.query || '').trim();
-        if (historyCalls >= 4 || (isUnfiltered && unfilteredHistoryCalls >= 3)) {
-          const entry = { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: historyCalls, escape: true, unfiltered: isUnfiltered };
-          this.recent.set(sig, entry);
+      const pages = search === null ? 0 : this.historyPages(search);
+      if (search !== null && pages >= pageLimit(search)) {
+        const entry = { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: pages, search };
+        this.recent.set(sig, entry);
+        if (pages > pageLimit(search)) {
+          entry.escape = true;
           this.tripped = entry;
-          return {
-            ok: false, skipped: true,
-            error: {
-              code: 'CIRCUIT_BREAKER_TRIGGERED',
-              message: 'Stopped linear task.history pagination loop. Do NOT call task.history again this turn — act on your workingSummary, workspace files, or reply directly.'
-            }
-          };
+          return { ok: false, skipped: true, error: { code: 'CIRCUIT_BREAKER_TRIGGERED', message: SYNTHESIZE } };
         }
-        if (isUnfiltered && unfilteredHistoryCalls >= 2) {
-          this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0, unfiltered: true });
-          return {
-            ok: false, skipped: true, code: 'HISTORY_PAGINATION_LIMIT',
-            message: 'Stop paginating unfiltered task.history linearly. Pass a targeted query string (e.g. query: "<keyword>") or act directly on your workingSummary and workspace files.'
-          };
-        }
+        return { ok: false, skipped: true, code: 'HISTORY_PAGINATION_LIMIT',
+          message: search ? 'Stop paging through this search. Try a more specific query, or act on what you have.'
+            : 'Stop paging through unfiltered history. Pass a targeted query, or act on your workingSummary and workspace files.' };
       }
       if (!this.readOnly.has(call.name)) {
         // Live polls are only tracked in the batch. A click, process stop or
@@ -107,8 +117,7 @@ export class ToolLoop {
           }
         }
       }
-      const isUnfilteredHistory = call.name === 'task.history' && !String(call.args?.query || '').trim();
-      this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0, ...(isUnfilteredHistory ? { unfiltered: true } : {}) });
+      this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0, ...(search === null ? {} : { search }) });
       return null;
     }
     const repeats = prior.repeats + 1;
@@ -178,18 +187,18 @@ export class ToolLoop {
     const edited = (FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash))
       || (call.name === 'agent.adopt' && Boolean(result.appliedPaths?.length || result.deletedPaths?.length));
     const externalChanged = EXTERNAL_STATE_TOOLS.has(call.name) && !isLivePoll(call);
-    if (!edited && !externalChanged && call.name !== 'process.run' && call.name !== 'mcp.call') return;
+    const command = COMMANDS.has(call.name) && !isLivePoll(call);
+    if (!edited && !externalChanged && !command) return;
     for (const [key, row] of this.recent) {
-      // A shell or MCP command must never invalidate itself or peer commands from the same
-      // batch (otherwise repeating an identical multi-command batch bypasses REPEAT_DETECTED),
-      // while a distinct succeeding command on a later turn (e.g. `npm install` between `npm test` runs)
-      // still invalidates earlier commands.
-      if (row.tool === 'check.run'
-          || ((edited || externalChanged) && (row.tool === 'process.run' || row.tool === 'mcp.call'))
-          || (call.name === 'process.run' && row.tool === 'process.run' && key !== currentSig && row.turn < this.turn)
-          || (call.name === 'mcp.call' && row.tool === 'mcp.call' && key !== currentSig && row.turn < this.turn)) {
+      if (row.tool === 'check.run') {
         this.recent.delete(key);
-        if (row.tool === 'check.run') this.batch.delete(key);
+        this.batch.delete(key);
+      } else if (COMMANDS.has(row.tool) && key !== currentSig) {
+        if (command && row.turn === this.turn && this.batchKey) {
+          this.recent.set(key, { ...row, batchKey: this.batchKey });
+        } else {
+          this.recent.delete(key);
+        }
       }
     }
   }

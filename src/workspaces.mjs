@@ -336,6 +336,7 @@ export async function createLiveWorkspaceTask(runtime, _dataDir, input = {}) {
     ...(input.effort !== undefined ? { effort: input.effort } : {}),
     ...(input.contextMode !== undefined ? { contextMode: input.contextMode } : {}),
     planMode: Boolean(input.planMode),
+    ...(input.editorSession ? { editorSession: input.editorSession } : {}),
     ...(input.permissionRules !== undefined ? { permissionRules: input.permissionRules } : {}),
     ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),
     ...(input.ultraplinian ? { ultraplinian: true } : {}),

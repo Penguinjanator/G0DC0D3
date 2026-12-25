@@ -43,7 +43,8 @@ test('pass17: P0 fixes — draining/deferred in 304 crewSig, chooseTab before fi
   assert.ok(chooseIdx >= 0 && previewIdx > chooseIdx, 'chooseTab(files) must run before renderFilePreview()');
 
   // 3) 3-column artifact-open grid & :not(.is-expanded) guard
-  assert.ok(wsCss.includes('grid-template-columns: minmax(0, 1fr) 6px minmax(320px, 44vw);'), 'artifact-open responsive grid must reserve 6px column for #artifact-splitter');
+  assert.match(wsCss, /body\.sidebar-collapsed\.artifact-open \.app-shell\s*\{\s*grid-template-columns: minmax\(280px, 1fr\) 8px clamp\(320px, var\(--artifact-width, 44vw\), calc\(100vw - 280px - 8px\)\);/,
+    'The collapsed layout must reserve the 8px splitter and clamp the saved preview width to the available space');
   assert.ok(wsCss.includes('.conclave-dock:not(.is-expanded)'), 'Docked media width rule must not override expanded dock insets');
 
   // 4) Keyboard speedrunner + autocomplete + model picker wrapping + trailing fence streaming
