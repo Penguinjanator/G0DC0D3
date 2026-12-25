@@ -230,9 +230,15 @@ test('End-to-end Ultra-Plinian Auto-Forge HTTP API, Arena Judge rubric propagati
     // This is a returning owner. Finish setup before the browser can open an onboarding dialog.
     createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
     await pool.open('mc-ui', { url: root + '/', viewport: { width: 1280, height: 820 } }, { privacy: { localOnly: false } });
-    await waitForBrowserState(pool, 'mc-ui', `Boolean(window.G0DApp && !refreshing && state.setup?.status === 'deferred'
-      && document.querySelector('#connection.online') && !document.querySelector('dialog[open]'))`,
-      'connected workspace after setup', 15000);
+    // The connection can come online before deferred settings scripts and fonts finish loading.
+    await waitForBrowserState(pool, 'mc-ui', `(() => {
+      if (document.readyState !== 'complete' || document.fonts.status !== 'loaded'
+        || !window.G0DApp || !window.openSettings || refreshing || state.setup?.status !== 'deferred'
+        || !document.querySelector('#connection.online') || document.querySelector('dialog[open]')) return false;
+      const button = document.querySelector('#settings-open');
+      const rect = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })()`, 'connected workspace with clickable Settings button', 15000);
     await pool.act('mc-ui', { action: 'click', selector: '#settings-open' }, { privacy: { localOnly: false } });
     await pool.act('mc-ui', { action: 'wait', selector: '#settings-dialog[open] #settings-tab-autonomy', waitMs: 8000 });
     await pool.act('mc-ui', { action: 'click', selector: '#settings-tab-autonomy', waitMs: 400 }, { privacy: { localOnly: false } });
