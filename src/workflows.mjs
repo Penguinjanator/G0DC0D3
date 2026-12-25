@@ -66,7 +66,7 @@ export const WORKFLOW_PRESETS = {
     policy: {
       mode: 'adaptive',
       maxAttempts: 50,
-      maxCalls: 1000,
+      maxCalls: 5000,
       strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach', 'escalate', 'rewrite-objective'],
       requestTimeoutMs: 600000,
       maxNoProgressTurns: 8,
