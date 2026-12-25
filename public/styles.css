@@ -386,7 +386,7 @@ input[type="checkbox"] { appearance: auto; width: 18px; height: 18px; min-height
   :focus-visible { outline-color: Highlight; }
   .workspace-tab.active { border-bottom: 3px solid Highlight; }
 }
-:root[data-theme="light"] .button-primary:hover:not(:disabled) { background: #6445a6; }
+:root[data-theme="light"] .button-primary:hover:not(:disabled) { background: #6445a6; filter: none; box-shadow: none; }
 :root[data-theme="light"] .button-danger { color: #9e2238; background: #f9e1e6; border-color: #e4b4be; }
 :root[data-theme="light"] .button-danger:hover:not(:disabled) { background: #f3cdd5; }
 :root[data-theme="light"] .button:disabled { background: #ebe8f0; color: var(--muted); border-color: #d4cfe0; }
