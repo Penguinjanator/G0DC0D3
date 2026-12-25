@@ -414,17 +414,18 @@ test('v0.3.5 Call Budget: generous 600 default, automatic +300 headroom on follo
       title: 'Long chat', objective: 'Start long chat', workspace: realWs, workspaceKind: 'conversation',
       providers: [prov.id], acceptance: { mode: 'owner' }, fixtureId: null,
     });
-    assert.equal(created.policy.maxCalls, 1000, 'Default maxCalls should be 1000');
+    assert.equal(created.policy.maxCalls, 5000, 'Default maxCalls should be 5000');
 
-    // Simulate a chat that used 560/600 calls (40 remaining) -> new follow-up must top up to >= 860 (300 fresh headroom)
-    srv.runtime.store.updateTask(created.id, c => { c.status = 'completed'; c.calls = 560; return c; });
+    // Simulate a chat that used 4800/5000 calls (200 remaining) -> new follow-up must top up to >= 7800 (+3000 headroom)
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'completed'; c.calls = 4800; return c; });
     const afterFollowup = await srv.runtime.addMessage(created.id, 'Build the next big module');
-    assert.ok(afterFollowup.policy.maxCalls >= 860, `Expected >= 860 maxCalls after follow-up, got ${afterFollowup.policy.maxCalls}`);
+    assert.ok(afterFollowup.policy.maxCalls >= 7800, `Expected >= 7800 maxCalls after follow-up, got ${afterFollowup.policy.maxCalls}`);
 
-    // Simulate paused_budget at 860/860 -> resume must grant +300 calls (>= 1160)
-    srv.runtime.store.updateTask(created.id, c => { c.status = 'paused_budget'; c.calls = 860; c.policy.maxCalls = 860; return c; });
-    const afterResume = srv.runtime.resume(created.id);
-    assert.ok(afterResume.policy.maxCalls >= 1160, `Expected >= 1160 maxCalls after paused_budget resume, got ${afterResume.policy.maxCalls}`);
+    // Simulate paused_budget at 7800/7800 with stale explicitMaxCalls -> Continue (+3000) must bump to >= 10800 and unlock explicitMaxCalls
+    srv.runtime.store.updateTask(created.id, c => { c.status = 'paused_budget'; c.calls = 7800; c.policy.maxCalls = 7800; c.policy.explicitMaxCalls = true; return c; });
+    const afterResume = srv.runtime.resume(created.id, { increaseBudget: true });
+    assert.ok(afterResume.policy.maxCalls >= 10800, `Expected >= 10800 maxCalls after paused_budget resume, got ${afterResume.policy.maxCalls}`);
+    assert.equal(afterResume.policy.explicitMaxCalls, false, 'Continue should clear stale explicitMaxCalls lock');
   } finally {
     if (srv) await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

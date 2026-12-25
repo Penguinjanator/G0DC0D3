@@ -1388,12 +1388,14 @@ export class Runtime {
       let nextPolicy = ensured.policy;
       if (current.status === 'paused_budget' && current.calls >= curMax) {
         if (explicitBudgetIncrease) {
-          const requestedMax = Number.isInteger(options?.maxCalls)
-            ? Math.min(10000, Math.max(curMax, options.maxCalls))
-            : Math.min(10000, Math.max(curMax, current.calls + 300));
-          nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: requestedMax };
+          const customCap = Number.isInteger(options?.maxCalls);
+          const requestedMax = customCap
+            ? Math.min(100000, Math.max(curMax, options.maxCalls))
+            : Math.min(100000, Math.max(curMax, current.calls + 3000));
+          // Clicking Continue (+3000) clears a stale explicitMaxCalls lock so future turns auto-extend cleanly.
+          nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: requestedMax, ...(customCap ? {} : { explicitMaxCalls: false }) };
         } else if (!current.fixtureId && !current.policy?.explicitMaxCalls) {
-          nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: Math.min(10000, Math.max(curMax, current.calls + 300)) };
+          nextPolicy = { ...(current.policy || defaultPolicy), maxCalls: Math.min(100000, Math.max(curMax, current.calls + 3000)) };
         }
       }
       const promoteDeferred = turnFinished(current) && !ensured.pendingMessages?.length && ensured.deferredMessages?.length;
@@ -1404,7 +1406,7 @@ export class Runtime {
       return {
         ...ensured,
         ...queuePatch,
-        ...(resetProgress ? { progressState: null, stallSignature: null, stallTurns: 0, noWriteTurns: 0, repeatedReadTurns: 0 } : {}),
+        ...(resetProgress ? { recoveries: 0, totalRecoveries: (ensured.totalRecoveries || 0) + (ensured.recoveries || 0), progressState: null, stallSignature: null, stallTurns: 0, noWriteTurns: 0, repeatedReadTurns: 0 } : {}),
         policy: nextPolicy,
         status: 'queued',
         blocker: null,

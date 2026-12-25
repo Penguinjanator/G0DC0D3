@@ -179,7 +179,7 @@ export class RuntimeTurnsMixin {
     let observedWorkspace = task.lastSnapshotHash;
     while (this._current(id, epoch, controller.signal)) {
       task = this.getTask(id);
-      if (!task.approvedOnceCall?.call && task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: 'Paused at this turn’s call checkpoint so runaway loops cannot spin forever. Click Continue (+300 calls) to keep going.' });
+      if (!task.approvedOnceCall?.call && task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: 'Paused at this turn’s call checkpoint so runaway loops cannot spin forever. Click Continue (+3000 calls) to keep going.' });
       let provider = this.selectedProvider(task.providerId, task.workspaceKind);
       if (!provider && !task.answerRace) {
         // Auto-heal stale/removed provider IDs on resumed long-form tasks by falling back to an available live provider.
@@ -756,7 +756,7 @@ export class RuntimeTurnsMixin {
         let writes = false;
         let deniedInTurn = false;
         let softBatchErrorsOnly = true;
-        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED']);
+        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED', 'PROCESS_NOT_FOUND', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_TIMEOUT', 'BROWSER_EVAL_ERROR', 'BROWSER_NOT_OPEN']);
         const failedPaths = new Set();
         const observedHashes = new Map(snapshot.files.map(file => [file.path, file.sha256]));
         const streamArgsFor = call => call.name === 'repo.read' || call.name === 'repo.write' || call.name === 'repo.patch' || call.name === 'repo.delete' ? { path: call.args?.path }

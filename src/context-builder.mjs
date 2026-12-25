@@ -17,7 +17,7 @@ const fault = (code, message) => Object.assign(new Error(message), { code });
 export const defaultPolicy = {
   mode: 'adaptive',
   maxAttempts: 15,
-  maxCalls: 1000,
+  maxCalls: 5000,
   explicitMaxCalls: false,
   strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'],
   requestTimeoutMs: 600000,
@@ -62,7 +62,7 @@ export function normalizePolicy(patch = {}, previous = defaultPolicy) {
     policy.explicitRequestTimeout = previous?.explicitRequestTimeout ?? Number.isInteger(previous?.requestTimeoutMs);
   }
   if (!modes.has(policy.mode)) throw fault('INVALID_POLICY', 'Unknown recovery mode.');
-  for (const [key, min, max] of [['maxAttempts', 0, 100], ['maxCalls', 1, 10000], ['requestTimeoutMs', 10, 900000], ['maxNoProgressTurns', 2, 30], ['maxContinuations', 0, 12]]) {
+  for (const [key, min, max] of [['maxAttempts', 0, 100], ['maxCalls', 1, 100000], ['requestTimeoutMs', 10, 900000], ['maxNoProgressTurns', 2, 30], ['maxContinuations', 0, 12]]) {
     if (!Number.isInteger(policy[key]) || policy[key] < min || policy[key] > max) {
       throw fault('INVALID_POLICY', `${key} must be an integer from ${min} to ${max}.`);
     }
