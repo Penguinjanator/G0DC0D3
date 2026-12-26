@@ -109,6 +109,34 @@ test('Store operations cache, getRecentOperations, hasUnresolvedOperations, and 
   assert.equal(store.getOperations(task.id).length, 151);
 });
 
+test('operations cache follows outer rollbacks and nested savepoint rollbacks', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'g0d-ops-rollback-'));
+  const store = new Store(dir);
+  t.after(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const taskId = 'rollback';
+  store.createTask({ id: taskId, title: 'Rollback', workspace: dir, status: 'waiting_input' });
+  const op = { id: 'question', taskId, name: 'ui.ask', status: 'prepared' };
+  store.putOperation(op);
+  const fail = () => {
+    store.putOperation({ ...op, status: 'succeeded' });
+    assert.equal(store.getOperations(taskId)[0].status, 'succeeded');
+    throw new Error('abort answer');
+  };
+  const checkRollback = () => {
+    assert.throws(() => store.transaction(fail), /abort answer/);
+    assert.equal(store.hasUnresolvedOperations(taskId), true);
+    assert.equal(store.getRecentOperations(taskId, 1)[0].status, 'prepared');
+    assert.equal(store.getOperations(taskId)[0].status, 'prepared');
+  };
+  checkRollback(); // Cold cache populated inside the failed transaction.
+  store.transaction(checkRollback); // Warm cache updated inside a savepoint.
+  store.putOperation({ ...op, status: 'succeeded' });
+  assert.equal(store.hasUnresolvedOperations(taskId), false);
+});
+
 test('composer input fast-path avoids full renderComposer and AudioContext init during typing', async () => {
   const [appSrc, actionsSrc, alertsSrc, cssSrc] = await Promise.all([
     fs.readFile(new URL('../public/app.js', import.meta.url), 'utf8'),

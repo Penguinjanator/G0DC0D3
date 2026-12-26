@@ -257,6 +257,8 @@ export class Store {
           this.db.exec(`ROLLBACK TO ${sp}; RELEASE ${sp}`);
         }
       } catch {}
+      // Nested writes and reads can cache uncommitted rows, even inside a savepoint.
+      this._opsCache.clear();
       throw error;
     } finally {
       this._txDepth = depth;
