@@ -1,18 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import os from 'node:os';
+import { fixtureDir } from './helpers/fixture-dir.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { Store } from '../src/store.mjs';
 import { Broker } from '../src/broker.mjs';
 
 test('executeReadBatch isolates INVALID_TOOL schema errors to the bad call instead of aborting valid siblings', async (t) => {
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-rb-val-')));
-  const dataDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-rb-data-')));
-  t.after(async () => {
-    await fs.rm(dir, { recursive: true, force: true });
-    await fs.rm(dataDir, { recursive: true, force: true });
-  });
+  const dir = await fixtureDir('g0d-rb-val-');
+  const dataDir = await fixtureDir('g0d-rb-data-');
 
   await fs.writeFile(path.join(dir, 'hello.txt'), 'hello world\n');
   const store = new Store(dataDir);

@@ -213,7 +213,7 @@ export function decideTurnAction({
   const state = normalizeProgressState(progressState);
   const policy = task?.policy || {};
   const calls = Number(task?.calls || 0);
-  const maxCalls = Number(policy.maxCalls || 1000);
+  const maxCalls = Number(policy.maxCalls || 5000);
 
   if (cancelled) {
     return { action: 'stop', code: 'CANCELLED', reason: 'Task execution was cancelled.', nextState: state };
@@ -273,6 +273,7 @@ export function decideTurnAction({
       };
     }
     const shouldSwitch = mode === 'switch_model'
+      || (mode === 'adaptive' && !isFixture && hasEligibleFallback)
       || (['adaptive', 'hybrid'].includes(mode) && hasEligibleFallback && state.coachCount >= 1);
     return {
       action: shouldSwitch ? 'switch_model' : 'change_strategy',

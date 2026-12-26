@@ -15,8 +15,16 @@ function boundToolResultText(text) {
   return `${text.slice(0, TOOL_RESULT_HEAD_CHARS)}\n… [truncated ${omitted.toLocaleString()} chars of tool output — narrow query or read specific line range if needed] …\n${text.slice(-TOOL_RESULT_TAIL_CHARS)}`;
 }
 
+// Controller bookkeeping on a finished command. Shown only when it says something.
+function commandResultForModel(result) {
+  const { durationMs, executionBoundary, lifecycleBoundary, networkMode, network, detachedObserved, drainUncertain, ...rest } = result;
+  for (const key of ['signal', 'timedOut', 'cancelled', 'truncated', 'stderr']) if (!rest[key]) delete rest[key];
+  return { ...rest, ...(detachedObserved ? { detachedObserved } : {}), ...(drainUncertain ? { drainUncertain } : {}), ...(network && result.exitCode ? { network } : {}) };
+}
+
 function serializeToolResult(event) {
-  const result = event?.data?.result;
+  let result = event?.data?.result;
+  if (event?.data?.name === 'process.run' && isPlainObject(result) && result.executionBoundary) result = commandResultForModel(result);
   if (typeof result === 'string') return boundToolResultText(result);
   if (result !== undefined && result !== null) {
     try { return boundToolResultText(JSON.stringify(result)); } catch { return '{"ok":true}'; }
@@ -91,64 +99,98 @@ function buildStableTaskContract(context) {
   };
 }
 
-function buildVolatileStateTail(context, emittedUserTexts = new Set()) {
+// What the model is told about the project once, right after the objective. It
+// must stay byte-identical from turn to turn: everything after a changed byte is
+// read again by the model, which costs a local model minutes and a hosted one its
+// cache discount. Later turns only say what is new.
+const BRIEFING_FILE_BYTES = 32 * 1024;
+const briefings = new Map(); // `${task}|${protocol}` -> { key, value, files }
+
+function projectBriefing(context, protocol) {
+  const task = context?.task || {};
+  const files = Array.isArray(context?.files) ? context.files : [];
+  const stack = Array.isArray(context?.detectedStack) && context.detectedStack.length ? context.detectedStack : detectWorkspaceStack(files);
+  const guidance = context?.projectGuidance || extractProjectGuidance(files) || '';
+  const recalled = recalledContext(context);
+  const slot = `${task.id}|${protocol}`;
+  // A deleted memory or changed project rule must not linger in an old briefing.
+  const key = JSON.stringify([recalled, task.workingSummary?.compactedBeforeSeq || 0]);
+  const saved = briefings.get(slot);
+  if (saved && saved.key === key && guidance.startsWith(saved.guidance)) {
+    briefings.delete(slot);
+    briefings.set(slot, saved);
+  } else {
+    let room = BRIEFING_FILE_BYTES;
+    const shown = files.filter(file => typeof file.content === 'string' && !file.omitted && (room -= Buffer.byteLength(file.content)) >= 0);
+    const paths = files.map(file => file.path);
+    briefings.delete(slot);
+    briefings.set(slot, {
+      key, guidance,
+      files: new Map(shown.map(file => [file.path, file.sha256])),
+      value: {
+        ...(stack.length ? { detectedStack: stack } : {}),
+        ...(guidance ? { projectGuidance: guidance } : {}),
+        ...(paths.length ? { projectFiles: {
+          note: 'As it was when this briefing was written. Read other files with repo.read.',
+          ...(paths.length <= 60 ? { paths } : { count: context.manifest?.totalWorkspaceFiles || paths.length, folders: context.manifest?.directorySummary }),
+          ...(shown.length ? { contents: Object.fromEntries(shown.map(file => [file.path, file.content])) } : {}),
+        } } : {}),
+        ...recalled,
+      },
+    });
+    if (briefings.size > 200) briefings.delete(briefings.keys().next().value);
+  }
+  const brief = briefings.get(slot);
+  const current = new Map(files.map(file => [file.path, file.sha256]));
+  return {
+    value: brief.value,
+    changed: [...brief.files].filter(([path, sha256]) => current.get(path) !== sha256).map(([path]) => path),
+    moreGuidance: guidance.slice(brief.guidance.length).trim(),
+  };
+}
+
+function recalledContext(context) {
+  const ctxMode = String(context?.task?.contextMode || 'unified').toLowerCase();
+  if (ctxMode === 'clean') return {};
+  const memLimit = ctxMode === 'full' ? 60 : ctxMode === 'minimal' ? 3 : 8;
+  const memChars = ctxMode === 'full' ? 800 : ctxMode === 'minimal' ? 300 : 400;
+  const out = {};
+  if (Array.isArray(context?.memories) && context.memories.length) {
+    out.memories = context.memories.slice(0, memLimit).map(m => ({
+      ...(m?.id ? { id: String(m.id).slice(0, 80) } : {}),
+      ...(m?.sourceTaskId ? { sourceTaskId: String(m.sourceTaskId).slice(0, 120) } : {}),
+      title: String(m?.title || '').slice(0, 120),
+      scope: m?.scope || 'global',
+      content: String(m?.content || '').slice(0, memChars),
+    }));
+  }
+  if (ctxMode !== 'minimal' && context?.unifiedContext && typeof context.unifiedContext === 'object') {
+    out.unifiedContext = context.unifiedContext;
+  }
+  return out;
+}
+
+const LOW_ON_CALLS = 25;
+
+function buildVolatileStateTail(context, emittedUserTexts = new Set(), briefing = {}) {
   const task = context?.task || {};
   const strategy = context?.strategy || 'continue';
-  const files = Array.isArray(context?.files) ? context.files : [];
   const unemittedFollowups = Array.isArray(task.followups)
     ? task.followups.filter(f => !emittedUserTexts.has(String(f?.message || '').trim()))
     : [];
+  const known = Object.hasOwn(RECOVERY_STRATEGIES, strategy);
   return {
     cycle: cycleGuidance(task),
-    currentState: {
-      calls: task.calls,
-      recoveries: task.recoveries,
-      remainingCalls: context.remainingCalls,
-      contractVersion: task.contractVersion,
-      snapshotHash: context.snapshotHash,
-      verification: task.verificationSummary || null,
-      probeProgress: task.probeProgress || null
-    },
+    ...(context.remainingCalls <= LOW_ON_CALLS ? { remainingCalls: context.remainingCalls } : {}),
+    ...(task.verificationSummary ? { verification: task.verificationSummary.status } : {}),
+    ...(task.probeProgress ? { probeProgress: task.probeProgress } : {}),
     ...(Array.isArray(task.todos) && task.todos.length ? { todos: task.todos } : {}),
     ...(unemittedFollowups.length ? { ownerFollowups: unemittedFollowups } : {}),
-    files: files.map(({ path, content, sha256, bytes, omitted, truncated, nextOffset }) => ({
-      path, content, sha256, bytes, omitted, truncated, nextOffset
-    })),
-    indexedFileCount: files.length,
-    ...(() => {
-      const stack = Array.isArray(context?.detectedStack) && context.detectedStack.length ? context.detectedStack : detectWorkspaceStack(files);
-      const guidance = context?.projectGuidance || extractProjectGuidance(files);
-      return {
-        ...(stack.length ? { detectedStack: stack } : {}),
-        ...(guidance ? { projectGuidance: guidance } : {}),
-      };
-    })(),
-    ...(() => {
-      const ctxMode = String(task?.contextMode || 'unified').toLowerCase();
-      if (ctxMode === 'clean') return {};
-      const memLimit = ctxMode === 'full' ? 60 : ctxMode === 'minimal' ? 3 : 8;
-      const memChars = ctxMode === 'full' ? 800 : ctxMode === 'minimal' ? 300 : 400;
-      const out = {};
-      if (Array.isArray(context?.memories) && context.memories.length) {
-        out.memories = context.memories.slice(0, memLimit).map(m => ({
-          ...(m?.id ? { id: String(m.id).slice(0, 80) } : {}),
-          ...(m?.sourceTaskId ? { sourceTaskId: String(m.sourceTaskId).slice(0, 120) } : {}),
-          title: String(m?.title || '').slice(0, 120),
-          scope: m?.scope || 'global',
-          content: String(m?.content || '').slice(0, memChars),
-        }));
-      }
-      if (ctxMode !== 'minimal' && context?.unifiedContext && typeof context.unifiedContext === 'object') {
-        out.unifiedContext = context.unifiedContext;
-      }
-      return out;
-    })(),
-    contextManifest: context.manifest || null,
-    strategy,
-    strategyGuidance: Object.hasOwn(RECOVERY_STRATEGIES, strategy)
-      ? RECOVERY_STRATEGIES[strategy]
-      : 'This strategy label has no built-in procedure. Continue from the current evidence while preserving the owner contract.',
-    recovery: task.recoverySummary || null,
+    ...(briefing.changed?.length ? { changedSinceBriefing: briefing.changed.slice(0, 40) } : {}),
+    ...(briefing.moreGuidance ? { moreProjectGuidance: briefing.moreGuidance } : {}),
+    ...(strategy !== 'continue' ? { strategy, strategyGuidance: known ? RECOVERY_STRATEGIES[strategy]
+      : 'This strategy label has no built-in procedure. Continue from the current evidence while preserving the owner contract.' } : {}),
+    ...(task.recoverySummary ? { recovery: task.recoverySummary } : {}),
     ...(task.overseerGuidance ? { overseerGuidance: String(task.overseerGuidance).slice(0, 600) } : {}),
     ...(task.crewMember && ['solver', 'challenger', 'verifier'].includes(task.crewMember.role) && task.crewEvidence ? {
       crewEvidence: {
@@ -193,6 +235,23 @@ function makeWireCallIdAllocator() {
  * - a cross-provider failover / provider mismatch occurred in hot history,
  * - any historical tool call was tier-1 compacted, undeclared, or lacks a paired result.
  */
+const openings = new Map(); // `${task}|${protocol}` -> { key, text }
+const openingKey = context => JSON.stringify([recalledContext(context), context.task?.workingSummary?.compactedBeforeSeq || 0,
+  Boolean(context.task?.planMode), context.task?.execution, (context.tools || []).map(tool => tool.name)]);
+
+/**
+ * Keep the first message exactly as it was sent, so the second turn continues it
+ * instead of making the model read a reworded copy.
+ */
+export function rememberOpening(context, protocol, text) {
+  if (!context?.task?.id || context.task.fixtureId) return;
+  const slot = `${context.task.id}|${protocol}`;
+  projectBriefing(context, protocol);
+  openings.delete(slot);
+  openings.set(slot, { key: openingKey(context), text });
+  if (openings.size > 200) openings.delete(openings.keys().next().value);
+}
+
 export function buildNativeReplay({
   protocol,
   providerId,
@@ -251,7 +310,7 @@ export function buildNativeReplay({
         for (let ci = 0; ci < resp.calls.length; ci++) {
           const call = resp.calls[ci];
           if (!call || typeof call.id !== 'string' || !call.id || typeof call.name !== 'string') return null;
-          const wireName = aliases?.forward?.get(call.name);
+          const wireName = aliases?.forward?.get(call.name) || (/^[\w-]{1,64}$/.test(call.name) ? call.name : null);
           if (!wireName) return null;
           const opKey = taskPrefix ? `${taskPrefix}${call.id}` : call.id;
           const resultEvent = toolResultByOpId.get(opKey) || toolResultByCallId.get(call.id);
@@ -287,6 +346,9 @@ export function buildNativeReplay({
     } else if (event.type === 'user.message') {
       const msg = typeof event.data?.message === 'string' ? event.data.message.trim() : '';
       if (msg) turns.push({ kind: 'user_text', text: msg });
+    } else if (event.type === 'hook.context' && typeof event.data?.text === 'string' && event.data.text.trim()) {
+      // Labelled so the model does not mistake a script's output for the owner.
+      turns.push({ kind: 'user_text', text: `[Automatic ${event.data.hook} hook output${event.data.tool ? ` for ${event.data.tool}` : ''}, not a message from the owner]\n${event.data.text}` });
     }
   }
 
@@ -297,8 +359,14 @@ export function buildNativeReplay({
   }
 
   const emittedUserTexts = new Set(turns.filter(t => t.kind === 'user_text').map(t => t.text));
-  const stableContractText = JSON.stringify(buildStableTaskContract(context));
-  const volatileTailText = JSON.stringify(buildVolatileStateTail(context, emittedUserTexts));
+  const briefing = projectBriefing(context, protocol);
+  const opening = openings.get(`${context.task?.id}|${protocol}`);
+  const stableContractText = opening?.key === openingKey(context) ? opening.text
+    : JSON.stringify({ ...buildStableTaskContract(context), project: briefing.value });
+  // With nothing new to say, the tool result is the last word, as in any normal chat.
+  const tail = JSON.stringify(buildVolatileStateTail(context, emittedUserTexts, briefing));
+  const needsTail = tail !== '{}' || visualObservations.length > 0 || turns.at(-1).kind !== 'tool';
+  const volatileTailText = tail === '{}' ? '{"status":"Continue from the last result."}' : tail;
 
   if (protocol === 'anthropic') {
     const messages = [];
@@ -370,8 +438,10 @@ export function buildNativeReplay({
       lastToolResultBlock.cache_control = { type: 'ephemeral' };
     }
 
-    const tailContent = formatUserContent('anthropic', volatileTailText, visualObservations);
-    pushMessage('user', Array.isArray(tailContent) ? tailContent : [{ type: 'text', text: tailContent }]);
+    if (needsTail) {
+      const tailContent = formatUserContent('anthropic', volatileTailText, visualObservations);
+      pushMessage('user', Array.isArray(tailContent) ? tailContent : [{ type: 'text', text: tailContent }]);
+    }
 
     return {
       mode: 'native-multi-turn',
@@ -412,7 +482,7 @@ export function buildNativeReplay({
         items.push({ role: 'user', content: turn.text });
       }
     }
-    items.push({ role: 'user', content: formatUserContent('openai-responses', volatileTailText, visualObservations) });
+    if (needsTail) items.push({ role: 'user', content: formatUserContent('openai-responses', volatileTailText, visualObservations) });
     return {
       mode: 'native-multi-turn',
       protocol,
@@ -452,7 +522,7 @@ export function buildNativeReplay({
       messages.push({ role: 'user', content: turn.text });
     }
   }
-  messages.push({ role: 'user', content: formatUserContent('openai-chat', volatileTailText, visualObservations) });
+  if (needsTail) messages.push({ role: 'user', content: formatUserContent('openai-chat', volatileTailText, visualObservations) });
   return {
     mode: 'native-multi-turn',
     protocol,

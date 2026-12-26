@@ -317,6 +317,16 @@
       if (!handle) return;
       const STORAGE_KEY = 'g0dc0d3.conclaveWidth';
       let redrawRaf = 0;
+      // The separator is keyboard-operable, so expose its current width.
+      if (typeof ResizeObserver === 'function') {
+        new ResizeObserver(() => {
+          const width = Math.round(dock.getBoundingClientRect().width);
+          if (!width) return;
+          handle.setAttribute('aria-valuemin', '340');
+          handle.setAttribute('aria-valuemax', String(Math.max(width, window.innerWidth)));
+          handle.setAttribute('aria-valuenow', String(width));
+        }).observe(dock);
+      }
       const scheduleRedraw = () => {
         if (redrawRaf) return;
         redrawRaf = requestAnimationFrame(() => {

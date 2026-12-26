@@ -34,6 +34,7 @@ Hover above the message box in a new chat and choose **✦ Customize** to pick y
 
 - **GODMODƎ** is the switch beside your message. When a coding task stalls, supported models can retry or hand off to a fallback you’ve configured. Connecting a provider doesn’t add its models to a chat’s recovery route. [Repeated tool calls](#repeated-tool-calls) trigger a warning, then a forced break.
 - **[Conclave](docs/conclave-workflows.md)** pairs a writer with a reviewer or puts a lead in charge of specialists. Mix models, follow each conversation, and pause or redirect individual workers.
+- **[Extend it](docs/extending.md)** with local or remote MCP servers, hooks that check the agent's work, `godmode acp` for editors such as Zed, and `godmode exec` for scripts and CI.
 - Open **[Conclave → Harnesses](docs/conclave-workflows.md#use-installed-apps)** to work with Codex, Claude Code and Antigravity. Type `/harness` to draft a message, check available plan limits or ask another app for a second opinion.
 - **Smart Router** picks one model for a new chat with **Auto**. For a comparison, open `/router` and choose **Conclave Race** to send the same context to 2–4 writers and a judge. Each gets a separate call.
 - **Loops** gives Autopilot a time limit and an optional Overseer Twin. Schedule recurring jobs, run overnight experiments in DreamLab or use North Star to improve a project against a measurable goal.
@@ -72,6 +73,7 @@ Hover above the message box in a new chat and choose **✦ Customize** to pick y
 [Download a prebuilt release](https://github.com/elder-plinius/G0DC0D3/releases/latest) or build from source with **Node.js 22.13+** and **Git**. No `npm install` needed.
 
 **macOS 12+** *(native Hardened Runtime app + Seatbelt sandbox; requires Xcode CLT)*:
+
 ```sh
 git clone https://github.com/elder-plinius/G0DC0D3.git
 cd G0DC0D3
@@ -80,6 +82,7 @@ open "dist/G0DM0D3.app"
 ```
 
 **Linux** *(local web UI + CLI + `bubblewrap` sandbox)*:
+
 ```sh
 sudo apt install bubblewrap libsecret-tools   # or dnf/pacman equivalent
 git clone https://github.com/elder-plinius/G0DC0D3.git
@@ -87,7 +90,7 @@ cd G0DC0D3
 npm start
 ```
 
-**Windows 10/11** *(PowerShell 7 required; native AppContainer sandbox, DPAPI vault, desktop launcher, and `g0d` CLI)*:
+**Windows 10/11** *(PowerShell 7 required; native AppContainer sandbox, DPAPI vault, desktop launcher, and `godmode` CLI)*:
 ```powershell
 git clone https://github.com/elder-plinius/G0DC0D3.git
 cd G0DC0D3
@@ -250,6 +253,18 @@ also invalidates cached reads. A new user instruction
 starts a fresh window. The task journal records the model, tool, repeat count and input
 tokens (marked as estimated if missing). This applies to Godmode-dispatched
 calls. Independent tool loops inside an external CLI remain under its control.
+
+### Undo, rewind and fork
+
+- `/undo` restores the project files to the checkpoint before the last change. `/undo 3` goes back three.
+- `/rewind` in the app does the same for a project. In a chat, it opens your last message for editing.
+- `/fork` in the app starts a copy of the session, so you can try another approach and keep the first.
+
+In the terminal, use `/undo` in a chat session. In a project copy, your original files stay as they were until you apply the changes.
+
+### Checks on what the model reports
+
+If a model finishes without mentioning that its last command failed, or reports a fix when no file was changed and no command was run, Godmode sends the reply back once. If the model repeats the claim, a note under the reply tells you what the record shows.
 
 ### Request timeouts
 

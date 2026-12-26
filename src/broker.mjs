@@ -9,7 +9,8 @@ import { MemoryStore } from './memory.mjs';
 import { safeWebFetch, safeWebSearch } from './web-fetch.mjs';
 import { BrowserPool } from './browser-env.mjs';
 import { ProcessDaemonPool } from './process-daemons.mjs';
-import { probeMcpServer, callMcpServerTool } from './mcp-registry.mjs';
+import { assertMcpAllowed, probeMcpServer, McpPool } from './mcp-registry.mjs';
+import { usesOAuth, withFreshToken } from './mcp-oauth.mjs';
 import { createMcpRegistry } from './mcp-credentials.mjs';
 import {
   resolveTaskTargetRoot,
@@ -292,12 +293,12 @@ export async function evaluateBounded(evaluator, task, /** @type {{signal?: Abor
 
 export async function scopedPath(workspace, relative, { writing = false, withStat = false } = {}) {
   if (typeof relative !== 'string' || relative.includes('\0') || relative.includes('\\')) throw error('PATH_DENIED', 'Use a valid file path without null bytes or backslashes.');
-  if (!relative) throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
+  if (!relative) throw error('PATH_IS_FOLDER', 'Path points to a directory root, not a file. Add the file name, for example "notes.txt". Specify a file path or use repo.glob / repo.search.');
   if (path.isAbsolute(relative)) throw error('PATH_DENIED', 'Path must be workspace-relative or inside a granted session folder.');
   const cleaned = relative.replace(/\/+/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
-  if (!cleaned || cleaned === '.') throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
+  if (!cleaned || cleaned === '.') throw error('PATH_IS_FOLDER', 'Path points to a directory root, not a file. Add the file name, for example "notes.txt". Specify a file path or use repo.glob / repo.search.');
   const components = cleaned.split('/').filter(part => part !== '.');
-  if (!components.length) throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
+  if (!components.length) throw error('PATH_IS_FOLDER', 'Path points to a directory root, not a file. Add the file name, for example "notes.txt". Specify a file path or use repo.glob / repo.search.');
   const blocked = writing ? writeProtectedComponents : protectedComponents;
   const badPart = components.find(part => {
     const lower = part.toLowerCase();
@@ -413,7 +414,13 @@ export async function snapshotWorkspace(workspace, limits = {}) {
   let truncatedFileCount = 0;
   const visit = async relative => {
     const directory = path.join(root, relative);
-    if (!pathsEqual(await fs.realpath(directory), directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory was redirected.');
+    let realDir;
+    try { realDir = await fs.realpath(directory); }
+    catch (err) {
+      if (!strictSymlinks && relative && err?.code === 'ENOENT') return;
+      throw err;
+    }
+    if (!pathsEqual(realDir, directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory was redirected.');
     let rawSnapEntries;
     try { rawSnapEntries = await fs.readdir(directory, { withFileTypes: true }); }
     catch (err) {
@@ -421,7 +428,13 @@ export async function snapshotWorkspace(workspace, limits = {}) {
       throw err;
     }
     const entries = rawSnapEntries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
-    if (!pathsEqual(await fs.realpath(directory), directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory changed during enumeration.');
+    let realDirAfter;
+    try { realDirAfter = await fs.realpath(directory); }
+    catch (err) {
+      if (!strictSymlinks && relative && err?.code === 'ENOENT') return;
+      throw err;
+    }
+    if (!pathsEqual(realDirAfter, directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory changed during enumeration.');
     for (const entry of entries) {
       const lowerName = entry.name.toLowerCase();
       const name = relative ? relative + '/' + entry.name : entry.name;
@@ -439,14 +452,23 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         if (strictSymlinks) throw error('SNAPSHOT_UNSUPPORTED', `Cannot certify special file: ${name}`);
         continue;
       }
-      if (files.length >= maxFiles) {
+      // A huge project still gets its own top-level instructions.
+      const instructions = !relative && !strictLimits && ['AGENTS.md', 'CLAUDE.md', '.g0dc0d3.md'].includes(entry.name);
+      if (files.length >= maxFiles && !instructions) {
         if (strictLimits) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
         truncatedFileCount += 1;
         continue;
       }
       const filename = path.join(root, name);
-      if (!pathsEqual(await fs.realpath(filename), filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
-      const inspected = await fs.lstat(filename);
+      let realFile, inspected;
+      try {
+        realFile = await fs.realpath(filename);
+        if (!pathsEqual(realFile, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
+        inspected = await fs.lstat(filename);
+      } catch (err) {
+        if (!strictSymlinks && err?.code === 'ENOENT') continue;
+        throw err;
+      }
       if (!strictLimits && (inspected.size > maxFileBytes || totalBytes + inspected.size > maxTotalBytes)) {
         oversizedCount += 1;
         files.push({
@@ -480,12 +502,19 @@ export async function snapshotWorkspace(workspace, limits = {}) {
           continue;
         }
         totalBytes += cached.bytes;
-        if (cached.bytes > maxFileBytes || totalBytes > maxTotalBytes || files.length >= maxFiles) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
+        if (cached.bytes > maxFileBytes || totalBytes > maxTotalBytes || (files.length >= maxFiles && !instructions)) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
         files.push({ path: name, content: cached.content, sha256: cached.sha256, bytes: cached.bytes });
         continue;
       }
-      const content = await readBoundedFile(filename, maxFileBytes, 'SNAPSHOT_LIMIT', { expectedIdentity: inspected });
-      if (!pathsEqual(await fs.realpath(filename), filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file changed during capture.');
+      let content, realFileAfter;
+      try {
+        content = await readBoundedFile(filename, maxFileBytes, 'SNAPSHOT_LIMIT', { expectedIdentity: inspected });
+        realFileAfter = await fs.realpath(filename);
+      } catch (err) {
+        if (!strictSymlinks && err?.code === 'ENOENT') continue;
+        throw err;
+      }
+      if (!pathsEqual(realFileAfter, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file changed during capture.');
       if (!strictLimits && totalBytes + content.length > maxTotalBytes) {
         oversizedCount += 1;
         files.push({
@@ -498,7 +527,7 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         continue;
       }
       totalBytes += content.length;
-      if (content.length > maxFileBytes || totalBytes > maxTotalBytes || files.length >= maxFiles) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
+      if (content.length > maxFileBytes || totalBytes > maxTotalBytes || (files.length >= maxFiles && !instructions)) throw error('SNAPSHOT_LIMIT', `Project exceeds workspace snapshot limit (${maxFiles} files / ${Math.round(maxTotalBytes / (1024 * 1024))} MiB / ${Math.round(maxFileBytes / 1024)} KiB per file).`);
       const decoded = decodeText(content);
       const digest = sha256(content);
       setSnapshotCacheEntry(filename, {
@@ -602,6 +631,39 @@ export function applyPatchText(text, args = {}) {
     }
     return { notFound: true };
   };
+  const findClosestSnippetHint = (source, target) => {
+    const srcLines = source.split(/\r?\n/);
+    const needles = target.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!srcLines.length || !needles.length) return '';
+    const anchor = needles.reduce((best, cur) => (cur.length > best.length ? cur : best), needles[0]);
+    const tokens = anchor.toLowerCase().split(/[^a-z0-9_]+/).filter(t => t.length >= 3);
+    let bestIdx = -1;
+    let bestScore = 0;
+    for (let idx = 0; idx < srcLines.length; idx++) {
+      const lineTrim = srcLines[idx].trim();
+      if (!lineTrim) continue;
+      let score = 0;
+      if (lineTrim.includes(anchor) || anchor.includes(lineTrim)) {
+        score = 1;
+      } else if (tokens.length) {
+        const lower = lineTrim.toLowerCase();
+        let hits = 0;
+        for (const tok of tokens) if (lower.includes(tok)) hits++;
+        score = hits / tokens.length;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = idx;
+      }
+    }
+    if (bestIdx < 0 || bestScore < 0.45) return '';
+    const start = Math.max(0, bestIdx - 2);
+    const end = Math.min(srcLines.length - 1, bestIdx + 2);
+    const snippet = srcLines.slice(start, end + 1)
+      .map((l, off) => `L${start + off + 1}: ${l.slice(0, 120)}`)
+      .join('\n');
+    return ` Closest lines near L${bestIdx + 1}:\n${snippet}\nUse the exact text from the current file.`;
+  };
   const spans = [];
   for (let i = 0; i < hunks.length; i++) {
     const hunk = hunks[i];
@@ -613,7 +675,8 @@ export function applyPatchText(text, args = {}) {
       throw error('PATCH_AMBIGUOUS', hasEdits ? `edits[${i}].oldText matched multiple locations in the current file; include more surrounding context.` : 'oldText matched multiple locations in the current file; include more surrounding context.');
     }
     if (found.notFound) {
-      throw error('PATCH_NOT_FOUND', hasEdits ? `edits[${i}].oldText was not found in the current file.` : 'oldText was not found in the current file.');
+      const hint = findClosestSnippetHint(text, hunk.oldText);
+      throw error('PATCH_NOT_FOUND', `${hasEdits ? `edits[${i}].oldText` : 'oldText'} was not found in the current file.${hint}`);
     }
     let replacement = hunk.newText;
     const matchedOriginal = text.slice(found.start, found.end);
@@ -673,12 +736,19 @@ export class Broker {
     this.readImageObs = new Map();
     this.locks = new Map();
     this.mcpRegistry = mcpRegistry || createMcpRegistry(store?.dataDir);
+    this.mcpPool = new McpPool();
   }
   async close() {
     this.projectConnections?.revoke();
     this.readImageObs.clear();
     await this.mcpRegistry.clearTransient();
-    await Promise.all([this.browser.closeAll(), this.daemons.closeAll()]);
+    await Promise.all([this.browser.closeAll(), this.daemons.closeAll(), this.mcpPool.closeAll()]);
+  }
+  addReadImage(taskId, image) {
+    const list = this.readImageObs.get(taskId) || [];
+    list.push(image);
+    if (list.length > 2) list.shift();
+    this.readImageObs.set(taskId, list);
   }
   peekReadImages(taskId) {
     const imgs = this.readImageObs.get(taskId);
@@ -864,6 +934,7 @@ export class Broker {
       if ((targetScope.isExtra || targetScope.isArtifacts) && symRes?.ok) {
         const prefix = targetScope.isArtifacts ? '@artifacts/' : `@extra/${targetScope.grant.alias}/`;
         if (Array.isArray(symRes.symbols)) symRes.symbols = symRes.symbols.map(s => ({ ...s, path: prefix + s.path }));
+        if (Array.isArray(symRes.overview)) symRes.overview = symRes.overview.map(f => ({ ...f, path: prefix + f.path }));
         if (Array.isArray(symRes.references)) symRes.references = symRes.references.map(r => ({ ...r, path: prefix + r.path }));
       }
       return symRes;
@@ -920,23 +991,26 @@ export class Broker {
     if (call.name === 'mcp.list') {
       const dataDir = this.store?.dataDir;
       if (!dataDir) return { ok: true, servers: [] };
-      const map = await this.mcpRegistry.load();
+      const map = await this.mcpRegistry.load({ taskId });
       const enabled = Object.values(map).filter(s => s && s.enabled !== false && (!call.args?.server || s.name === call.args.server));
       const servers = [];
       for (const srv of enabled) {
         if (call.args?.probe && !task.planMode) {
-          const res = await probeMcpServer(srv, undefined, { privacy: outbound?.privacy || null, task, signal });
+          const res = await probeMcpServer(await withFreshToken(this.mcpRegistry, srv, { signal }).catch(() => srv), undefined, { ...(outbound || {}), privacy: outbound?.privacy || null, task, taskId, signal });
           servers.push({
             name: srv.name,
             description: srv.description || '',
             command: srv.command,
+            transport: srv.url ? 'http' : 'stdio',
+            ...(res.resources ? { resources: res.resources } : {}),
+            ...(res.prompts ? { prompts: res.prompts } : {}),
             tools: res.tools || [],
             toolSchemas: res.toolSchemas || [],
             ok: Boolean(res.ok),
             ...(res.error ? { error: String(res.error).slice(0, 300) } : {}),
           });
         } else {
-          servers.push({ name: srv.name, description: srv.description || '', command: srv.command });
+          servers.push({ name: srv.name, description: srv.description || '', command: srv.command, transport: srv.url ? 'http' : 'stdio' });
         }
       }
       return { ok: true, servers };
@@ -1140,7 +1214,7 @@ export class Broker {
         : 'Tool is not permitted in the current task mode.');
     }
     validateTool(call.name, call.args);
-    if (call.name === 'process.run' && call.args.connection &&
+    if (['process.run', 'process.start'].includes(call.name) && call.args.connection &&
       !this.projectConnections?.list(task, outbound?.privacy).some(c => c.name === call.args.connection && c.granted)) {
       throw error('PROJECT_ACCESS_REQUIRED', 'This command needs Shell network and an approved saved connection for this chat.');
     }
@@ -1301,14 +1375,28 @@ export class Broker {
         if (this.store.requireTask(taskId).verification) {
           this.store.updateTask(taskId, current => { current.verification = null; return current; });
         }
-        result = await this.daemons.start(task, call.args || {}, { signal, privacy: outbound?.privacy || null });
+        const proxy = call.args?.connection
+          ? await this.projectConnections.acquire(task, call.args.connection, { outbound })
+          : null;
+        try {
+          result = await this.daemons.start(task, call.args || {}, {
+            signal,
+            privacy: outbound?.privacy || null,
+            processEnv: proxy?.processEnv || null,
+            redactTokens: proxy ? [proxy.token] : [],
+            onCleanup: proxy?.close || null,
+          });
+        } catch (startErr) {
+          proxy?.close?.();
+          throw startErr;
+        }
       } else if (call.name === 'process.stop') {
         this.assertCurrent(taskId, epoch, signal);
         result = await this.daemons.stop(taskId, call.args || {});
       } else if (call.name === 'mcp.call') {
         this.assertCurrent(taskId, epoch, signal);
         const dataDir = this.store?.dataDir;
-        const map = dataDir ? await this.mcpRegistry.load() : Object.create(null);
+        const map = dataDir ? await this.mcpRegistry.load({ taskId }) : Object.create(null);
         const srv = map[call.args.server];
         if (!srv || srv.enabled === false) {
           throw error('MCP_NOT_FOUND', `No enabled MCP server named "${call.args.server}" is configured in Settings -> Tools.`);
@@ -1317,20 +1405,30 @@ export class Broker {
         operation.status = 'dispatching';
         this.store.putOperation(operation);
 
-        const callRes = await callMcpServerTool(srv, call.args.tool, call.args.arguments || {}, {
+        const access = { signal, assertAllowed: outbound?.getPrivacy ? () => assertMcpAllowed(srv, outbound.getPrivacy()) : undefined };
+        const callMcp = target => this.mcpPool.call(target, call.args.tool, call.args.arguments || {}, {
+          ...(outbound || {}),
+          taskId,
           timeoutMs: call.args.timeoutMs || 15000,
           signal,
           privacy: outbound?.privacy || null,
           task,
         });
+        const current = await withFreshToken(this.mcpRegistry, srv, access);
+        let callRes = await callMcp(current);
+        // Refused credentials mean the tool never ran, so one try with a renewed sign-in is safe.
+        if (callRes.error?.code === 'MCP_UNAUTHORIZED' && usesOAuth(current)) callRes = await callMcp(await withFreshToken(this.mcpRegistry, current, { ...access, force: true }));
         if (!callRes.ok) {
           throw error(callRes.error?.code || 'MCP_TOOL_ERROR', callRes.error?.message || 'MCP tool call failed.');
         }
+        const canSee = callRes.images?.length && (typeof this.providerSupportsVision !== 'function' || this.providerSupportsVision(task.providerId));
+        if (canSee) for (const image of callRes.images) this.addReadImage(taskId, image);
         result = {
           ok: true,
           server: srv.name,
           tool: call.args.tool,
           content: callRes.content || '',
+          ...(callRes.images?.length ? { visualAttached: Boolean(canSee) } : {}),
           isError: Boolean(callRes.isError),
           truncated: Boolean(callRes.truncated),
           untrustedExternalContent: true,
@@ -1662,7 +1760,7 @@ export class Broker {
       this.store.putOperation(operation, 'tool.completed', { operationId: id, name: operation.name, result });
       return result;
     } catch (cause) {
-      const preDispatchFailure = ['EXECUTION_DENIED', 'ISOLATION_UNAVAILABLE', 'INVALID_EXECUTION', 'INVALID_TOOL', 'PATH_DENIED', 'ENOENT', 'ENOTDIR', 'SYMLINK_DENIED', 'GH_BINARY_UNAVAILABLE', 'GH_ARGUMENTS_UNSUPPORTED', 'WORKSPACE_CHANGED', 'WORKSPACE_READ_ONLY', 'WORKSPACE_IDENTITY_CHANGED', 'EXTRA_DIR_REVOKED', 'EXTRA_DIR_UNAVAILABLE', 'PROTECTED_DIRECTORY', 'CROSS_ROOT_MOVE_DENIED', 'EXECUTION_CANCELLED', 'MCP_NOT_FOUND', 'MCP_INVALID_COMMAND', 'LOCAL_ONLY_BLOCKED', 'MCP_SPAWN_ERROR', 'MCP_INIT_ERROR', 'MCP_WRITE_ERROR', 'MCP_TOOL_ERROR', 'MCP_SANDBOX_ERROR', 'MCP_CANCELLED'].includes(cause.code);
+      const preDispatchFailure = ['EXECUTION_DENIED', 'ISOLATION_UNAVAILABLE', 'INVALID_EXECUTION', 'INVALID_TOOL', 'PATH_DENIED', 'PATH_IS_FOLDER', 'ENOENT', 'ENOTDIR', 'SYMLINK_DENIED', 'GH_BINARY_UNAVAILABLE', 'GH_ARGUMENTS_UNSUPPORTED', 'WORKSPACE_CHANGED', 'WORKSPACE_READ_ONLY', 'WORKSPACE_IDENTITY_CHANGED', 'EXTRA_DIR_REVOKED', 'EXTRA_DIR_UNAVAILABLE', 'PROTECTED_DIRECTORY', 'CROSS_ROOT_MOVE_DENIED', 'EXECUTION_CANCELLED', 'MCP_NOT_FOUND', 'MCP_INVALID_COMMAND', 'LOCAL_ONLY_BLOCKED', 'MCP_SPAWN_ERROR', 'MCP_INIT_ERROR', 'MCP_WRITE_ERROR', 'MCP_TOOL_ERROR', 'MCP_SANDBOX_ERROR', 'MCP_CANCELLED'].includes(cause.code);
       const uncertain = operation.effectObserved || operation.status === 'dispatching' && !preDispatchFailure && !cause.noEffect || (call.name === 'process.run' || operation.customCommands) && operation.status === 'effect_recorded';
       const boundaryCategory = classifyBoundaryError(cause);
       const isToolTimeout = !signal?.aborted && (

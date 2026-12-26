@@ -18,7 +18,30 @@ npm run bench:self-opt
 
 # End-to-end offline smoke suite
 npm run smoke
+
+# Awkward-model suite: any model, real work, nothing broken
+npm run smoke:north-star
 ```
+
+`smoke:north-star` runs the real `godmode` command against a local server that makes the mistakes models make: wrong tool names, wrong paths, tool calls written as text, slow starts and false reports. It checks the saved files and what the owner is told. Add `-- --quick` to skip the 65-second wait, `-- --only yolo` to pick checks by name, or `-- --src ../other-checkout` to compare versions.
+
+## Live coding benchmark
+
+Measures a real model in G0DC0D3 on the 34 Python exercises of [Aider's Polyglot set](https://github.com/Aider-AI/polyglot-benchmark), at a pinned commit. It costs real money and stops at your spending limit.
+
+In the app, open **Settings → Advanced → Open diagnostics**, choose a model and select **Start**. It uses your saved connection. From a terminal, keys come from the environment:
+
+```sh
+G0D_VENICE_MODELS=MODEL VENICE_API_KEY=... node bench/polyglot.mjs --provider venice:MODEL --max-cost 5
+```
+
+- The agent sees the instructions and the empty stub, never the tests. It works offline, with no web, browser or MCP tools.
+- The original tests grade its answer in a new sandboxed folder. After a failure it sees the test output and gets one more try.
+- Before spending anything, the runner checks that every reference answer passes and every empty stub fails on your computer.
+- An exercise the model never answered, such as during an outage, is reported as not graded rather than failed.
+- A stopped run can continue where it left off. `report.json` and `RESULTS.md` update after every exercise.
+
+Results cover one language and one run. The report includes a 95% range; don't compare it with Aider's six-language leaderboard.
 
 ## Long-form grading
 
@@ -30,7 +53,7 @@ Run the portable smoke suite with a configured model using the following command
 npm run bench:godmode -- --suite bench/suites/portable.json --providers candidate-id --effort high --attempts 3 --skip-grade
 ```
 
-A temporary runtime requires authentication and starts without copying desktop connections. On macOS, add `--use-saved-connections` only if you want it to copy connection metadata and the saved vault into its temporary directory. The directory is removed on normal shutdown. Use a dedicated test account for paid comparisons. The flag cannot be combined with `--url`.
+A temporary runtime requires authentication and starts without copying desktop connections. Add `--use-saved-connections` only if you want it to copy connection metadata and the saved vault into its temporary directory. Keys in the macOS Keychain are available only to the app. The directory is removed on normal shutdown. Use a dedicated test account for paid comparisons. The flag cannot be combined with `--url`.
 
 Use `--attempts` from 1 through 5 and `--effort fast|medium|high|max`. For a controlled comparison, use one candidate, freeze model weights, server, sampling settings, inference hardware and budgets, and repeat the same suite. Compare the suite SHA-256 and selected case IDs in `summary.json`. The effort label records the request. Server support and compatibility retries can change what reaches the model.
 

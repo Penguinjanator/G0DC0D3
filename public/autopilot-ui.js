@@ -178,13 +178,13 @@
       useTwinEl.checked = ap ? Boolean(ap.useTwin) : defaultTwin;
     }
     const maxTurnsEl = $('#autopilot-max-turns');
-    if (maxTurnsEl) maxTurnsEl.value = String(ap?.maxTurns || Math.min(120, Math.max(12, Math.round(durationMinutes / 3))));
+    if (maxTurnsEl) maxTurnsEl.value = String(ap?.maxTurns || defaultTurns(durationMinutes));
     const cooldownEl = $('#autopilot-cooldown');
     if (cooldownEl) cooldownEl.value = String(ap?.cooldownSec ?? 4);
     const stopCmdEl = $('#autopilot-stop-cmd');
     if (stopCmdEl) stopCmdEl.value = ap?.stopCommand || '';
     const pauseHumanEl = $('#autopilot-pause-human');
-    if (pauseHumanEl) pauseHumanEl.checked = ap?.pauseOnUserMessage !== false;
+    if (pauseHumanEl) pauseHumanEl.checked = Boolean(ap?.pauseOnUserMessage);
     const stopBtn = $('#autopilot-stop-btn');
     if (stopBtn) stopBtn.classList.toggle('hidden', !ap?.active);
     const submitBtn = $('#autopilot-submit');
@@ -198,15 +198,20 @@
 
   const inFlightTasks = new Set();
 
+  function defaultTurns(minutes) {
+    return Math.min(400, Math.max(25, Math.round(minutes)));
+  }
+
   async function quickStart(taskId, durationMinutes = 30) {
     if (!taskId || inFlightTasks.has(taskId)) return;
     inFlightTasks.add(taskId);
-    const mins = Math.max(1, Math.min(60, Math.round(Number(durationMinutes) || 30)));
+    const mins = Math.max(1, Math.min(1440, Math.round(Number(durationMinutes) || 30)));
     try {
       const state = window.G0DApp?.getState?.();
       const apSettings = state?.autopilotSettings || {};
       const payload = {
         durationMinutes: mins,
+        maxTurns: defaultTurns(mins),
         ...(apSettings.explicitDefaultUseTwin && typeof apSettings.defaultUseTwin === 'boolean' ? { useTwin: apSettings.defaultUseTwin } : {}),
       };
       const res = await window.G0DApp.api(`/api/tasks/${encodeURIComponent(taskId)}/autopilot`, {
@@ -259,7 +264,7 @@
       const minEl = $('#autopilot-minutes');
       if (minEl) minEl.value = String(mins);
       const maxEl = $('#autopilot-max-turns');
-      if (maxEl) maxEl.value = String(Math.min(120, Math.max(12, Math.round(mins / 3))));
+      if (maxEl) maxEl.value = String(defaultTurns(mins));
       syncPresetChips(mins);
       return;
     }
@@ -311,7 +316,7 @@
         durationMinutes,
         milestone: ($('#autopilot-milestone')?.value || '').trim(),
         useTwin: Boolean($('#autopilot-use-twin')?.checked),
-        maxTurns: Math.max(1, Math.min(200, Math.round(Number($('#autopilot-max-turns')?.value) || 40))),
+        maxTurns: Math.max(1, Math.min(500, Math.round(Number($('#autopilot-max-turns')?.value) || defaultTurns(durationMinutes)))),
         cooldownSec: Math.max(0, Math.min(300, Math.round(Number.isFinite(rawCd) ? rawCd : 4))),
         stopCommand: ($('#autopilot-stop-cmd')?.value || '').trim(),
         pauseOnUserMessage: Boolean($('#autopilot-pause-human')?.checked),
@@ -346,6 +351,7 @@
     renderBanner,
     open,
     quickStart,
+    defaultTurns,
     stop,
     syncTwinState,
     ensureCountdownTicker,
