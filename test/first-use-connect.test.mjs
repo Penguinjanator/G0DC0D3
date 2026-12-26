@@ -26,11 +26,13 @@ test('unconnected chat keeps its draft through offline preview, keyboard setup a
     await rm(home, { recursive: true, force: true, maxRetries: 3 });
   });
   const read = async expr => JSON.parse((await pool.evaluate(id, { expression: `JSON.stringify((${expr}) ?? null)` })).result);
-  const ready = expr => waitFor(() => read(expr), expr);
+  const ready = (expr, timeout) => waitFor(() => read(expr), expr, timeout);
   const click = selector => pool.act(id, { action: 'click', selector, waitMs: 100 });
   const press = key => pool.act(id, { action: 'press', key, waitMs: 100 });
   await pool.open(id, { url: await app.listen(0), viewport: { width: 1280, height: 800 } });
-  await ready("window.G0DApp && $('#setup-dialog')?.open && !$('#setup-refresh').disabled && !refreshing");
+  // CLI discovery and background workspace polls finish independently on cold starts.
+  await ready(`document.readyState === 'complete' && window.G0DApp && $('#setup-dialog')?.open &&
+    !$('#setup-refresh').disabled && $('#setup-continue').checkVisibility() && !$('#setup-continue').disabled`, 30000);
   await click('#setup-continue');
   await ready("$('#setup-connect').checkVisibility()");
   assert.equal(await read("$('#setup-continue').checkVisibility()"), false);
@@ -60,7 +62,7 @@ test('unconnected chat keeps its draft through offline preview, keyboard setup a
   await press('Space');
   await ready("$('#setup-continue').checkVisibility() && !$('#setup-continue').disabled");
   await click('#setup-continue');
-  await ready("!$('dialog[open]') && $('#composer-send').dataset.iconMode === 'send' && !refreshing");
+  await ready("!$('dialog[open]') && $('#composer-send').dataset.iconMode === 'send' && document.activeElement.id === 'composer-input'");
   assert.equal(await read("document.activeElement.id"), 'composer-input');
   assert.equal(await read("$('#composer-input').value"), draft);
   assert.ok(app.runtime.providers.size > 0);
