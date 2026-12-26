@@ -1401,6 +1401,94 @@ $('#new-task')?.addEventListener('click', newConversation);
 $('#rename-task-btn')?.addEventListener('click', () => {
   if (selectedData?.task) startInlineRename(selectedData.task, $('#selected-title'));
 });
+// Build the outline only on demand, from the selected conversation's visible history.
+$('#open-chapters')?.addEventListener('click', () => {
+  const dialog = $('#chapters-dialog');
+  const history = $('#timeline-history');
+  if (!history || history.parentElement.dataset.taskId !== selectedId) return;
+  const list = $('#chapter-list');
+  const scroller = $('#task-content');
+  const top = scroller.getBoundingClientRect().top;
+  const clean = text => text.replace(/\s+/g, ' ').trim().slice(0, 180);
+  let prompt = '';
+  let pending;
+  let current;
+  const entries = [];
+  for (const message of history.children) {
+    if (message.matches('.message-user')) {
+      prompt = clean(message.querySelector('.message-body :is(.message-preview,.message-text)')?.textContent || '');
+      pending = { target: message, title: prompt || 'Attachment', detail: '' };
+      entries.push(pending);
+    } else if (message.matches('.message-assistant')) {
+      for (const heading of message.querySelectorAll(CHAPTER_HEADING)) {
+        const title = clean(heading.textContent);
+        if (!title) continue;
+        if (pending) {
+          pending.title = title;
+          pending.detail = prompt;
+          pending = null;
+        } else {
+          entries.push({ target: heading, title, detail: prompt });
+        }
+      }
+    }
+  }
+  const fragment = document.createDocumentFragment();
+  for (const [index, { target, title, detail }] of entries.entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const number = document.createElement('span');
+    number.textContent = String(index + 1).padStart(2, '0');
+    const label = document.createElement('span');
+    label.textContent = title;
+    button.append(number, label);
+    if (detail) {
+      const excerpt = document.createElement('small');
+      excerpt.textContent = detail;
+      button.append(excerpt);
+    }
+    if (target.getBoundingClientRect().top <= top + 40) current = button;
+    button.onclick = () => {
+      dialog.close();
+      if (!target.isConnected || history.parentElement.dataset.taskId !== selectedId) return;
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+      updateLatestButton();
+    };
+    fragment.append(button);
+  }
+  list.replaceChildren(fragment);
+  (current || list.firstElementChild)?.setAttribute('aria-current', 'location');
+  dialog.showModal();
+  current?.scrollIntoView({ block: 'nearest' });
+});
+
+$('#chapter-filter')?.addEventListener('input', event => {
+  const query = event.target.value.trim().toLowerCase();
+  for (const button of $('#chapter-list').children) {
+    button.hidden = !button.textContent.toLowerCase().includes(query);
+  }
+  setVisible('#chapter-empty', !$('#chapter-list button:not([hidden])'));
+});
+$('#chapters-dialog')?.addEventListener('keydown', event => {
+  if (event.isComposing) return;
+  const options = [...$('#chapter-list').querySelectorAll('button:not([hidden])')];
+  if (event.key === 'Enter' && event.target === $('#chapter-filter')) {
+    event.preventDefault();
+    options[0]?.click();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    const next = options.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+    (next < 0 ? $('#chapter-filter') : options[next])?.focus();
+  }
+});
+$('#chapters-dialog')?.addEventListener('close', () => {
+  $('#chapter-filter').value = '';
+  $('#chapter-list').replaceChildren();
+  setVisible('#chapter-empty', false);
+});
+
 $('#selected-title')?.addEventListener('dblclick', () => {
   if (selectedData?.task) startInlineRename(selectedData.task, $('#selected-title'));
 });

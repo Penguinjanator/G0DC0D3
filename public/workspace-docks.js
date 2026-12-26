@@ -1419,6 +1419,8 @@ function renderRouting(task) {
   $('#save-route').disabled = blocked || routeBusy || !preferred;
 }
 
+const CHAPTER_HEADING = '.message-body > .message-markdown > :is(h3,h4,h5,h6)';
+
 function renderSelected(data, force = false, opts = {}) {
   const task = data?.task;
   if (!task || task.id !== selectedId) return;
@@ -1489,7 +1491,10 @@ function renderSelected(data, force = false, opts = {}) {
   if (window.G0DVisualizer?.isOpen?.()) window.G0DVisualizer.scheduleTelemetryPush?.();
   const oldTaskId = $('#selected-id').dataset.fullId;
   const taskChanged = oldTaskId !== task.id;
-  if (taskChanged) codingPane.reset();
+  if (taskChanged) {
+    $('#chapters-dialog')?.close();
+    codingPane.reset();
+  }
   if (taskChanged && !artifactDockState.open && !document.body.classList.contains('inspector-open') && !window.G0DConclave?.isOpen?.() && !window.G0DBrowserLive?.isOpen?.() && !window.G0DVisualizer?.isOpen?.()) {
     window.restoreChatCode?.(task);
   }
@@ -1566,6 +1571,8 @@ function renderSelected(data, force = false, opts = {}) {
   const progress = $('#task-progress');
   if (progress) progress.classList.toggle('hidden', !ACTIVE.has(task.status));
   renderTimeline(events, eventCount, task);
+  setVisible('#open-chapters', $('#timeline-history > .message-user ~ .message-user') ||
+    $$('#timeline-history > .message-assistant ' + CHAPTER_HEADING).length > 1);
   if (currentTab === 'activity') { dirtyTabs.activity = false; renderActivity(events, eventCount); }
   else dirtyTabs.activity = true;
   if (currentTab === 'changes') { dirtyTabs.changes = false; renderChanges(diff); }
@@ -2513,6 +2520,7 @@ function disconnectStream() {
 window.syncActiveTaskStream = () => manageStream(selectedData?.task || null);
 
 function renderEmpty() {
+  $('#chapters-dialog')?.close();
   if (window.G0DLoops?.isOpen?.()) return;
   const wasWelcomeVisible = !$('#welcome')?.classList.contains('hidden');
   document.body.classList.add('is-home-view');
