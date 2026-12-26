@@ -2,7 +2,11 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
-## 0.4.8 (unreleased)
+## 0.5.0 (unreleased)
+
+- Streamlined `godmode` CLI with remote MCP OAuth sessions, ACP editor support, and approved per-chat project API connections for both commands and background daemons.
+- Authentic Overseer Twin voice sampling, zero-lag composer input and search, and self-healing task continuity across long runs, text tool-call rescue, and live browser inspection.
+- Symmetrical pixel-matched `GODMODƎ` wordmark across the app and splash screen.
 
 - Import workspace history and schedules from other coding assistants for review.
 - Browse code, review changes and run checks in the coding workspace.
