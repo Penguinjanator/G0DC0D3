@@ -28,11 +28,11 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   const clickStable = async selector => {
     await waitForBrowserState(pool, id, `(async () => {
       const button = document.querySelector(${JSON.stringify(selector)});
-      if (refreshing || refreshQueued || !button?.checkVisibility() || button.disabled) return false;
+      if (!button?.checkVisibility() || button.disabled) return false;
       const before = button.getBoundingClientRect();
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const after = button.getBoundingClientRect();
-      return button.isConnected && before.x === after.x && before.y === after.y
+      return button.isConnected && !button.disabled && before.x === after.x && before.y === after.y
         && button.contains(document.elementFromPoint(after.x + after.width / 2, after.y + after.height / 2));
     })()`, 'stable ' + selector);
     await pool.act(id, { action: 'click', selector });
@@ -46,7 +46,14 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   };
   createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
   await pool.open(id, { url: root, viewport: { width, height } });
-  await waitFor(() => read("document.readyState === 'complete' && document.fonts.status === 'loaded' && !!window.G0DApp && state.setup?.status === 'deferred' && !refreshing && !document.querySelector('dialog[open]')"), 'empty workspace', 20000);
+  // Polling can run while the composer is usable. Wait for the rendered controls
+  // and keep the two-frame hit test above for each actual click.
+  await waitFor(() => read("document.readyState === 'complete' && document.fonts.status === 'loaded' && !!window.G0DApp"),
+    'loaded workspace scripts and fonts', 30000);
+  await waitFor(() => read("state.setup?.status === 'deferred' && !document.querySelector('dialog[open]')"),
+    'deferred setup without an open dialog', 20000);
+  await waitFor(() => read("!state.tasks.length && document.querySelector('#composer-input')?.checkVisibility() && !document.querySelector('#composer-input').disabled"),
+    'enabled composer in the empty workspace');
 
   assert.deepEqual(await read("Array.from(document.querySelectorAll('#composer-delivery-label [data-delivery]'), x => x.dataset.delivery)"), ['steer', 'queue']);
   await openCommands();
