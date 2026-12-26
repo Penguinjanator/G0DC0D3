@@ -19,15 +19,31 @@ import { fixtures } from '../fixtures/index.mjs';
 import { createConversationTask, createFixtureTask, createImportedTask, fileDiff } from './workspaces.mjs';
 import { resolveWorkflow, WORKFLOW_NAMES } from './workflows.mjs';
 import { gitDiff, gitInit, hasGit } from './git.mjs';
+import { execFile } from 'node:child_process';
 import { loadDotEnv } from './env-loader.mjs';
 import { APP_VERSION } from './version.mjs';
+import {
+  discoverDesktopSession,
+  fuzzyMatchModel,
+  parseDurationMinutes,
+  readPipedStdin,
+  getCliInstallStatus,
+  installCliToPath,
+  uninstallCliFromPath,
+  createDaemonClient,
+  defaultDesktopDataDir,
+} from './cli-daemon.mjs';
 
 const rawArgv = process.argv.slice(2), command = rawArgv.shift() || 'help';
 if (command === '--version' || command === '-v' || command === 'version') {
   process.stdout.write(`G0DM0D3 ${APP_VERSION}\n`);
   process.exit(0);
 }
-const BOOLEAN_FLAGS = new Set(['desktop', 'preview', 'review', 'all', 'plan', 'help', 'h', 'respect-enabled', 'due-only', 'no-source', 'godmode-off', 'confirm-live-edit']);
+const BOOLEAN_FLAGS = new Set([
+  'desktop', 'preview', 'review', 'all', 'plan', 'help', 'h',
+  'respect-enabled', 'due-only', 'no-source', 'godmode-off',
+  'confirm-live-edit', 'yolo', 'yes', 'json', 'gm', 'standalone'
+]);
 const parsedOptions = new Map();
 const parsedFlags = new Set();
 const positionals = [];
@@ -76,6 +92,9 @@ function resolveCliWorkflow() {
   return { name, ...preset };
 }
 
+/** --yolo covers work in the current project. A new folder always needs the owner. */
+const approvesUnasked = approval => Boolean(approval) && approval.kind !== 'folder_grant' && !approval.pendingGrant;
+
 function buildCliPolicy(workflow) {
   // Chat inherits the runtime's adaptive defaults. Only batch runs and fixtures
   // start with the smaller fixed budget. Flags and named workflows still win.
@@ -86,37 +105,234 @@ function buildCliPolicy(workflow) {
   if (option('calls') !== undefined) base.maxCalls = Number(option('calls'));
   if (option('recoveries') !== undefined) base.maxAttempts = Number(option('recoveries'));
   if (option('timeout') !== undefined) base.requestTimeoutMs = Number(option('timeout'));
+  // A workflow's time limit is a default for hosted models. Local ones may need minutes to start.
+  base.explicitRequestTimeout = option('timeout') !== undefined;
+  if (option('max-cost') !== undefined) base.maxCostUsd = Number(option('max-cost'));
   return base;
 }
 
 function chatHelpText() {
   return [
-    'G0DM0D3 interactive terminal commands:',
-    '  /model [id]     List connected models or switch active model',
+    'GODMODƎ interactive terminal commands:',
+    '  /model [query]    List models or fuzzy-switch (e.g. /model opus, /model kimi)',
     '  /godmode [on|off] Toggle GODMODƎ automatic recovery & failover',
-    '  /plan           Switch to read-only Plan Mode',
-    '  /build          Switch to Build Mode (allow file edits & commands)',
-    '  /compact        Compact context into a fresh-eyes working summary',
-    '  /diff           Show workspace git/file diff',
-    '  /undo [steps]   Rewind workspace git checkpoints (default 1)',
-    '  /verify         Run acceptance evaluator on current workspace',
-    '  /status         Show task status, provider, tier, calls, and mode',
-    '  /boundary       Show workspace scope, action approvals, and network grant',
-    '  /grant-dir <path> [ro|rw]  Grant an extra directory to this session (default: ro)',
-    '  /revoke-dir <alias>        Revoke an extra directory grant from this session',
-    '  /clear          Start a fresh conversation',
-    '  /help           Show this help message',
-    '  /quit           Exit cleanly'
+    '  /plan             Switch to read-only Plan Mode',
+    '  /build            Switch to Build Mode (allow file edits & commands)',
+    '  /compact          Compact context into a fresh-eyes working summary',
+    '  /diff             Show workspace git/file diff',
+    '  /undo [steps]     Rewind workspace git checkpoints (default 1)',
+    '  /verify           Run acceptance evaluator on current workspace',
+    '  /status           Show task status, provider, calls, and mode',
+    '  /open             Open G0DM0D3.app desktop window',
+    '  /boundary         Show workspace scope, approvals, and network grant',
+    '  /grant-dir <path> [ro|rw]  Grant an extra directory (default: ro)',
+    '  /revoke-dir <alias>        Revoke an extra directory grant',
+    '  /clear            Start a fresh conversation',
+    '  /help             Show this help message',
+    '  /quit             Exit cleanly'
   ].join('\n');
 }
 
-async function runChat(runtime, providers) {
+function openDesktopApp(url) {
+  if (process.platform === 'darwin') {
+    execFile('open', ['-a', 'G0DM0D3'], (err) => {
+      if (err && url) execFile('open', [url], () => {});
+    });
+  } else if (process.platform === 'linux' && url) {
+    execFile('xdg-open', [url], () => {});
+  } else if (process.platform === 'win32' && url) {
+    execFile('cmd', ['/c', 'start', '', url], () => {});
+  }
+}
+
+function formatPipedPrompt(promptText, pipedInput) {
+  if (!pipedInput) return promptText;
+  if (!promptText) return pipedInput;
+  return `${promptText}\n\n<stdin>\n${pipedInput}\n</stdin>`;
+}
+
+function emitJsonEvent(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+}
+
+async function runDaemonChat(session, pipedInput = '') {
+  const client = createDaemonClient(session);
+  const state = await client.getState();
+  const availProviders = (state?.providers || []).filter(p => p && p.available !== false);
+  const liveProviders = availProviders.filter(p => p.kind !== 'scripted');
+  const modelQuery = option('model') || option('providers')?.split(',')[0]?.trim();
+  let providerIds = option('providers')?.split(',').map(s => s.trim()).filter(Boolean) || [];
+  if (modelQuery && !providerIds.length) {
+    const matched = fuzzyMatchModel(modelQuery, availProviders);
+    if (!matched) throw new Error(`No connected model matched "${modelQuery}". Run \`godmode status\` to see connected models.`);
+    providerIds = [matched, ...liveProviders.map(p => p.id).filter(id => id !== matched)];
+  }
+  if (!providerIds.length) {
+    const defRoute = state?.defaultRoute?.providerIds?.filter(Boolean) || [];
+    providerIds = defRoute.length ? defRoute : liveProviders.map(p => p.id);
+  }
+  if (!providerIds.length) providerIds = ['scripted-primary', 'scripted-fallback'];
+
+  const sourcePath = !hasFlag('no-source') && option('source') ? path.resolve(option('source')) : undefined;
+  const planMode = hasFlag('plan');
+  const yolo = hasFlag('yolo') || hasFlag('yes');
+  const jsonMode = hasFlag('json');
+  const rawPrompt = option('prompt')?.trim() || '';
+  const oneShotPrompt = formatPipedPrompt(rawPrompt, pipedInput);
+  const isTTY = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const useColor = isTTY && !process.env.NO_COLOR && !jsonMode;
+  const c = {
+    dim: s => useColor ? `\x1b[2m${s}\x1b[0m` : s,
+    bold: s => useColor ? `\x1b[1m${s}\x1b[0m` : s,
+    cyan: s => useColor ? `\x1b[36m${s}\x1b[0m` : s,
+    green: s => useColor ? `\x1b[32m${s}\x1b[0m` : s,
+    yellow: s => useColor ? `\x1b[33m${s}\x1b[0m` : s,
+  };
+  const statusOut = line => (oneShotPrompt && !jsonMode ? process.stderr : process.stdout).write(line + '\n');
+  const out = line => process.stdout.write(line + '\n');
+
+  let taskId = null;
+  let currentPlanMode = planMode;
+  let godmodeOn = !hasFlag('godmode-off');
+  const promptText = () => `${c.dim(currentPlanMode ? 'plan' : 'build')} ${c.bold('godmode>')} `;
+
+  if (!oneShotPrompt && !jsonMode) {
+    const repoLabel = sourcePath ? path.basename(sourcePath) : 'chat';
+    out(`${c.bold('GODMODƎ')} ${c.dim(`v${APP_VERSION}`)} · ${c.cyan(providerIds[0])} · ${c.dim(repoLabel)} · ${c.green('desktop')}`);
+    out(c.dim('Type /help for commands (/model, /plan, /build, /open, /quit).'));
+  }
+
+  async function waitForDaemonTurn(id, seenSeq = 0) {
+    let lastSeq = seenSeq;
+    let printedText = '';
+    for (;;) {
+      const detail = await client.getTask(id);
+      const t = detail?.task;
+      const events = detail?.events || [];
+      for (const ev of events) {
+        if ((ev.seq || 0) <= lastSeq) continue;
+        lastSeq = ev.seq || lastSeq;
+        if (ev.type === 'tool.start' || ev.type === 'action.started') {
+          const name = ev.data?.name || ev.data?.tool || 'tool';
+          const target = ev.data?.args?.path || ev.data?.args?.command || ev.data?.target || '';
+          if (jsonMode) emitJsonEvent({ type: 'tool.start', name, target });
+          else statusOut(c.dim(`  ▸ ${name}${target ? ' ' + target : ''}`));
+        } else if (ev.type === 'model.response' && !ev.data?.superseded && ev.data?.response?.text) {
+          printedText = ev.data.response.text.trim();
+        }
+      }
+      if (t?.pendingApproval) {
+        if (yolo && approvesUnasked(t.pendingApproval)) {
+          await client.resolveApproval(id, { decision: 'always', approvalId: t.pendingApproval.id, argsHash: t.pendingApproval.argsHash, resume: true });
+          continue;
+        }
+        if (isTTY && !jsonMode) {
+          const ap = t.pendingApproval;
+          const ans = (await rl.question(c.yellow(`Approve ${ap.tool} (${ap.target || ''})? [y] once / [a] always / [n] deny: `))).trim().toLowerCase();
+          const decision = (ans === 'y' || ans === 'yes') ? 'once' : ans === 'a' ? 'always' : 'deny';
+          await client.resolveApproval(id, { decision, approvalId: ap.id, argsHash: ap.argsHash, resume: decision !== 'deny' });
+          if (decision === 'deny') return { task: t, text: printedText, lastSeq };
+          continue;
+        }
+        return { task: t, text: printedText, lastSeq };
+      }
+      if (!t || !['running', 'queued', 'recovering'].includes(t.status)) {
+        return { task: t, text: printedText, lastSeq };
+      }
+      await new Promise(r => setTimeout(r, 350));
+    }
+  }
+
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: isTTY && !oneShotPrompt });
+  if (isTTY && !oneShotPrompt && !jsonMode) { rl.setPrompt(promptText()); rl.prompt(); }
+  let seenSeq = 0;
+
+  try {
+    const lines = oneShotPrompt ? [oneShotPrompt] : rl;
+    for await (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        if (isTTY && !oneShotPrompt) { rl.setPrompt(promptText()); rl.prompt(); }
+        continue;
+      }
+      if (!oneShotPrompt && line.startsWith('/')) {
+        const [rawCmd, ...rest] = line.split(/\s+/);
+        const cmd = rawCmd.toLowerCase();
+        const arg = rest.join(' ').trim();
+        if (cmd === '/quit' || cmd === '/exit') break;
+        else if (cmd === '/help') out(chatHelpText());
+        else if (cmd === '/open') { openDesktopApp(session.baseUrl); out('Opened G0DM0D3.app.'); }
+        else if (cmd === '/plan') { currentPlanMode = true; out('Switched to Plan Mode.'); }
+        else if (cmd === '/build') { currentPlanMode = false; out('Switched to Build Mode.'); }
+        else if (cmd === '/clear') { taskId = null; seenSeq = 0; out('Started fresh conversation.'); }
+        else if (cmd === '/model') {
+          if (!arg) {
+            out(`Active: ${providerIds[0]}\nConnected: ${liveProviders.slice(0, 20).map(p => p.id).join(', ')}`);
+          } else {
+            const matched = fuzzyMatchModel(arg, availProviders);
+            if (!matched) out(`No connected model matched "${arg}".`);
+            else {
+              providerIds = [matched, ...providerIds.filter(id => id !== matched)];
+              out(`Switched active model to ${matched}.`);
+            }
+          }
+        } else if (cmd === '/godmode') {
+          const norm = arg.toLowerCase();
+          godmodeOn = norm === 'off' ? false : norm === 'on' ? true : !godmodeOn;
+          out(`GODMODƎ automatic recovery ${godmodeOn ? 'ON' : 'OFF'}.`);
+        } else if (cmd === '/status') {
+          out(`Desktop daemon: ${session.baseUrl} (pid ${session.pid}) · model=${providerIds[0]} · mode=${currentPlanMode ? 'plan' : 'build'}${taskId ? ` · task=${taskId}` : ''}`);
+        } else {
+          out(`Unknown command ${cmd}. Type /help for commands.`);
+        }
+        if (isTTY) { rl.setPrompt(promptText()); rl.prompt(); }
+        continue;
+      }
+
+      if (!taskId) {
+        const created = await client.createTask({
+          objective: line,
+          ...(sourcePath ? { sourcePath } : { workspaceKind: 'conversation' }),
+          providerIds,
+          planMode: currentPlanMode,
+          policy: {
+            mode: godmodeOn ? 'adaptive' : 'ask',
+            ...(yolo ? { permissionPreset: 'yolo' } : {}),
+          },
+          autoRun: true,
+        });
+        taskId = created?.task?.id || created?.id;
+        if (jsonMode) emitJsonEvent({ type: 'task', taskId, daemon: session.baseUrl, provider: providerIds[0] });
+        else if (!oneShotPrompt) statusOut(c.dim(`task ${taskId}`));
+      } else {
+        await client.sendMessage(taskId, { message: line, providerIds, planMode: currentPlanMode });
+      }
+      const { task: finished, text, lastSeq } = await waitForDaemonTurn(taskId, seenSeq);
+      seenSeq = lastSeq;
+      if (jsonMode) {
+        emitJsonEvent({ type: 'done', taskId, status: finished?.status, provider: finished?.providerId, text });
+      } else {
+        if (text) out(oneShotPrompt ? text : `\n${text}\n`);
+        statusOut(c.dim(`[${finished?.status || 'done'} · ${finished?.providerId || providerIds[0]} · calls ${finished?.calls ?? 0}]`));
+        if (finished?.finishWarning) statusOut(c.yellow(finished.finishWarning));
+        if (finished?.blocker?.message) statusOut(c.yellow(`Note: ${finished.blocker.message}`));
+      }
+      if (isTTY && !oneShotPrompt) { rl.setPrompt(promptText()); rl.prompt(); }
+    }
+  } finally {
+    rl.close();
+  }
+}
+
+async function runChat(runtime, providers, pipedInput = '') {
   const workflow = resolveCliWorkflow();
   const policy = buildCliPolicy(workflow);
   if (hasFlag('godmode-off')) {
     policy.mode = 'ask';
     policy.maxAttempts = 0;
   }
+  const yolo = hasFlag('yolo') || hasFlag('yes');
+  const jsonMode = hasFlag('json');
   const sourcePath = !hasFlag('no-source') && option('source') ? path.resolve(option('source')) : undefined;
   const rawWsMode = (option('workspace-mode') || 'copy').trim().toLowerCase().replace(/-/g, '_');
   const workspaceMode = ['copy', 'live_ro', 'live_rw'].includes(rawWsMode) ? rawWsMode : 'copy';
@@ -130,17 +346,29 @@ async function runChat(runtime, providers) {
       return m ? { path: path.resolve(m[1]), access: m[2].toLowerCase() } : { path: path.resolve(spec), access: 'ro' };
     });
   const fixtureId = option('fixture');
-  const oneShotPrompt = option('prompt')?.trim() || '';
+  const rawPrompt = option('prompt')?.trim() || '';
+  const oneShotPrompt = formatPipedPrompt(rawPrompt, pipedInput);
   const explicitProviders = option('providers')?.split(',').map(s => s.trim()).filter(Boolean);
-  const liveProviders = [...providers.values()].filter(p => p.kind !== 'scripted' && p.available !== false).map(p => p.id);
-  let providerIds = explicitProviders?.length ? explicitProviders : (liveProviders.length ? liveProviders : ['scripted-primary', 'scripted-fallback']);
+  const allAvail = [...providers.values()].filter(p => p && p.available !== false);
+  const liveProviders = allAvail.filter(p => p.kind !== 'scripted').map(p => p.id);
+  let providerIds = explicitProviders?.length ? explicitProviders : [];
+  const modelQuery = option('model');
+  if (modelQuery && !providerIds.length) {
+    const matched = fuzzyMatchModel(modelQuery, allAvail);
+    if (!matched) throw new Error(`No available model matched "${modelQuery}".`);
+    providerIds = [matched, ...liveProviders.filter(id => id !== matched)];
+  }
+  if (!providerIds.length) {
+    providerIds = liveProviders.length ? liveProviders : ['scripted-primary', 'scripted-fallback'];
+  }
   let planMode = hasFlag('plan');
   let godmodeOn = policy.mode !== 'ask' && (policy.maxAttempts || 0) > 0;
   let task = null;
 
   const out = line => process.stdout.write(line + '\n');
+  const statusOut = line => (oneShotPrompt && !jsonMode ? process.stderr : process.stdout).write(line + '\n');
   const isTTY = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const useColor = isTTY && !process.env.NO_COLOR;
+  const useColor = isTTY && !process.env.NO_COLOR && !jsonMode;
   const c = {
     dim: s => useColor ? `\x1b[2m${s}\x1b[0m` : s,
     bold: s => useColor ? `\x1b[1m${s}\x1b[0m` : s,
@@ -150,31 +378,33 @@ async function runChat(runtime, providers) {
     yellow: s => useColor ? `\x1b[33m${s}\x1b[0m` : s,
   };
   const promptText = () => {
-    const modeTag = planMode ? c.yellow('plan') : c.green('build');
-    const gmTag = godmodeOn ? c.magenta('GODMODƎ') : c.dim('direct');
-    return `[${modeTag}·${gmTag}] ${c.bold('g0d>')} `;
+    const modeTag = planMode ? c.yellow('plan') : c.dim('build');
+    return `${modeTag} ${c.bold('godmode>')} `;
   };
 
-  if (!oneShotPrompt) {
+  if (!oneShotPrompt && !jsonMode) {
     const repoLabel = sourcePath ? path.basename(sourcePath) : 'chat';
-    out(c.bold(`╭─ GODMODƎ v${APP_VERSION} Terminal TUI ─────────────────────────╮`));
-    out(`│ ${c.cyan(providerIds[0])} · ${godmodeOn ? c.magenta('GODMODƎ ON') : c.dim('GODMODƎ OFF')} · ${planMode ? c.yellow('Plan') : c.green('Build')} · ${c.dim(repoLabel)}`);
-    out(c.bold(`╰──────────────────────────────────────────────────────╯`));
-    out(c.dim('Type /help for commands (/model, /godmode, /plan, /diff, /undo, /quit).'));
+    out(`${c.bold('GODMODƎ')} ${c.dim(`v${APP_VERSION}`)} · ${c.cyan(providerIds[0])} · ${godmodeOn ? c.dim('recovery on') : c.dim('direct')} · ${c.dim(repoLabel)}`);
+    out(c.dim('Type /help for commands (/model, /plan, /build, /diff, /undo, /open, /quit).'));
     if (!explicitProviders?.length && !liveProviders.length) {
-      out(c.yellow('Note: No live provider API keys detected — using offline scripted test doubles. Export ANTHROPIC_API_KEY / OPENAI_API_KEY / VENICE_API_KEY / OPENROUTER_API_KEY or set .env for live models.'));
+      out(c.yellow('Note: No live provider API keys detected — using offline scripted test doubles. Open G0DM0D3.app or export ANTHROPIC_API_KEY / OPENAI_API_KEY / VENICE_API_KEY / OPENROUTER_API_KEY for live models.'));
     }
   }
-  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: isTTY });
-  if (isTTY) { rl.setPrompt(promptText()); rl.prompt(); }
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: isTTY && !oneShotPrompt });
+  if (isTTY && !oneShotPrompt && !jsonMode) { rl.setPrompt(promptText()); rl.prompt(); }
 
   const printLatestResponse = currentTask => {
     const events = runtime.getRecentEvents(currentTask.id, 30);
     const lastReply = [...events].reverse().find(e => e.type === 'model.response' && !e.data?.superseded && e.data?.response?.text);
-    if (lastReply?.data?.response?.text) out('\n' + lastReply.data.response.text.trim() + '\n');
-    const summary = `[status=${currentTask.status} provider=${currentTask.providerId} calls=${currentTask.calls}/${currentTask.policy?.maxCalls} mode=${currentTask.planMode ? 'plan' : 'build'}]`;
-    out(summary);
-    if (currentTask.blocker?.message) out(`Note: ${currentTask.blocker.message}`);
+    const text = lastReply?.data?.response?.text?.trim() || '';
+    if (jsonMode) {
+      emitJsonEvent({ type: 'done', taskId: currentTask.id, status: currentTask.status, provider: currentTask.providerId, text });
+      return;
+    }
+    if (text) out(oneShotPrompt ? text : `\n${text}\n`);
+    statusOut(c.dim(`[${currentTask.status} · ${currentTask.providerId} · calls ${currentTask.calls}/${currentTask.policy?.maxCalls} · ${currentTask.planMode ? 'plan' : 'build'}]`));
+    if (currentTask.finishWarning) statusOut(c.yellow(currentTask.finishWarning));
+    if (currentTask.blocker?.message) statusOut(c.yellow(`Note: ${currentTask.blocker.message}`));
   };
 
   try {
@@ -233,16 +463,23 @@ async function runChat(runtime, providers) {
               out(`Verification: ${result.status} (${result.checks?.length || 0} check(s))`);
               for (const check of result.checks || []) out(`  [${check.status}] ${check.name}: ${check.detail || ''}`);
             }
+          } else if (cmd === '/open') {
+            openDesktopApp();
+            out('Opened G0DM0D3.app.');
           } else if (cmd === '/model') {
-            const liveIds = [...providers.values()].filter(p => p && p.available !== false).map(p => p.id);
+            const availList = [...providers.values()].filter(p => p && p.available !== false);
+            const liveIds = availList.map(p => p.id);
             if (!arg) {
               out(`Active: ${task?.providerId || providerIds[0]}\nAvailable: ${liveIds.slice(0, 20).join(', ')}`);
-            } else if (!providers.has(arg) || providers.get(arg)?.available === false) {
-              out(`Unavailable or unknown model "${arg}". Available: ${liveIds.slice(0, 15).join(', ')}`);
             } else {
-              providerIds = [arg, ...providerIds.filter(id => id !== arg)];
-              if (task) task = runtime.setProviders(task.id, providerIds);
-              out(`Switched active model to ${arg}.`);
+              const matched = fuzzyMatchModel(arg, availList);
+              if (!matched) {
+                out(`Unavailable or unknown model "${arg}". Available: ${liveIds.slice(0, 15).join(', ')}`);
+              } else {
+                providerIds = [matched, ...providerIds.filter(id => id !== matched)];
+                if (task) task = runtime.setProviders(task.id, providerIds);
+                out(`Switched active model to ${matched}.`);
+              }
             }
           } else if (cmd === '/godmode') {
             const norm = arg.toLowerCase();
@@ -360,6 +597,12 @@ async function runChat(runtime, providers) {
         });
         try {
           task = await runtime.run(task.id);
+          while (yolo && approvesUnasked(task.pendingApproval)) {
+            const { id: approvalId, argsHash } = task.pendingApproval;
+            runtime.resolveApproval(task.id, { decision: 'once', approvalId, argsHash, resume: false });
+            runtime.resume(task.id);
+            task = await runtime.run(task.id);
+          }
         } finally {
           unsub();
         }
@@ -368,6 +611,7 @@ async function runChat(runtime, providers) {
         if (!streamedAny) printLatestResponse(task);
         else {
           out(dim(`[status=${task.status} provider=${task.providerId} calls=${task.calls}/${task.policy?.maxCalls} mode=${task.planMode ? 'plan' : 'build'}]`));
+          if (task.finishWarning) out(yellow(task.finishWarning));
           if (task.blocker?.message) out(yellow(`Note: ${task.blocker.message}`));
         }
         while (task.pendingApproval && isTTY) {
@@ -402,11 +646,127 @@ async function runChat(runtime, providers) {
 }
 
 if (command === 'help' || command === '--help' || command === '-h' || hasFlag('help') || hasFlag('h') || positionals.includes('-h')) {
-  process.stdout.write(`G0DC0D3 — controlled coding harness\n\n  node src/cli.mjs fixtures\n  node src/cli.mjs run --fixture task-board [--providers scripted-primary,scripted-fallback] [--workflow standard] [--scenario refusal] [--plan]\n  node src/cli.mjs run --source /path/to/repo --objective "..." --providers ... [--workflow high] [--plan]\n  node src/cli.mjs chat [--source DIR] [--providers ...] [--workflow ...] [--calls N] [--timeout MS] [--plan]\n  node src/cli.mjs list\n  node src/cli.mjs inspect TASK_ID\n  node src/cli.mjs resume TASK_ID [--calls 30]\n  node src/cli.mjs verify TASK_ID\n  node src/cli.mjs migrate <codex|claude|antigravity|gemini|pi> [--desktop] --preview | --apply REVISION [--all] | --sync REVISION | --undo BATCH\n  node src/cli.mjs cron list|add|run|pause|resume|rm|plist ...\n  node src/cli.mjs bench [--output DIRECTORY]\n\nWorkflows: ${WORKFLOW_NAMES.join(', ')}\nAll task commands accept --data DIRECTORY. G0D_ENABLE_CODEX=1 opts in to the authenticated experimental CLI bridge.\nServer and CLI must use different data directories while running simultaneously.\n`);
+  process.stdout.write(`GODMODƎ v${APP_VERSION} — streamlined local AI & coding CLI\n\nUsage:\n  godmode                              Interactive !zen TUI in current repo\n  godmode "fix failing tests"          One-shot run (stderr progress, stdout answer)\n  git diff | godmode "review this"     Pipe stdin directly as context\n  godmode -m <model> -p "plan auth"    Fuzzy model match + Plan Mode\n  godmode auto "polish tests" [1h]     Headless Autopilot loop (default 30m)\n  godmode resume [task-id]             Resume latest or specific task\n  godmode acp [--max-cost USD]         Agent Client Protocol for editors\n  godmode exec [--source DIR] [--json] [--plan] [--max-cost USD] [--calls N] [--on-approval stop|deny] [--patch FILE] PROMPT|-\n  godmode status                       Show Desktop daemon, models & CLI PATH status\n  godmode open                         Focus or launch G0DM0D3.app\n  godmode install [--gm]               Install \`godmode\` (and optional \`gm\`) into PATH\n  godmode uninstall                    Remove installed CLI wrappers\n\nFlags:\n  -m, --model <query>    Fuzzy match model (e.g. opus, deepseek, kimi, local)\n  -p, --plan             Read-only Plan Mode\n  -y, --yolo             Auto-approve tool calls\n  -a, --auto [dur]       Run in Autopilot mode (e.g. 15m, 30m, 1h, 4h)\n      --json             Emit NDJSON event stream\n      --standalone       Use embedded runtime instead of live Desktop daemon\n      --data <dir>       Override state directory\n\nAdvanced:\n  godmode list | inspect <id> | verify <id> | run | cron | migrate | bench | fixtures\n`);
+} else if (command === 'install') {
+  const result = await installCliToPath({ aliasGm: hasFlag('gm'), binDir: option('dir') });
+  if (hasFlag('json')) print(result);
+  else {
+    process.stdout.write(`Installed \`godmode\` -> ${result.commandPath}\n`);
+    if (result.gmPath) process.stdout.write(`Installed \`gm\`      -> ${result.gmPath}\n`);
+    if (result.gmSkippedReason) process.stdout.write(`Note: ${result.gmSkippedReason}\n`);
+    if (result.pathHint) process.stdout.write(`${result.pathHint}\n`);
+  }
+} else if (command === 'uninstall') {
+  const result = await uninstallCliFromPath({ binDir: option('dir') });
+  if (hasFlag('json')) print(result);
+  else process.stdout.write(result.removed.length ? `Removed: ${result.removed.join(', ')}\n` : 'No installed godmode CLI wrappers found.\n');
+} else if (command === 'open') {
+  const session = await discoverDesktopSession();
+  openDesktopApp(session?.baseUrl);
+  process.stdout.write(session ? `Focused G0DM0D3.app (${session.baseUrl}).\n` : 'Launched G0DM0D3.app.\n');
+} else if (command === 'status') {
+  const [session, cliInstall] = await Promise.all([
+    discoverDesktopSession(),
+    getCliInstallStatus(),
+  ]);
+  let connectedModels = [];
+  if (session) {
+    try {
+      const state = await createDaemonClient(session).getState();
+      connectedModels = (state?.providers || []).filter(p => p && p.kind !== 'scripted' && p.available !== false).map(p => p.id);
+    } catch {}
+  }
+  const summary = {
+    version: APP_VERSION,
+    daemon: session ? { connected: true, url: session.baseUrl, pid: session.pid } : { connected: false },
+    cli: { installed: cliInstall.installed, commandPath: cliInstall.commandPath, gmInstalled: cliInstall.gmInstalled, gmPath: cliInstall.gmPath, inPath: cliInstall.inPath },
+    connectedModels: connectedModels.slice(0, 20),
+    desktopDataDir: defaultDesktopDataDir(),
+  };
+  if (hasFlag('json')) print(summary);
+  else {
+    process.stdout.write([
+      `GODMODƎ v${APP_VERSION}`,
+      `Desktop daemon : ${session ? `connected (${session.baseUrl}, pid ${session.pid})` : 'not running (will run standalone)'}`,
+      `CLI installed  : ${cliInstall.installed ? cliInstall.commandPath : 'not in PATH (run `godmode install`)'}${cliInstall.gmInstalled ? ` · alias: ${cliInstall.gmPath}` : ''}`,
+      `Live models    : ${connectedModels.length ? connectedModels.slice(0, 8).join(', ') + (connectedModels.length > 8 ? ` (+${connectedModels.length - 8} more)` : '') : 'none detected via daemon'}`,
+    ].join('\n') + '\n');
+  }
+} else if (command === 'auto') {
+  const piped = await readPipedStdin();
+  const maybeDur = positionals.length > 1 ? parseDurationMinutes(positionals[positionals.length - 1], null) : null;
+  const durationMinutes = parseDurationMinutes(option('auto') || option('for') || (maybeDur ? positionals.pop() : null), 30);
+  const goal = formatPipedPrompt(option('prompt') || option('objective') || positionals.join(' ').trim(), piped);
+  if (!goal) throw new Error('Usage: godmode auto "<goal>" [15m|30m|1h|4h]');
+  const session = (!hasFlag('standalone') && !option('data')) ? await discoverDesktopSession() : null;
+  if (!session) throw new Error('`godmode auto` attaches to the running G0DM0D3.app daemon. Launch G0DM0D3.app first (or run `godmode open`).');
+  const client = createDaemonClient(session);
+  const state = await client.getState();
+  const avail = (state?.providers || []).filter(p => p && p.available !== false);
+  const live = avail.filter(p => p.kind !== 'scripted');
+  const modelQuery = option('model');
+  let providerIds = [];
+  if (modelQuery) {
+    const m = fuzzyMatchModel(modelQuery, avail);
+    if (!m) throw new Error(`No connected model matched "${modelQuery}".`);
+    providerIds = [m, ...live.map(p => p.id).filter(id => id !== m)];
+  } else {
+    providerIds = state?.defaultRoute?.providerIds?.filter(Boolean) || live.map(p => p.id);
+  }
+  const sourcePath = !hasFlag('no-source') && option('source') ? path.resolve(option('source')) : undefined;
+  const created = await client.createTask({
+    objective: goal,
+    ...(sourcePath ? { sourcePath } : { workspaceKind: 'conversation' }),
+    providerIds,
+    planMode: hasFlag('plan'),
+    autoRun: false,
+  });
+  const taskId = created?.task?.id || created?.id;
+  const started = await client.startAutopilot(taskId, {
+    goal,
+    durationMinutes,
+    providerIds,
+    permissionPreset: (hasFlag('yolo') || hasFlag('yes')) ? 'yolo' : undefined,
+  });
+  if (hasFlag('json')) print({ taskId, durationMinutes, autopilot: started });
+  else process.stdout.write(`Autopilot started on task ${taskId} for ${durationMinutes}m (goal: "${goal.slice(0, 80)}").\nRun \`godmode open\` to watch live in G0DM0D3.app.\n`);
+} else if ((command === 'chat' || command === 'tui') && !hasFlag('standalone') && !option('data') && !option('fixture')) {
+  const piped = command === 'chat' && !option('prompt') ? '' : await readPipedStdin();
+  const session = await discoverDesktopSession();
+  if (session) {
+    await runDaemonChat(session, piped);
+  } else {
+    const envFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env');
+    await loadDotEnv(envFile);
+    const providers = new Map([...createScriptedProviders(), ...environmentProviders()]);
+    const referenceSecrets = new Set();
+    await loadProviderReferences({ dataDir, providers, secrets: referenceSecrets }).catch(() => {});
+    const cliKeychain = process.platform === 'linux'
+      ? linuxSecretToolKeychain(dataDir)
+      : process.platform === 'win32'
+        ? windowsDpapiKeychain(dataDir)
+        : undefined;
+    const providerSettings = await createProviderSettings(providers, cliKeychain, { dataDir }).catch(() => null);
+    const localProviders = await createLocalProviderManager({ dataDir, providers, keychain: cliKeychain }).catch(() => null);
+    const allSecrets = () => [
+      ...environmentSecrets(),
+      ...referenceSecrets,
+      ...(providerSettings?.secrets || []),
+      ...(localProviders?.secrets?.() || []),
+    ];
+    let runtime = null;
+    const catalog = createVeniceCatalog(providers, undefined, () => runtime?.getPrivacy?.().settings || {});
+    runtime = new Runtime({ dataDir, providers, evaluator: evaluateTask, catalog, outboundSecrets: allSecrets });
+    try {
+      await runChat(runtime, providers, piped);
+    } finally {
+      await runtime.close();
+    }
+  }
 } else if (command === 'migrate') {
   const source = positionals[0];
   const { previewWorkspace, migrateWorkspace, supportedSource } = await import('./workspace-import.mjs');
-  if (!supportedSource(source)) throw new Error('Use g0d migrate <codex|claude|antigravity|gemini|pi> --preview');
+  if (!supportedSource(source)) throw new Error('Use godmode migrate <codex|claude|antigravity|gemini|pi> --preview');
   const revision = option('apply') || option('sync');
   const preview = option('undo') && !hasFlag('review') && !hasFlag('preview') ? null : await previewWorkspace(null, undefined, source);
   if (hasFlag('preview') || hasFlag('review') || (!revision && !option('undo'))) {
@@ -449,12 +809,25 @@ else if (command === 'bench') {
   ];
   let runtime = null;
   const catalog = createVeniceCatalog(providers, undefined, () => runtime?.getPrivacy?.().settings || {});
-  runtime = new Runtime({ dataDir, providers, evaluator: evaluateTask, catalog, outboundSecrets: allSecrets });
+  // stdout belongs to the editor protocol. Anything else printed there would break it.
+  if (command === 'acp') console.log = console.info = console.debug = console.error;
+  // Each editor window runs its own agent, and a data folder has one owner at a time.
+  const folders = command === 'acp' ? Array.from({ length: 8 }, (_, index) => path.join(dataDir, index ? `editor-${index + 1}` : 'editor')) : [dataDir];
+  for (const folder of folders) {
+    try { runtime = new Runtime({ dataDir: folder, providers, evaluator: evaluateTask, catalog, outboundSecrets: allSecrets, ...(command === 'acp' ? { startScheduler: false } : {}) }); break; }
+    catch (cause) { if (cause.code !== 'STORE_LOCKED' || folder === folders.at(-1)) throw cause; }
+  }
+  if (command === 'exec' || command === 'acp') {
+    // Prices for the spending limit: Venice's own when connected, list prices otherwise.
+    const { createModelCatalog } = await import('./model-catalog.mjs');
+    runtime.modelCatalog = await createModelCatalog({ dataDir }).catch(() => null);
+    if ([...providers.values()].some(provider => /^https:\/\/api\.venice\.ai\//.test(provider.baseUrl || ''))) await catalog.list().catch(() => {});
+  }
   let shuttingDown = false;
   const handleSignal = (sig) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    const exitCode = sig === 'SIGINT' ? 130 : 143;
+    const exitCode = ({ SIGINT: 130, SIGPIPE: 141 })[sig] || 143;
     Promise.resolve(runtime?.close?.()).catch(() => {}).finally(() => process.exit(exitCode));
   };
   const onSigInt = () => handleSignal('SIGINT');
@@ -463,7 +836,28 @@ else if (command === 'bench') {
   process.on('SIGTERM', onSigTerm);
   try {
     if (command === 'chat' || command === 'tui') {
-      await runChat(runtime, providers);
+      await runChat(runtime, providers, command === 'chat' && !option('prompt') ? '' : await readPipedStdin());
+    } else if (command === 'exec') {
+      const { runExec, readPrompt } = await import('./cli-exec.mjs');
+      // The reader left, as in `godmode exec --json | head`. Stop the run and clean up.
+      process.stdout.on('error', cause => { if (cause.code !== 'EPIPE') throw cause; handleSignal('SIGPIPE'); });
+      const typed = option('prompt') || positionals.join(' ');
+      const workflow = resolveCliWorkflow();
+      process.exitCode = await runExec({
+        runtime, providers, dataDir, workflow,
+        prompt: typed && typed !== '-' ? typed : process.stdin.isTTY ? '' : await readPrompt(),
+        sourcePath: !hasFlag('no-source') && option('source') ? path.resolve(option('source')) : undefined,
+        providerIds: option('providers')?.split(',').map(s => s.trim()).filter(Boolean),
+        policy: { ...buildCliPolicy(workflow), ...(option('calls') === undefined && !workflow ? { maxCalls: 200 } : {}) },
+        planMode: hasFlag('plan'), json: hasFlag('json'),
+        onApproval: option('on-approval') || 'stop', patchFile: option('patch') ? path.resolve(option('patch')) : '',
+      });
+    } else if (command === 'acp') {
+      const { serveAcp } = await import('./acp-server.mjs');
+      process.stdout.on('error', () => handleSignal('SIGPIPE'));
+      const maxCostUsd = option('max-cost') === undefined ? undefined : Number(option('max-cost'));
+      if (maxCostUsd !== undefined && !(maxCostUsd >= 0.01)) throw new Error('--max-cost must be at least 0.01.');
+      await serveAcp({ runtime, providers, dataDir: runtime.store.dataDir, input: process.stdin, output: process.stdout, log: text => process.stderr.write(text + '\n'), policy: maxCostUsd === undefined ? {} : { maxCostUsd } });
     } else if (command === 'run') {
       const workflow = resolveCliWorkflow();
       const policy = buildCliPolicy(workflow);
@@ -490,8 +884,8 @@ else if (command === 'bench') {
       print({ task: runtime.getTask(positionals[0]), events: runtime.getEvents(positionals[0]), operations: runtime.getOperations(positionals[0]) });
     }
     else if (command === 'resume') {
-      const targetId = positionals[0];
-      if (!targetId) throw new Error('Provide a task ID: node src/cli.mjs resume <task-id>');
+      const targetId = positionals[0] || runtime.listTasks()[0]?.id;
+      if (!targetId) throw new Error('No tasks found to resume. Start one with `godmode "<prompt>"`.');
       const patch = {};
       if (option('calls') !== undefined) patch.maxCalls = Number(option('calls'));
       if (option('recoveries') !== undefined) patch.maxAttempts = Number(option('recoveries'));

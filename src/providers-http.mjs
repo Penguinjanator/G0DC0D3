@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { StringDecoder } from 'node:string_decoder';
 import { appendThinking, createThinkTagSplitter, formatThinking, splitInlineThinkTags } from './provider-thinking.mjs';
 import { hasIncompatibleSamplingParams, hasOptionalSamplingParams, sanitizeDefaultParameters, sanitizeSamplingParams, stripOptionalSamplingParams } from './provider-sampling.mjs';
@@ -15,7 +16,9 @@ import { STRICT_DEFAULT_PRESET } from './permissions.mjs';
 import { resolveCatalogEntry } from './model-catalog.mjs';
 import { classifyProviderFailure } from './outcomes.mjs';
 import { cycleGuidance, compilePrompt, compileInstructions, compileInstructionBlocks, compileTaskContext, formatCompactTurnContext, formatPersistentMemoryBlock, formatUnifiedContextBlock, extractProjectGuidance, buildToolPlaybook, effortInstructions, PROMPT_VERSION, PERSONAS, resolvePersona } from './prompts.mjs';
-import { buildNativeReplay } from './native-replay.mjs';
+import { buildNativeReplay, rememberOpening } from './native-replay.mjs';
+import { findTextToolCalls, typeTextArguments } from './text-tool-calls.mjs';
+import { familiarArguments, familiarCall } from './familiar-tools.mjs';
 import { retainFollowupsForContext } from './context-builder.mjs';
 import { applyMessageInjections, buildCatalogSystemPrompt, stitchPrefillIntoText } from './prompt-transparency.mjs';
 import { detectRefusal, isSafetyBlockError } from './routing.mjs';
@@ -121,17 +124,23 @@ export function parseToolArgsJson(raw) {
   return JSON.parse(noTrailingComma);
 }
 
-function normalizeCalls(calls, aliases, tools = canonicalTools) {
+// With `keepUnknown`, a call to a tool that does not exist is passed on so the
+// model is told so and can choose again. It is never run.
+function normalizeCalls(calls, aliases, tools = canonicalTools, { keepUnknown = false } = {}) {
   assertToolCallBatch(calls);
   const seen = new Set();
   return calls.map((call) => {
     if (!call || typeof call !== 'object') throw Object.assign(new Error('Invalid tool call'), { code: 'tool_protocol' });
-    const name=aliases.reverse.get(call.name)||call.name;
-    if (!tools.some(t=>t.name===name)) throw Object.assign(new Error(`Unknown or unadvertised tool ${call.name}`),{code:'tool_protocol'});
+    let name=aliases.reverse.get(call.name)||call.name;
+    const missing=!tools.some(t=>t.name===name);
+    const familiar=missing?familiarCall(name,tools):null;
+    if (familiar) name=familiar;
+    else if (missing&&!(keepUnknown&&/^[\w.-]{1,64}$/.test(String(name)))) throw Object.assign(new Error(`Unknown or unadvertised tool ${call.name}`),{code:'tool_protocol'});
     let args;
     try { args=typeof call.arguments==='string'?parseToolArgsJson(call.arguments):(call.arguments??call.args??{}); }
     catch { throw Object.assign(new Error('Tool arguments must be valid JSON'), { code: 'tool_protocol' }); }
     if (!args || typeof args!=='object' || Array.isArray(args)) throw Object.assign(new Error('Tool arguments must be an object'),{code:'tool_protocol'});
+    args=familiarArguments(args,tools.find(t=>t.name===name)?.parameters);
     const id=call.id||randomUUID();
     if(typeof id!=='string'||id.length>200||seen.has(id))throw Object.assign(new Error('Tool call identifiers must be unique strings of at most 200 characters'),{code:'tool_protocol'});
     seen.add(id);
@@ -146,6 +155,7 @@ function normalizeCalls(calls, aliases, tools = canonicalTools) {
       id,
       name,
       args,
+      ...(missing && !familiar ? { unknown: true } : {}),
       ...(extraContent ? { extra_content: extraContent } : {}),
       ...(thoughtSignature ? { thoughtSignature } : {}),
     };
@@ -173,41 +183,34 @@ function sanitizeSchemaForGemini(schema) {
   return out;
 }
 
-/**
- * Fallback parser for small local models (e.g. Qwen2.5-Coder, Llama 3.1, Hermes on Ollama)
- * that emit tool calls as `<tool_call>{...}</tool_call>` or standalone JSON envelopes in text
- * instead of structured OpenAI `tool_calls`. Strictly validated against advertised tools.
- */
-export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
-  if (typeof text !== 'string' || !text.trim() || !Array.isArray(tools) || !tools.length) return [];
-  const rawEntries = [];
-  // Scan left-to-right so markdown fenced blocks outside tool tags are ignored while backticks inside <tool_call> JSON payloads are preserved.
-  const scanRegex = /(```[\s\S]*?```)|<(?:tool_call|function_call)\s*>([\s\S]*?)<\/(?:tool_call|function_call)\s*>/gi;
-  for (const match of text.matchAll(scanRegex)) {
-    if (match[1]) continue;
-    const inner = match[2]?.trim();
-    if (!inner) continue;
-    try {
-      const parsed = JSON.parse(inner);
-      if (Array.isArray(parsed)) rawEntries.push(...parsed);
-      else if (parsed && typeof parsed === 'object') rawEntries.push(parsed);
-    } catch {}
+const codeFence = /(?<fence>`{3,}|~{3,})[\s\S]*?(?:\k<fence>|$)/g;
+function* outsideCodeFences(text, pattern) {
+  const scanner = new RegExp(pattern.source + '|' + codeFence.source, pattern.flags);
+  for (const match of text.matchAll(scanner)) {
+    if (!match.groups?.fence) yield match;
   }
-  if (!rawEntries.length) {
-    // Also handle a single standalone JSON or ```json fenced tool-call object matching an advertised tool name
-    const trimmed = text.trim();
-    const fence = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
-    const candidate = fence ? fence[1].trim() : trimmed;
-    if (candidate.startsWith('{') && candidate.endsWith('}')) {
-      try {
-        const parsed = JSON.parse(candidate);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.name === 'string') {
-          const resolved = aliases?.reverse?.get(parsed.name) || parsed.name;
-          if (tools.some(t => t.name === resolved) && (parsed.arguments !== undefined || parsed.parameters !== undefined || parsed.args !== undefined)) {
-            rawEntries.push(parsed);
-          }
-        }
-      } catch {}
+}
+
+/**
+ * Fallback parser for local and hosted models (Qwen2.5/Qwen3-Coder, GLM, Mistral, DeepSeek, Kimi,
+ * Llama, Hermes) that emit tool calls in text formats instead of structured OpenAI `tool_calls`.
+ * Strictly validated against advertised tools via normalizeCalls().
+ */
+export function extractTextToolCalls(text, aliases, tools = canonicalTools, { trailing = false } = {}) {
+  if (typeof text !== 'string' || !text.trim() || !Array.isArray(tools) || !tools.length) return [];
+  const rawEntries = findTextToolCalls(text, { parse: parseToolArgsJson, trailing });
+  // DeepSeek DSML XML: <｜DSML｜invoke name="..."><｜DSML｜parameter name="...">...</｜DSML｜parameter></｜DSML｜invoke>
+  if (!rawEntries.length && text.includes('DSML')) {
+    const dsmlRe = /<[｜|]DSML[｜|]invoke\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]invoke\s*>/gi;
+    for (const m of outsideCodeFences(text, dsmlRe)) {
+      const name = m[1]?.trim();
+      if (!name) continue;
+      const args = {};
+      for (const pm of m[2].matchAll(/<[｜|]DSML[｜|]parameter\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]parameter\s*>/gi)) {
+        const k = pm[1]?.trim();
+        if (k) args[k] = pm[2].replace(/^\r?\n|\r?\n$/g, '');
+      }
+      rawEntries.push({ name, arguments: args, strings: true });
     }
   }
   if (!rawEntries.length) return [];
@@ -216,7 +219,9 @@ export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
     .map(item => ({
       id: typeof item.id === 'string' && item.id ? item.id : `txt_tc_${randomUUID()}`,
       name: item.name,
-      arguments: item.arguments ?? item.parameters ?? item.args ?? {},
+      // XML forms carry every value as text. The tool's schema decides its type, never its look.
+      arguments: item.strings ? typeTextArguments(item.arguments, tools.find(tool => tool.name === (aliases?.reverse?.get(item.name) || familiarCall(item.name, tools) || item.name))?.parameters)
+        : item.arguments ?? item.parameters ?? item.args ?? {},
     }));
   if (!shaped.length) return [];
   try {
@@ -225,6 +230,32 @@ export function extractTextToolCalls(text, aliases, tools = canonicalTools) {
     if (error?.code === 'TOOL_BATCH_LIMIT') throw error;
     return [];
   }
+}
+
+const TOOLS_UNSUPPORTED_RE = /(?:does not support tools|not support tool|tools? (?:are |is )?not supported|function calling is not supported|tool_use is not supported|unknown field[^.\n]*tools)/i;
+
+export function buildPlainTextToolInstruction(tools, aliases) {
+  if (!Array.isArray(tools) || !tools.length) return '';
+  const specs = tools.map(t => {
+    const wireName = aliases?.forward?.get(t.name) || t.name;
+    const req = Array.isArray(t.parameters?.required) && t.parameters.required.length ? ` required=[${t.parameters.required.join(',')}]` : '';
+    const props = t.parameters?.properties ? Object.keys(t.parameters.properties).join(',') : '';
+    return `- ${wireName}(${props})${req}: ${String(t.description || '').slice(0, 140)}`;
+  }).join('\n');
+  return `Native tool calling is unavailable on this model. When you need a tool, emit one or more blocks using EXACTLY:\n<tool_call>{"name":"<tool_name>","arguments":{...}}</tool_call>\nUse only these tools:\n${specs}`;
+}
+
+function injectPlainTextToolPrompt(messages, tools, aliases) {
+  const note = buildPlainTextToolInstruction(tools, aliases);
+  if (!note || !Array.isArray(messages)) return messages;
+  const next = messages.map(m => ({ ...m }));
+  const sysIdx = next.findIndex(m => m.role === 'system');
+  if (sysIdx >= 0 && typeof next[sysIdx].content === 'string') {
+    next[sysIdx].content = `${next[sysIdx].content}\n\n${note}`;
+  } else {
+    next.unshift({ role: 'system', content: note });
+  }
+  return next;
 }
 
 // Some local servers expose Harmony's raw channels as content instead of
@@ -877,6 +908,10 @@ export function stitchContinuation(prev, next) {
   return a + b;
 }
 
+export function getHttpProviderCredential(provider) {
+  return (provider && httpCredentials.get(provider)) || '';
+}
+
 export class HttpProvider {
   constructor({id,label,protocol='openai-chat',baseUrl,model,apiKeyEnv,credential,headers={},timeoutMs=60000,maxOutputTokens=5000,maxOutputTokensCeiling,contextWindow=null,tier,allowPrivateHttp=false,defaultParameters=null,inferenceStack=null,remoteInference=false}) {
     if(!['openai-chat','openai-responses','anthropic'].includes(protocol))throw new Error('Unsupported provider protocol');
@@ -1309,12 +1344,12 @@ export class HttpProvider {
     }
     if (res.status === 400 && toolsActiveForParse) {
       res.body?.cancel?.().catch(() => {});
-      const plainMsgs = toolFreeMessages(currentBody.messages);
+      const plainMsgs = injectPlainTextToolPrompt(toolFreeMessages(currentBody.messages), toolsActiveForParse, aliases);
       const step2 = { ...currentBody, messages: templateMessages(choice.tier, plainMsgs) };
       delete step2.tools;
-      toolsActiveForParse = null;
+      delete step2.tool_choice;
       currentBody = step2;
-      recordRequest(currentBody, 'Compatibility retry: optional controls or tools removed after HTTP 400.');
+      recordRequest(currentBody, 'Compatibility retry: switched to plain-text tool rescue after HTTP 400.');
       res = await sendRequest(catalogEndpoint, {
         method: 'POST', redirect: 'error', signal: reqSignal, headers,
         body: JSON.stringify(currentBody),
@@ -1566,11 +1601,29 @@ export class HttpProvider {
       }
     }
     const rawContent = answer?.message?.refusal || answer?.message?.content || (declined && `${providerDisplay} declined this request.`);
+    const limited = !declined && answer?.finish_reason === 'length';
+    // Rescue text-formatted tool calls (Qwen3-Coder, GLM, Mistral, DeepSeek, Kimi, JSON) on hosted & local models before stripping DSML/control tokens.
+    if (toolsActiveForParse && !declined && !limited && typeof rawContent === 'string' && rawContent.trim()) {
+      try {
+        const rescuedCalls = extractTextToolCalls(rawContent, aliases, toolsActiveForParse);
+        if (rescuedCalls.length) {
+          return {
+            type: 'tool',
+            ...(usage ? { usage } : {}),
+            httpStatus: res.status,
+            calls: rescuedCalls,
+            ...(cleanThinking ? { thinking: cleanThinking } : {}),
+          };
+        }
+      } catch (err) {
+        if (err.code === 'TOOL_BATCH_LIMIT') return { type: 'error', httpStatus: res.status, code: err.code,
+          message: err.message, receivedCalls: err.receivedCalls, maxCalls: err.maxCalls, retryable: true };
+      }
+    }
     const LEAKED_TOKEN_RE = /<\/?｜(?:DSML｜[^>]*|begin▁of▁sentence｜|end▁of▁sentence｜|User｜|Assistant｜)>|<\|(?:begin|end)_of_(?:text|sentence)\|>/gi;
     const hasLeakedTokens = typeof rawContent === 'string' && !declined && LEAKED_TOKEN_RE.test(rawContent);
     const content = hasLeakedTokens ? rawContent.replace(LEAKED_TOKEN_RE, '') : rawContent;
     const hadOnlyLeakedTokens = hasLeakedTokens && rawContent.trim().length > 0 && content.trim().length === 0;
-    const limited = !declined && answer?.finish_reason === 'length';
     if (hadOnlyLeakedTokens) {
       return {
         type: 'error',
@@ -1687,6 +1740,9 @@ export class HttpProvider {
     });
     const useCompactLocalTurn1 = this.tier === 'local' && !isFixtureTask && !context.task?.crewMember && !context.task?.codeWorkspace && (!Array.isArray(context.history) || context.history.length === 0);
     let prompt = nativeReplay ? '' : (useCompactLocalTurn1 ? formatCompactTurnContext(effectiveContext) : compileTaskContext(effectiveContext));
+    if (prompt && !(context.history || []).some(event => event?.type === 'model.response' || event?.type === 'tool.completed')) {
+      rememberOpening({ ...context, tools }, this.protocol, prompt);
+    }
     if (shouldRedactTurn) {
       const cleaned = redactOutboundValue([staticInstructions, dynamicInstructions], turnSecrets);
       [staticInstructions, dynamicInstructions] = cleaned.value;
@@ -1773,6 +1829,14 @@ export class HttpProvider {
       recordRequest(adapted, 'Compatibility retry: local template explicitly requires xhigh reasoning effort.');
       return sendRequest(endpoint, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers, body: JSON.stringify(adapted) });
     });
+    // A local server answers 503 while it reads the model from disk, often for a
+    // minute or more. That is waiting, not failing.
+    for (const patience = Date.now() + 10 * 60_000; this.tier === 'local' && response.status === 503 && Date.now() < patience;) {
+      const detail = await readBoundedTextResponse(response, 16 * 1024, 'Provider error').catch(() => '');
+      if (!/\bloading\b/i.test(detail)) { response = new Response(detail, { status: 503, headers: response.headers }); break; }
+      await delay(1000, undefined, { signal });
+      response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+    }
     // Stage-1 graceful HTTP 400 downgrade: preserve reasoning.effort & prompt_cache_key if only summary/xhigh/extra_body/chat_template_kwargs/enable_thinking/reasoning_budget was rejected.
     if (response.status === 400 && (body.reasoning?.summary || body.reasoning?.effort === 'xhigh' || body.thinking || body.extra_body || body.chat_template_kwargs || body.enable_thinking !== undefined || body.reasoning_effort === 'none' || body.reasoning_budget_tokens !== undefined || body.thinking_token_budget !== undefined || body.output_config?.effort !== undefined)) {
       await response.body?.cancel?.().catch(() => {});
@@ -1827,6 +1891,24 @@ export class HttpProvider {
         retryBody = stripOptionalSamplingParams(retryBody);
         recordRequest(retryBody, 'Compatibility retry: optional sampling removed after HTTP 400.');
         response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+      }
+    }
+    // Stage-3 fallback: if an OpenAI-chat server returns HTTP 400 saying the model does not support tools,
+    // retry once with plain-text tool descriptions so extractTextToolCalls can rescue calls cleanly.
+    if (response.status === 400 && this.protocol === 'openai-chat' && tools.length && Array.isArray(body.messages)) {
+      const peekErr = await response.clone().text().catch(() => '');
+      if (TOOLS_UNSUPPORTED_RE.test(peekErr)) {
+        await response.body?.cancel?.().catch(() => {});
+        const plainBody = stripOptionalSamplingParams(sanitizeSamplingParams(this.model, this.protocol, { ...body }));
+        stripReasoningPolicy(plainBody);
+        delete plainBody.tools;
+        delete plainBody.tool_choice;
+        delete plainBody.cache_prompt;
+        delete plainBody.prompt_cache_key;
+        delete plainBody.stream_options;
+        plainBody.messages = templateMessages(this.tier, injectPlainTextToolPrompt(toolFreeMessages(plainBody.messages), tools, aliases));
+        recordRequest(plainBody, 'Compatibility retry: switched to plain-text tool rescue after "does not support tools" HTTP 400.');
+        response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(plainBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
       }
     }
     if(body.stream&&response.ok&&response.body&&!(response.headers?.get('content-type')||'').toLowerCase().includes('application/json')) {
@@ -2211,12 +2293,12 @@ export class HttpProvider {
         }
         throw Object.assign(new Error('Provider returned no text or complete tool calls'),{code:'tool_protocol'});
       }
-      if (!calls.length && tools.length && this.tier === 'local') {
-        const extractedCalls = extractTextToolCalls(text, aliases, tools);
+      if (!calls.length && tools.length) {
+        const extractedCalls = extractTextToolCalls(text, aliases, tools, { trailing: this.tier === 'local' });
         if (extractedCalls.length) return { type: 'tool', calls: extractedCalls, ...meta };
       }
       const finalStreamText = !calls.length && prefillMeta ? stitchPrefillIntoText(text, prefillMeta) : text;
-      return calls.length?{type:'tool',calls:normalizeCalls(calls,aliases,tools),...(text?{text}:{}),...meta}:{type:'message',text:finalStreamText,finish:'done',...meta};
+      return calls.length?{type:'tool',calls:normalizeCalls(calls,aliases,tools,{keepUnknown:true}),...(text?{text}:{}),...meta}:{type:'message',text:finalStreamText,finish:'done',...meta};
     }
     const raw = await readBoundedTextResponse(response, 8 * 1024 * 1024, 'Provider response');
     let data;try{data=JSON.parse(raw);}catch{if(response.ok)throw Object.assign(new Error(`Provider returned invalid JSON (${response.status})`),{code:'tool_protocol'});data={};}
@@ -2300,12 +2382,12 @@ export class HttpProvider {
       }
       throw Object.assign(new Error('Provider returned no text or complete tool calls'), { code: 'tool_protocol', retryable: true });
     }
-    if (!calls.length && tools.length && this.tier === 'local') {
-      const extractedCalls = extractTextToolCalls(text, aliases, tools);
+    if (!calls.length && tools.length) {
+      const extractedCalls = extractTextToolCalls(text, aliases, tools, { trailing: this.tier === 'local' });
       if (extractedCalls.length) return { type: 'tool', calls: extractedCalls, ...meta };
     }
     const finalJsonText = !calls.length && prefillMeta ? stitchPrefillIntoText(text, prefillMeta) : text;
-    return calls.length?{type:'tool',calls:normalizeCalls(calls,aliases,tools),...(text?{text}:{}),...meta}:{type:'message',text:finalJsonText,finish:'done',...meta};
+    return calls.length?{type:'tool',calls:normalizeCalls(calls,aliases,tools,{keepUnknown:true}),...(text?{text}:{}),...meta}:{type:'message',text:finalJsonText,finish:'done',...meta};
   }
   async continueTurn(context, partialText, signal, { policySignal, requestProfile, onDelta, turnTimeoutMs, privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, extraSecrets } = {}) {
     signal = withPolicySignal(signal, policySignal);
@@ -2418,6 +2500,24 @@ export class HttpProvider {
         retryBody = stripOptionalSamplingParams(retryBody);
         recordRequest(retryBody, 'Compatibility retry: optional sampling removed after HTTP 400.');
         response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+      }
+    }
+    // Stage-3 fallback: if an OpenAI-chat server returns HTTP 400 saying the model does not support tools,
+    // retry once with plain-text tool descriptions so extractTextToolCalls can rescue calls cleanly.
+    if (response.status === 400 && this.protocol === 'openai-chat' && tools.length && Array.isArray(body.messages)) {
+      const peekErr = await response.clone().text().catch(() => '');
+      if (TOOLS_UNSUPPORTED_RE.test(peekErr)) {
+        await response.body?.cancel?.().catch(() => {});
+        const plainBody = stripOptionalSamplingParams(sanitizeSamplingParams(this.model, this.protocol, { ...body }));
+        stripReasoningPolicy(plainBody);
+        delete plainBody.tools;
+        delete plainBody.tool_choice;
+        delete plainBody.cache_prompt;
+        delete plainBody.prompt_cache_key;
+        delete plainBody.stream_options;
+        plainBody.messages = templateMessages(this.tier, injectPlainTextToolPrompt(toolFreeMessages(plainBody.messages), tools, aliases));
+        recordRequest(plainBody, 'Compatibility retry: switched to plain-text tool rescue after "does not support tools" HTTP 400.');
+        response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(plainBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
       }
     }
     if (!response.ok) {

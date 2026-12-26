@@ -1,3 +1,6 @@
+import { chargeTask } from './spend.mjs';
+import { editorChatAtRest } from './store.mjs';
+import { discoverHooks, runLifecycleHooks } from './hooks.mjs';
 import { toolSucceeded } from './tool-outcome.mjs';
 /* Extracted Runtime domain module: RuntimeLifecycleMixin */
 import { validateAnswerRace } from './answer-race.mjs';
@@ -353,6 +356,25 @@ export class RuntimeLifecycleMixin {
     const doneTodos = todos.filter(t => t.status === 'done').length;
     const remainingTodos = todos.filter(t => t.status !== 'done').slice(0, 12).map(t => ({ id: t.id, status: t.status, text: String(t.text || '').slice(0, 180) }));
     const mergedSemantic = semantic || prevSummary?.semantic || null;
+    // Keep continuity hints without storing command arguments or private browser URLs.
+    const liveDaemons = (this.broker?.daemons?.logs?.(task.id)?.processes || [])
+      .filter(p => p?.running).slice(0, 4).map(p => ({ processId: p.processId }));
+    const liveBrowserUrl = this.broker?.browser?.agentOrigin?.(task.id);
+    const inspectedSet = new Set(Array.isArray(prevSummary?.activeRuntime?.inspectedFiles) ? prevSummary.activeRuntime.inspectedFiles : []);
+    for (const ev of active) {
+      if (ev.type === 'tool.completed' && toolSucceeded(ev.data) && ['repo.read', 'repo.patch', 'repo.write'].includes(ev.data?.name)) {
+        const p = ev.data?.result?.path || ev.data?.args?.path;
+        if (typeof p === 'string' && p.trim()) inspectedSet.add(p.trim().slice(0, 180));
+      }
+    }
+    const inspectedFiles = [...inspectedSet].slice(-15);
+    const activeRuntime = (liveDaemons.length || liveBrowserUrl || inspectedFiles.length)
+      ? {
+        ...(liveDaemons.length ? { daemons: liveDaemons } : {}),
+        ...(liveBrowserUrl ? { browserUrl: liveBrowserUrl } : {}),
+        ...(inspectedFiles.length ? { inspectedFiles } : {}),
+      }
+      : null;
     return {
       compactedAt: new Date().toISOString(),
       reason: String(reason).slice(0, 60),
@@ -369,6 +391,7 @@ export class RuntimeLifecycleMixin {
       recentAttempts,
       recentActions,
       highWater,
+      ...(activeRuntime ? { activeRuntime } : {}),
       ...(highlights.userClarifications.length ? { userClarifications: highlights.userClarifications } : {}),
       ...(highlights.failedApproaches.length ? { failedApproaches: highlights.failedApproaches } : {}),
       ...(highlights.keyFindings.length ? { keyFindings: highlights.keyFindings } : {}),
@@ -384,7 +407,7 @@ export class RuntimeLifecycleMixin {
     const newlyFolded = foldedEvents.filter(e => !prevWatermark || e.seq > prevWatermark);
     const structural = this._buildWorkingSummary(task, snapshot, events, reason, { keepTail });
 
-    let semantic = null;
+    let semantic = null, charge = null;
     if (allowSemantic && !task.fixtureId && (newlyFolded.length > 0 || (reason === 'owner' && active.length > 0))) {
       const summarizer = this._selectCompactionProvider(task, provider);
       if (summarizer) {
@@ -397,6 +420,7 @@ export class RuntimeLifecycleMixin {
           transparency: this.getTransparencyConfig(),
           ...this.outboundOptions(),
           signal,
+          onResponse: response => { charge = current => chargeTask(current, summarizer, response, this.modelCatalog); },
         });
       }
     }
@@ -406,6 +430,7 @@ export class RuntimeLifecycleMixin {
     const finalSummary = { ...structural, semanticDistilled: Boolean(semantic) };
     if (anchoredSemantic) finalSummary.semantic = anchoredSemantic;
     return this.store.updateTask(id, current => {
+      charge?.(current);
       if (expectedEpoch !== null && (current.epoch !== expectedEpoch || current.eventSeq !== task.eventSeq)) {
         return current;
       }
@@ -637,6 +662,8 @@ export class RuntimeLifecycleMixin {
       if ((this._sidecars.get(id)?.size || 0) >= 3) {
         throw fault('SIDECAR_LIMIT', 'Up to 3 parallel sidecars can run concurrently per task. Wait for one to finish.');
       }
+      const checked = await runLifecycleHooks('UserPromptSubmit', task, '', {}, { prompt: message });
+      if (checked.blocked) throw fault('HOOK_BLOCKED', `A hook stopped this message: ${checked.reason || 'no reason given'}`);
       const workerId = `sidecar-${randomUUID().slice(0, 8)}`;
       if (messageId) {
         let dupWorkerId = null;
@@ -705,7 +732,9 @@ export class RuntimeLifecycleMixin {
       }
       this.crew.assertIdle(id);
     }
-    if (isRunning || task.pendingMessages?.length || task.deferredMessages?.length) {
+    // With prompt hooks, an idle chat queues the message too: hooks clear it before it joins the conversation.
+    const viaQueue = isRunning || task.pendingMessages?.length || task.deferredMessages?.length || (task.status !== 'cancelled' && (await discoverHooks(task)).UserPromptSubmit.length > 0);
+    if (viaQueue) {
       if (task.status === 'cancelled') {
         throw fault('TASK_TERMINAL', 'This task cannot receive queued instructions.');
       }
@@ -713,7 +742,7 @@ export class RuntimeLifecycleMixin {
         throw fault('RUN_DRAINING', 'Previous work is still settling; retry shortly.');
       }
     }
-    if (isRunning || task.pendingMessages?.length || task.deferredMessages?.length) {
+    if (viaQueue) {
       const shouldStart = !isRunning;
       if (shouldStart) {
         if (this.sourceChanges.busy(id)) throw fault('SOURCE_BUSY', 'Source changes are still settling.');
@@ -742,8 +771,8 @@ export class RuntimeLifecycleMixin {
       if (!task.crewMember && !task.fixtureId && !task.policy?.explicitMaxCalls) {
         const curMax = Number(task.policy?.maxCalls || 0);
         const curCalls = Number(task.calls || 0);
-        if (curMax < 10000 && (curMax - curCalls) < 300) {
-          proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(10000, Math.max(curMax, curCalls + 300)) };
+        if (curMax < 100000 && (curMax - curCalls) < 3000) {
+          proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(100000, Math.max(curMax, curCalls + 3000)) };
         }
       }
       if (shouldStart) {
@@ -807,8 +836,8 @@ export class RuntimeLifecycleMixin {
       proposed.completionKind = null;
       delete proposed.completedAt;
       const maxCalls = Number(task.policy?.maxCalls || 0), calls = Number(task.calls || 0);
-      if (!task.fixtureId && !task.policy?.explicitMaxCalls && maxCalls < 10000 && maxCalls - calls < 300) {
-        proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(10000, Math.max(maxCalls, calls + 300)) };
+      if (!task.fixtureId && !task.policy?.explicitMaxCalls && maxCalls < 100000 && maxCalls - calls < 3000) {
+        proposed.policy = { ...(task.policy || defaultPolicy), maxCalls: Math.min(100000, Math.max(maxCalls, calls + 3000)) };
       }
     }
     // Move the existing record atomically: retain its ID, attachments and the order of all other messages.
@@ -883,7 +912,7 @@ export class RuntimeLifecycleMixin {
         historyExclusions: [...(ensured.historyExclusions || []), [start, ensured.eventSeq]], conversationRevision: revision + 1,
         status: 'paused', epoch: ensured.epoch + 1, contractVersion, verification: null, workingSummary: null, completionKind: null, replyOutcome: null, completedAt: null,
         pendingApproval: null, approvedOnceCall: null, recentToolCalls: [],
-        blocker: null, strategy: 'continue', stallTurns: 0, stallSignature: null, lastIncident: null,
+        blocker: null, strategy: 'continue', recoveries: 0, totalRecoveries: (ensured.totalRecoveries || 0) + (ensured.recoveries || 0), stallTurns: 0, stallSignature: null, lastIncident: null,
         providerId: ensured.providers[0], providerIndex: 0, routing: { primaryId: ensured.providers[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
         codeIntent: null, acceptance: { mode: 'owner', contractVersion }
       };
@@ -922,7 +951,8 @@ export class RuntimeLifecycleMixin {
       for (const other of this.store.listTaskSummaries()) {
         if (other.id === id) continue;
         const overlaps = other.workspace === task.workspace || other.workspace.startsWith(task.workspace + sep) || task.workspace.startsWith(other.workspace + sep);
-        if (overlaps && (!terminal.has(other.status) || this.getOperations(other.id).some(operation => !['succeeded', 'failed'].includes(operation.status)))) throw fault('WORKSPACE_BUSY', 'Another unfinished task owns this workspace or an overlapping directory.');
+        const steppedAside = task.editorSession && other.editorSession && editorChatAtRest(other.status, other.pendingApproval);
+        if (overlaps && ((!terminal.has(other.status) && !steppedAside) || this.getOperations(other.id).some(operation => !['succeeded', 'failed'].includes(operation.status)))) throw fault('WORKSPACE_BUSY', 'Another unfinished task owns this workspace or an overlapping directory.');
       }
     };
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
@@ -968,10 +998,10 @@ export class RuntimeLifecycleMixin {
     const baseTask = this._ensureLiveProviderTask(this._withProviderRoute(task, pendingRoute));
     const curMaxCalls = Number(baseTask.policy?.maxCalls || 0);
     const curCallsUsed = Number(task.calls || 0);
-    // Only grant automatic +300 continuation headroom on default-budget manual follow-ups;
+    // Only grant automatic +3000 continuation headroom on default-budget manual follow-ups;
     // preserve owner-selected hard limits (explicitMaxCalls) unless explicitly increased.
-    const bumpedPolicy = !fromAutopilot && !task.fixtureId && !baseTask.policy?.explicitMaxCalls && curMaxCalls < 10000 && (curMaxCalls - curCallsUsed) < 300
-      ? { ...(baseTask.policy || defaultPolicy), maxCalls: Math.min(10000, Math.max(curMaxCalls, curCallsUsed + 300)) }
+    const bumpedPolicy = !fromAutopilot && !task.fixtureId && !baseTask.policy?.explicitMaxCalls && curMaxCalls < 100000 && (curMaxCalls - curCallsUsed) < 3000
+      ? { ...(baseTask.policy || defaultPolicy), maxCalls: Math.min(100000, Math.max(curMaxCalls, curCallsUsed + 3000)) }
       : baseTask.policy;
     let proposed = {
       ...withFollowups(baseTask, followups),

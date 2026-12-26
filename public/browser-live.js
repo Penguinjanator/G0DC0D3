@@ -648,9 +648,9 @@
 
   function pushAction(act) {
     if (!act || !act.action) return;
-    const norm = v => (v == null ? '' : String(v));
-    const sameOp = a => a.action === act.action && norm(a.label) === norm(act.label) && norm(a.url) === norm(act.url) && a.x === act.x && a.y === act.y;
-    if (recentActions.some(a => sameOp(a) && (a.time === act.time || Math.abs(Number(a.time || 0) - Number(act.time || 0)) < 3000))) return;
+    // Start and finish of one action share an id; the later report has the final title and URL.
+    const known = recentActions.findIndex(a => act.id != null ? a.id === act.id : a.time === act.time && a.action === act.action && a.x === act.x && a.y === act.y);
+    if (known >= 0) { recentActions[known] = act; return; }
     recentActions.unshift(act);
     if (recentActions.length > 8) recentActions.length = 8;
   }
@@ -1036,7 +1036,7 @@
         hasFrame: delta.type === 'browser.frame' ? true : (statusData?.hasFrame || false),
       };
       if (delta.type === 'browser.activity') {
-        pushAction({ action: delta.action, label: delta.label, x: delta.x, y: delta.y, url: delta.url, time: delta.time || Date.now() });
+        pushAction({ id: delta.actionId, action: delta.action, label: delta.label, x: delta.x, y: delta.y, url: delta.url, time: delta.time || Date.now() });
         if (Number.isFinite(delta.x) && Number.isFinite(delta.y)) {
           reticle = { x: delta.x, y: delta.y, action: delta.action, label: delta.label, viewport: delta.viewport || statusData.viewport, bornAt: Date.now() };
           if (isOpenState) startReticleLoop();

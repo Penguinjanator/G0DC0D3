@@ -1,3 +1,4 @@
+import { chargeTask } from './spend.mjs';
 import { randomInt } from 'node:crypto';
 import { catalogMessages, stitchContinuation } from './providers.mjs';
 import { displayReplyOutcome } from './outcomes.mjs';
@@ -162,6 +163,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
     try { response=await model.draft(input,AbortSignal.any([signal,timed]),limit,stage === 'draft' ? task.generation : {},runtime.outboundOptions()); }
     catch { response={type:'error',code:signal.aborted?'INTERRUPTED':timed.aborted?'PROVIDER_TIMEOUT':'PROVIDER_ERROR'}; }
     if (!response || typeof response !== 'object') response = { type: 'error', code: 'INVALID_RESPONSE' };
+    if (response.type !== 'error') runtime.store.updateTask(id, t => chargeTask(t, model, response, runtime.modelCatalog));
     const maxContHops = stage === 'draft' && task.policy?.autoContinue !== false ? Math.min(3, Number.isInteger(task.policy?.maxContinuations) ? task.policy.maxContinuations : 4) : 0;
     if (stage === 'draft' && response?.type === 'message' && response.finish === 'length' && typeof response.text === 'string' && response.text.trim() && maxContHops > 0 && typeof model.continueDraft === 'function') {
       let stitched = response.text;
@@ -183,6 +185,7 @@ export async function runAnswerRace(runtime, task, epoch, signal) {
           if (contRes?.finish === 'done') contFinish = 'done';
           break;
         }
+        runtime.store.updateTask(id, t => chargeTask(t, model, contRes, runtime.modelCatalog));
         stitched = stitchContinuation(stitched, contRes.text);
         contFinish = contRes.finish || 'done';
         if (contFinish !== 'length') break;

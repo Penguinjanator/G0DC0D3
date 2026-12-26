@@ -641,6 +641,18 @@ document.addEventListener('keydown', event => {
     $('#composer-project')?.focus();
     return;
   }
+  if (event.key === 'Escape' && $('#network-popover') && !$('#network-popover').classList.contains('hidden')) {
+    lastDialogCloseAt = Date.now();
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    const opener = $('#header-shell-pill')?.getAttribute('aria-expanded') === 'true' ? $('#header-shell-pill') : $('#header-airgap-pill');
+    $('#network-popover').classList.add('hidden');
+    $('#header-airgap-pill')?.setAttribute('aria-expanded', 'false');
+    $('#header-shell-pill')?.setAttribute('aria-expanded', 'false');
+    opener?.focus();
+    return;
+  }
   if (event.key === 'Escape' && $('#permissions-popover') && !$('#permissions-popover').classList.contains('hidden')) {
     lastDialogCloseAt = Date.now();
     event.preventDefault();
@@ -2380,6 +2392,18 @@ $('#route-form').addEventListener('change',event=>{
 $('#route-form').addEventListener('submit', saveRoute);
 $('#benchmark-open')?.addEventListener('click', openBenchmark);
 $('#benchmark-run').addEventListener('click', runBenchmark);
+$('#live-bench-form').addEventListener('submit', event => { event.preventDefault(); void startLiveBench(); });
+$('#live-bench-continue').addEventListener('click', () => void startLiveBench(true));
+$('#live-bench-stop').addEventListener('click', async event => {
+  event.currentTarget.disabled = true;
+  try { await api('/api/bench/live', { method: 'DELETE', body: '{}' }); setText('#live-bench-status', 'Stopping…'); }
+  catch (error) { setText('#live-bench-status', error.message); }
+  finally { $('#live-bench-stop').disabled = false; }
+});
+$('#live-bench-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText((await api('/api/bench/live?format=markdown')).markdown); toast('Results copied.'); }
+  catch { toast('Could not copy the results.'); }
+});
 $('#about-open').addEventListener('click', () => { dismissDrawers(); renderAbout(); if (!$('#about-dialog').open) $('#about-dialog').showModal(); });
 $('#security-posture-pill')?.addEventListener('click', () => { toggleOverseerPopover(false); openSettings('privacy'); });
 $('#loops-sidebar-btn')?.addEventListener('click', () => {

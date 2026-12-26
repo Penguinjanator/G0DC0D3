@@ -972,6 +972,7 @@
   color: #3d246e;
 }
 /* Unified 28px top header pills */
+.app-header .header-split-btn,
 .app-header .header-viz-btn,
 .app-header .header-conclave-btn,
 .app-header .header-services-btn,
@@ -2310,6 +2311,7 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
 .preview-bar svg { width: 16px; height: 16px; flex: none; }
 .preview-bar details { flex: none; }
 .preview-tool {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
