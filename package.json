@@ -43,6 +43,7 @@
     "smoke:conclave-tasks": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-tasks.mjs",
     "eval:long-form": "node bench/long-form-eval.mjs",
     "bench:generate-suite": "node bench/generate-suite.mjs",
+    "bench:prompts": "node --no-warnings bench/prompt-bench.mjs",
     "bench:godmode": "node bench/godmode-benchmark.mjs",
     "cli": "node src/cli.mjs"
   }
