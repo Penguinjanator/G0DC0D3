@@ -22,7 +22,7 @@ test('tool batch contract distinguishes malformed input and advertises the actua
   assert.throws(() => assertToolCallBatch(calls(33)), { code: 'TOOL_BATCH_LIMIT', receivedCalls: 33, maxCalls: 32 });
   assert.equal(decisionSchema(tools).properties.calls.maxItems, 32);
   assert.equal(decisionSchema([]).properties.calls.maxItems, 0);
-  assert.match(compileInstructions(context), /at most 32 tool calls per response/);
+  assert.match(compileInstructions(context), /at most 32 tool calls in one reply/);
   assert.match(buildToolPlaybook(['repo.write'], { transparency: { prompts: { toolPlaybook: '' } } }), /at most 32/);
   const xml = `<tool_call>${JSON.stringify(calls(33))}</tool_call>`;
   assert.throws(() => extractTextToolCalls(xml, toolAliases(tools), tools), { code: 'TOOL_BATCH_LIMIT' });
@@ -165,7 +165,7 @@ test('catalog recovery guidance is included without mutating the static system p
   assert.equal(before[0].content, after[0].content);
   assert.match(after.at(-1).content, /Tool batch repair.*\nReturn at most 16/);
   const fast = catalogMessages({ ...context, task: { ...context.task, objective: 'Hi', effort: 'fast' } }, { enableTools: true });
-  assert.match(fast[0].content, /at most 32 tool calls per response/);
+  assert.match(fast[0].content, /at most 32 tool calls in one reply/);
 });
 
 test('malformed native and catalog batches report the shape error rather than a size limit or success', async t => {

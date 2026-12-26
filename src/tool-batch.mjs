@@ -1,6 +1,6 @@
 export const MAX_TOOL_CALLS_PER_RESPONSE = 32;
 export const MAX_TOOL_BATCH_REPAIRS = 2;
-export const TOOL_BATCH_INSTRUCTIONS = `- Return at most ${MAX_TOOL_CALLS_PER_RESPONSE} tool calls per response. Split larger jobs across successive responses, waiting for tool results before continuing. Never omit remaining work to fit a batch.`;
+export const TOOL_BATCH_INSTRUCTIONS = `- Send at most ${MAX_TOOL_CALLS_PER_RESPONSE} tool calls in one reply. Do the rest in later replies. Do not drop work to stay under the limit.`;
 
 export function toolBatchRepairGuidance(attempt) {
   const suggestedBatchSize = MAX_TOOL_CALLS_PER_RESPONSE / (2 ** attempt);

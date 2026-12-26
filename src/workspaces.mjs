@@ -345,8 +345,8 @@ export async function createLiveWorkspaceTask(runtime, _dataDir, input = {}) {
     constraints: [
       modeConstraint,
       input.execution?.enabled
-        ? 'Run commands only through process.run within the owner execution, filesystem, and network grants.'
-        : 'Process execution is disabled unless the owner grants it.',
+        ? 'Do not leave a command running in the background with & or nohup.'
+        : 'Commands are off, so do not say that tests were run.',
       ...(extraConstraint ? [extraConstraint] : []),
     ],
     acceptance: { mode: 'owner' },
@@ -397,7 +397,7 @@ export async function createImportedTask(runtime,dataDir,input) {
       ...(input.permissionRules !== undefined ? { permissionRules: input.permissionRules } : {}),
       ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),
       ...(input.ultraplinian ? { ultraplinian: true } : {}),
-      constraints:['Work only on the copied files. The original project must remain unchanged.',input.execution?.enabled ? 'Run commands only in the copied project through process.run, within the owner execution and network grants. This alpha supports foreground commands; do not launch detached/background daemons. Claim test evidence only from recorded results.' : 'Process execution is disabled unless the owner grants it. Do not claim tests were run without recorded execution evidence.','Read the import manifest: excluded or omitted files are unknown. Preserve existing public interfaces unless the objective requests a change.'],
+      constraints:['Work only on the copied files. The original project must remain unchanged.',input.execution?.enabled ? 'Do not leave a command running in the background with & or nohup.' : 'Commands are off, so do not say that tests were run.','contextManifest.notCopied lists files that were left out of the copy. If the task needs one, tell the user which.'],
       acceptance:{mode:'owner'},fixtureId:null});
     return runtime.store.updateTask(task.id,current=>{current.sourcePath=capture.sourcePath;current.importManifest=manifest;current.workspaceMode='copy';current.workspaceGitInfo=gitInfo;current.extraDirectories=extraDirectories;return current;},'workspace.imported',{sourcePath:capture.sourcePath,workspaceMode:'copy',files:capture.files.length,omitted:capture.omitted.length,snapshotHash:capture.snapshotHash});
   } catch(error){await fs.rm(workspace,{recursive:true,force:true});throw error;}

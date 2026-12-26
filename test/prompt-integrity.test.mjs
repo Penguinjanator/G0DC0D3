@@ -64,12 +64,13 @@ test('playbooks distinguish dispatch from verification and history snippets from
     const text = playbook(['browser.open','browser.act','browser.snapshot','artifact.render','task.history']);
     assert.match(text, /actionDispatched/);
     assert.match(text, /truncated.*nextAfterSeq/);
-    assert.match(text, /latest owner update.*targeted lookups.*Stop once/);
-    assert.doesNotMatch(playbook(['repo.read']), /targeted lookups/);
+    assert.match(text, /latest message overrides.*usually enough/);
+    assert.doesNotMatch(playbook(['repo.read']), /earlier steps/);
     assert.doesNotMatch(text, /write self-contained/);
   }
   const shell = buildToolPlaybook(['process.run','process.start','process.stop'], { execEnabled: true });
-  assert.match(shell, /restart command/);
+  assert.match(shell, /command to start it/);
+  assert.match(shell, /stop when the task ends/);
   assert.doesNotMatch(shell, /leave .*server running/);
 });
 
@@ -162,7 +163,7 @@ test('live folder access follows Build → Plan → Build without mutating the g
     const ctx = {task:{...live,planMode},tools:[{name:'repo.read'}]};
     const scope = planMode ? 'live-folder-read-only' : 'live-folder-editable';
     assert.equal(taskContextData(ctx).permissions.scope, scope);
-    assert.ok(compileInstructions(ctx).includes(scope));
+    assert.match(compileInstructions(ctx), planMode ? /live folder, read-only/ : /live folder\. Your edits take effect at once/);
     const catalog = buildCatalogSystemPrompt(ctx);
     assert.equal(catalog.includes('writes land directly on disk'), !planMode);
     assert.equal(catalog.includes('notes (write,'), !planMode);

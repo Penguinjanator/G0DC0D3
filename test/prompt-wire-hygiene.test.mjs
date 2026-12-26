@@ -29,7 +29,7 @@ test('outbound real-world system prompts omit persona/brand trigger strings on t
 test('cross-check guidance reaches chat and project tasks once, including native replay', () => {
   for (const workspaceKind of ['conversation', 'project']) {
     const prompt = compileInstructions({ task: { workspaceKind, effort: 'high' }, tools: ['repo.read'], nativePrefixStable: true });
-    assert.equal(prompt.split('cross-check the key claim').length, 2);
-    assert.match(prompt, /unaffected cases/);
+    assert.equal(prompt.split('confirm the main claim a second way').length, 2);
+    assert.match(prompt, /still unproven/);
   }
 });

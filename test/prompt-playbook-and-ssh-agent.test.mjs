@@ -8,14 +8,14 @@ import { normalizeExecution } from '../src/context-builder.mjs';
 test('buildToolPlaybook documents tools.discover, browser.eval/screenshot, credential blocks, and sshAgent posture', () => {
   const tools = ['process.run', 'browser.open', 'browser.eval', 'browser.screenshot', 'tools.discover'];
   const off = buildToolPlaybook(tools, { execEnabled: true, networkEnabled: true, sshAgentEnabled: false });
-  assert.match(off, /Tool Discovery \(tools\.discover\)/);
+  assert.match(off, /tools\.discover\(\{ group \}\)/);
   assert.match(off, /browser\.eval/);
   assert.match(off, /browser\.screenshot/);
   assert.match(off, /~\/\.ssh/);
-  assert.match(off, /SSH agent is off/);
+  assert.match(off, /ssh sign-in is off/);
 
   const on = buildToolPlaybook(tools, { execEnabled: true, networkEnabled: true, sshAgentEnabled: true });
-  assert.match(on, /SSH agent is enabled for this chat/);
+  assert.match(on, /ssh works in commands without reading a key file/);
 });
 
 test('selectProgressiveTools exposes browser.eval in local plain-chat browser sessions', () => {

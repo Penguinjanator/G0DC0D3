@@ -26,20 +26,20 @@ const ROUTER_CATALOG = [
   veniceSpec('venice-uncensored-1-2', 'Venice Uncensored 1.2', { maxCompletionTokens: 8192, supportsReasoning: false }),
 ];
 
-test('Semantic tool aliases use clean repo__read names while preserving legacy g0d_ hash decoding, and prompt v19 includes long-horizon discipline', () => {
+test('Semantic tool aliases use clean repo__read names while preserving legacy g0d_ hash decoding, and the prompt covers long jobs', () => {
   const aliases = toolAliases(TOOLS);
   assert.equal(aliases.forward.get('repo.read'), 'repo__read');
   assert.equal(aliases.forward.get('repo.patch'), 'repo__patch');
   assert.equal(aliases.forward.get('process.run'), 'process__run');
   assert.equal(aliases.reverse.get('repo__read'), 'repo.read');
-  assert.equal(PROMPT_VERSION, 'g0dc0d3-worker/20');
+  assert.equal(PROMPT_VERSION, 'g0dc0d3-worker/21');
 
   const prompt = compileInstructions({
     task: { workspaceKind: 'project', persona: 'plinian', execution: { enabled: true, network: false, timeoutMs: 30000 } },
     files: [],
     tools: TOOLS
   });
-  assert.match(prompt, /Long-horizon discipline/i);
+  assert.match(prompt, /LONG JOBS/);
   assert.match(prompt, /task\.todo/);
   assert.match(prompt, /workingSummary/);
   assert.match(prompt, /agent\.spawn/);
