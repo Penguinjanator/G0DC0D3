@@ -1445,7 +1445,9 @@ export class Broker {
         if (!await hasGit(task.workspace)) result = { ok: true, committed: false, hash: null, summary: 'No git repository in this workspace.' };
         else {
           this.assertCurrent(taskId, epoch, signal);
-          result = await gitCommit(task.workspace, { message: call.args.message });
+          const paths = call.args.paths || [];
+          for (const name of paths) if (!name.trim() || path.isAbsolute(name) || name.split(/[\\/]/).includes('..')) throw error('INVALID_TOOL', `Use a path inside the project: ${name}`);
+          result = await gitCommit(task.workspace, { message: call.args.message, paths });
         }
       } else if (call.name === 'task.todo') {
         this.assertCurrent(taskId, epoch, signal);

@@ -4,6 +4,9 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 
 ## 0.5.0 (unreleased)
 
+- Choose files for an explicit `git.commit` with `paths`, leaving unrelated changes staged or untracked as they were.
+- Compare model instructions across 100 synthetic scenarios with `npm run bench:prompts`. The benchmark grades the next reply without executing proposed tools.
+
 - Streamlined `godmode` CLI with remote MCP OAuth sessions, ACP editor support, and approved per-chat project API connections for both commands and background daemons.
 - Authentic Overseer Twin voice sampling, zero-lag composer input and search, and self-healing task continuity across long runs, text tool-call rescue, and live browser inspection.
 - Symmetrical pixel-matched `GODMODƎ` wordmark across the app and splash screen.

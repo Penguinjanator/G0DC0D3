@@ -164,12 +164,16 @@ export async function gitDiffSummary(workspace) {
   } catch { return ''; }
 }
 
-export async function gitCommit(workspace, { message = 'commit' } = {}) {
+/** Commits everything, or only `paths`. Other changes, staged ones included, are left as they were. */
+export async function gitCommit(workspace, { message = 'commit', paths = [] } = {}) {
   if (!await hasGit(workspace)) return { ok: true, committed: false, hash: null, summary: 'No git repository in this workspace.' };
   const status = await run(['status', '--porcelain'], { cwd: workspace });
   if (!status.trim()) return { ok: true, committed: false, hash: null, summary: 'Nothing to commit — working tree clean.' };
-  await run(['add', '-A'], { cwd: workspace });
-  const output = await run(['commit', '-m', message], { cwd: workspace, timeout: 10000 });
+  // Literal: a file name such as ":(glob)*" must never select more than itself.
+  const scope = paths.length ? ['--', ...paths] : [], literal = paths.length ? ['--literal-pathspecs'] : [];
+  if (paths.length && !(await run([...literal, 'status', '--porcelain', ...scope], { cwd: workspace })).trim()) return { ok: true, committed: false, hash: null, summary: 'Those files have no changes to commit.' };
+  await run([...literal, 'add', '-A', ...scope], { cwd: workspace });
+  const output = await run([...literal, 'commit', '-m', message, ...scope], { cwd: workspace, timeout: 10000 });
   const hash = (await run(['rev-parse', '--short', 'HEAD'], { cwd: workspace, timeout: 5000 })).trim() || null;
   return { ok: true, committed: true, hash, summary: output.trim().slice(0, 500) };
 }

@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { gitCommit } from '../src/git.mjs';
 import { compileInstructions, taskContextData } from '../src/prompts.mjs';
 import { HttpProvider, toolAliases, withWireNames } from '../src/providers-http.mjs';
-import { TOOLS } from '../src/tool-schema.mjs';
+import { TOOLS, validateTool } from '../src/tool-schema.mjs';
 
 const task = { id: 't', objective: 'Fix the total', workspaceKind: 'project', effort: 'medium', calls: 1, execution: { enabled: true, network: false, timeoutMs: 45000 }, policy: {} };
 const pick = (...names) => TOOLS.filter(tool => names.includes(tool.name));
@@ -43,4 +49,26 @@ test('the prompt states the real command limit and never repeats a rule', () => 
   const lines = text.split('\n').filter(line => line.length > 30);
   assert.equal(new Set(lines).size, lines.length);
   assert.doesNotMatch(text, /<\/?think|<\|/, 'dividers must not look like reasoning or control tokens');
+});
+
+test('a commit can be limited to chosen files and leaves the rest alone', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-commit-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const git = (...args) => promisify(execFile)('git', args, { cwd: dir }).then(result => result.stdout);
+  await git('init', '-q');
+  await fs.writeFile(path.join(dir, 'a.js'), 'one\n');
+  await fs.writeFile(path.join(dir, 'gone.js'), 'old\n');
+  assert.equal((await gitCommit(dir, { message: 'start' })).committed, true);
+  await fs.writeFile(path.join(dir, 'a.js'), 'two\n');
+  await fs.rm(path.join(dir, 'gone.js'));
+  await fs.writeFile(path.join(dir, 'unrelated.txt'), 'keep staged');
+  await git('add', 'unrelated.txt');
+  assert.throws(() => validateTool('git.commit', { message: 'empty', paths: [] }));
+  await fs.writeFile(path.join(dir, '.env.local'), 'KEY=private\n');
+  assert.equal((await gitCommit(dir, { message: 'fix', paths: ['a.js', 'gone.js'] })).committed, true);
+  assert.deepEqual((await git('show', '--name-only', '--format=')).trim().split('\n'), ['a.js', 'gone.js']);
+  assert.equal((await git('status', '--porcelain')).trim(), 'A  unrelated.txt\n?? .env.local');
+  assert.equal((await gitCommit(dir, { message: 'again', paths: ['a.js'] })).committed, false);
+  assert.equal((await gitCommit(dir, { message: 'trick', paths: [':(glob)**'] })).committed, false);
+  assert.equal((await git('status', '--porcelain')).trim(), 'A  unrelated.txt\n?? .env.local');
 });
