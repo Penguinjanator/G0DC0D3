@@ -103,6 +103,25 @@ function buildStableTaskContract(context) {
 // must stay byte-identical from turn to turn: everything after a changed byte is
 // read again by the model, which costs a local model minutes and a hosted one its
 // cache discount. Later turns only say what is new.
+// The newest version of each file that the conversation already shows: what the
+// model wrote, or read in full. Naming its own edits as news made models read
+// every file again, or tell the user that the user had changed them.
+function lastSeenVersions(history) {
+  const seen = new Map();
+  for (const event of Array.isArray(history) ? history : []) {
+    if (event?.type !== 'tool.completed') continue;
+    const { name, result } = event.data || {};
+    if (result?.ok && name === 'repo.move') { seen.set(result.from, undefined); seen.set(result.to, result.sha256); }
+    if (!result?.ok || typeof result.path !== 'string') continue;
+    const path = result.path.replace(/^(?:\.\/)+/, '');
+    if (name === 'repo.delete') seen.set(path, undefined);
+    else if (typeof result.sha256 !== 'string') continue;
+    else if (name === 'repo.write' || name === 'repo.patch') seen.set(path, result.sha256);
+    else if (name === 'repo.read' && result.offset === 0 && !result.truncated) seen.set(path, result.sha256);
+  }
+  return seen;
+}
+
 const BRIEFING_FILE_BYTES = 32 * 1024;
 const briefings = new Map(); // `${task}|${protocol}` -> { key, value, files }
 
@@ -142,9 +161,10 @@ function projectBriefing(context, protocol) {
   }
   const brief = briefings.get(slot);
   const current = new Map(files.map(file => [file.path, file.sha256]));
+  const seen = lastSeenVersions(context?.history);
   return {
     value: brief.value,
-    changed: [...brief.files].filter(([path, sha256]) => current.get(path) !== sha256).map(([path]) => path),
+    changed: [...brief.files].filter(([path, sha256]) => current.get(path) !== (seen.has(path) ? seen.get(path) : sha256)).map(([path]) => path),
     moreGuidance: guidance.slice(brief.guidance.length).trim(),
   };
 }
@@ -186,7 +206,7 @@ function buildVolatileStateTail(context, emittedUserTexts = new Set(), briefing 
     ...(task.probeProgress ? { probeProgress: task.probeProgress } : {}),
     ...(Array.isArray(task.todos) && task.todos.length ? { todos: task.todos } : {}),
     ...(unemittedFollowups.length ? { ownerFollowups: unemittedFollowups } : {}),
-    ...(briefing.changed?.length ? { changedSinceBriefing: briefing.changed.slice(0, 40) } : {}),
+    ...(briefing.changed?.length ? { changedByCommandsOrByTheUser: briefing.changed.slice(0, 40) } : {}),
     ...(briefing.moreGuidance ? { moreProjectGuidance: briefing.moreGuidance } : {}),
     ...(strategy !== 'continue' ? { strategy, strategyGuidance: known ? RECOVERY_STRATEGIES[strategy]
       : 'This strategy label has no built-in procedure. Continue from the current evidence while preserving the owner contract.' } : {}),

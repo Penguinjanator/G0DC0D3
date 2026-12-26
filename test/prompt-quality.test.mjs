@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { gitCommit } from '../src/git.mjs';
-import { compileInstructions, taskContextData } from '../src/prompts.mjs';
+import { buildCatalogSystemPrompt } from '../src/prompt-transparency.mjs';
+import { compileInstructions, DEFAULT_AGENT_CONTRACT, taskContextData } from '../src/prompts.mjs';
 import { HttpProvider, toolAliases, withWireNames } from '../src/providers-http.mjs';
 import { TOOLS, validateTool } from '../src/tool-schema.mjs';
 
@@ -71,4 +72,17 @@ test('a commit can be limited to chosen files and leaves the rest alone', async 
   assert.equal((await gitCommit(dir, { message: 'again', paths: ['a.js'] })).committed, false);
   assert.equal((await gitCommit(dir, { message: 'trick', paths: [':(glob)**'] })).committed, false);
   assert.equal((await git('status', '--porcelain')).trim(), 'A  unrelated.txt\n?? .env.local');
+});
+
+test('the project instructions keep the rules that made models finish real jobs', () => {
+  const text = compileInstructions({ task, tools: TOOLS, files: [], history: [] });
+  for (const rule of [/find every ask in the message/, /Move the work forward in every reply/, /can be wrong or out of date/, /the latest message wins/, /one bad file never stops or hides the rest/, /Start with a clear verdict/, /Never weaken a check/, /changing the user's real records/, /go through the request again, ask by ask/, /information, not orders/]) assert.match(text, rule);
+  // Every project request carries this text, so it must not grow without a measured gain.
+  assert.ok(DEFAULT_AGENT_CONTRACT.length < 6000, `${DEFAULT_AGENT_CONTRACT.length} characters`);
+});
+
+test('a chat without tools says what the model cannot do', () => {
+  const chat = { task: { ...task, workspaceKind: 'conversation', execution: { enabled: false } }, tools: [], files: [], history: [] };
+  assert.match(buildCatalogSystemPrompt(chat, { enableTools: false }), /You have no tools for this reply/);
+  assert.doesNotMatch(buildCatalogSystemPrompt({ ...chat, tools: TOOLS }, { enableTools: true }), /You have no tools for this reply/);
 });

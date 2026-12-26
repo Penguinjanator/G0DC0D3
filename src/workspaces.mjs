@@ -108,21 +108,24 @@ const excludedDirs=new Set(['node_modules','vendor','dist','build','target','cov
 const specialNames=new Set(['Makefile','Dockerfile','LICENSE','NOTICE','Gemfile','Rakefile','Justfile','Procfile']);
 const safeDotFiles=new Set(['.gitignore','.gitattributes','.editorconfig','.eslintrc','.eslintrc.json','.eslintrc.js','.eslintrc.cjs','.prettierrc','.prettierrc.json','.prettierrc.js','.prettierignore','.nvmrc','.node-version','.python-version','.tool-versions','.env.example','.env.sample','.env.template','.dockerignore','.browserslistrc','.stylelintrc','.stylelintrc.json']);
 const safeDotDirs=new Set(['.github']);
+// Files that commonly hold a password, key or login. They stay out of project copies.
+const PRIVATE_NAME=/(?:^|[._-])(?:secret|secrets|credentials|private[-_]?key)(?:[._-]|$)|\.(?:pem|key|p12|pfx|sqlite|db|jks|keystore|kdbx?|ppk|ovpn|gpg|pgp|mobileprovision)$|^id_(?:rsa|dsa|ecdsa|ed25519)|htpasswd$|^\w*token(?:\.txt)?$/i;
+const PRIVATE_KEY=/-----BEGIN [A-Z ]*PRIVATE KEY/;
+const MAX_COPY_BINARY=8*1024*1024;
 const hash=content=>createHash('sha256').update(content).digest('hex');
 
 export function publishablePath(relative) {
   if (typeof relative !== 'string' || !relative || path.isAbsolute(relative) || relative.includes('\\') || /[\x00-\x1f\x7f]/.test(relative)) return false;
   const parts = relative.split('/');
-  const last = parts.at(-1);
   for (let i = 0; i < parts.length; i++) {
     const name = parts[i];
-    if (!name || excludedDirs.has(name.toLowerCase()) || /(?:^|[._-])(?:secret|secrets|credentials|private[-_]?key)(?:[._-]|$)/i.test(name) || /\.(?:pem|key|p12|pfx|sqlite|db)$/i.test(name)) return false;
+    if (!name || excludedDirs.has(name.toLowerCase()) || PRIVATE_NAME.test(name)) return false;
     if (name.startsWith('.')) {
       const isLast = i === parts.length - 1;
       if (isLast ? !safeDotFiles.has(name.toLowerCase()) : !safeDotDirs.has(name.toLowerCase())) return false;
     }
   }
-  return safeDotFiles.has(last.toLowerCase()) || sourceExtensions.has(path.extname(last).toLowerCase()) || specialNames.has(last);
+  return true;
 }
 
 const CHECK_MANIFEST_PATHS = new Set(['package.json', 'pyproject.toml', 'pytest.ini', 'Cargo.toml', 'go.mod', 'Makefile']);
@@ -197,7 +200,7 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
   if (isProtectedDirectoryPath(root)) {
     throw Object.assign(new Error('System directories and protected credential/metadata directories cannot be attached as a project workspace.'), { code: 'PROTECTED_DIRECTORY', boundaryCategory: 'workspace_scope' });
   }
-  const files=[],omitted=[],checkCandidates=[];let totalBytes=0,entries=0;
+  const files=[],omitted=[],checkCandidates=[],others=[];let totalBytes=0,entries=0;
   async function verifyPath(full,expected) {
     const resolved=await fs.realpath(full);
     if(!pathsEqual(resolved,full) || !isPathWithin(resolved,root))throw new Error('Project path changed or traverses a symlink during import');
@@ -216,7 +219,7 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
       const lowerName=name.toLowerCase();
       if(excludedDirs.has(lowerName)){omit('hidden, dependency, or generated path');continue;}
       if(name.startsWith('.')&&!safeDotFiles.has(lowerName)&&!safeDotDirs.has(lowerName)){omit('hidden, dependency, or generated path');continue;}
-      if(/(?:^|[._-])(?:secret|secrets|credentials|private[-_]?key)(?:[._-]|$)/i.test(name)||/\.(?:pem|key|p12|pfx|sqlite|db)$/i.test(name)){omit('credential or local-state filename');continue;}
+      if(PRIVATE_NAME.test(name)){omit('credential or local-state filename');continue;}
       const before=await fs.lstat(full);
       if(before.isSymbolicLink()){omit('symlink');continue;}
       if(before.isDirectory()){
@@ -225,24 +228,31 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
       }
       if(!before.isFile()){omit('special file');continue;}
       if(before.nlink!==1){omit('hard link');continue;}
-      if(!safeDotFiles.has(lowerName)&&!sourceExtensions.has(path.extname(name).toLowerCase())&&!specialNames.has(name)){omit('unrecognized source extension');continue;}
-      if(before.size>1024*1024){omit('file exceeds 1 MiB');continue;}
-      if(files.length>=2500||totalBytes+before.size>32*1024*1024){omit('copy size limit');continue;}
-      await verifyPath(full,before);
-      const bytes=await readBoundedFile(full,1024*1024,'READ_LIMIT',{expectedIdentity:before});
-      const after=await verifyPath(full,before);
-      if(before.mtimeMs!==after.mtimeMs||before.size!==after.size)throw new Error('Project file changed during import');
-      if(bytes.length>1024*1024||totalBytes+bytes.length>32*1024*1024){omit('copy size limit');continue;}
-      const decoded=decodeAnyText(bytes);if(!decoded){omit('binary content');continue;}
-      // Older encodings are copied byte for byte. Snapshots show them as non-text.
-      const legacy=decoded.encoding!=='utf-8',content=legacy?null:decoded.text;
-      const executable = Boolean(before.mode & 0o111);
-      const file={path:rel,bytes:bytes.length,sha256:hash(bytes),...(executable ? { executable: true } : {})};if(legacy)file.encoding=decoded.encoding;if(includeContent){file.content=content;if(legacy)file.data=bytes;}
-      if(CHECK_MANIFEST_PATHS.has(rel)&&!legacy)checkCandidates.push({path:rel,content});
-      files.push(file);totalBytes+=bytes.length;
+      const source=safeDotFiles.has(lowerName)||sourceExtensions.has(path.extname(name).toLowerCase())||specialNames.has(name);
+      // Pictures, documents, logs and the like wait, so that they never take the room source files need.
+      if(source)await take(rel,full,before,omit,1024*1024);else others.push([rel,full,before,omit,MAX_COPY_BINARY]);
     }
   }
+  async function take(rel,full,before,omit,limit) {
+      if(before.size>limit){omit(`file exceeds ${limit/1024/1024} MiB`);return;}
+      if(files.length>=2500||totalBytes+before.size>32*1024*1024){omit('copy size limit');return;}
+      await verifyPath(full,before);
+      const bytes=await readBoundedFile(full,limit,'READ_LIMIT',{expectedIdentity:before});
+      const after=await verifyPath(full,before);
+      if(before.mtimeMs!==after.mtimeMs||before.size!==after.size)throw new Error('Project file changed during import');
+      if(bytes.length>limit||totalBytes+bytes.length>32*1024*1024){omit('copy size limit');return;}
+      const decoded=decodeAnyText(bytes);
+      if(decoded&&PRIVATE_KEY.test(decoded.text)){omit('private key');return;}
+      // Older encodings, pictures and other binary files are copied byte for byte. Snapshots show them as non-text.
+      const plain=decoded?.encoding==='utf-8'&&bytes.length<=1024*1024,content=plain?decoded.text:null;
+      const executable = Boolean(before.mode & 0o111);
+      const file={path:rel,bytes:bytes.length,sha256:hash(bytes),...(executable ? { executable: true } : {})};if(decoded&&decoded.encoding!=='utf-8')file.encoding=decoded.encoding;if(includeContent){file.content=content;if(!plain)file.data=bytes;}
+      if(CHECK_MANIFEST_PATHS.has(rel)&&plain)checkCandidates.push({path:rel,content});
+      files.push(file);totalBytes+=bytes.length;
+  }
   await walk(root);
+  for(const item of others.sort((a,b)=>a[2].size-b[2].size))await take(...item);
+  files.sort((a,b)=>a.path<b.path?-1:1);
   await verifyPath(root,stat);
   const gitUndoCopy = await detectGitUndoInfo(root, 'copy');
   const gitUndoLiveRo = await detectGitUndoInfo(root, 'live_ro');
@@ -260,7 +270,7 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
       live_rw:gitUndoLiveRw.undoBehavior,
     },
     files,omitted,totalBytes,snapshotHash,suggestedChecks,
-    copyPolicy:'Text source files & safe config dotfiles (.gitignore, .github, .env.example, lint/format configs); up to 2,500 files / 32 MiB / 1 MiB per file; secrets, .git, dependencies, and linked paths excluded'
+    copyPolicy:'Project files & safe config dotfiles (.gitignore, .github, .env.example, lint/format configs); up to 2,500 files / 32 MiB, source files first / 1 MiB per source file, 8 MiB for others; secrets, databases, .git, dependencies, and linked paths excluded'
   };
 }
 

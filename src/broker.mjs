@@ -3,7 +3,7 @@ import { regexSearch } from './regex-search.mjs';
 import { TOOLS, validateTool } from './tool-schema.mjs';
 import { isSandboxSupportedPlatform, runCommand, validateExecution, validateChecks } from './runner.mjs';
 import { applyFileEffect } from './file-effects.mjs';
-import { gitDiff, gitLog, gitCommit, hasGit } from './git.mjs';
+import { gitDiff, gitStatus, gitLog, gitCommit, hasGit } from './git.mjs';
 import { queryWorkspaceSymbols } from './symbols.mjs';
 import { MemoryStore } from './memory.mjs';
 import { safeWebFetch, safeWebSearch } from './web-fetch.mjs';
@@ -41,6 +41,11 @@ const protectedComponents = new Set(['.git', '.g0dc0d3', '.claude', '.opencode']
 const writeProtectedComponents = new Set([...protectedComponents, 'node_modules']);
 const excluded = new Set([...writeProtectedComponents, 'dist', 'build', 'target', 'coverage', '__pycache__', '.venv', 'venv', '.next', '.cache', '.pytest_cache']);
 const error = (code, message) => Object.assign(new Error(message), { code });
+/** How to get at a file that is not text. The model cannot guess what this app offers. */
+const binaryAdvice = file => {
+  const how = { pdf: 'pdftotext, or python3 with pypdf', xlsx: 'python3 with openpyxl, or unzip -p', xls: 'python3 with pandas', docx: 'python3 with python-docx, pandoc, or unzip -p', pptx: 'python3 with python-pptx, or unzip -p', zip: 'unzip -l, then unzip -p', gz: 'gzip -dc', tar: 'tar -tf', db: "python3's sqlite3 module", sqlite: "python3's sqlite3 module" }[path.extname(file).slice(1).toLowerCase()];
+  return how ? `If you can run commands, read it with a tool that is installed, such as ${how}. Do not guess what it contains.` : 'If you can run commands, use a program for this file type. Do not guess what it contains.';
+};
 const activeStates = new Set(['running', 'recovering', 'verifying']);
 export const READ_ONLY_TOOLS = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'git.diff', 'git.log', 'tools.discover', 'task.history', 'memory.search', 'memory.recall_chats', 'web.fetch', 'web.search', 'browser.snapshot', 'browser.screenshot', 'process.logs', 'mcp.list']);
 export const PLAN_MODE_TOOLS = new Set([...READ_ONLY_TOOLS, 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'ui.open', 'artifact.render', 'ui.ask', 'workflow.run', 'autopilot.stop', 'agent.spawn', 'agent.message', 'agent.wait', 'browser.open', 'browser.close']);
@@ -745,7 +750,7 @@ export class Broker {
   addReadImage(taskId, image) {
     const list = this.readImageObs.get(taskId) || [];
     list.push(image);
-    if (list.length > 2) list.shift();
+    if (list.length > 6) list.shift();
     this.readImageObs.set(taskId, list);
   }
   peekReadImages(taskId) {
@@ -825,21 +830,21 @@ export class Broker {
           throw error('READ_LIMIT', `File "${call.args.path}" does not contain valid ${imgMime} image data.`);
         }
         const digest = sha256(imgData);
-        const list = this.readImageObs.get(taskId) || [];
-        list.push({ dataUrl: `data:${imgMime};base64,${imgData.toString('base64')}`, mediaType: imgMime });
-        if (list.length > 2) list.shift();
-        this.readImageObs.set(taskId, list);
-        const note = `[Image file: ${call.args.path} (${imgData.byteLength} bytes, ${imgMime}) — attached to your visual observations for direct inspection.]`;
+        const canSee = typeof this.providerSupportsVision !== 'function' || this.providerSupportsVision(task.providerId);
+        if (canSee) this.addReadImage(taskId, { dataUrl: `data:${imgMime};base64,${imgData.toString('base64')}`, mediaType: imgMime });
+        const about = `Image file: ${call.args.path} (${imgData.byteLength} bytes, ${imgMime})`;
+        const note = canSee ? `[${about} — attached to your visual observations for direct inspection.]`
+          : `[${about}. You cannot see it, because the active model reads only text. Do not guess what it shows. Use other evidence, or tell the user that a model with vision is needed.]`;
         return {
           ok: true, path: call.args.path, content: note, sha256: digest,
           offset: 0, totalChars: note.length, nextOffset: null, truncated: false,
-          mimeType: imgMime, imageAttached: true,
+          mimeType: imgMime, imageAttached: canSee,
         };
       }
       const MAX_READ_FILE_BYTES = 8 * 1024 * 1024;
       const data = await readBoundedFile(inspected.target, MAX_READ_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat });
       const decodedFile = decodeAnyText(data);
-      if (!decodedFile) throw error('READ_LIMIT', 'This is a binary file. Only text files up to 8 MiB can be read.');
+      if (!decodedFile) throw error('READ_LIMIT', `This is a binary file, so its bytes cannot be shown as text. ${binaryAdvice(inspected.target)}`);
       const text = decodedFile.text, encoding = decodedFile.encoding === 'utf-8' ? {} : { encoding: decodedFile.encoding };
       const lineMode = call.args.startLine !== undefined || call.args.endLine !== undefined;
       if (lineMode) {
@@ -1019,8 +1024,8 @@ export class Broker {
       return { ok: true, servers };
     }
     if (call.name === 'git.diff') {
-      const diff = await hasGit(task.workspace) ? await gitDiff(task.workspace) : '';
-      return { ok: true, diff };
+      const diff = await hasGit(task.workspace) ? await gitDiff(task.workspace, { base: call.args.base }) : '';
+      return { ok: true, status: await gitStatus(task.workspace), diff };
     }
     if (call.name === 'git.log') {
       const limit = call.args.limit || 20;
@@ -1373,6 +1378,10 @@ export class Broker {
         result = call.args.connection
           ? await this.projectConnections.run(task, call.args, { signal, outbound })
           : await runCommand(task, call.args, { signal, onOutput, readOnly, privacy: outbound?.privacy || null });
+        // The sandbox hides .git, so git says there is no repository. Without this note the model believes it.
+        if (result.exitCode && /not a git repository|\.git\b.*(?:permission denied|operation not permitted)/i.test(result.stderr || '') && await hasGit(task.workspace)) {
+          result = { ...result, stderr: `${result.stderr.trimEnd()}\nNote from the app: this project does use Git, but commands cannot open .git. Use git.diff (which also gives the status), git.log and git.commit. For anything else, give the user the exact command.\n` };
+        }
         operation.executionResult = result;
         if (result.detachedObserved || result.drainUncertain) throw error('EXECUTION_OUTCOME_UNKNOWN', 'Detached activity or uncertain command drainage was observed. Cleanup was attempted; owner review is required before continuing.');
         operation.status = 'effect_recorded';
@@ -1612,7 +1621,7 @@ export class Broker {
                 if (supportsVision && previewBytes <= 2 * 1024 * 1024) {
                   const list = this.readImageObs.get(taskId) || [];
                   list.push({ dataUrl: `data:image/png;base64,${rendered.pngBuffer.toString('base64')}`, mediaType: 'image/png' });
-                  if (list.length > 2) list.shift();
+                  if (list.length > 6) list.shift();
                   this.readImageObs.set(taskId, list);
                   visualAttached = true;
                 }

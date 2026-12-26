@@ -38,7 +38,25 @@ test('a small project is shown whole, and a changed file is named instead of rep
   assert.match(two[0].content, /return a - b/);
   const three = replay('small', 3, [file('add.js', 'return a + b;', 'h9'), start[1]]);
   assert.equal(three[0].content, two[0].content);
-  assert.deepEqual(JSON.parse(three.at(-1).content), { changedSinceBriefing: ['add.js'] });
+  assert.deepEqual(JSON.parse(three.at(-1).content), { changedByCommandsOrByTheUser: ['add.js'] });
+});
+
+test("the model's own edits are never reported back to it as changes", () => {
+  const start = [file('add.js', 'return a - b;', 'h1'), file('test.js', 'check()', 'h2'), file('old.js', 'gone()', 'h3')];
+  const after = [file('add.js', 'return a + b;', 'h9'), start[1]];
+  const talk = (id, files, ...results) => {
+    const history = results.flatMap(([name, args, result], i) => [
+      { id: 2 * i + 1, seq: 2 * i + 1, type: 'model.response', data: { providerId: 'p', response: { type: 'tool', calls: [{ id: `c${i}`, name, args }] } } },
+      { id: 2 * i + 2, seq: 2 * i + 2, type: 'tool.completed', data: { operationId: `${id}:c${i}`, name, result } },
+    ]);
+    const make = list => buildNativeReplay({ context: buildContext({ task: taskFor(id), provider: { id: 'p', protocol: 'openai-chat', capabilities: { nativeToolReplay: true } }, history, totalHistoryCount: history.length, files: list }), protocol: 'openai-chat', providerId: 'p', aliases: { forward: new Map(results.map(([name]) => [name, name.replace('.', '__')])) }, formatUserContent: (_p, text) => String(text) }).messages;
+    make(start);
+    return make(files).at(-1);
+  };
+  const write = ['repo.write', { path: 'add.js' }, { ok: true, path: 'add.js', sha256: 'h9' }], gone = ['repo.delete', { path: 'old.js' }, { ok: true, path: 'old.js', deleted: true, sha256: 'h3' }];
+  assert.equal(talk('own', after, write, gone).role, 'tool', 'nothing to say about its own work');
+  assert.deepEqual(JSON.parse(talk('other', [file('add.js', 'return b;', 'h10'), start[1]], write, gone).content), { changedByCommandsOrByTheUser: ['add.js'] });
+  assert.equal(talk('again', after, ['repo.read', { path: 'add.js' }, { ok: true, path: 'add.js', content: 'return a + b;', sha256: 'h9', offset: 0, truncated: false }], gone).role, 'tool', 'a file it has read again is not news');
 });
 
 test('new rules and low budgets still reach the model, and a deleted memory leaves at once', () => {

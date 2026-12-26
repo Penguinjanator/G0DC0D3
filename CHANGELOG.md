@@ -16,8 +16,15 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 - Explain pending approvals with Overseer and make shell network access easier to configure.
 - Keep large projects usable when a workspace snapshot reaches its limit.
 - Describe a project to the model once and send only what is new after that. Long jobs read far less and slow local models answer sooner.
-- Rewrite the instructions sent to the model: plain steps for sizing a job, doing it, protecting the user's work, checking it and reporting it. Small jobs skip the process. Settings → prompts you have customized are kept.
-- Call tools by one name. The instructions said `repo.read` while the model was given `repo__read`, and named tools it did not have.
+- Improve the instructions for project work: do every part of a request, act as soon as enough is known, question a wrong cause, survive damaged files, protect the user's records, own a wrong statement, check the result the way the user will use it, and end with a short message that says what is live and what is left. Prompts customized in Settings are kept.
+- Copy every kind of file into a project copy: pictures, PDFs, spreadsheets, logs, notebooks and source in any language. Source files come first when space is short. Passwords, keys and databases still stay out.
+- Send pictures to local vision models such as Qwen-VL, LLaVA and Gemma. Before, the model was told a picture was attached but never got it. Models that cannot see are now told so.
+- Read, search and edit the "Unicode text" files that Windows programs export.
+- Tell the model how to open PDFs, spreadsheets, Word files and archives instead of only refusing.
+- Stop telling the model that its own edits are news. It read its files again instead of continuing, or told you that you had changed them. Only changes made by commands or by you are listed now.
+- Show dates in the commit list the model reads, so it no longer guesses when a version came out.
+- Let the model see the branch, tags and new files, and compare a branch with another one. Commands still cannot open `.git`, and the model is now told why Git fails there.
+- Call tools by one name. The instructions said `repo.read` while the model was given `repo__read`.
 - Tell the model the real command time limit. It could ask for up to two minutes, but was always held to the limit in Settings.
 - Start new requests as new, not as "unfinished work".
 - Remember everything on a long job until it is summarized. Before, work older than about 35 steps dropped out without a summary.
