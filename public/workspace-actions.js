@@ -2023,6 +2023,8 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  // Fast-path: ordinary typing inside inputs/textareas needs zero dialog DOM scans.
+  if (!event.metaKey && !event.ctrlKey && event.key !== 'Escape' && event.key !== 'Tab') return;
   // Resolve top-most stacked modal dialog first so nested Escape closes ONLY the top dialog (never both)
   let openModalDialog = null;
   for (let i = modalDialogStack.length - 1; i >= 0; i -= 1) {
@@ -2071,6 +2073,8 @@ document.addEventListener('keydown', (event) => {
 }, true);
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return;
+  const tag = event.target?.tagName;
+  if ((tag === 'TEXTAREA' || tag === 'INPUT') && !event.metaKey && !event.ctrlKey && event.key !== 'Escape' && event.key !== 'Tab') return;
   if ($('dialog[open]:not(#code-dock dialog)')) return;
   if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'g') {
     event.preventDefault();

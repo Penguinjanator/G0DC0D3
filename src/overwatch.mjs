@@ -1339,7 +1339,7 @@ export async function runOverwatchSweep({
       }
     }
     // Also inspect persisted tool operations (store events omit raw tool args for compactness)
-    const ops = typeof store?.getOperations === 'function' ? store.getOperations(task.id).slice(-100) : [];
+    const ops = typeof store?.getRecentOperations === 'function' ? store.getRecentOperations(task.id, 100) : (typeof store?.getOperations === 'function' ? store.getOperations(task.id).slice(-100) : []);
     for (const op of ops) {
       const toolName = op?.name || op?.tool;
       if (!toolName) continue;
@@ -1570,7 +1570,7 @@ export async function runTaskOverwatchScan({
   const taskId = task.id;
   const taskTitle = String(task.title || task.id).replace(/\s+/g, ' ').trim().slice(0, 100);
   const events = typeof store?.getRecentEvents === 'function' ? store.getRecentEvents(taskId, 400) : [];
-  const ops = typeof store?.getOperations === 'function' ? store.getOperations(taskId).slice(-300) : [];
+  const ops = typeof store?.getRecentOperations === 'function' ? store.getRecentOperations(taskId, 300) : (typeof store?.getOperations === 'function' ? store.getOperations(taskId).slice(-300) : []);
 
   const counts = {
     tasksAudited: 1,

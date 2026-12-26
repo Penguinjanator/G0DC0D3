@@ -70,12 +70,20 @@ export function buildInitialCompletionLedger(task) {
 
 // A cached observation is reusable only while its operation history and task contract agree.
 // Keep content out of this projection; the existing workspace snapshot owns file bytes.
+const _opRevisionCache = new WeakMap();
 function operationRevision(operations) {
-  return createHash('sha256').update(JSON.stringify(operations.map(op => [
+  const cacheable = Array.isArray(operations) && Object.isFrozen(operations);
+  if (cacheable) {
+    const hit = _opRevisionCache.get(operations);
+    if (hit !== undefined) return hit;
+  }
+  const digest = createHash('sha256').update(JSON.stringify(operations.map(op => [
     op.id, op.name, op.status, op.epoch, op.finishedAt, op.postHash,
     op.args?.path, op.args?.from, op.args?.to,
     op.result?.path, op.result?.sha256, op.result?.status, op.result?.ok,
   ]))).digest('hex');
+  if (cacheable) _opRevisionCache.set(operations, digest);
+  return digest;
 }
 
 function isTestCommand(command) {

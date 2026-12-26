@@ -304,7 +304,12 @@
     window.removeEventListener('keydown', tryUnlockAudio);
   }
 
-  function tryUnlockAudio() {
+  function tryUnlockAudio(event) {
+    // Avoid synchronous CoreAudio/WebAudio HAL init (~60ms) during typing keystrokes.
+    if (event?.type === 'keydown') {
+      const tag = event.target?.tagName;
+      if (tag === 'TEXTAREA' || tag === 'INPUT' || event.target?.isContentEditable) return;
+    }
     try {
       const ctx = getAudioContext();
       if (!ctx) return;

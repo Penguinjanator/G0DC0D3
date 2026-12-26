@@ -515,7 +515,8 @@ button.live-rail-thought:hover {
 .editor-pane .file-code { flex: 1; overflow: auto; }
 .editor-pane .file-preview-footer { padding: 4px 12px; font-size: .75rem; }
 @media (max-width: 700px) { .split-pane-editor { grid-template-columns: 1fr; } }
-#composer-input { display: block; width: 100%; min-height: 84px; max-height: 220px; padding: 17px 18px 8px; border: 0; outline: 0; border-radius: 7px; box-shadow: none; background: transparent; color: var(--text); font-size: 1rem; line-height: 1.65; resize: none; }
+#composer-shell { contain: style; }
+#composer-input { display: block; width: 100%; min-height: 84px; max-height: 220px; padding: 17px 18px 8px; border: 0; outline: 0; border-radius: 7px; box-shadow: none; background: transparent; color: var(--text); font-size: 1rem; line-height: 1.65; resize: none; contain: layout style; }
 .composer-mentions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px 0; }
 .composer-mention-pill { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px 2px 8px; border: 1px solid rgba(179, 211, 243, .32); border-radius: 999px; background: rgba(179, 211, 243, .1); color: var(--text); font: .75rem/1.5 var(--mono); }
 .composer-mention-pill .mention-at { color: var(--blue); font-weight: 600; }

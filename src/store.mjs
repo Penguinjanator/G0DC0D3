@@ -39,6 +39,7 @@ export class Store {
     try {
       this.db = new DatabaseSync(join(this.dataDir, 'state.sqlite'));
       this._stmts = new Map();
+      this._opsCache = new Map();
       this.mutationVersion = 0;
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL, event_seq INTEGER NOT NULL DEFAULT 0);
@@ -256,6 +257,8 @@ export class Store {
           this.db.exec(`ROLLBACK TO ${sp}; RELEASE ${sp}`);
         }
       } catch {}
+      // Nested writes and reads can cache uncommitted rows, even inside a savepoint.
+      this._opsCache.clear();
       throw error;
     } finally {
       this._txDepth = depth;
@@ -330,7 +333,7 @@ export class Store {
       .all().map(row => this._hydrateTaskRow(row, { includeSnapshots: true })).filter(Boolean);
   }
   listTaskSummaries() {
-    return this._stmt("SELECT json_remove(data, '$.initialSnapshot', '$.importManifest') AS data, event_seq FROM tasks ORDER BY COALESCE(json_extract(data, '$.lastMessageAt'), json_extract(data, '$.updatedAt'), json_extract(data, '$.createdAt')) DESC, rowid DESC")
+    return this._stmt("SELECT json_remove(data, '$.initialSnapshot', '$.importManifest', '$.completionLedger', '$.recentToolCalls', '$.routeFailures', '$.attachments') AS data, event_seq FROM tasks ORDER BY COALESCE(json_extract(data, '$.lastMessageAt'), json_extract(data, '$.updatedAt'), json_extract(data, '$.createdAt')) DESC, rowid DESC")
       .all().map(row => this._hydrateTaskRow(row, { includeSnapshots: false })).filter(Boolean);
   }
   hasNativeFileEdits(taskId) {
@@ -347,7 +350,7 @@ export class Store {
         if (!existing.workspace || !task.workspace) continue;
         const overlaps = existing.workspace === task.workspace || existing.workspace.startsWith(task.workspace + sep) || task.workspace.startsWith(existing.workspace + sep);
         if (!overlaps) continue;
-        const unresolved = this.getOperations(existing.id).some(operation => !['succeeded', 'failed'].includes(operation.status));
+        const unresolved = this.hasUnresolvedOperations(existing.id);
         const crewOwns = ['preparing','running','verifying','applying','ready','paused'].includes(this.latestCrew(existing.id)?.status);
         const steppedAside = task.editorSession && existing.editor && editorChatAtRest(existing.status, existing.approval);
         if ((!['completed', 'cancelled'].includes(existing.status) && !steppedAside) || unresolved || crewOwns) throw Object.assign(new Error('Another unfinished task owns this workspace or an overlapping directory.'), { code: 'WORKSPACE_BUSY' });
@@ -1052,20 +1055,61 @@ export class Store {
       return this.getLearning();
     });
   }
-  getOperations(taskId) { return this._stmt('SELECT data FROM operations WHERE task_id=? ORDER BY rowid').all(taskId).map(parse); }
+  _setOpsCache(taskId, list) {
+    if (this._opsCache.has(taskId)) this._opsCache.delete(taskId);
+    this._opsCache.set(taskId, Object.freeze(list));
+    if (this._opsCache.size > 6) {
+      const oldest = this._opsCache.keys().next().value;
+      if (oldest !== undefined) this._opsCache.delete(oldest);
+    }
+  }
+  getOperations(taskId) {
+    const cached = this._opsCache.get(taskId);
+    if (cached) {
+      this._opsCache.delete(taskId);
+      this._opsCache.set(taskId, cached);
+      return cached;
+    }
+    const list = this._stmt('SELECT data FROM operations WHERE task_id=? ORDER BY rowid').all(taskId).map(parse);
+    this._setOpsCache(taskId, list);
+    return this._opsCache.get(taskId);
+  }
+  getRecentOperations(taskId, limit = 100) {
+    const n = Math.max(1, Math.min(2000, Number(limit) || 100));
+    const cached = this._opsCache.get(taskId);
+    if (cached) return cached.slice(-n);
+    return this._stmt('SELECT data FROM operations WHERE task_id=? ORDER BY rowid DESC LIMIT ?').all(taskId, n).reverse().map(parse);
+  }
+  hasUnresolvedOperations(taskId) {
+    const cached = this._opsCache.get(taskId);
+    if (cached) return cached.some(op => !['succeeded', 'failed'].includes(op.status));
+    return Boolean(this._stmt("SELECT 1 FROM operations WHERE task_id=? AND json_extract(data,'$.status') NOT IN ('succeeded','failed') LIMIT 1").get(taskId));
+  }
   putOperation(operation, eventType, eventData) {
-    return this.transaction(() => {
-      this._stmt('INSERT INTO operations(id,task_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(operation.id, operation.taskId, json(operation));
+    const serialized = json(operation);
+    const result = this.transaction(() => {
+      this._stmt('INSERT INTO operations(id,task_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(operation.id, operation.taskId, serialized);
       if (eventType) this._appendEvent(operation.taskId, eventType, eventData || { operationId: operation.id, name: operation.name, status: operation.status });
       return operation;
     });
+    const cached = this._opsCache.get(operation.taskId);
+    if (cached) {
+      const copy = JSON.parse(serialized);
+      const idx = cached.findIndex(op => op.id === copy.id);
+      const next = idx >= 0 ? cached.with(idx, copy) : [...cached, copy];
+      this._setOpsCache(operation.taskId, next);
+    }
+    return result;
   }
   deletePreparedOperation(id) {
-    return this.transaction(() => {
+    const result = this.transaction(() => {
       this._stmt("DELETE FROM operations WHERE id=? AND json_extract(data,'$.status')='prepared'").run(id);
     });
+    this._opsCache.clear();
+    return result;
   }
   _purgeSingleTaskRows(taskId) {
+    this._opsCache.delete(taskId);
     this._stmt('DELETE FROM workspace_turns WHERE task_id=?').run(taskId);
     this._stmt("DELETE FROM workspace_imports WHERE kind='chat' AND ref=?").run(taskId);
     this.removeChatTurnsFromFts(taskId);
@@ -1111,6 +1155,7 @@ export class Store {
   shredAndCompact() {
     if (this.closed) return false;
     try {
+      this._opsCache.clear();
       const checkpointed = this.checkpointDeletedData();
       this.db.exec('VACUUM');
       this.mutationVersion += 1;
@@ -1148,5 +1193,5 @@ export class Store {
       return run;
     });
   }
-  close() { if (!this.closed) { clearImmediate(this._chatBackfill); this._chatBackfill = null; try { this._stmts?.clear(); this.db.close(); } finally { this.closed = true; this._releaseOwnership(); } } }
+  close() { if (!this.closed) { clearImmediate(this._chatBackfill); this._chatBackfill = null; try { this._opsCache?.clear(); this._stmts?.clear(); this.db.close(); } finally { this.closed = true; this._releaseOwnership(); } } }
 }

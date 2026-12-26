@@ -339,6 +339,8 @@ export class Runtime {
     return this.store.getTimelineEvents(id, recentLimit, messageLimit);
   }
   getOperations(id) { return this.store.getOperations(id); }
+  getRecentOperations(id, limit = 100) { return this.store.getRecentOperations(id, limit); }
+  hasUnresolvedOperations(id) { return this.store.hasUnresolvedOperations(id); }
   async snapshotTask(id) { return taskSnapshot(this.getTask(id).workspace); }
   _allowsTaskLearning(task) { return allowsTaskLearning(task, this.getPrivacy().settings); }
   _learningForTask(task) { return this._allowsTaskLearning(task) ? this.getLearning() : null; }

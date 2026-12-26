@@ -93,6 +93,8 @@ test('Updater shows actionable states, preserves verification and recovers from 
   assert.match(manual, /Finish installing.*Finder/);
   assert.match(manual, /Quit G0DM0D3.*Applications.*Replace/);
   await show({ manualMacInstall: false, canAutoInstall: true });
+  // Supersede any in-flight Finder status before exercising the desktop-only install.
+  await evaluate('pollUpdateStatus()');
   assert.match(await installText(), /Open the desktop app/);
   // The startup refresh must not erase the action the owner needs to take.
   await evaluate('pollUpdateStatus()');

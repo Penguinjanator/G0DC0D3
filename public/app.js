@@ -819,18 +819,50 @@ function scheduleResizeComposer() {
   });
 }
 
-function resizeComposer() {
+let lastComposerTextLen = 0;
+let lastComposerAutoHeightPx = 48;
+function resizeComposer(force = false) {
   const input = $('#composer-input');
   if (!input) return;
   if (manualComposerHeight !== null) {
-    input.style.height = `${manualComposerHeight}px`;
+    const nextH = `${manualComposerHeight}px`;
+    if (input.style.height !== nextH) input.style.height = nextH;
+    lastComposerAutoHeightPx = manualComposerHeight;
     return;
   }
+  const len = input.value.length;
+  const prevLen = lastComposerTextLen;
+  lastComposerTextLen = len;
+  if (len === 0) {
+    if (force || lastComposerAutoHeightPx !== 48 || input.style.height !== '48px') {
+      input.style.height = '48px';
+      lastComposerAutoHeightPx = 48;
+    }
+    return;
+  }
+  // Growing fast-path: never reset height='auto' (avoids forced synchronous layout thrash on every keystroke).
+  if (!force && len >= prevLen) {
+    if (lastComposerAutoHeightPx >= 180) return;
+    const sh = input.scrollHeight;
+    const nextPx = Math.min(180, Math.max(48, sh));
+    if (nextPx > lastComposerAutoHeightPx) {
+      input.style.height = `${nextPx}px`;
+      lastComposerAutoHeightPx = nextPx;
+    }
+    return;
+  }
+  // Shrinking fast-path: if already at minimum height, it cannot shrink further.
+  if (!force && lastComposerAutoHeightPx <= 48) return;
   input.style.height = 'auto';
-  input.style.height = `${Math.min(180, Math.max(48, input.scrollHeight))}px`;
+  const nextPx = Math.min(180, Math.max(48, input.scrollHeight));
+  input.style.height = `${nextPx}px`;
+  lastComposerAutoHeightPx = nextPx;
 }
 
 let lastComposerInputHasText = null;
+let lastComposerInputHasRawText = null;
+let lastComposerCountVisible = null;
+let composerFastState = null;
 function updateComposerInputFast() {
   const input = $('#composer-input');
   if (!input) return;
@@ -838,15 +870,39 @@ function updateComposerInputFast() {
   const len = input.value.length;
   const showCount = (maxLen - len) <= maxLen * 0.2;
   if (showCount) setText('#composer-count', `${len.toLocaleString()} / ${maxLen.toLocaleString()} characters`);
-  setVisible('#composer-count', showCount);
-  const hasText = Boolean(input.value.trim());
+  if (lastComposerCountVisible !== showCount) {
+    lastComposerCountVisible = showCount;
+    setVisible('#composer-count', showCount);
+  }
+  const hasRaw = len > 0;
+  const hasText = hasRaw && Boolean(input.value.trim());
   const key = selectedId || 'welcome';
   const hadErr = composerErrors.delete(key);
-  // Only run full renderComposer() when empty <-> non-empty state flips or a composer error clears!
-  if (hadErr || lastComposerInputHasText !== hasText) {
+  if (hadErr) {
     lastComposerInputHasText = hasText;
+    lastComposerInputHasRawText = hasRaw;
     renderComposer();
+    return;
   }
+  if (lastComposerInputHasText === hasText && lastComposerInputHasRawText === hasRaw) return;
+  lastComposerInputHasText = hasText;
+  lastComposerInputHasRawText = hasRaw;
+  // O(1) send-button & draft-hint update when empty <-> non-empty flips without stop-icon swap.
+  const fs = composerFastState;
+  if (fs && fs.key === key && !fs.activeStopEligible) {
+    const hasPayload = Boolean(hasText || fs.hasNonTextPayload);
+    const sendBtn = $('#composer-send');
+    if (sendBtn) {
+      const nextDisabled = fs.baseSendDisabled || (!hasPayload && !fs.needsConnection);
+      if (sendBtn.disabled !== nextDisabled) sendBtn.disabled = nextDisabled;
+    }
+    const hint = hasRaw
+      ? `${fs.baseHint}${fs.baseHint ? ' · ' : ''}${draftStorageAvailable ? 'Draft saved' : 'Draft saved in this window only'}`
+      : fs.baseHint;
+    setText('#composer-hint', hint);
+    return;
+  }
+  renderComposer();
 }
 
 let autoFollowPinned = true;
@@ -925,9 +981,11 @@ function renderComposer() {
     composerScope = key;
     input.value = composerDrafts.get(key) || '';
     lastComposerInputHasText = Boolean(input.value.trim());
-    resizeComposer();
+    lastComposerInputHasRawText = input.value.length > 0;
+    resizeComposer(true);
   }
   lastComposerInputHasText = Boolean(input.value.trim());
+  lastComposerInputHasRawText = input.value.length > 0;
   const task = selectedData?.task?.id === selectedId ? selectedData.task : null;
   const loading = Boolean(selectedId && !task);
   const active = task && (ACTIVE.has(task.status) || task.draining);
@@ -937,8 +995,12 @@ function renderComposer() {
   input.disabled = loading || cancelled;
   input.maxLength = 250000;
   const remaining = input.maxLength - input.value.length;
-  setText('#composer-count', `${input.value.length.toLocaleString()} / ${input.maxLength.toLocaleString()} characters`);
-  setVisible('#composer-count', remaining <= input.maxLength * .2);
+  const showCountNow = remaining <= input.maxLength * .2;
+  if (showCountNow) setText('#composer-count', `${input.value.length.toLocaleString()} / ${input.maxLength.toLocaleString()} characters`);
+  if (lastComposerCountVisible !== showCountNow) {
+    lastComposerCountVisible = showCountNow;
+    setVisible('#composer-count', showCountNow);
+  }
   const queueing = task && (ACTIVE.has(task.status) || task.pendingMessages?.length || task.deferredMessages?.length);
   if (typeof renderConversationControls === 'function') renderConversationControls(task);
   const primary = newConversationProviders()[0];
@@ -1086,6 +1148,16 @@ function renderComposer() {
   }
   else if (task?.pendingMessages?.length || task?.deferredMessages?.length) hint = 'Send a queued message now, or resume to continue.';
   else if (busy) hint = 'Sending…';
+  const baseHint = hint;
+  const hasNonTextPayload = Boolean(window.codingPane?.pending().length || composerAttachments.length || composerFileAttachments.length || dictating);
+  composerFastState = {
+    key,
+    baseHint,
+    hasNonTextPayload,
+    needsConnection,
+    activeStopEligible: Boolean(task && ACTIVE.has(task.status) && !task.draining && !isCrewBusy(task) && !busy && online),
+    baseSendDisabled: Boolean(attachmentReads > 0 || Boolean(mediaIssue) || !online || loading || task?.draining || task?.sourceBusy || sourceActionBusy || isCrewBusy(task) || cancelled || busy || (Boolean(selectedId) && actionBusy)),
+  };
   if (input.value) hint += `${hint ? ' · ' : ''}${draftStorageAvailable ? 'Draft saved' : 'Draft saved in this window only'}`;
   setText('#composer-hint', hint);
   const error = composerErrors.get(key);
