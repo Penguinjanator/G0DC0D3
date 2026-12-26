@@ -971,6 +971,12 @@ export class RuntimeTurnsMixin {
               if (this.getOperations(id).some(operation => operation.status === 'outcome_unknown')) {
                 return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: cause.message });
               }
+              const recordedIds = new Set(this.getOperations(id).map(operation => operation.callId));
+              for (const call of batch) {
+                if (!recordedIds.has(call.id)) {
+                  this._recordInterceptedToolError(id, call, epoch, failure.code, failure.message);
+                }
+              }
               closeRemainingBatchCalls(runEnd, 'SKIPPED_AFTER_ABORT', 'Skipped trailing call after read batch failure.');
               break;
             }
