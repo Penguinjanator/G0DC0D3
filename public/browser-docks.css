@@ -1416,6 +1416,9 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .bl-header-actions {
   display: flex;
@@ -1490,7 +1493,23 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
+.bl-copy-url-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  padding: 0;
+}
+.bl-copy-url-btn .bl-copied-ico { display: none; }
+.bl-copy-url-btn.is-copied {
+  color: var(--lime, #4ade80);
+}
+.bl-copy-url-btn.is-copied .bl-copy-ico { display: none; }
+.bl-copy-url-btn.is-copied .bl-copied-ico { display: block; }
 .bl-url-tools {
   display: flex;
   align-items: center;
@@ -1607,6 +1626,9 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .bl-log-empty {
   color: var(--text-muted);

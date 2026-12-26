@@ -28,9 +28,57 @@
   let rafId = null;
   let canvasResizeObserver = null;
 
+  let lastConsoleHtml = null;
+  let lastRibbonHtml = null;
+  let copyFeedbackTimer = null;
+
   const esc = (s) => String(s ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  function setTextIfChanged(el, nextText) {
+    if (!el) return;
+    const text = String(nextText ?? '');
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  function copyUrl() {
+    const url = statusData?.active && statusData?.url ? String(statusData.url) : '';
+    if (!url) return;
+    const markCopied = () => {
+      const btn = document.getElementById('bl-copy-url');
+      if (btn) {
+        btn.classList.add('is-copied');
+        btn.title = 'Copied URL';
+        btn.setAttribute('aria-label', 'Copied URL');
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = setTimeout(() => {
+          if (!btn.isConnected) return;
+          btn.classList.remove('is-copied');
+          btn.title = 'Copy URL';
+          btn.setAttribute('aria-label', 'Copy URL');
+        }, 1600);
+      }
+      if (typeof window.toast === 'function') window.toast('URL copied.');
+    };
+    const fallbackCopy = () => {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.setAttribute('readonly', '');
+      ta.className = 'sr-only';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        if (document.execCommand('copy')) markCopied();
+      } catch {}
+      ta.remove();
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(markCopied).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }
 
   const dockEl = () => document.getElementById('browser-dock');
 
@@ -60,6 +108,8 @@
     const dock = dockEl();
     if (!dock || dock.dataset.browserInit) return dock;
     dock.dataset.browserInit = '1';
+    lastConsoleHtml = null;
+    lastRibbonHtml = null;
     dock.innerHTML = `
       <div class="browser-dock-resizer" id="browser-dock-resizer" role="separator" aria-orientation="vertical" aria-label="Resize browser panel" title="Drag to resize · Double-click to reset" tabindex="0"></div>
       <header class="bl-header">
@@ -84,6 +134,7 @@
         <svg class="bl-lock-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
         <code class="bl-url-text" id="bl-url-text">about:blank</code>
         <div class="bl-url-tools">
+          <button type="button" class="button button-quiet bl-tool-btn bl-copy-url-btn hidden" id="bl-copy-url" title="Copy URL" aria-label="Copy URL"><svg class="bl-btn-ico bl-copy-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="bl-btn-ico bl-copied-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button>
           <button type="button" class="button button-quiet bl-tool-btn bl-grounding-btn hidden" id="bl-grounding-toggle" aria-pressed="false" title="Toggle numbered element inspection boxes">Boxes</button>
           <button type="button" class="button button-quiet bl-tool-btn bl-console-btn hidden" id="bl-console-toggle" title="Toggle browser console &amp; network log">0 logs</button>
           <button type="button" class="button button-quiet bl-tool-btn bl-stop-btn hidden" id="bl-stop-session" title="Stop contained browser session">Stop</button>
@@ -117,6 +168,7 @@
     dock.addEventListener('click', (e) => {
       if (e.target.closest('#bl-close')) { close(); return; }
       if (e.target.closest('#bl-expand')) { toggleExpand(); return; }
+      if (e.target.closest('#bl-copy-url')) { copyUrl(); return; }
       if (e.target.closest('#bl-mode-toggle')) { toggleWindowMode(); return; }
       if (e.target.closest('#bl-takeover-toggle')) { setTakeover(!statusData?.takeover); return; }
       if (e.target.closest('#bl-resume-agent')) { setTakeover(false); return; }
@@ -288,25 +340,30 @@
     const chip = document.getElementById('bl-mode-chip');
     if (chip) {
       const showChip = !active || visibleWin;
-      chip.classList.toggle('hidden', !showChip);
-      chip.textContent = !active ? (visibleWin ? 'Window' : 'Standby') : 'Window';
-      chip.className = `bl-mode-chip${showChip ? '' : ' hidden'}${active && visibleWin ? ' is-win' : ''}`;
+      const nextChipText = !active ? (visibleWin ? 'Window' : 'Standby') : 'Window';
+      const nextChipClass = `bl-mode-chip${showChip ? '' : ' hidden'}${active && visibleWin ? ' is-win' : ''}`;
+      setTextIfChanged(chip, nextChipText);
+      if (chip.className !== nextChipClass) chip.className = nextChipClass;
     }
 
     const sub = document.getElementById('bl-subtitle');
     if (sub) {
-      sub.textContent = active && statusData?.title
+      setTextIfChanged(sub, active && statusData?.title
         ? statusData.title
         : visibleWin
           ? 'Separate browser window'
-          : 'Isolated browser';
+          : 'Isolated browser');
     }
 
     const urlEl = document.getElementById('bl-url-text');
+    const nextUrl = active && statusData?.url ? statusData.url : 'about:blank';
     if (urlEl) {
-      urlEl.textContent = active && statusData?.url ? statusData.url : 'about:blank';
-      urlEl.title = active && statusData?.url ? statusData.url : '';
+      setTextIfChanged(urlEl, nextUrl);
+      const nextTitle = active && statusData?.url ? statusData.url : '';
+      if (urlEl.title !== nextTitle) urlEl.title = nextTitle;
     }
+    const copyUrlBtn = document.getElementById('bl-copy-url');
+    if (copyUrlBtn) copyUrlBtn.classList.toggle('hidden', !(active && statusData?.url));
 
     const modeBtn = document.getElementById('bl-mode-toggle');
     if (modeBtn) {
@@ -329,14 +386,14 @@
     const emptyModeBtn = document.getElementById('bl-empty-mode-btn');
     if (emptyModeBtn) {
       emptyModeBtn.disabled = modeBusy;
-      emptyModeBtn.textContent = browserSettings?.visibleWindow
+      setTextIfChanged(emptyModeBtn, browserSettings?.visibleWindow
         ? 'Open in this panel by default'
-        : 'Open in a separate window by default';
+        : 'Open in a separate window by default');
     }
     const returnHeadlessBtn = document.getElementById('bl-return-headless');
     if (returnHeadlessBtn) {
       returnHeadlessBtn.disabled = modeBusy;
-      returnHeadlessBtn.textContent = modeBusy ? 'Switching…' : 'Return to Headless';
+      setTextIfChanged(returnHeadlessBtn, modeBusy ? 'Switching…' : 'Return to Headless');
     }
 
     const takeoverBtn = document.getElementById('bl-takeover-toggle');
@@ -370,7 +427,7 @@
     const consBtn = document.getElementById('bl-console-toggle');
     if (consBtn) {
       consBtn.classList.toggle('hidden', !active);
-      consBtn.textContent = `${errs.length} log${errs.length === 1 ? '' : 's'}`;
+      setTextIfChanged(consBtn, `${errs.length} log${errs.length === 1 ? '' : 's'}`);
       consBtn.classList.toggle('has-errors', errs.some(e => e.level === 'error' || e.level === 'network'));
     }
 
@@ -380,7 +437,7 @@
     if (emptyEl) {
       emptyEl.classList.toggle('hidden', showCanvas);
       if (!showCanvas) {
-        emptyEl.querySelector('strong').textContent = active ? 'Loading preview…' : 'Browser preview';
+        setTextIfChanged(emptyEl.querySelector('strong'), active ? 'Loading preview…' : 'Browser preview');
         emptyEl.querySelector('p').hidden = active;
       }
     }
@@ -399,23 +456,29 @@
     const show = consoleOpen && Boolean(statusData?.active);
     el.classList.toggle('hidden', !show);
     if (!show) return;
-    el.innerHTML = errs.length
+    const nextHtml = errs.length
       ? errs.slice(-10).reverse().map(e => `<div class="bl-log-row level-${esc(e.level || 'info')}"><span class="bl-log-lvl">${esc(String(e.level || 'log').toUpperCase())}</span><code>${esc(e.message || '')}</code></div>`).join('')
       : '<div class="bl-log-empty">No console or network errors recorded.</div>';
+    if (nextHtml !== lastConsoleHtml) {
+      lastConsoleHtml = nextHtml;
+      el.innerHTML = nextHtml;
+    }
   }
 
   function renderRibbon() {
     const el = document.getElementById('bl-ribbon');
     if (!el) return;
     el.classList.toggle('hidden', !recentActions.length && !statusData?.active);
-    if (!recentActions.length) {
-      el.innerHTML = '<span class="bl-ribbon-empty">Waiting for agent browser actions…</span>';
-      return;
+    const nextHtml = !recentActions.length
+      ? '<span class="bl-ribbon-empty">Waiting for agent browser actions…</span>'
+      : recentActions.slice(0, 4).map((a, idx) => {
+        const coords = Number.isFinite(a.x) && Number.isFinite(a.y) ? ` (${a.x},${a.y})` : '';
+        return `<span class="bl-act-chip ${idx === 0 ? 'is-latest' : ''}"><strong>${esc(String(a.action || 'act').toUpperCase())}</strong><span>${esc(String(a.label || '').slice(0, 28))}${esc(coords)}</span></span>`;
+      }).join('');
+    if (nextHtml !== lastRibbonHtml) {
+      lastRibbonHtml = nextHtml;
+      el.innerHTML = nextHtml;
     }
-    el.innerHTML = recentActions.slice(0, 4).map((a, idx) => {
-      const coords = Number.isFinite(a.x) && Number.isFinite(a.y) ? ` (${a.x},${a.y})` : '';
-      return `<span class="bl-act-chip ${idx === 0 ? 'is-latest' : ''}"><strong>${esc(String(a.action || 'act').toUpperCase())}</strong><span>${esc(String(a.label || '').slice(0, 28))}${esc(coords)}</span></span>`;
-    }).join('');
   }
 
   function fetchFrame(url, seq = 0, targetTaskId = currentTaskId) {
@@ -441,8 +504,14 @@
         currentImg = img;
         if (seq > currentImgSeq) currentImgSeq = seq;
       }
+      const hadFrame = Boolean(statusData?.hasFrame);
       if (statusData) statusData.hasFrame = true;
-      renderUI();
+      const canvas = document.getElementById('browser-live-canvas');
+      if (!hadFrame || !canvas || canvas.classList.contains('hidden')) {
+        renderUI();
+      } else {
+        requestAnimationFrame(() => { if (isOpenState) drawCanvas(); });
+      }
       if (pendingFrameUrl && targetTaskId === currentTaskId) {
         const nextUrl = pendingFrameUrl;
         const nextSeq = pendingFrameSeq;
