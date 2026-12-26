@@ -1325,6 +1325,8 @@ try {
       const richMarkdown = [
         '### Stress Heading',
         '',
+        'This paragraph should stay readable on a wide screen.',
+        '',
         '| Col A | Col B | Col C | Col D | Col E |',
         '| --- | --- | --- | --- | --- |',
         '| ' + 'LongIdentifier'.repeat(25) + ' | Beta | Gamma | Delta | Epsilon |',
@@ -1346,6 +1348,8 @@ try {
         '```json',
         '{"path":"result.txt","content":"example","importantStatus":"REVIEW_REQUIRED"}',
         '```',
+        '',
+        '### Validation & results',
         '',
         '<img src=x onerror="window.__smokeXss=1"><svg onload="window.__smokeXss=2"><script>window.__smokeXss=3</script>',
       ].join('\n');
@@ -1395,6 +1399,32 @@ try {
       assert.equal(mdCheck.unsupportedSource, true, 'Unsupported diagrams must preserve the full source');
       assert.equal(mdCheck.metadataVisible, true, 'File-shaped JSON must not hide additional fields');
       return `0 XSS · 0 <script> · code/table contained (overflow=${mdCheck.docOverflow}px) · keyboard table · readable diagram · honest fallback · JSON metadata`;
+    });
+
+    await runCheck('Conversation chapters · filter, keyboard jump and cleanup', async () => {
+      const result = await ev(`(async () => {
+        const trigger = document.querySelector('#open-chapters');
+        if (!trigger.getClientRects().length) return 'missing trigger';
+        trigger.click();
+        const field = document.querySelector('#chapter-filter');
+        const rows = () => document.querySelectorAll('#chapter-list button:not([hidden])');
+        const filter = value => {
+          field.value = value;
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        if (document.activeElement !== field || rows().length !== 2) return 'outline';
+        filter('absent chapter');
+        if (rows().length || document.querySelector('#chapter-empty').classList.contains('hidden')) return 'empty state';
+        filter('VALIDATION &');
+        if (rows().length !== 1 || !rows()[0].textContent.includes('Validation & results')) return 'filter';
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (!document.activeElement.matches('h5') || !document.activeElement.textContent.includes('Validation')) return 'jump';
+        if (field.value || rows().length || document.querySelector('#chapters-dialog').open) return 'cleanup';
+        return 'ok';
+      })()`);
+      assert.equal(result, 'ok');
+      return 'Two sections, empty state, keyboard jump and privacy cleanup';
     });
 
     await runCheck('Layer 12 · Popovers, Modal Viewport Fit & Compact 860×680 Settings Dialog Audit', async () => {

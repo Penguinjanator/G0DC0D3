@@ -175,7 +175,11 @@
       <button type="button" class="icon-button header-icon" id="sidebar-toggle" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true" title="Toggle sidebar"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M7.5 3v14"/></svg></button>
       <div class="header-context"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5h5l2 2h8v9h-15z"/></svg><span id="workspace-context">Local workspace</span><span class="header-slash">/</span><span id="workspace-subcontext">New conversation</span></div>
       <div class="task-heading">
-        <div class="task-title-line"><h1 id="selected-title" title="Double-click to rename"></h1><span id="selected-status"></span></div>
+        <div class="task-title-line"><h1 id="selected-title" title="Double-click to rename"></h1>
+          <button type="button" id="open-chapters" class="icon-button hidden" aria-label="Conversation chapters" data-hint="Conversation chapters" aria-haspopup="dialog" aria-controls="chapters-dialog">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h7M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>
+          </button>
+          <span id="selected-status"></span></div>
         <div class="task-meta-strip hidden" id="task-meta-strip" aria-label="Task status summary"></div>
       </div>
       <div class="task-toolbar">
@@ -783,6 +787,12 @@
         </div>
       </div>
     </form>
+  </dialog>
+  <dialog id="chapters-dialog" class="modal command-modal" aria-labelledby="chapters-title">
+    <div class="modal-header"><h2 id="chapters-title">Conversation chapters</h2><button type="button" class="icon-button dialog-close" data-close="chapters-dialog" aria-label="Close chapters">×</button></div>
+    <input id="chapter-filter" type="search" placeholder="Find a chapter…" aria-label="Find a chapter" aria-controls="chapter-list" autocomplete="off" autofocus>
+    <nav id="chapter-list" aria-label="Jump to a chapter"></nav>
+    <p id="chapter-empty" class="command-empty hidden" role="status">No matching chapters.</p>
   </dialog>
   <dialog id="command-palette-dialog" class="modal command-modal palette-modal" data-legacy-id="command-dialog" aria-label="Command palette">
     <div class="command-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="palette-input" type="search" placeholder="Search anything…" aria-label="Search actions, skills, or conversations" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" autocomplete="off"><button type="button" class="icon-button" data-close="command-palette-dialog" aria-label="Close command palette">×</button></div>
