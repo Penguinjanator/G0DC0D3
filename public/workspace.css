@@ -2439,11 +2439,11 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
 
 /* Leave wide blocks the whole canvas. Narrow panes keep their compact type. */
 @media (min-width: 700px) {
-  .message-assistant .message-body > .message-markdown {
+  .message-assistant :is(.message-body, .stream-md-body, .stream-md-prose) > .message-markdown {
     font-size: 1.03125rem;
     line-height: 1.6;
   }
-  .message-assistant .message-body > .message-markdown > :is(p, ol, ul, blockquote, h3, h4, h5, h6) {
+  .message-assistant :is(.message-body, .stream-md-body, .stream-md-prose) > .message-markdown > :is(p, ol, ul, blockquote, h3, h4, h5, h6) {
     max-width: 40rem;
     text-wrap: pretty;
   }

@@ -1403,6 +1403,16 @@ try {
 
     await runCheck('Conversation chapters · filter, keyboard jump and cleanup', async () => {
       const result = await ev(`(async () => {
+        const settled = document.querySelector('#timeline-history .message-assistant .message-markdown > p');
+        const preview = document.createElement('div');
+        preview.className = 'message-assistant';
+        preview.innerHTML = renderStreamTextMarkup(settled.textContent);
+        document.querySelector('#stream-slot').append(preview);
+        const metrics = el => [el.clientWidth, getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight].join('/');
+        const matches = metrics(preview.querySelector('p')) === metrics(settled);
+        preview.remove();
+        if (!matches) return 'stream reflow';
+
         const trigger = document.querySelector('#open-chapters');
         if (!trigger.getClientRects().length) return 'missing trigger';
         trigger.click();
