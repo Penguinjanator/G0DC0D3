@@ -1437,7 +1437,16 @@ $('#open-chapters')?.addEventListener('click', () => {
   for (const [index, { target, title, detail }] of entries.entries()) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.innerHTML = `<span>${String(index + 1).padStart(2, '0')}</span><span>${escapeHTML(title)}</span>${detail ? `<small>${escapeHTML(detail)}</small>` : ''}`;
+    const number = document.createElement('span');
+    number.textContent = String(index + 1).padStart(2, '0');
+    const label = document.createElement('span');
+    label.textContent = title;
+    button.append(number, label);
+    if (detail) {
+      const excerpt = document.createElement('small');
+      excerpt.textContent = detail;
+      button.append(excerpt);
+    }
     if (target.getBoundingClientRect().top <= top + 40) current = button;
     button.onclick = () => {
       dialog.close();
