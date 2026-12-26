@@ -13,6 +13,10 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 - Explain pending approvals with Overseer and make shell network access easier to configure.
 - Keep large projects usable when a workspace snapshot reaches its limit.
 - Describe a project to the model once and send only what is new after that. Long jobs read far less and slow local models answer sooner.
+- Rewrite the instructions sent to the model: plain steps for sizing a job, doing it, protecting the user's work, checking it and reporting it. Small jobs skip the process. Settings → prompts you have customized are kept.
+- Call tools by one name. The instructions said `repo.read` while the model was given `repo__read`, and named tools it did not have.
+- Tell the model the real command time limit. It could ask for up to two minutes, but was always held to the limit in Settings.
+- Start new requests as new, not as "unfinished work".
 - Remember everything on a long job until it is summarized. Before, work older than about 35 steps dropped out without a summary.
 - Write summaries from all the work they replace, including what the model said along the way and what its commands printed.
 - Read, search, edit, apply and undo text files in older encodings, such as exports from accounting software. They keep their encoding.

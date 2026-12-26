@@ -810,7 +810,7 @@ test('Thinking effort levels (fast/medium/high/max) persist via PATCH /api/tasks
   await app.runtime.run(created.task.id);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].reasoning_effort, 'low');
-  assert.match(seen[0].messages[0].content, /Effort: Fast \(Instant\)/);
+  assert.match(seen[0].messages[0].content, /Effort: Fast\./);
   assert.ok(!seen[0].tools.some(t => t.function?.name === 'task__todo'), 'fast conversation mode must omit task.todo');
   assert.ok(!seen[0].tools.some(t => t.function?.name === 'agent__spawn'), 'fast conversation mode must omit agent.spawn');
   assert.ok(seen[0].tools.some(t => t.function?.name === 'browser__open'), 'fast mode still keeps browser.open if needed');
@@ -823,7 +823,7 @@ test('Thinking effort levels (fast/medium/high/max) persist via PATCH /api/tasks
   await app.runtime.run(created.task.id);
   assert.equal(seen.length, 2);
   assert.equal(seen[1].reasoning_effort, 'high');
-  assert.match(seen[1].messages[0].content, /Effort: High \(Deep\)/);
+  assert.match(seen[1].messages[0].content, /Effort: High\./);
   assert.ok(seen[1].tools.some(t => t.function?.name === 'task__todo'), 'high effort restores task.todo');
 
   // 3) Invalid effort rejected cleanly

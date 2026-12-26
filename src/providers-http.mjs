@@ -66,6 +66,10 @@ export function toolAliases(tools = canonicalTools) {
   return { forward, reverse };
 }
 
+const WIRE_NAME = new RegExp(`\\b(?:${canonicalTools.map(tool => tool.name).sort((a, b) => b.length - a.length).map(name => name.replaceAll('.', '\\.')).join('|')})\\b`, 'g');
+/** Our instructions with each tool under the name this API lists it by: repo.read becomes repo__read. */
+export const withWireNames = text => String(text || '').replace(WIRE_NAME, name => name.replace(/[^a-zA-Z0-9_-]/g, '__')).replaceAll('browser.*', 'browser__*');
+
 export function decisionSchema(tools = canonicalTools) {
   return {
     type: 'object', properties: {
@@ -675,7 +679,7 @@ function attachCatalogMedia(msgs, choice, context) {
 }
 
 export function catalogMessages(context, { enableTools = false, aliases = null } = {}) {
-  let systemContent = buildCatalogSystemPrompt(context, { enableTools });
+  let systemContent = withWireNames(buildCatalogSystemPrompt(context, { enableTools }));
   // Preserve paired tool evidence on a text-only turn without advertising tools.
   const replayTools = enableTools || context.toolChoice === 'none';
   const reference = [];
@@ -1272,7 +1276,7 @@ export class HttpProvider {
           type: 'function',
           function: {
             name: aliases.forward.get(t.name),
-            description: t.description,
+            description: withWireNames(t.description),
             parameters: isGeminiModel ? sanitizeSchemaForGemini(t.parameters) : t.parameters
           }
         }))
@@ -1707,6 +1711,7 @@ export class HttpProvider {
     const effectiveContext = tools !== rawTools ? { ...context, tools } : context;
     const aliases = toolAliases(tools);
     let { staticPrefix: staticInstructions, dynamicTail: dynamicInstructions } = compileInstructionBlocks(effectiveContext);
+    [staticInstructions, dynamicInstructions] = [staticInstructions, dynamicInstructions].map(withWireNames);
     let instructions = `${staticInstructions}${dynamicInstructions}`;
     let secretsRedacted = 0;
     const shouldRedactTurn = !gate.posture.skipSecretRedaction && privacy?.redactOutboundSecrets !== false;
@@ -1757,7 +1762,7 @@ export class HttpProvider {
     if(this.protocol==='anthropic') {
       endpoint=this.baseUrl.replace(/\/$/,'')+'/messages';
       if(key)headers['x-api-key']=key; headers['anthropic-version']='2023-06-01';
-      const anthropicTools = tools.map(t=>({name:aliases.forward.get(t.name),description:t.description,input_schema:t.parameters}));
+      const anthropicTools = tools.map(t=>({name:aliases.forward.get(t.name),description:withWireNames(t.description),input_schema:t.parameters}));
       if(anthropicTools.length>0) anthropicTools[anthropicTools.length-1].cache_control={type:'ephemeral'};
       const portableMsgsA = () => [{role:'user',content:formatUserContent('anthropic', ensurePortablePrompt(), attachments)}];
       const baseMsgsA = nativeReplay ? nativeReplay.messages : portableMsgsA();
@@ -1776,7 +1781,7 @@ export class HttpProvider {
       const injectedR = applyMessageInjections(baseMsgsR, transparency, { allowAssistantPrefill: true });
       if (nativeReplay) buildPortablePayload = () => ({ field: 'input', value: redactInjected(applyMessageInjections(portableMsgsR(), transparency, { allowAssistantPrefill: false }).messages) });
       prefillMeta = injectedR.rawPrefill ? injectedR : null;
-      body={model:this.model,instructions,input:redactInjected(injectedR.messages),max_output_tokens:maxOutputTokens,store:false,tools:tools.map(t=>({type:'function',name:aliases.forward.get(t.name),description:t.description,parameters:t.parameters,strict:false}))};
+      body={model:this.model,instructions,input:redactInjected(injectedR.messages),max_output_tokens:maxOutputTokens,store:false,tools:tools.map(t=>({type:'function',name:aliases.forward.get(t.name),description:withWireNames(t.description),parameters:t.parameters,strict:false}))};
     } else {
       endpoint=this.baseUrl.replace(/\/$/,'')+'/chat/completions'; if(key)headers.authorization=`Bearer ${key}`;
       const portableMsgsC = () => [{role:'system',content:instructions},{role:'user',content:formatUserContent('openai-chat', ensurePortablePrompt(), attachments)}];
@@ -1785,7 +1790,7 @@ export class HttpProvider {
       const chatMessages = messages => redactInjected(templateMessages(this.tier, messages));
       if (nativeReplay) buildPortablePayload = () => ({ field: 'messages', value: chatMessages(applyMessageInjections(portableMsgsC(), transparency, { allowAssistantPrefill: false }).messages) });
       prefillMeta = injectedC.rawPrefill ? injectedC : null;
-      body={model:this.model,messages:chatMessages(injectedC.messages),max_tokens:maxOutputTokens,...(tools.length?{tools:tools.map(t=>({type:'function',function:{name:aliases.forward.get(t.name),description:t.description,parameters:toolParamsForWire(t.parameters)}}))}:{})};
+      body={model:this.model,messages:chatMessages(injectedC.messages),max_tokens:maxOutputTokens,...(tools.length?{tools:tools.map(t=>({type:'function',function:{name:aliases.forward.get(t.name),description:withWireNames(t.description),parameters:toolParamsForWire(t.parameters)}}))}:{})};
     }
     if (context.toolChoice === 'none') delete body.tools;
     if (this.defaultParameters && this.protocol === 'openai-chat') {
@@ -2406,6 +2411,7 @@ export class HttpProvider {
     const tools = context.tools ?? canonicalTools;
     let prompt = compileTaskContext({ ...context, tools });
     let { staticPrefix: staticInstructions, dynamicTail: dynamicInstructions } = compileInstructionBlocks(context);
+    [staticInstructions, dynamicInstructions] = [staticInstructions, dynamicInstructions].map(withWireNames);
     let instructions = `${staticInstructions}${dynamicInstructions}`;
     let partial = String(partialText || '');
     let secretsRedacted = 0;

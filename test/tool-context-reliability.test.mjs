@@ -15,7 +15,8 @@ test('tool playbooks respect limited memory, file, web and browser capabilities'
   assert.doesNotMatch(buildToolPlaybook(['browser.open']), /browser\.act|browser\.snapshot|browser\.close/);
   const shell = buildToolPlaybook(['process.run'], { execEnabled: true });
   assert.doesNotMatch(shell, /web\.search|web\.fetch|browser\.\*/);
-  assert.match(shell, /destination rules/);
+  assert.match(shell, /installs and downloads will fail/);
+  assert.match(buildToolPlaybook(['process.run'], { execEnabled: true, networkEnabled: true }), /sites the user allows/);
   const allNames = new Set(TOOLS.map(t => t.name));
   for (const tool of TOOLS) {
     for (const build of [buildToolPlaybook, buildCompactFastPlaybook]) {

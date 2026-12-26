@@ -676,8 +676,8 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     omittedEventCount: totalHistoryCount,
     notes: [
       compactedBeforeSeq
-        ? `Events through seq ${compactedBeforeSeq} were folded into task.workingSummary (hybrid structural + semantic memory) and remain searchable via task.history.`
-        : 'Omitted file contents remain available through repo.read with offset/limit. Omitted observable history remains searchable through task.history. The original objective, constraints, and chronological owner follow-ups form the current task contract.',
+        ? `Events through seq ${compactedBeforeSeq} were replaced by workingSummary.`
+        : 'Files that are listed without content can be opened when you need them.',
       ...(projectConnections.length
         ? [task.execution?.network
           ? `Saved project API connections available (${projectConnections.map(c => c.name).join(', ')}): pass connection to process.run or process.start and use <PROVIDER>_BASE_URL + <PROVIDER>_API_KEY from env. Never ask the owner for an API key in chat or .env.`
@@ -713,7 +713,7 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   const shell = rawAdvertisedTools.find(tool => tool.name === 'process.run');
   if (shell && Array.isArray(permissionRules) &&
       isToolUnconditionallyDenied(permissionRules.filter(rule => !rule?.pattern && rule?.argsHash === undefined), shell.name)) {
-    shell.description = 'Restricted shell in the copied project. Run each requested check verbatim in its own call. Do not add extra commands without permission. Use inspection for other checks. Omit cwd for root or use a repo-relative directory. No absolute paths, traversal or links. Owner execution and network grants and OS isolation apply to descendants. Inspect exitCode.';
+    shell.description = 'Run a shell command from the short list the user allowed. Run each requested check verbatim in its own call, and add no other commands. Check anything else by reading files. Read exitCode: anything but 0 means the command failed.';
   }
   for (const shellTool of rawAdvertisedTools.filter(tool => tool.name === 'process.run' || tool.name === 'process.start')) {
     const properties = { ...shellTool.parameters.properties };
@@ -1003,7 +1003,7 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   const originalByPath = new Map(indexedSourceFiles.map(original => [original.path, original]));
   const refreshManifest = () => {
     manifest.includedFiles = context.files.filter(file => !file.omitted && file.content !== null).map(file => file.path);
-    const allOmitted = context.files.filter(file => file.omitted || file.content === null).map(file => ({ path: file.path, reason: originalByPath.get(file.path)?.encoding ? 'older text encoding; use repo.read' : originalByPath.get(file.path)?.content === null ? 'binary content unsupported in model context' : 'context byte budget' }));
+    const allOmitted = context.files.filter(file => file.omitted || file.content === null).map(file => ({ path: file.path, reason: originalByPath.get(file.path)?.encoding ? 'older text encoding; open it to see the text' : originalByPath.get(file.path)?.content === null ? 'binary content unsupported in model context' : 'context byte budget' }));
     if (isLargeFileTree) {
       manifest.omittedFileCount = allOmitted.length + (manifest.unindexedFileCount || 0);
       manifest.omittedFiles = allOmitted.slice(0, 40);

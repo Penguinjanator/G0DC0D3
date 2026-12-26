@@ -435,7 +435,7 @@ await scenario('7 · Prompt & Session Environment Integrity', async () => {
     ['repo.read', 'repo.write', 'repo.patch', 'repo.glob', 'repo.search', 'process.run', 'process.start', 'ui.open'],
     { readOnly: true }
   );
-  assert.match(playbook, /one-click folder permission/i);
+  assert.match(playbook, /harness asks the user for access/i);
   assert.match(playbook, /ui\.open/);
   assert.match(playbook, /read-only workspace/i);
 

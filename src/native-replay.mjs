@@ -131,7 +131,7 @@ function projectBriefing(context, protocol) {
         ...(stack.length ? { detectedStack: stack } : {}),
         ...(guidance ? { projectGuidance: guidance } : {}),
         ...(paths.length ? { projectFiles: {
-          note: 'As it was when this briefing was written. Read other files with repo.read.',
+          note: 'As it was when this briefing was written. Open other files when you need them.',
           ...(paths.length <= 60 ? { paths } : { count: context.manifest?.totalWorkspaceFiles || paths.length, folders: context.manifest?.directorySummary }),
           ...(shown.length ? { contents: Object.fromEntries(shown.map(file => [file.path, file.content])) } : {}),
         } } : {}),
