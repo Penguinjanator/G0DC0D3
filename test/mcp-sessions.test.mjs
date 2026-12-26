@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { waitFor } from './helpers/wait-for.mjs';
 import { fixtureDir } from './helpers/fixture-dir.mjs';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
@@ -65,11 +66,13 @@ test('idle servers stop, and a privacy change stops them at once', { skip: !isSa
   const task = { id: 'a', workspace, workspaceMode: 'copy', execution: { enabled: true, network: false } };
   const pool = new McpPool({ idleMs: 300 }), policy = new AbortController();
   t.after(() => pool.closeAll());
-  await pool.call(server, 'add', {}, { task });
-  await new Promise(resolve => setTimeout(resolve, 900));
+  const first = await pool.call(server, 'add', {}, { task });
+  assert.match(first.content, /^n=1/, JSON.stringify(first.error));
+  await waitFor(() => pool.entries.size === 0, 'idle MCP sandbox to finish closing');
   assert.equal(pool.entries.size, 0);
   pool.idleMs = 60000;
-  await pool.call(server, 'add', {}, { task, policySignal: policy.signal });
+  const second = await pool.call(server, 'add', {}, { task, policySignal: policy.signal });
+  assert.match(second.content, /^n=1/, JSON.stringify(second.error));
   const [{ session }] = pool.entries.values();
   policy.abort();
   assert.equal(session.closed, true);
@@ -98,6 +101,34 @@ async function remote(t, handler) {
   t.after(() => { server.closeAllConnections(); server.close(); });
   return { url: `http://127.0.0.1:${server.address().port}/mcp`, seen };
 }
+
+test('reopening the same MCP server waits for its previous sandbox to close', { timeout: 15000 }, async t => {
+  const { url } = await remote(t);
+  const server = { name: 'slow-close', url, args: [], env: {} };
+  const pool = new McpPool();
+  t.after(() => pool.closeAll());
+  const call = () => pool.call(server, 'shot', {}, { taskId: 'a' });
+  assert.equal((await call()).ok, true);
+  const [old] = pool.entries.values();
+  const closing = Promise.withResolvers(), release = Promise.withResolvers();
+  const close = old.session.close.bind(old.session);
+  old.session.close = async () => {
+    closing.resolve();
+    await release.promise;
+    await close();
+  };
+  const dropped = pool.drop(old);
+  await closing.promise;
+  const next = call();
+  try {
+    assert.equal(pool.entries.get(old.key), old, 'the replacement must not start during teardown');
+  } finally {
+    release.resolve();
+    await dropped;
+  }
+  assert.equal((await next).ok, true);
+  assert.notEqual(pool.entries.get(old.key), old);
+});
 
 test('remote servers work over streamable HTTP with vault-backed headers', { timeout: 30000 }, async t => {
   const { url, seen } = await remote(t);

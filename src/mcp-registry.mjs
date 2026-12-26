@@ -733,7 +733,7 @@ export class McpPool {
       if (old.busy) old.stale = true; else await this.drop(old);
     }
     let entry = this.entries.get(key);
-    if (entry && !entry.session?.closed) {
+    if (entry && !entry.closing && !entry.session?.closed) {
       clearTimeout(entry.timer);
       entry.stale = false;
       this.entries.delete(key); this.entries.set(key, entry); // Most recently used goes last.
@@ -763,18 +763,22 @@ export class McpPool {
   release(entry) {
     entry.busy--;
     clearTimeout(entry.timer);
-    if (entry.busy || this.entries.get(entry.key) !== entry) return;
+    if (entry.busy || entry.closing || this.entries.get(entry.key) !== entry) return;
     if (entry.stale) { void this.drop(entry); return; }
     entry.timer = setTimeout(() => { void this.drop(entry); }, this.idleMs);
     entry.timer.unref?.();
   }
   /** Also ends a connection that is still opening. @param {any} entry */
-  async drop(entry) {
+  drop(entry) {
+    if (entry.closing) return entry.closing;
     clearTimeout(entry.timer);
-    if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
+    // Keep the slot until sandbox cleanup finishes. A reconnect must wait for
+    // the old process to release its workspace, including Windows ACLs.
+    entry.closing = entry.ready.catch(() => {}).then(() => entry.session?.close()).finally(() => {
+      if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
+    });
     entry.opening.abort();
-    await entry.ready.catch(() => {});
-    await entry.session?.close();
+    return entry.closing;
   }
   /** @param {(entry: any) => boolean} matches */
   async closeWhere(matches) { await Promise.all([...this.entries.values()].filter(matches).map(entry => this.drop(entry))); }
