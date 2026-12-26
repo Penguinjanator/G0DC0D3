@@ -2091,7 +2091,9 @@ export function environmentProviders() {
     {id:'openai',label:'OpenAI Responses',protocol:'openai-responses',baseUrl:'https://api.openai.com/v1',model:process.env.G0D_OPENAI_MODEL,apiKeyEnv:'OPENAI_API_KEY'},
     {id:'anthropic',label:'Anthropic Messages',protocol:'anthropic',baseUrl:'https://api.anthropic.com/v1',model:process.env.G0D_ANTHROPIC_MODEL,apiKeyEnv:'ANTHROPIC_API_KEY'},
     {id:'openrouter',label:'OpenRouter',protocol:'openai-chat',baseUrl:'https://openrouter.ai/api/v1',model:process.env.G0D_OPENROUTER_MODEL,apiKeyEnv:'OPENROUTER_API_KEY'},
-    {id:'local',label:'User-configured endpoint',protocol:process.env.G0D_LOCAL_PROTOCOL||'openai-chat',baseUrl:process.env.G0D_LOCAL_URL,model:process.env.G0D_LOCAL_MODEL,apiKeyEnv:process.env.G0D_LOCAL_KEY_ENV,...(process.env.G0D_LOCAL_TIER?{tier:process.env.G0D_LOCAL_TIER.trim()}:{})}
+    {id:'local',label:'User-configured endpoint',protocol:process.env.G0D_LOCAL_PROTOCOL||'openai-chat',baseUrl:process.env.G0D_LOCAL_URL,model:process.env.G0D_LOCAL_MODEL,apiKeyEnv:process.env.G0D_LOCAL_KEY_ENV,...(process.env.G0D_LOCAL_TIER?{tier:process.env.G0D_LOCAL_TIER.trim()}:{}),
+      // The first token can take minutes on a local model. The default is for hosted APIs.
+      ...(process.env.G0D_LOCAL_TIER?.trim()==='local'?{timeoutMs:900000}:{})}
   ]) {
     const prefix=`G0D_${profile.id.toUpperCase()}`,outputOptions={};
     for(const [suffix,field] of [['MAX_OUTPUT_TOKENS','maxOutputTokens'],['MAX_OUTPUT_TOKENS_CEILING','maxOutputTokensCeiling']]) {

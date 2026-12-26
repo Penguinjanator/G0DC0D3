@@ -254,6 +254,18 @@ starts a fresh window. The task journal records the model, tool, repeat count an
 tokens (marked as estimated if missing). This applies to Godmode-dispatched
 calls. Independent tool loops inside an external CLI remain under its control.
 
+### Undo, rewind and fork
+
+- `/undo` restores the project files to the checkpoint before the last change. `/undo 3` goes back three.
+- `/rewind` in the app does the same for a project. In a chat, it opens your last message for editing.
+- `/fork` in the app starts a copy of the session, so you can try another approach and keep the first.
+
+In the terminal, use `/undo` in a chat session. In a project copy, your original files stay as they were until you apply the changes.
+
+### Checks on what the model reports
+
+If a model finishes without mentioning that its last command failed, or reports a fix when no file was changed and no command was run, Godmode sends the reply back once. If the model repeats the claim, a note under the reply tells you what the record shows.
+
 ### Request timeouts
 
 Untouched automatic timeouts allow extra patience for slow local models and higher

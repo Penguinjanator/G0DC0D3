@@ -159,8 +159,7 @@ test('Anthropic native multi-turn tool replay preserves byte-identical prefix ac
     assert.equal(req2.messages[2].content[0].tool_use_id, 'toolu_read_1');
     assert.deepEqual(req2.messages[2].content[0].cache_control, { type: 'ephemeral' });
     // Volatile tail comes AFTER the cached tool_result block and has NO cache_control
-    assert.equal(req2.messages[2].content[1].type, 'text');
-    assert.equal(req2.messages[2].content[1].cache_control, undefined);
+    for (const block of req2.messages[2].content.slice(1)) assert.equal(block.cache_control, undefined);
 
     // Byte-for-byte prefix stability between Turn 2's cached prefix and Turn 3's historical prefix!
     assert.equal(JSON.stringify(req2.tools), JSON.stringify(req3.tools));

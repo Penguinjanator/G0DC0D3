@@ -1,6 +1,8 @@
 /* Extracted Runtime turn-execution loop: RuntimeTurnsMixin */
 import { ownerRequest, projectEvidence } from './permission-review.mjs';
 import { suggestedProjectCheck } from './project-check.mjs';
+import { useProjectPaths } from './project-paths.mjs';
+import { finishWarning, unbackedClaim, unreportedFailure } from './finish-check.mjs';
 import { runAnswerRace } from './answer-race.mjs';
 import { stitchContinuation } from './providers.mjs';
 import { isCatalogModel, veniceEndpoint } from './venice-catalog.mjs';
@@ -174,6 +176,8 @@ export class RuntimeTurnsMixin {
     if (unknown.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
     let lastTurnProvider = null;
     let stopHolds = 0;
+    let failureHeld = false;
+    let unknownToolTurns = 0;
     let repeatedText = null;
     let checkAttempts = 0;
     let deniedOnly = 0;
@@ -665,6 +669,7 @@ export class RuntimeTurnsMixin {
             return fresh ? { ...call, id: randomUUID() } : call;
           }) };
         }
+        if (response?.type === 'tool') await useProjectPaths(task, response.calls);
         // Save the deadline with the receipt, even if newer owner input supersedes this response.
         const retryAt = provider.directChat && Number.isFinite(response?.retryAfterMs)
           ? Math.max(task.providerNotBefore?.[catalogWaitKey] || 0, Math.min(Number.MAX_SAFE_INTEGER, Date.now() + response.retryAfterMs))
@@ -763,6 +768,17 @@ export class RuntimeTurnsMixin {
       const check = response.type === 'message' && response.finish === 'done' && !synthesize &&
         checkAttempts < 2 && !replyOutcome(response) && task.execution?.enabled &&
         suggestedProjectCheck(task, snapshot, this._dispatchPermissionRules(task), this.getOperations(id), epoch);
+      // Hold a reply once when it leaves out that the last command failed, or reports work nobody did.
+      if (!check && response.type === 'message' && response.finish === 'done' && !synthesize && !task.fixtureId && !task.planMode && !failureHeld) {
+        const operations = this.getOperations(id);
+        const failed = unreportedFailure(operations, epoch, response.text)
+          || (task.workspaceKind !== 'conversation' && unbackedClaim(operations, READ_ONLY_TOOLS, response.text));
+        if (failed) {
+          failureHeld = true;
+          this.store.appendEvent(id, 'hook.context', { hook: 'Finish check', text: failed });
+          continue;
+        }
+      }
       const finalAnswer = check ? response : null;
       if (check) {
         checkAttempts++;
@@ -775,11 +791,21 @@ export class RuntimeTurnsMixin {
         if (this.getTask(id).lastIncident?.code === 'TOOL_BATCH_LIMIT') {
           this.store.updateTask(id, current => { current.lastIncident = null; return current; });
         }
+        // Tell the model a tool does not exist and let it choose again.
+        const unknown = response.calls.filter(call => call.unknown === true);
+        if (unknown.length) {
+          const names = (context.tools || []).map(tool => tool.name).join(', ').slice(0, 1500);
+          for (const call of response.calls) this._recordInterceptedToolError(id, call, epoch, 'UNKNOWN_TOOL', unknown.includes(call)
+            ? `There is no tool named "${call.name}". Nothing ran. Available tools: ${names}` : 'Not run, because another call in this reply named a tool that does not exist.');
+          if (++unknownToolTurns >= 4) { await this._recover(id, epoch, { code: 'INVALID_TOOL', message: `The model kept calling tools that do not exist, last "${unknown[0].name}".` }); unknownToolTurns = 0; }
+          continue;
+        }
+        unknownToolTurns = 0;
         let failure;
         let writes = false;
         let deniedInTurn = false;
         let softBatchErrorsOnly = true;
-        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED', 'PROCESS_NOT_FOUND', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_TIMEOUT']);
+        const RECOVERABLE_BATCH_ERRORS = new Set(['INVALID_TOOL', 'PATH_IS_FOLDER', 'PREIMAGE_MISMATCH', 'PATCH_AMBIGUOUS', 'PATCH_NOT_FOUND', 'PATCH_OVERLAP', 'PATCH_TARGET_INVALID', 'ENOENT', 'WEB_FETCH_ERROR', 'SEARCH_CHALLENGE', 'SEARCH_RATE_LIMITED', 'SEARCH_FAILED', 'PROCESS_NOT_FOUND', 'BROWSER_ELEMENT_NOT_FOUND', 'BROWSER_TIMEOUT']);
         const failedPaths = new Set();
         const observedHashes = new Map(snapshot.files.map(file => [file.path, file.sha256]));
         const streamArgsFor = call => call.name === 'repo.read' || call.name === 'repo.write' || call.name === 'repo.patch' || call.name === 'repo.delete' ? { path: call.args?.path }
@@ -2194,12 +2220,18 @@ export class RuntimeTurnsMixin {
         return this.store.updateTask(id, current => { current.status = 'completed'; current.completionKind = 'verified'; current.completedAt = new Date().toISOString(); current.blocker = null; current.todos = reconcileTodosForStatus(current.todos, 'completed'); return current; }, 'task.completed', { completionKind: 'verified', snapshotHash: evaluation.snapshotHash });
       }
       const pending = this.getTask(id);
+      // A model may repeat a claim after being corrected. Show the owner the record.
+      const warning = pending.fixtureId || pending.planMode ? null
+        : finishWarning(this.getOperations(id), epoch, pending.workspaceKind === 'conversation' ? null : READ_ONLY_TOOLS, response.text);
+      if ((pending.finishWarning || null) !== warning) this.store.updateTask(id, current => { current.finishWarning = warning; return current; });
       if (evaluation.status === 'unknown' && (!pending.fixtureId || pending.followups?.length) && pending.acceptance?.mode === 'owner' && response.finish !== 'continue') return this._status(id, epoch, 'waiting_input', { code: 'UNREGISTERED_ACCEPTANCE', message: 'Ready for review. No independent acceptance checks were registered. You can review the changes or continue chatting.', snapshotHash: evaluation.snapshotHash });
       if (evaluation.status === 'unknown' && !pending.fixtureId && !(pending.checks?.length && pending.checksContractVersion === (pending.contractVersion || 1)) && response.finish !== 'continue' && typeof response.text === 'string' && response.text.trim()) {
         const outcome = replyOutcome(response);
         if (outcome?.kind !== 'declined') {
-          this._learnCompletion(id);
-          this._recordHyperTunerSignal(id, 'clean_completion');
+          if (!warning) {
+            this._learnCompletion(id);
+            this._recordHyperTunerSignal(id, 'clean_completion');
+          }
           return this.store.updateTask(id, current => {
             current.status = 'completed';
             current.completionKind = 'answered';

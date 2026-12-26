@@ -815,7 +815,10 @@ export class RuntimeRecoveryMixin {
           }, 'routing.single_provider_escape', { reason: 'Single provider with probe progress; clearing cooldowns and strategy history to continue iteration.' });
           return escaped;
         }
-        return this._status(id, epoch, 'blocked', { code: 'NO_ELIGIBLE_FALLBACK', message: 'No compatible untried route is available: candidates are unavailable, cooling down, or have exhausted these strategies. Review the recorded attempts and provider route.', lastIncident: incident });
+        const offline = taskHasSingleProvider && diagnosis.category === 'transport';
+        return this._status(id, epoch, 'blocked', { code: 'NO_ELIGIBLE_FALLBACK', message: offline
+          ? `Could not get an answer from ${provider?.label || task.providerId}${incident?.message ? ` (${String(incident.message).slice(0, 160).replace(/\.$/, '')})` : ''}. ${providerTier(provider) === 'local' ? 'Check that your local model server is running' : 'Check your connection'}, then resume. Your work so far is saved.`
+          : 'No compatible untried route is available: candidates are unavailable, cooling down, or have exhausted these strategies. Review the recorded attempts and provider route.', lastIncident: incident });
       }
       const fromTier = providerTier(provider);
       const toTier = next.tier || providerTier(recoveryProviders.get(next.id) || this.providers.get(next.id));
