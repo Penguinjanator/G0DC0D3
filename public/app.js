@@ -453,25 +453,9 @@ try {
     }
   }
 } catch { draftStorageAvailable = false; }
-function saveComposerDraft(key, text) {
-  const now = Date.now(), previousText = composerDrafts.get(key), previousTime = composerDraftTimes.get(key);
-  composerDrafts.delete(key);
-  composerDraftTimes.delete(key);
-  if (text) {
-    composerDrafts.set(key, text);
-    composerDraftTimes.set(key, text === previousText && Number.isFinite(previousTime) ? previousTime : now);
-  }
-  for (const draftKey of composerDrafts.keys()) {
-    if (now - composerDraftTimes.get(draftKey) >= 7 * 86400000) {
-      composerDrafts.delete(draftKey);
-      composerDraftTimes.delete(draftKey);
-    }
-  }
-  while (composerDrafts.size > 20) {
-    const oldest = composerDrafts.keys().next().value;
-    composerDrafts.delete(oldest);
-    composerDraftTimes.delete(oldest);
-  }
+let draftPersistTimer = null;
+function flushComposerDraftStorage() {
+  if (draftPersistTimer) { clearTimeout(draftPersistTimer); draftPersistTimer = null; }
   let saved = false;
   while (!saved) {
     try {
@@ -490,6 +474,36 @@ function saveComposerDraft(key, text) {
       }
     }
   }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', flushComposerDraftStorage);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushComposerDraftStorage(); });
+}
+function saveComposerDraft(key, text, { immediate = false } = {}) {
+  const now = Date.now(), previousText = composerDrafts.get(key), previousTime = composerDraftTimes.get(key);
+  composerDrafts.delete(key);
+  composerDraftTimes.delete(key);
+  if (text) {
+    composerDrafts.set(key, text);
+    composerDraftTimes.set(key, text === previousText && Number.isFinite(previousTime) ? previousTime : now);
+  }
+  for (const draftKey of composerDrafts.keys()) {
+    if (now - composerDraftTimes.get(draftKey) >= 7 * 86400000) {
+      composerDrafts.delete(draftKey);
+      composerDraftTimes.delete(draftKey);
+    }
+  }
+  while (composerDrafts.size > 20) {
+    const oldest = composerDrafts.keys().next().value;
+    composerDrafts.delete(oldest);
+    composerDraftTimes.delete(oldest);
+  }
+  if (immediate || !text) {
+    flushComposerDraftStorage();
+    return;
+  }
+  if (draftPersistTimer) clearTimeout(draftPersistTimer);
+  draftPersistTimer = setTimeout(flushComposerDraftStorage, 350);
 }
 const composerProviderDrafts = new Map();
 const composerErrors = new Map();
@@ -792,6 +806,19 @@ function syncAdaptiveCompactUI() {
   }
 }
 
+let resizeComposerRaf = 0;
+function scheduleResizeComposer() {
+  if (manualComposerHeight !== null) {
+    resizeComposer();
+    return;
+  }
+  if (resizeComposerRaf) return;
+  resizeComposerRaf = requestAnimationFrame(() => {
+    resizeComposerRaf = 0;
+    resizeComposer();
+  });
+}
+
 function resizeComposer() {
   const input = $('#composer-input');
   if (!input) return;
@@ -801,6 +828,25 @@ function resizeComposer() {
   }
   input.style.height = 'auto';
   input.style.height = `${Math.min(180, Math.max(48, input.scrollHeight))}px`;
+}
+
+let lastComposerInputHasText = null;
+function updateComposerInputFast() {
+  const input = $('#composer-input');
+  if (!input) return;
+  const maxLen = input.maxLength > 0 ? input.maxLength : 250000;
+  const len = input.value.length;
+  const showCount = (maxLen - len) <= maxLen * 0.2;
+  if (showCount) setText('#composer-count', `${len.toLocaleString()} / ${maxLen.toLocaleString()} characters`);
+  setVisible('#composer-count', showCount);
+  const hasText = Boolean(input.value.trim());
+  const key = selectedId || 'welcome';
+  const hadErr = composerErrors.delete(key);
+  // Only run full renderComposer() when empty <-> non-empty state flips or a composer error clears!
+  if (hadErr || lastComposerInputHasText !== hasText) {
+    lastComposerInputHasText = hasText;
+    renderComposer();
+  }
 }
 
 let autoFollowPinned = true;
@@ -875,10 +921,13 @@ function renderComposer() {
   if (composerScope !== key) {
     window.G0DDictation?.flushAndStop?.();
     captureComposerDraft();
+    flushComposerDraftStorage();
     composerScope = key;
     input.value = composerDrafts.get(key) || '';
+    lastComposerInputHasText = Boolean(input.value.trim());
     resizeComposer();
   }
+  lastComposerInputHasText = Boolean(input.value.trim());
   const task = selectedData?.task?.id === selectedId ? selectedData.task : null;
   const loading = Boolean(selectedId && !task);
   const active = task && (ACTIVE.has(task.status) || task.draining);

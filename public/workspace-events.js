@@ -1084,7 +1084,8 @@ document.addEventListener('click', event => {
     return;
   }
 }, true);
-$('#panel-files').addEventListener('input',event=>{if(event.target.id==='file-filter'){fileQueries.set(selectedId,event.target.value);renderFileTree();}});
+let fileFilterTimer = null;
+$('#panel-files').addEventListener('input',event=>{if(event.target.id==='file-filter'){fileQueries.set(selectedId,event.target.value);if(fileFilterTimer)clearTimeout(fileFilterTimer);fileFilterTimer=setTimeout(()=>{fileFilterTimer=null;renderFileTree();},80);}});
 let composerAttachments = [];
 let composerFileAttachments = [];
 let attachmentReads = 0;
@@ -1741,9 +1742,8 @@ $('#composer-form').addEventListener('submit', submitMessage);
 $('#composer-input').addEventListener('input', () => {
   if (composerFileAttachments.length) updateAttachmentNotice();
   captureComposerDraft();
-  composerErrors.delete(selectedId || 'welcome');
-  resizeComposer();
-  renderComposer();
+  scheduleResizeComposer();
+  updateComposerInputFast();
 });
 $('#composer-input').addEventListener('keydown', (event) => {
   if (composerAutocompleteState.handleKeydown?.(event)) return;

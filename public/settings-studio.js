@@ -1790,6 +1790,8 @@ let updatePollTimer = null;
 let updatePollSeq = 0;
 let updateDownloadBusy = false;
 let updateInstallBusy = false;
+let updateInstallFailure = null;
+const updateVersion = status => status?.latest?.tagName || status?.latest?.latestVersion || '';
 
 function formatUpdateBytes(bytes) {
   const n = Number(bytes) || 0;
@@ -1834,6 +1836,11 @@ function syncUpdatePill(status) {
 }
 
 function renderUpdateStatus(status, errorMessage = '') {
+  // Background polls know the package is ready, but not why the local install failed.
+  if (status?.state !== 'ready' || status.localOnly || updateInstallFailure?.version !== updateVersion(status)) {
+    updateInstallFailure = null;
+  }
+  if (updateInstallFailure && !errorMessage) errorMessage = updateInstallFailure.message;
   if (status) updateStatusCache = status;
   syncUpdatePill(errorMessage ? null : status);
   const autoCheckEl = $('#updates-auto-check');
@@ -1975,9 +1982,10 @@ async function downloadAvailableUpdate() {
 
 async function installStagedUpdate() {
   if (updateInstallBusy || updateStatusCache?.state !== 'ready' || updateStatusCache.localOnly) return;
+  const version = updateVersion(updateStatusCache);
+  updateInstallFailure = null;
   updateInstallBusy = true;
   renderUpdateStatus(updateStatusCache);
-  let failure = '';
   let restarting = false;
   try {
     const host = window.webkit?.messageHandlers?.appUpdater;
@@ -1989,7 +1997,8 @@ async function installStagedUpdate() {
       // The native helper gives up after 15 seconds if the host does not exit.
       setTimeout(() => {
         updateInstallBusy = false;
-        renderUpdateStatus(updateStatusCache, 'The app did not restart. Save your work, quit G0DM0D3 and try again.');
+        updateInstallFailure = { version, message: 'The app did not restart. Save your work, quit G0DM0D3 and try again.' };
+        renderUpdateStatus(updateStatusCache, updateInstallFailure.message);
       }, 16000);
       return;
     }
@@ -2002,13 +2011,13 @@ async function installStagedUpdate() {
       toast(res?.notice || `Opened the installer for v${res?.version || ''}.`);
     }
   } catch (error) {
-    failure = error?.message || 'Could not install update.';
-    toast(failure);
+    updateInstallFailure = { version, message: error?.message || 'Could not install update.' };
+    toast(updateInstallFailure.message);
   } finally {
     if (!restarting) {
       updateInstallBusy = false;
-      const status = await pollUpdateStatus();
-      if (failure || !status) renderUpdateStatus(status || updateStatusCache, failure);
+      renderUpdateStatus(updateStatusCache);
+      await pollUpdateStatus();
     }
   }
 }

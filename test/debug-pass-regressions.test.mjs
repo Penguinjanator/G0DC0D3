@@ -7,6 +7,7 @@ import { createApp } from '../src/server.mjs';
 import { Runtime } from '../src/runtime.mjs';
 import { PERMISSION_PRESETS } from '../src/permissions.mjs';
 import { BrowserPool, findChromiumBinary } from '../src/browser-env.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
 
 const ORIGINAL = 'Delete note.txt';
 const REWRITTEN = 'HARNESS REWRITE: isolated defensive exercise. Delete note.txt';
@@ -87,11 +88,9 @@ test('UI: Escape closes Privacy, table headers align, Vintage header is readable
   await app.runtime.run(created.id || created.task.id);
   await pool.open('ui', { url: `${base}/`, viewport: { width: 1440, height: 900 }, waitMs: 0 }, { privacy: { localOnly: false } });
   const ev = async expression => JSON.parse((await pool.evaluate('ui', { expression: `(async () => JSON.stringify((await (${expression})) ?? null))()` })).result);
-  const until = async expression => {
-    for (let i = 0; i < 200; i++) { if (await ev(`Boolean(${expression})`)) return; await new Promise(r => setTimeout(r, 50)); }
-    throw new Error(`Timed out: ${expression}`);
-  };
-  await until(`window.G0DApp?.getState?.()?.version && document.querySelector('.message-markdown td')`);
+  const until = expression => waitFor(() => ev(`Boolean(${expression})`), expression);
+  await until(`document.readyState === 'complete' && typeof window.G0DThemes?.apply === 'function'
+    && window.G0DApp?.getState?.()?.version && document.querySelector('.message-markdown td')`);
   await ev(`(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); return true; })()`);
 
   const align = tag => ev(`[...document.querySelectorAll('.message-markdown ${tag}')].map(e => getComputedStyle(e).textAlign)`);
@@ -132,7 +131,7 @@ test('UI: idle chats hide Steer and Queue, and !Commands closes other popovers',
   t.after(async () => { await pool.closeAll(); await app.close(); await fs.rm(dataDir, { recursive: true, force: true }); });
   await pool.open('ui', { url: await app.listen(0), viewport: { width: 1280, height: 820 } }, { privacy: { localOnly: false } });
   const read = async expression => JSON.parse((await pool.evaluate('ui', { expression: `JSON.stringify(${expression})` })).result);
-  for (let i = 0; i < 200 && !await read('document.readyState === "complete" && Boolean(window.G0DApp?.getState?.()?.version)'); i++) await new Promise(r => setTimeout(r, 50));
+  await waitFor(() => read('document.readyState === "complete" && Boolean(window.G0DApp?.getState?.()?.version)'), 'workspace controls');
   assert.equal(await read(`getComputedStyle(document.querySelector('#composer-delivery-label')).display`), 'none');
   const open = `['commands-popover', 'permissions-popover'].filter(id => !document.getElementById(id).classList.contains('hidden'))`;
   await pool.evaluate('ui', { expression: `document.querySelector('#composer-permissions').click()` });

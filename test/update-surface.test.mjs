@@ -94,6 +94,13 @@ test('Updater shows actionable states, preserves verification and recovers from 
   assert.match(manual, /Quit G0DM0D3.*Applications.*Replace/);
   await show({ manualMacInstall: false, canAutoInstall: true });
   assert.match(await installText(), /Open the desktop app/);
+  // The startup refresh must not erase the action the owner needs to take.
+  await evaluate('pollUpdateStatus()');
+  assert.match(await text(), /Open the desktop app/);
+  await evaluate("fixture.latest = { ...fixture.latest, tagName: 'v0.4.9' }");
+  await evaluate('pollUpdateStatus()');
+  assert.match(await text(), /v0.4.9 is ready/);
+  assert.doesNotMatch(await text(), /Open the desktop app/);
   await evaluate(`(() => {
     window.auto = true;
     window.quitMessages = [];
