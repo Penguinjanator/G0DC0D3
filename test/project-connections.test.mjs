@@ -139,10 +139,20 @@ test('agent discovers a saved connection, requests approval in the UI and loses 
   // Background polling may already be refreshing again after the first task list renders.
   await waitFor(() => read(`document.readyState === 'complete' && !!window.G0DApp &&
     state.tasks.some(task => task.id === '${id}')`), 'project task in the connected workspace', 20000);
-  await read(`(selectTask('${id}'),true)`);
-  await waitFor(()=>read("$('#approval-once').offsetWidth && $('#approval-once').textContent==='Allow for this chat'"),'project approval');
+  await pool.evaluate(sid, { expression: `selectTask('${id}').then(() => true)` });
+  // The approval label renders while the task is loading and controls are disabled.
+  const clickReady = async selector => {
+    await waitFor(() => read(`(() => {
+      const button = document.querySelector('${selector}');
+      return !!button?.offsetWidth && !button.matches(':disabled') &&
+        !button.closest('[inert], [aria-disabled="true"]');
+    })()`), 'enabled ' + selector);
+    await pool.act(sid, { action: 'click', selector });
+  };
+  await waitFor(() => read(`selectedData?.task?.pendingApproval?.id === '${approval.id}' &&
+    $('#approval-once').textContent === 'Allow for this chat'`), 'project approval');
   assert.match(await read("$('#approval-reason').textContent"),/Venice.*credits/);
-  await pool.act(sid,{action:'click',selector:'#approval-once'});
+  await clickReady('#approval-once');
   await waitFor(()=>hits===2 && !rt.runs.has(id),'two project requests under one grant',35000);
   assert.equal(rt.getOperations(id).filter(op=>op.name==='process.run')[0]?.callId, 'cmd-1');
   assert.match(descriptions[1],/venice \(approved\)/);
@@ -152,9 +162,8 @@ test('agent discovers a saved connection, requests approval in the UI and loses 
   await waitFor(() => read(`!refreshing && !approvalBusy &&
     selectedData?.task?.id === '${id}' && selectedData.task.status === '${rt.getTask(id).status}' &&
     !selectedData.task.draining && selectedData.task.projectConnections?.some(c => c.granted)`), 'settled grant in browser');
-  await pool.act(sid,{action:'click',selector:'#header-airgap-pill'});
-  await waitFor(()=>read("!!$('#net-pop-revoke').offsetWidth"),'revoke button');
-  await pool.act(sid,{action:'click',selector:'#net-pop-revoke'});
+  await clickReady('#header-airgap-pill');
+  await clickReady('#net-pop-revoke');
   await waitFor(()=>!rt.broker.projectConnections.list(rt.getTask(id),privacy).some(c=>c.granted),'revoked');
   const access=rt.broker.projectConnections;
   approve(access,rt.getTask(id),'venice');
