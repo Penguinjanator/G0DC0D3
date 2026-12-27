@@ -2436,33 +2436,33 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   #command-results .command-result > :is(.palette-title, small) { grid-column: 2; margin-left: 0; white-space: normal; max-width: none; overflow-wrap: anywhere; }
 }
 
-/* Use the same measure during streaming and after completion. Tables and code keep the full canvas. */
-.message-assistant :is(.message-body, .stream-md-body, .stream-md-prose) > .message-markdown {
+/* Use the same measure for streamed replies, tool progress, and completed replies. Tables and code keep the full canvas. */
+:is(.message-assistant :is(.message-body, .stream-md-body, .stream-md-prose), .agent-aside-body) > .message-markdown {
   font-size: 1.03125rem;
   line-height: 1.62;
 }
-.message-assistant :is(.message-body, .stream-md-body, .stream-md-prose) > .message-markdown > :is(p, ol, ul, blockquote, h3, h4, h5, h6) {
+:is(.message-assistant :is(.message-body, .stream-md-body, .stream-md-prose), .agent-aside-body) > .message-markdown > :is(p, ol, ul, blockquote, h3, h4, h5, h6) {
   max-width: 38rem;
   text-wrap: pretty;
 }
-.message-assistant .message-markdown h5 { font-size: 1.15625rem; line-height: 1.33; }
-.message-assistant .message-markdown :is(h3, h4, h5, h6) { margin-bottom: .625rem; }
-.message-assistant .message-markdown :is(h3, h4, h5, h6) + :is(p, ol, ul) { margin-top: 0; }
+:is(.message-assistant, .agent-aside) .message-markdown h5 { font-size: 1.15625rem; line-height: 1.33; }
+:is(.message-assistant, .agent-aside) .message-markdown :is(h3, h4, h5, h6) { margin-bottom: .625rem; }
+:is(.message-assistant, .agent-aside) .message-markdown :is(h3, h4, h5, h6) + :is(p, ol, ul) { margin-top: 0; }
 #timeline-history > .work-group:not([open]) > summary :is(.work-group-title, .work-group-outcome) {
   color: color-mix(in srgb, var(--muted), var(--text) 52%);
   font-size: .875rem;
 }
 @media (max-width: 699px) {
-  .message-assistant :is(.message-body, .stream-md-body, .stream-md-prose) > .message-markdown { font-size: 1.015625rem; }
+  :is(.message-assistant :is(.message-body, .stream-md-body, .stream-md-prose), .agent-aside-body) > .message-markdown { font-size: 1.015625rem; }
   .message-user .message-body { font-size: .96875rem; }
 }
 @media (min-width: 700px) {
-  .message-assistant .message-markdown h3 { font-size: 1.375rem; }
-  .message-assistant .message-markdown h4 { font-size: 1.25rem; }
-  .message-assistant .message-markdown h5 { margin-top: 20px; }
-  .message-assistant .message-markdown h6 { font-size: 1.0625rem; }
-  .message-assistant .message-markdown > :first-child { margin-top: 0; }
-  .message-assistant .message-code { font-size: .9375rem; line-height: 1.6; }
+  :is(.message-assistant, .agent-aside) .message-markdown h3 { font-size: 1.375rem; }
+  :is(.message-assistant, .agent-aside) .message-markdown h4 { font-size: 1.25rem; }
+  :is(.message-assistant, .agent-aside) .message-markdown h5 { margin-top: 20px; }
+  :is(.message-assistant, .agent-aside) .message-markdown h6 { font-size: 1.0625rem; }
+  :is(.message-assistant, .agent-aside) .message-markdown > :first-child { margin-top: 0; }
+  :is(.message-assistant, .agent-aside) .message-code { font-size: .9375rem; line-height: 1.6; }
   /* Cancel the 20px timeline gap and 6px rail margin. Keep the hover row intact. */
   #timeline-history > .work-group:not([open]) + .message-assistant { margin-top: -26px; }
   #timeline-history > .work-group:not([open]) + .message-assistant .message-header { margin-bottom: 0; }

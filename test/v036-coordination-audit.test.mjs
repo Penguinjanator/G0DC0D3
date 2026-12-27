@@ -437,7 +437,36 @@ test('Smoke: live progress, folded activity and task.todo liveFocus work end-to-
     expression: `JSON.stringify((() => {
       const { events, task } = selectedData;
       const first = events.findIndex(e => e.type === 'model.response' && e.data?.response?.type === 'tool');
-      renderTimeline(events.slice(0, first + 1), first + 1, { ...task, status: 'running' });
+      const running = { ...task, status: 'running' };
+      const response = events[first].data.response;
+      renderTimeline(events.slice(0, first), first, running);
+      const slot = document.querySelector('#stream-slot');
+      const showPreview = () => {
+        const previous = streamText;
+        streamText = response.text;
+        slot.innerHTML = buildStreamPreviewHtml();
+        streamText = previous;
+      };
+      const metrics = p => {
+        const style = getComputedStyle(p);
+        return [style.fontSize, style.lineHeight, p.clientWidth];
+      };
+      showPreview();
+      const prose = slot.querySelector('.message-markdown p');
+      const streamed = metrics(prose);
+      handOffToolProgress('another-chat', 'c1');
+      const stayed = slot.contains(prose);
+      handOffToolProgress(task.id, 'c1');
+      slot.textContent = '';
+      const pending = prose.isConnected ? metrics(prose) : null;
+      renderTimeline(events.slice(0, first + 1), first + 1, running);
+      const saved = metrics(document.querySelector('#timeline-history .agent-aside p'));
+      // Replay a late tool notification after its snapshot has already landed.
+      selectedData.events = events.slice(0, first + 1);
+      showPreview();
+      handOffToolProgress(task.id, response.calls[0].id);
+      slot.textContent = '';
+      selectedData.events = events;
       const asides = () => [...document.querySelectorAll('#timeline-history .agent-aside')].map(el => ({
         text: el.textContent.trim(), height: el.getBoundingClientRect().height,
         overflowX: el.scrollWidth - el.clientWidth,
@@ -451,12 +480,15 @@ test('Smoke: live progress, folded activity and task.todo liveFocus work end-to-
       const focusStatus = typeof RecoveryUI !== 'undefined'
         ? RecoveryUI.harnessStatus({ status: 'running', liveFocus: 'Authoring batch 1 of 2' }, null, {})
         : null;
-      return { live, inline, folded, finalMsgs, focusStatus };
+      return { stayed, streamed, pending, saved, live, inline, folded, finalMsgs, focusStatus };
     })())`,
   })).result);
 
   assert.equal(dom.focusStatus, 'Authoring batch 1 of 2', 'RecoveryUI.harnessStatus must display task.liveFocus');
-  assert.equal(dom.live.length, 1, 'the current tool narration stays inline while running');
+  assert.ok(dom.stayed, 'another task cannot take the visible preview');
+  assert.deepEqual(dom.pending, dom.streamed, 'progress stays visible at the same size while waiting for history');
+  assert.deepEqual(dom.saved, dom.streamed, 'saved progress preserves streamed typography and measure');
+  assert.equal(dom.live.length, 1, 'a late tool notification cannot duplicate saved progress');
   assert.match(dom.live[0].text, /Found 500 baseline records/);
   assert.equal(dom.inline.length, 2, 'completed progress stays visible inline');
   assert.equal(dom.inline[0].text, dom.live[0].text);
