@@ -109,7 +109,10 @@ const specialNames=new Set(['Makefile','Dockerfile','LICENSE','NOTICE','Gemfile'
 const safeDotFiles=new Set(['.gitignore','.gitattributes','.editorconfig','.eslintrc','.eslintrc.json','.eslintrc.js','.eslintrc.cjs','.prettierrc','.prettierrc.json','.prettierrc.js','.prettierignore','.nvmrc','.node-version','.python-version','.tool-versions','.env.example','.env.sample','.env.template','.dockerignore','.browserslistrc','.stylelintrc','.stylelintrc.json']);
 const safeDotDirs=new Set(['.github']);
 // Files that commonly hold a password, key or login. They stay out of project copies.
-const PRIVATE_NAME=/(?:^|[._-])(?:secret|secrets|credentials|private[-_]?key)(?:[._-]|$)|\.(?:pem|key|p12|pfx|sqlite|db|jks|keystore|kdbx?|ppk|ovpn|gpg|pgp|mobileprovision)$|^id_(?:rsa|dsa|ecdsa|ed25519)|htpasswd$|^\w*token(?:\.txt)?$/i;
+const PRIVATE_NAME=/(?:^|[._-])(?:secret|secrets|credentials|private[-_]?key)(?:[._-]|$)|\.(?:pem|key|p12|pfx|jks|keystore|kdbx?|ppk|ovpn|gpg|pgp|mobileprovision)$|^id_(?:rsa|dsa|ecdsa|ed25519)|htpasswd$|^\w*token(?:\.txt)?$/i;
+const DATABASE_NAME=/\.(?:sqlite3?|db3?)(?:-(?:wal|shm|journal))?$/i;
+const isPrivateName = name => PRIVATE_NAME.test(name) || DATABASE_NAME.test(name);
+const SQLITE_HEADER=Buffer.from('SQLite format 3\0');
 const PRIVATE_KEY=/-----BEGIN [A-Z ]*PRIVATE KEY/;
 const MAX_COPY_BINARY=8*1024*1024;
 const hash=content=>createHash('sha256').update(content).digest('hex');
@@ -119,7 +122,7 @@ export function publishablePath(relative) {
   const parts = relative.split('/');
   for (let i = 0; i < parts.length; i++) {
     const name = parts[i];
-    if (!name || excludedDirs.has(name.toLowerCase()) || PRIVATE_NAME.test(name)) return false;
+    if (!name || excludedDirs.has(name.toLowerCase()) || isPrivateName(name)) return false;
     if (name.startsWith('.')) {
       const isLast = i === parts.length - 1;
       if (isLast ? !safeDotFiles.has(name.toLowerCase()) : !safeDotDirs.has(name.toLowerCase())) return false;
@@ -219,7 +222,7 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
       const lowerName=name.toLowerCase();
       if(excludedDirs.has(lowerName)){omit('hidden, dependency, or generated path');continue;}
       if(name.startsWith('.')&&!safeDotFiles.has(lowerName)&&!safeDotDirs.has(lowerName)){omit('hidden, dependency, or generated path');continue;}
-      if(PRIVATE_NAME.test(name)){omit('credential or local-state filename');continue;}
+      if(isPrivateName(name)){omit('credential or local-state filename');continue;}
       const before=await fs.lstat(full);
       if(before.isSymbolicLink()){omit('symlink');continue;}
       if(before.isDirectory()){
@@ -241,6 +244,7 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
       const after=await verifyPath(full,before);
       if(before.mtimeMs!==after.mtimeMs||before.size!==after.size)throw new Error('Project file changed during import');
       if(bytes.length>limit||totalBytes+bytes.length>32*1024*1024){omit('copy size limit');return;}
+      if(bytes.subarray(0,SQLITE_HEADER.length).equals(SQLITE_HEADER)){omit('SQLite database');return;}
       const decoded=decodeAnyText(bytes);
       if(decoded&&PRIVATE_KEY.test(decoded.text)){omit('private key');return;}
       // Older encodings, pictures and other binary files are copied byte for byte. Snapshots show them as non-text.

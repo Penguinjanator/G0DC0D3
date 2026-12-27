@@ -67,6 +67,22 @@ test('a project copy holds every kind of file, and never a key or password file'
   assert.match(sent[1], /started/);
 });
 
+test('SQLite files and sidecars stay out of project copies and apply selections', async t => {
+  const privateFiles = ['db.sqlite3', 'state/app.DB3', 'cache.db-journal', 'cache.db-wal',
+    'cache.db-shm', 'events.sqlite-shm', 'nested/data.SQLITE3-WAL', 'db.sqlite3-journal'];
+  const project = await folder(t, {
+    ...Object.fromEntries(privateFiles.map(name => [name, 'fixture'])),
+    'renamed.data': Buffer.from('SQLite format 3\0fixture'),
+    'migrations/schema.sql': 'select 1;', 'db.sqlite3.md': 'documentation',
+  });
+  for (const includeContent of [false, true]) {
+    const preview = await previewWorkspace(project, { includeContent });
+    assert.deepEqual(preview.files.map(file => file.path), ['db.sqlite3.md', 'migrations/schema.sql']);
+  }
+  for (const name of privateFiles) assert.equal(publishablePath(name), false, name);
+  assert.equal(publishablePath('migrations/schema.sql'), true);
+});
+
 test('large files of other kinds never push source files out of a project copy', async t => {
   const media = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`a${i}.bin`, Buffer.alloc(7 * 1024 * 1024, 0)]));
   const project = await folder(t, { ...media, 'z.js': 'x'.repeat(900 * 1024) });
@@ -97,6 +113,12 @@ test('a branch can be compared with another one', async t => {
   assert.match(await gitDiff(project, { base: 'main' }), /-one\n\+two/);
   await assert.rejects(gitDiff(project, { base: '--output=x' }), /Not a branch/);
   await assert.rejects(gitDiff(project, { base: 'nope' }), /no branch, tag or commit named nope/);
+});
+
+test('a failed git status in a plain folder never claims a repository exists', async t => {
+  const project = await folder(t, { 'a.js': 'one\n' });
+  const sent = await requests(t, project, [['process__run', { command: 'git status' }]]);
+  assert.doesNotMatch(sent[1], /this project does use Git/);
 });
 
 test('a model learns that the project uses Git although commands cannot open .git', async t => {

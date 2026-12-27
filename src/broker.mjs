@@ -1378,9 +1378,12 @@ export class Broker {
         result = call.args.connection
           ? await this.projectConnections.run(task, call.args, { signal, outbound })
           : await runCommand(task, call.args, { signal, onOutput, readOnly, privacy: outbound?.privacy || null });
-        // The sandbox hides .git, so git says there is no repository. Without this note the model believes it.
-        if (result.exitCode && /not a git repository|\.git\b.*(?:permission denied|operation not permitted)/i.test(result.stderr || '') && await hasGit(task.workspace)) {
-          result = { ...result, stderr: `${result.stderr.trimEnd()}\nNote from the app: this project does use Git, but commands cannot open .git. Use git.diff (which also gives the status), git.log and git.commit. For anything else, give the user the exact command.\n` };
+        // A sandboxed git status can fail with different diagnostics on each OS.
+        const statusCommand = /^\s*git(?:\.exe)?\s+status(?:\s|$)/i.test(call.args.command);
+        const hiddenGit = /not a git repository|error reading .*[/\\]\.git\b|\.git\b.*(?:permission denied|operation not permitted|access is denied)/i;
+        if (result.exitCode && (statusCommand || hiddenGit.test(result.stderr || '')) && await hasGit(task.workspace)) {
+          const note = 'Note from the app: this project does use Git. The sandbox restricts .git access. Use git.diff for status and changes, or git.log for history.';
+          result = { ...result, stderr: [result.stderr?.trimEnd(), note].filter(Boolean).join('\n') + '\n' };
         }
         operation.executionResult = result;
         if (result.detachedObserved || result.drainUncertain) throw error('EXECUTION_OUTCOME_UNKNOWN', 'Detached activity or uncertain command drainage was observed. Cleanup was attempted; owner review is required before continuing.');
