@@ -6,7 +6,8 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 
-const fixtureHome = realpathSync(mkdtempSync(join(os.tmpdir(), 'g0d-test-home-')));
+// Match fs.promises.realpath in workspace validation, including Windows short TEMP paths.
+const fixtureHome = realpathSync.native(mkdtempSync(join(os.tmpdir(), 'g0d-test-home-')));
 os.homedir = () => fixtureHome;
 syncBuiltinESMExports();
 process.env.NODE_ENV = 'test';

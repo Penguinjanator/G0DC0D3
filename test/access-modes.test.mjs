@@ -15,6 +15,7 @@ const linux = process.platform === 'linux';
 
 /** One chat whose model makes the given calls, then answers. The reviewer answers with `verdict`. */
 async function chat(t, { calls, rules, access = execution, verdict = null, reviewer = Boolean(verdict) }) {
+  assert.equal(await realpath(os.homedir()), os.homedir(), 'use a canonical isolated home');
   const root = await realpath(await mkdtemp(path.join(os.homedir(), 'access-modes-')));
   const workspace = path.join(root, 'project'), outside = path.join(root, 'photos');
   await mkdir(workspace); await mkdir(outside);
