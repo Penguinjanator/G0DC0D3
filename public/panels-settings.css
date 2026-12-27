@@ -1525,6 +1525,10 @@
 .message-code-block.is-collapsed .message-code-header { border-bottom: 0; border-radius: 7px; cursor: pointer; }
 .message-code-block:not(.is-collapsed) .message-code-header { cursor: pointer; }
 .message-code.has-line-numbers code { counter-reset: code-ln; }
+@media (max-width: 480px) {
+  .message-assistant .message-code { padding-inline: 8px; }
+  .message-assistant .message-code.has-line-numbers .code-line::before { margin-right: .65em; }
+}
 .message-code.has-line-numbers .code-line { display: inline-block; min-width: 100%; min-height: 1.45em; }
 .message-code.has-line-numbers .code-line::before {
   counter-increment: code-ln;
@@ -1534,8 +1538,7 @@
   margin-right: 1em;
   padding-right: .6em;
   text-align: right;
-  color: var(--muted);
-  opacity: .55;
+  color: color-mix(in srgb, var(--muted), var(--text) 12%);
   border-right: 1px solid var(--line);
   user-select: none;
 }

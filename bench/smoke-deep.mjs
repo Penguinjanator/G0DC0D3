@@ -571,7 +571,7 @@ try {
       const created = await fetch(`${baseUrl}/api/tasks`, {
         method: 'POST', headers: hdr,
         body: JSON.stringify({
-          objective: 'Smoke test live thinking, streaming rail alignment, and jump-latest centering.',
+          objective: 'Smoke test live thinking, streaming rail alignment, and docked jump control.',
           workspaceKind: 'conversation',
           providerIds: [liveThinkingSmokeProvider.id],
           start: false,
@@ -650,24 +650,30 @@ try {
       assert.ok(liveGeo.railCenterDrift <= 2, `Unified live rail not centered in workspace: rail=${liveGeo.railCenterDrift}px`);
       assert.ok(liveGeo.thinkH >= 36, `Embedded live thinking summary bar too cramped (${liveGeo.thinkH}px < 36px)`);
 
-      // Expand live thinking & verify across Obsidian, Light, and Vintage + jump-latest centering
+      // Expand live thinking & verify across Obsidian, Light, and Vintage + docked jump control
       const expandedCheck = await ev(`(() => {
         const tb = document.querySelector('.thinking-block.thinking-live');
         tb.open = true;
         const bodyRect = tb.querySelector('.thinking-body')?.getBoundingClientRect();
-        const ws = document.querySelector('.workspace')?.getBoundingClientRect();
         const jump = document.getElementById('jump-latest');
-        let jumpCenterDrift = 0;
-        if (jump) {
-          jump.classList.remove('hidden');
-          const jr = jump.getBoundingClientRect();
-          if (jr.width > 0 && ws) jumpCenterDrift = Math.round(Math.abs(((jr.left + jr.right) / 2) - ((ws.left + ws.right) / 2)));
-          jump.classList.add('hidden');
-        }
-        return { openBodyH: Math.round(bodyRect?.height || 0), jumpCenterDrift };
+        const hidden = jump.classList.contains('hidden');
+        jump.classList.remove('hidden');
+        const rect = jump.getBoundingClientRect();
+        const dock = document.querySelector('.composer-entry').getBoundingClientRect();
+        const chat = document.getElementById('task-content').getBoundingClientRect();
+        const hittable = jump.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        const docked = rect.top >= chat.bottom && rect.top >= dock.top && rect.bottom <= dock.bottom
+          && rect.left >= dock.left && rect.right <= dock.right;
+        const clear = [...document.querySelectorAll('#composer-input, #composer-send, .conversation-controls button')].every(control => {
+          const box = control.getBoundingClientRect();
+          return box.right <= rect.left || box.left >= rect.right || box.bottom <= rect.top || box.top >= rect.bottom;
+        });
+        jump.classList.toggle('hidden', hidden);
+        return { openBodyH: Math.round(bodyRect?.height || 0), hittable, docked, clear };
       })()`);
       assert.ok(expandedCheck.openBodyH >= 48, `Expanded live thinking body too small (${expandedCheck.openBodyH}px)`);
-      assert.ok(expandedCheck.jumpCenterDrift <= 6, `Jump-latest button not centered in workspace (drift=${expandedCheck.jumpCenterDrift}px)`);
+      assert.ok(expandedCheck.docked && expandedCheck.clear && expandedCheck.hittable,
+        `Jump to latest must be clickable in the composer and clear of chat and controls: ${JSON.stringify(expandedCheck)}`);
 
       // Verify scroll-chaining (no overscroll-behavior: contain scroll traps), single scroller, and collapsible live spine
       const scrollCheck = await ev(`(() => {
@@ -724,7 +730,7 @@ try {
       assert.ok(doneThink, 'Completed thinking block did not render after live turn finished');
       assert.ok(doneThink.thinkLeftDrift <= 2 && doneThink.thinkRightDrift <= 2, `Completed thinking block misaligned vs composer: ${JSON.stringify(doneThink)}`);
       assert.ok(doneThink.wgLeftDrift <= 2 && doneThink.wgRightDrift <= 2, `Completed work-group misaligned vs composer: ${JSON.stringify(doneThink)}`);
-      return `unifiedRail=${liveGeo.railW}px=composer(${liveGeo.compW}px) · spine=${liveGeo.spineSteps}(↻${liveGeo.recoverySteps}) · 0 banners · jumpDrift=${expandedCheck.jumpCenterDrift}px · 3 themes clean`;
+      return `unifiedRail=${liveGeo.railW}px=composer(${liveGeo.compW}px) · spine=${liveGeo.spineSteps}(↻${liveGeo.recoverySteps}) · 0 banners · jumpDocked=${expandedCheck.docked} · 3 themes clean`;
     });
 
     await runCheck('Layer 8 · Full-Catalog WCAG Contrast & Readability Audit (ALL Registered Themes)', async () => {
@@ -1410,6 +1416,8 @@ try {
         document.querySelector('#stream-slot').append(preview);
         const metrics = el => [el.clientWidth, getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight].join('/');
         const matches = metrics(preview.querySelector('p')) === metrics(settled);
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        if (settled.clientWidth > 38 * rem + 1) return 'prose measure';
         preview.remove();
         if (!matches) return 'stream reflow';
 

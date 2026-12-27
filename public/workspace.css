@@ -288,8 +288,8 @@ body[data-app-mode="godmode"] .welcome-mode-sub { display: none !important; }
 .message-time { margin-left: auto; flex-shrink: 0; white-space: nowrap; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .15s ease; }
 .conclave-msg-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--signal-line, var(--line)); background: var(--signal-surface, var(--panel-raised)); color: var(--signal, var(--text)); font-size: .7rem; font-weight: 600; letter-spacing: .02em; }
 .message-user .message-main { display: flex; flex-direction: column; align-items: flex-end; }
-.message-user .message-header { justify-content: flex-end; width: auto; max-width: min(78%, 680px); }
-.message-user .message-body { width: fit-content; max-width: min(78%, 680px); padding: 12px 17px; border: 1px solid #404045; border-radius: 16px; background: linear-gradient(135deg, #2b2b2e 0%, #2e2b31 100%); }
+.message-user .message-header { justify-content: flex-end; width: auto; max-width: min(84%, 38.75rem); }
+.message-user .message-body { width: fit-content; max-width: min(84%, 38.75rem); line-height: 1.62; padding: .75rem 1.0625rem; border: 1px solid #404045; border-radius: 16px; background: linear-gradient(135deg, #2b2b2e 0%, #2e2b31 100%); }
 .message-assistant .message-body { max-width: 100%; }
 .message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-body p + p { margin-top: 12px; }
@@ -785,7 +785,7 @@ body.sidebar-collapsed .inspector { grid-column: 2; }
   .message-avatar { width: 22px; height: 22px; flex-basis: 22px; font-size: .75rem; }
   .message-header { min-height: 22px; gap: 6px; }
   .message-body { font-size: .9375rem; }
-  .message-user .message-body { padding: 12px; }
+  .message-user .message-body { padding: .625rem .75rem; }
   .work-group, .conversation-state { margin-left: 0; }
   .work-group-summary { flex-wrap: wrap; }
   .composer-shell, .workspace:has(#welcome:not(.hidden)) .composer-suggestions { width: calc(100% - 24px); }
@@ -801,7 +801,6 @@ body.sidebar-collapsed .inspector { grid-column: 2; }
   .workspace:has(#welcome:not(.hidden)) .composer-suggestions { gap: 8px; margin-top: 16px; }
   .crew-panel { margin-inline: 12px; padding: 10px 12px; }
   .crew-actions .button { min-height: 2.5rem; }
-  .jump-latest { right: 12px; }
   .workspace-footnote { display: none; }
   .file-workspace { grid-template-columns: minmax(0,1fr); }
   .file-tree { border-right: 0; border-bottom: 1px solid var(--line); max-height: 180px; overflow-y: auto; padding: 10px; }
@@ -1002,7 +1001,6 @@ dialog::backdrop { animation: backdropIn .2s ease-out; }
   animation: progressShimmer 1.5s linear infinite;
 }
 @keyframes progressShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
-/* Jump to latest button animation — override .hidden for animated fade */
 /* Inspector slide-in */
 .inspector {
   display: none;
@@ -2439,26 +2437,33 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   #command-results .command-result > :is(.palette-title, small) { grid-column: 2; margin-left: 0; white-space: normal; max-width: none; overflow-wrap: anywhere; }
 }
 
-/* Leave wide blocks the whole canvas. Narrow panes keep their compact type. */
+/* Use the same measure for streamed replies, tool progress, and completed replies. Tables and code keep the full canvas. */
+:is(.message-assistant :is(.message-body, .stream-md-body, .stream-md-prose), .agent-aside-body) > .message-markdown {
+  font-size: 1.03125rem;
+  line-height: 1.62;
+}
+:is(.message-assistant :is(.message-body, .stream-md-body, .stream-md-prose), .agent-aside-body) > .message-markdown > :is(p, ol, ul, blockquote, h3, h4, h5, h6) {
+  max-width: 38rem;
+  text-wrap: pretty;
+}
+:is(.message-assistant, .agent-aside) .message-markdown h5 { font-size: 1.15625rem; line-height: 1.33; }
+:is(.message-assistant, .agent-aside) .message-markdown :is(h3, h4, h5, h6) { margin-bottom: .625rem; }
+:is(.message-assistant, .agent-aside) .message-markdown :is(h3, h4, h5, h6) + :is(p, ol, ul) { margin-top: 0; }
+#timeline-history > .work-group:not([open]) > summary :is(.work-group-title, .work-group-outcome) {
+  color: color-mix(in srgb, var(--muted), var(--text) 52%);
+  font-size: .875rem;
+}
+@media (max-width: 699px) {
+  :is(.message-assistant :is(.message-body, .stream-md-body, .stream-md-prose), .agent-aside-body) > .message-markdown { font-size: 1.015625rem; }
+  .message-user .message-body { font-size: .96875rem; }
+}
 @media (min-width: 700px) {
-  .message-assistant :is(.message-body, .stream-md-body, .stream-md-prose) > .message-markdown {
-    font-size: 1.03125rem;
-    line-height: 1.6;
-  }
-  .message-assistant :is(.message-body, .stream-md-body, .stream-md-prose) > .message-markdown > :is(p, ol, ul, blockquote, h3, h4, h5, h6) {
-    max-width: 40rem;
-    text-wrap: pretty;
-  }
-  .message-assistant .message-markdown h3 { font-size: 1.375rem; }
-  .message-assistant .message-markdown h4 { font-size: 1.25rem; }
-  .message-assistant .message-markdown h5 { font-size: 1.125rem; margin-top: 20px; }
-  .message-assistant .message-markdown h6 { font-size: 1.0625rem; }
-  .message-assistant .message-markdown > :first-child { margin-top: 0; }
-  .message-assistant .message-code { font-size: .9375rem; line-height: 1.6; }
-  #timeline-history > .work-group:not([open]) > summary :is(.work-group-title, .work-group-outcome) {
-    color: color-mix(in srgb, var(--muted), var(--text) 28%);
-    font-size: .875rem;
-  }
+  :is(.message-assistant, .agent-aside) .message-markdown h3 { font-size: 1.375rem; }
+  :is(.message-assistant, .agent-aside) .message-markdown h4 { font-size: 1.25rem; }
+  :is(.message-assistant, .agent-aside) .message-markdown h5 { margin-top: 20px; }
+  :is(.message-assistant, .agent-aside) .message-markdown h6 { font-size: 1.0625rem; }
+  :is(.message-assistant, .agent-aside) .message-markdown > :first-child { margin-top: 0; }
+  :is(.message-assistant, .agent-aside) .message-code { font-size: .9375rem; line-height: 1.6; }
   /* Cancel the 20px timeline gap and 6px rail margin. Keep the hover row intact. */
   #timeline-history > .work-group:not([open]) + .message-assistant { margin-top: -26px; }
   #timeline-history > .work-group:not([open]) + .message-assistant .message-header { margin-bottom: 0; }

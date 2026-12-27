@@ -653,21 +653,12 @@ moon-tracker .moon-outline { fill: none; stroke: var(--muted); stroke-width: .5;
   border-radius: 0;
   background: transparent;
   color: var(--text-secondary, var(--muted));
-  font-size: .865rem;
-  line-height: 1.58;
-  letter-spacing: -.003em;
 }
 .agent-aside-dot {
   display: none;
 }
 .agent-aside-body {
   min-width: 0;
-}
-.agent-aside-body p {
-  margin: 0;
-}
-.agent-aside-body p + p {
-  margin-top: 6px;
 }
 /* Prevent browser scroll-anchoring from jerking #task-content during live thinking/rail updates */
 #task-content {

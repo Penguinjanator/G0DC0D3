@@ -1969,6 +1969,22 @@ function scheduleStreamFlush() {
   });
 }
 
+// Tool starts can arrive before the next timeline snapshot. Move only the
+// rendered prose, never the live reasoning drawer, cursor, or tool arguments.
+// The normal history reconciliation replaces this unkeyed node on refresh.
+function handOffToolProgress(taskId, callId) {
+  if (taskId !== selectedId || taskId !== selectedData?.task?.id) return;
+  const prose = $('#stream-slot .stream-md-body > .message-markdown');
+  const history = $('#timeline-history');
+  if (!prose || !history) return;
+  const latest = selectedData.events?.findLast(e => e.type === 'model.response');
+  if (callId && latest?.data?.response?.calls?.some(call => call.id === callId)) return;
+  const aside = document.createElement('div');
+  aside.className = 'agent-aside agent-aside-body';
+  aside.append(prose);
+  history.append(aside);
+}
+
 let streamMdLastRenderAt = 0;
 let streamMdTrailTimer = null;
 function updateLiveStreamSlot() {
@@ -2370,6 +2386,7 @@ function manageStream(task) {
               updateLiveDraftDock(streamDraftTool, 'Saving…');
             }
             if (streamThinkingStartedAt && !streamThinkingEndedAt) streamThinkingEndedAt = Date.now();
+            if (streamText) handOffToolProgress(task.id, delta.callId);
             streamToolName = delta.name || '';
             streamToolArgs = delta.args && typeof delta.args === 'object' ? delta.args : null;
             streamDraftTool = null;
