@@ -1385,6 +1385,10 @@ export class Broker {
           const note = 'Note from the app: this project does use Git. The sandbox restricts .git access. Use git.diff for status and changes, or git.log for history.';
           result = { ...result, stderr: [result.stderr?.trimEnd(), note].filter(Boolean).join('\n') + '\n' };
         }
+        if (result.timedOut && !result.cancelled) {
+          const note = 'Note from the app: this command reached its time limit and was stopped before it finished. Anything it had already written, such as a lock or half a file, is still there.';
+          result = { ...result, stderr: [result.stderr?.trimEnd(), note].filter(Boolean).join('\n') + '\n' };
+        }
         operation.executionResult = result;
         if (result.detachedObserved || result.drainUncertain) throw error('EXECUTION_OUTCOME_UNKNOWN', 'Detached activity or uncertain command drainage was observed. Cleanup was attempted; owner review is required before continuing.');
         operation.status = 'effect_recorded';

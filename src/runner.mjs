@@ -330,6 +330,13 @@ export function bwrapWorkerArgs({ nodeFile, files = [], systemEntries = [], entr
   return args;
 }
 
+// Commands run with a clean environment, so without this they can fall back to UTC.
+// Not for Windows, whose C library misreads names such as America/New_York.
+function localClock() {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  return /^[A-Za-z]+(?:[/_+-][A-Za-z0-9_+-]+)*$/.test(zone) && zone !== 'Etc/Unknown' ? { TZ: zone } : {};
+}
+
 function sbRegexEscape(value) {
   return String(value).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 }
@@ -417,7 +424,7 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
   const sshAgentRules = validSshSock
     ? `\n(allow file-read* file-write* (literal ${sbQuote(validSshSock)}))\n(allow network-outbound (remote unix-socket (path-literal ${sbQuote(validSshSock)})))`
     : '';
-  return `(version 1)\n(deny default)\n(allow process-exec process-fork)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n${machServices}\n(allow file-read-metadata ${[...ancestors].map(root => `(literal ${sbQuote(root)})`).join(' ')})\n(allow file-read* file-map-executable ${[nodeFile, ...runtimeFiles].map(file => `(literal ${sbQuote(file)})`).join(' ')} ${readRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')})\n(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/var/select/sh") (literal "/private/etc/localtime") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf")${extraNetworkRead})\n(allow file-write* ${writeRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')} (literal "/dev/null"))\n(deny file-read* file-write* ${denyReadWriteClauses.join(' ')})\n(deny file-write* ${denyWriteClauses.join(' ')})\n${networkRules}${sshAgentRules}\n`;
+  return `(version 1)\n(deny default)\n(allow process-exec process-fork)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n${machServices}\n(allow file-read-metadata ${[...ancestors].map(root => `(literal ${sbQuote(root)})`).join(' ')})\n(allow file-read* file-map-executable ${[nodeFile, ...runtimeFiles].map(file => `(literal ${sbQuote(file)})`).join(' ')} ${readRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')})\n(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/var/select/sh") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf")${extraNetworkRead})\n(allow file-write* ${writeRoots.map(root => `(subpath ${sbQuote(root)})`).join(' ')} (literal "/dev/null"))\n(deny file-read* file-write* ${denyReadWriteClauses.join(' ')})\n(deny file-write* ${denyWriteClauses.join(' ')})\n${networkRules}${sshAgentRules}\n`;
 }
 
 /** Grant the exact executable and the verified npm package, never its install
@@ -1008,7 +1015,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
     const binCandidates = process.platform === 'linux' ? ['/usr/local/bin', '/snap/bin', ...userBinCandidates] : ['/opt/homebrew/bin', '/usr/local/bin', ...userBinCandidates];
     const extraBins = binCandidates.filter(b => toolchainRoots.some(r => b === r || b.startsWith(r + '/')));
     const pathEntries = [path.dirname(node), ...(!allowGhAuth && sourceDeps?.binDir ? [sourceDeps.binDir] : []), ...extraBins, '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
-    const env = { PATH: pathEntries.join(':'), ...(!allowGhAuth && sourceDeps ? { NODE_PATH: sourceDeps.dir } : {}), ...devNetworkEnv, HOME: home, TMPDIR: temporary, TMP: temporary, TEMP: temporary, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', NO_COLOR: '1', TERM: 'dumb', CI: '1', npm_config_cache: path.join(home, 'npm-cache'), npm_config_userconfig: path.join(home, 'npmrc'), npm_config_globalconfig: path.join(home, 'global-npmrc'), npm_config_prefix: path.join(home, 'npm-prefix'), npm_config_update_notifier: 'false', DO_NOT_TRACK: '1', G0DC0D3_EXECUTION: 'sandboxed' };
+    const env = { PATH: pathEntries.join(':'), ...(!allowGhAuth && sourceDeps ? { NODE_PATH: sourceDeps.dir } : {}), ...devNetworkEnv, HOME: home, TMPDIR: temporary, TMP: temporary, TEMP: temporary, ...localClock(), LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', NO_COLOR: '1', TERM: 'dumb', CI: '1', npm_config_cache: path.join(home, 'npm-cache'), npm_config_userconfig: path.join(home, 'npmrc'), npm_config_globalconfig: path.join(home, 'global-npmrc'), npm_config_prefix: path.join(home, 'npm-prefix'), npm_config_update_notifier: 'false', DO_NOT_TRACK: '1', G0DC0D3_EXECUTION: 'sandboxed' };
     let sshAuthSock = null;
     if (grant.sshAgent === true && effectiveNetwork && process.platform === 'darwin') {
       const rawSock = process.env.SSH_AUTH_SOCK;

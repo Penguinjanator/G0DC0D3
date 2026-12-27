@@ -1,4 +1,5 @@
 import { artifactInstructions, isArtifactCheck } from './artifact-checks.mjs';
+import { todayLine } from './local-date.mjs';
 /** Versioned controller instructions. Task text, source and learned notes never enter this role. */
 import { TOOL_BATCH_INSTRUCTIONS } from './tool-batch.mjs';
 export const PROMPT_VERSION = 'g0dc0d3-worker/22';
@@ -441,7 +442,7 @@ export function buildSessionEnvironmentBlock(task = null, tools = []) {
       : process.platform === 'linux'
         ? 'Linux'
         : process.platform;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLine();
   const scope = workspaceScope(task);
   const mode = scope === 'live-folder-read-only' ? 'live folder (read-only — writes blocked)'
     : scope === 'live-folder-editable' ? 'live folder (editable — writes land directly on disk)'
@@ -519,7 +520,7 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   if (set.has('check.run')) add('check.run runs the checks the user registered for this task, listed in ownerChecks. If there are none, run the project\'s own checks yourself.');
   if (set.has('ui.ask')) add('ui.ask shows the user clickable choices. Use it only for a decision you cannot settle yourself. If they skip it, they have not agreed.');
   if (execEnabled && set.has('process.run')) {
-    add(`Commands (${list('process.run', 'process.start', 'process.logs', 'process.stop')}): run from the project folder, with cwd as a path inside it. Nobody can type answers, so pass flags such as --yes. Network is ${networkEnabled ? 'on, for the sites the user allows' : 'off for commands, so installs and downloads will fail. If a check needs one, give the user the command to run'}. The harness asks the user when approval is needed, so call the tool and do not ask in text. A command that reaches the time limit under Environment is stopped: run a smaller part${set.has('process.start') ? ', or use process.start for a server or long job and read it with process.logs' : set.has('tools.discover') ? ', or get the server tools with tools.discover for a long job' : ', or tell the user the limit is too short'}. Commands cannot open .git, so git fails there even in a Git project.${set.has('git.diff') ? ' Use git.diff for status and changes, git.log for history and git.commit to commit.' : ''} For a tag, branch or push, give the user the exact command.`);
+    add(`Commands (${list('process.run', 'process.start', 'process.logs', 'process.stop')}): run from the project folder, with cwd as a path inside it. In a command, ~ is an empty scratch folder, not the user's home. Nobody can type answers, so pass flags such as --yes. Network is ${networkEnabled ? 'on, for the sites the user allows' : 'off for commands, so installs and downloads will fail. If a check needs one, give the user the command to run'}. The harness asks the user when approval is needed, so call the tool and do not ask in text. A command that reaches the time limit under Environment is stopped: run a smaller part${set.has('process.start') ? ', or use process.start for a server or long job and read it with process.logs' : set.has('tools.discover') ? ', or get the server tools with tools.discover for a long job' : ', or tell the user the limit is too short'}. Commands cannot open .git, so git fails there even in a Git project.${set.has('git.diff') ? ' Use git.diff for status and changes, git.log for history and git.commit to commit.' : ''} For a tag, branch or push, give the user the exact command.`);
     add(`If you built something the user can run, give the file path and the command to start it.${set.has('process.start') ? ' Servers you start stop when the task ends.' : ''}`);
     add(`Places that hold keys, such as ~/.ssh, ~/.aws, ~/.gnupg and the Keychain, are blocked. Do not try to read them. ${sshAgentEnabled ? 'ssh works in commands without reading a key file.' : 'ssh sign-in is off. If the task needs it, ask the user to turn on SSH agent in Privacy.'}`);
   }
@@ -556,7 +557,7 @@ function buildRealWorldInstructions(context = {}) {
       : process.platform === 'linux'
         ? 'Linux'
         : process.platform;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLine();
   const envLines = [
     `- System: ${platformLabel} · Date: ${today}`,
     isNativeReplay
