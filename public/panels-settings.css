@@ -1734,6 +1734,57 @@
   border: 0;
   padding: 0;
 }
+/* Clickable bare & backtick URLs in chat messages with crisp external-link indicator. */
+.message-markdown a[target="_blank"]:not(.md-local-link):not(.md-ext-pop)::after,
+.message-markdown .md-ext-pop::before {
+  content: "";
+  display: inline-block;
+  width: 0.78em;
+  height: 0.78em;
+  margin-left: 0.24em;
+  vertical-align: -0.09em;
+  background-color: currentColor;
+  opacity: 0.76;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 2.5h4v4M13.5 2.5l-6.5 6.5M12 9v3.2a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3V5.3A1.3 1.3 0 0 1 3.8 4H7'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 2.5h4v4M13.5 2.5l-6.5 6.5M12 9v3.2a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3V5.3A1.3 1.3 0 0 1 3.8 4H7'/%3E%3C/svg%3E") no-repeat center / contain;
+  transition: opacity .14s ease, transform .14s ease;
+}
+.message-markdown a[target="_blank"]:hover::after,
+.message-markdown .md-ext-pop:hover::before {
+  opacity: 1;
+}
+.message-markdown .md-local-link-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0;
+  max-width: 100%;
+}
+.message-markdown .md-ext-pop {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  padding: 0 2px;
+  border-radius: 4px;
+  color: inherit;
+}
+.message-markdown .md-ext-pop:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.message-markdown a.md-code-link {
+  text-decoration: none;
+}
+.message-markdown a.md-code-link > code {
+  color: var(--violet);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, currentColor 52%, transparent);
+  transition: color .14s ease, text-decoration-color .14s ease;
+}
+.message-markdown a.md-code-link:hover > code {
+  text-decoration-color: currentColor;
+  filter: brightness(1.1);
+}
 .message-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .message-attachment-btn {
   display: inline-flex;
