@@ -1733,15 +1733,17 @@ function newConversationDefaults() {
 
 function draftExecution() {
   const privacy = state.privacy?.settings;
-  const network = Boolean(draftShellNetwork && state.executionAvailable && privacy && !privacy.privateOnly && !privacy.localOnly && !draftPlanMode);
-  const enabled = Boolean(state.executionAvailable && (network || RecoveryUI.preferences().executionEnabled === true));
-  return { enabled, network, timeoutMs: 30000 };
+  const saved = RecoveryUI.preferences();
+  const fullAccess = Boolean(saved.fullAccess && saved.executionEnabled && state.executionAvailable && modeAllowsFullAccess(state.permissions?.rules));
+  const network = Boolean((draftShellNetwork || (fullAccess && !draftShellOffline)) && state.executionAvailable && privacy && !privacy.privateOnly && !privacy.localOnly && !draftPlanMode);
+  const enabled = Boolean(state.executionAvailable && (network || saved.executionEnabled === true));
+  return { enabled, network, ...(fullAccess ? { fullAccess } : {}), timeoutMs: 120000 };
 }
 
 // Consume before the request so a retry or parallel start cannot reuse the grant.
 function takeDraftExecution() {
   const execution = draftExecution();
-  draftShellNetwork = false;
+  draftShellNetwork = draftShellOffline = false;
   return execution;
 }
 
@@ -1768,7 +1770,7 @@ async function startHarnessProject(attached) {
   const source = copy ? await projectCopySource(attached) : { workspaceKind: 'conversation' };
   if (attached !== pendingProject || version !== selectionVersion) return;
   const { task } = await api('/api/tasks', { method: 'POST', body: JSON.stringify({
-    ...source, ...newConversationDefaults(), providerIds, planMode: draftPlanMode, ...(draftShellNetwork ? { execution: takeDraftExecution() } : {}),
+    ...source, ...newConversationDefaults(), providerIds, planMode: draftPlanMode, ...(draftShellNetwork || draftExecution().fullAccess ? { execution: takeDraftExecution() } : {}),
     objective: 'Project chat', autoRun: false, projectChat: true,
   }) });
   if (!copy) {

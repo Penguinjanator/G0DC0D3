@@ -45,7 +45,16 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
     await waitFor(() => read("document.querySelector('#composer-commands').getAttribute('aria-expanded') === 'true'"), 'open commands popover');
   };
   createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
-  await pool.open(id, { url: root, viewport: { width, height } });
+  const launch = () => pool.open(id, { url: root, viewport: { width, height } });
+  try {
+    await launch();
+  } catch (error) {
+    // macOS CI can kill Chromium before its debug port opens. Never retry UI actions.
+    if (process.platform !== 'darwin' || error.code !== 'BROWSER_LAUNCH_FAILED' ||
+        !error.message.startsWith('Contained browser exited early (signal SIGKILL)')) throw error;
+    t.diagnostic('Chromium was killed before startup. Retrying launch once.');
+    await launch();
+  }
   // Polling can run while the composer is usable. Wait for the rendered controls
   // and keep the two-frame hit test above for each actual click.
   await waitFor(() => read("document.readyState === 'complete' && document.fonts.status === 'loaded' && !!window.G0DApp"),

@@ -96,14 +96,18 @@ test('first-run local setup, separate recall control and storage disclosure work
     ] };
     const model = {id:task.providerId, kind:'http', tier:'local'};
     syncSecurityPostureChrome();
-    return {off, enabled, stillEnabled, blocked:modelEligibilityReason(model,task),
-      networkDisabled:document.querySelector('#net-pop-shell').disabled,
-      summary:document.querySelector('#sovereignty-summary').textContent};
+    const summary = document.querySelector('#sovereignty-summary').textContent;
+    task.execution = {enabled:true, fullAccess:true, network:true};
+    syncSecurityPostureChrome();
+    return {off, enabled, stillEnabled, summary, hint:shell.dataset.hint, label:shell.getAttribute('aria-label'), blocked:modelEligibilityReason(model,task),
+      networkDisabled:document.querySelector('#net-pop-shell').disabled};
   })()`);
   assert.equal(check.off, 'false');
   assert.equal(check.enabled, true);
   assert.equal(check.stillEnabled, true, 'switching chats cannot change a saved default');
   assert.equal(check.networkDisabled, true);
+  assert.match(check.hint, /Full access, offline/);
+  assert.equal(check.label, check.hint);
   assert.match(check.blocked, /Airgap/);
   assert.match(check.summary, /13 of 20 left.*Recall off.*Skipped for a short task/s);
   assert.match(check.summary, /Provider policy 1.*LAN 1.*Redactions 2/s);
@@ -144,6 +148,7 @@ test('setup describes the saved approval rules, respects Local Only and lets the
   for (const mode of Object.keys(app.runtime.getGlobalPermissions().presets)) {
     for (const web of ['preset', 'ask', 'deny']) {
       await run(`$('#setup-approval').value='${mode}'; $('#setup-web').value='${web}';
+        $('#setup-accept').checked=true; // YOLO cannot be saved until its risk is accepted.
         $('#setup-web').dispatchEvent(new Event('change', {bubbles:true})); true;`);
       const summary = await read("$('#setup-approval-note').textContent + ' ' + $('#setup-web-note').textContent");
       await run("$('#setup-continue').click(); true;");
@@ -178,4 +183,36 @@ test('setup describes the saved approval rules, respects Local Only and lets the
   assert.match(await read("$('#setup-feedback').textContent"), /Could not save/);
   await run("$('#setup-skip').click(); true;");
   await waitFor(() => read("!$('#setup-dialog').open && state.setup.status === 'deferred'"), 'retry saved');
+});
+
+test('first launch explains each mode, and YOLO needs a tick before it can be saved', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'g0d-setup-modes-'));
+  const app = await createApp({ dataDir: dir, providers: new Map(), auth: false, startScheduler: false });
+  const pool = new BrowserPool(), id = 'setup-modes';
+  t.after(async () => { await pool.closeAll(); await app.close(); rmSync(dir, { recursive: true, force: true }); });
+  const read = async expr => JSON.parse((await pool.evaluate(id, { expression: `JSON.stringify(${expr})` })).result);
+  const pick = mode => pool.evaluate(id, { expression: `$('[data-setup-mode=${mode}]').click(); true;` });
+  const saved = () => read("RecoveryUI.preferences().fullAccess === true");
+  await pool.open(id, { url: (await app.listen(0)) + '/', viewport: { width: 1200, height: 800 } });
+  await waitFor(() => read("!!document.querySelector('#setup-dialog[open]') && !document.querySelector('#setup-refresh').disabled"), 'setup');
+  if (!await read('state.executionAvailable')) return t.skip('needs a sandbox');
+  assert.equal(await read("$('[data-setup-mode][aria-checked=true]').dataset.setupMode"), 'balanced');
+  assert.equal(await read("$('#setup-full').disabled && !$('#setup-full').checked && !$('.setup-risk')"), true);
+
+  await pick('auto');
+  assert.equal(await read("$('#setup-full').checked && !$('#setup-continue').disabled"), true);
+  assert.match(await read("$('#setup-meaning').textContent"), /Uncensored.*not all/);
+
+  await pick('permissive');
+  assert.equal(await read("$('#setup-continue').disabled && !$('#setup-accept-row').hidden"), true);
+  await pool.evaluate(id, { expression: "$('#setup-accept').click(); $('#setup-continue').click(); true;" });
+  await waitFor(() => read("!$('#setup-connect').hidden"), 'saved YOLO');
+  assert.deepEqual(app.runtime.getGlobalPermissions().rules, []);
+  assert.equal(await saved(), true);
+  assert.deepEqual(await read('draftExecution()'), { enabled: true, network: true, fullAccess: true, timeoutMs: 120000 });
+
+  // Changing the mode anywhere ends Full access for new chats.
+  await pool.evaluate(id, { expression: "applyPermissionPreset('balanced', null); true;" });
+  await waitFor(async () => !await saved(), 'Full access off');
+  assert.deepEqual(await read('draftExecution()'), { enabled: true, network: false, timeoutMs: 120000 });
 });

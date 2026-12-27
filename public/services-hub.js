@@ -1077,7 +1077,7 @@ function syncSecurityPostureChrome(privacyData = null) {
   const denyLen = Array.isArray(s.scopeDeny) ? s.scopeDeny.length : 0;
   const hasScope = allowLen > 0 || denyLen > 0;
   const activeTask = selectedId && selectedData?.task?.id === selectedId ? selectedData.task : null;
-  if (restricted || selectedId || draftPlanMode || !state.executionAvailable) draftShellNetwork = false;
+  if (restricted || selectedId || draftPlanMode || !state.executionAvailable) draftShellNetwork = draftShellOffline = false;
   const execution = activeTask ? activeTask.execution : !selectedId && draftExecution();
   const shellEnabled = Boolean(execution?.enabled);
   const shellNetOn = Boolean(!restricted && !activeTask?.planMode && state.executionAvailable && shellEnabled && execution?.network);
@@ -1103,12 +1103,13 @@ function syncSecurityPostureChrome(privacyData = null) {
     headerShell.classList.toggle('is-shell-net', shellEnabled && shellNetOn);
     headerShell.classList.toggle('is-shell-off', !shellEnabled);
     headerShell.setAttribute('aria-pressed', String(shellEnabled));
-    setText('#header-shell-label', shellEnabled ? (shellNetOn ? 'Shell+Net' : 'Shell') : 'Shell off');
     const scope = activeTask || (draftShellNetwork && !RecoveryUI.preferences().executionEnabled) ? 'This chat' : 'New chat default';
     const planning = activeTask ? activeTask.planMode : draftPlanMode;
-    const status = !shellEnabled ? 'off' : planning ? 'paused' : 'on';
-    headerShell.dataset.hint = `Shell ${status} · ${scope}`;
-    headerShell.setAttribute('aria-label', `Shell · ${scope}`);
+    const status = !shellEnabled ? 'Shell off' : planning ? 'Shell paused'
+      : execution.fullAccess ? (shellNetOn ? 'Full access' : 'Full access, offline') : 'Shell on';
+    setText('#header-shell-label', status);
+    headerShell.dataset.hint = [status.startsWith('Shell') ? status : 'Shell · ' + status, scope].join(' · ');
+    headerShell.setAttribute('aria-label', headerShell.dataset.hint);
     const network = planning ? 'Commands are blocked in Plan mode.'
       : restricted ? blocked
       : `Network ${shellNetOn ? 'on' : 'off'}. Right-click or Shift-click for options.`;

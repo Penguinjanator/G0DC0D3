@@ -1294,7 +1294,13 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             if(typeof body.preset!=='string'||!Object.hasOwn(PERMISSION_PRESETS,body.preset))throw Object.assign(new Error('Unknown permission preset.'),{status:400,code:'INVALID_PERMISSION_RULE'});
             rules=[...PERMISSION_PRESETS[body.preset]];
           }
-          return send(res,200,{task:publicTask(runtime.updatePermissions(id,rules),runtime)});
+          let task=runtime.updatePermissions(id,rules),accessPending=false;
+          if(body.fullAccess===true) {
+            // The new rules apply at once. Wider access waits for a pause, like every other owner setting.
+            try { task=runtime.updateExecution(id,{enabled:true,network:!networkLocked(runtime.getPrivacy().settings),fullAccess:true,timeoutMs:Math.max(task.execution?.timeoutMs||0,120000)}); }
+            catch(error) { if(!['TASK_ACTIVE','RUN_DRAINING','SOURCE_BUSY'].includes(error.code))throw error; accessPending=true; }
+          }
+          return send(res,200,{task:publicTask(task,runtime),accessPending});
         }
         if(req.method==='POST'&&action==='approval'){
           const body=await readBody(req);

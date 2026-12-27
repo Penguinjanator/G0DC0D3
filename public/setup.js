@@ -3,6 +3,20 @@ window.SetupUI = (() => {
   let shown = false, loading = false, submitting = false, data = null, opener = null;
   let fromComposer = false;
   const chosen = new Set();
+  const OPEN_MODES = ['auto', 'permissive'];
+  // The same four modes as Settings and Shift+Tab, in plain words.
+  const MODES = [
+    { id: 'review', icon: '◎', label: 'Review', badge: 'Strict', risk: 'risk-strict', text: 'Asks before every edit and command.',
+      runs: () => 'Reading the files you attach.', asks: 'Every edit and every command.' },
+    { id: 'balanced', icon: '⛨', label: 'Balanced', badge: 'Recommended', risk: 'risk-balanced', text: 'Edits and tests a copy of your project. Asks before the rest.',
+      runs: () => 'Edits, plus standard tests and builds in an offline copy of your project.', asks: 'Other commands, deletes, commits, new folders and connected services.' },
+    { id: 'auto', icon: '✦', label: 'Overseer', badge: 'AI Screened', risk: 'risk-elevated', text: 'A second model reviews risky steps and asks you when unsure.',
+      runs: full => 'Edits' + (full ? ', and anything the reviewer finds clearly safe: commands, installs and folders outside your project.' : ', and commands the reviewer finds clearly safe.'),
+      asks: 'Whatever the reviewer is unsure about, app settings folders and saved API keys.' },
+    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', risk: 'risk-high', text: 'Runs most actions without asking, including edits and deletes.',
+      runs: full => full ? 'Edits, deletes, commands, installs, websites, connected services and eligible folders outside your project.' : 'Edits, deletes, offline commands, websites and connected services.',
+      asks: 'App settings folders and saved API keys.' },
+  ];
   function connectionPaths(prefix) {
     return `
       <button type="button" id="${prefix}-local"><strong>Local model</strong><small>Server URL or Hugging Face</small></button>
@@ -21,21 +35,26 @@ window.SetupUI = (() => {
   document.body.insertAdjacentHTML('beforeend', `<dialog id="setup-dialog" class="modal setup-modal" aria-labelledby="setup-title" aria-describedby="setup-intro">
     <header class="modal-header"><div class="setup-heading"><span class="brand-mark" aria-hidden="true"></span><div><span class="eyebrow">WELCOME TO GODMODƎ</span><h2 id="setup-title">Choose your defaults</h2></div></div><button type="button" class="icon-button" id="setup-close" aria-label="Close setup">×</button></header>
     <div class="setup-body" id="setup-access">
-      <p id="setup-intro">Review before connecting. Change these later in Settings → General.</p>
-      <button type="button" class="button button-quiet" id="setup-migrate">Import workspace →</button>
+      <p id="setup-intro">How much may models do on their own? You can switch any time with Shift+Tab.</p>
+      <div class="setup-modes" role="radiogroup" aria-label="Permission mode">${MODES.map(m => `<button type="button" class="setup-mode" role="radio" aria-checked="false" tabindex="-1" data-setup-mode="${m.id}">
+        <span class="perm-preset-head"><strong><span aria-hidden="true">${m.icon}</span> ${m.label}</strong><span class="perm-risk-badge ${m.risk}">${m.badge}</span></span><span>${m.text}</span></button>`).join('')}</div>
+      <div class="setup-meaning" id="setup-meaning" aria-live="polite"></div>
+      <label class="setup-accept" id="setup-accept-row" hidden><input type="checkbox" id="setup-accept"> <span>I understand. Files on this computer could be changed, lost or sent out.</span></label>
+      <details class="run-disclosure" id="setup-tune">
+      <summary>Fine-tune: Shell, web, memory</summary>
       <div class="setup-choice">
-        <label for="setup-approval">Who approves actions?</label>
+        <label for="setup-approval">Permission mode</label>
         <select id="setup-approval">
           <option value="review">Review</option>
           <option value="balanced">Balanced · Recommended</option>
-          <option value="autonomous">Autonomous</option>
+          <option value="auto">Overseer · AI Screened</option>
+          <option value="permissive">YOLO · Auto-run all</option>
           <optgroup label="More modes">
+          <option value="autonomous">Autonomous</option>
           <option value="safe">Ask Shell &amp; Deletes</option>
           <option value="default">Ask before editing</option>
-          <option value="auto">AI Screened</option>
           <option value="acceptEdits">Auto-Edit</option>
           <option value="dontAsk">Headless CI</option>
-          <option value="permissive">YOLO · Auto-run all</option>
           </optgroup>
           <option value="custom">Keep custom rules</option>
         </select>
@@ -45,6 +64,11 @@ window.SetupUI = (() => {
         <label for="setup-shell">Shell in new chats</label>
         <input id="setup-shell" aria-describedby="setup-shell-note" type="checkbox" class="toggle" role="switch">
         <small id="setup-shell-note"></small>
+      </div>
+      <div class="setup-choice">
+        <label for="setup-full">Full access</label>
+        <input id="setup-full" aria-describedby="setup-full-note" type="checkbox" class="toggle" role="switch">
+        <small id="setup-full-note"></small>
       </div>
       <div class="setup-choice">
         <label for="setup-web">Web &amp; browser tools</label>
@@ -62,6 +86,8 @@ window.SetupUI = (() => {
         <span id="setup-recall-paused" role="status" hidden>Paused</span>
         <small id="setup-recall-note"></small>
       </div>
+      </details>
+      <button type="button" class="button button-quiet" id="setup-migrate">Import workspace →</button>
       <details class="run-disclosure" id="setup-more">
         <summary>Providers, files &amp; other permissions</summary>
         <p id="setup-scope-note"></p>
@@ -86,7 +112,7 @@ window.SetupUI = (() => {
           <small>Filter recognized secrets from model requests. Check sensitive files yourself. Detection can miss secrets.</small>
         </div>
         <p><strong>Files</strong> · A chat starts in its own workspace. You choose any extra folder or repository. An editable live folder changes directly. Review copies before applying them.</p>
-        <p><strong>Command network</strong> · Off by default. To let commands download tools or reach local services, open Privacy and turn on Shell command network for that chat. Web search and AI connections have separate controls.</p>
+        <p><strong>Command network</strong> · Off by default. Full access turns it on for Overseer and YOLO. In other modes, open Privacy and turn on Shell command network for that chat. Web search and AI connections have separate controls.</p>
         <p id="setup-integration-note"></p>
         <p><strong>Overseer</strong> · Screened actions can send your goal and proposed tool arguments to a reviewer model. It can approve or decline them and may use paid quota. Identical approvals can be reused for up to 10 minutes in this chat. Local preview interactions can run without a review. If the reviewer fails, a configured backup or another eligible recommended model may receive the request. If none is available, you will be asked. Choose the reviewer in Autonomy &amp; Tuning.</p>
         <p><strong>Delegation &amp; loops</strong> · Recovery can send context to fallback models. Conclave shares work with selected agents. Connected CLIs use their own accounts and run outside Godmode’s sandbox. Loops can continue unattended within your limits.</p>
@@ -136,8 +162,47 @@ window.SetupUI = (() => {
     }
     return Object.entries(groups).map(([action, labels]) => actions[action] + ' · ' + labels.join(', ') + '.').join(' ');
   }
+  function describeMode() {
+    const mode = field('approval').value, full = field('full').checked;
+    for (const button of $$('[data-setup-mode]')) {
+      const on = button.dataset.setupMode === mode;
+      button.setAttribute('aria-checked', String(on));
+      button.tabIndex = on || (button.dataset.setupMode === 'balanced' && !MODES.some(m => m.id === mode)) ? 0 : -1;
+      button.disabled = submitting;
+    }
+    const modeInfo = MODES.find(m => m.id === mode);
+    const offline = field('local-only').checked || original.privacy.privateOnly;
+    const reviewer = mode === 'auto' && !state.overseer?.ready ? ' No reviewer is connected yet, so it asks you until you add one.' : '';
+    const lines = !modeInfo ? [['Your rules', 'You are using a custom or advanced mode. See Fine-tune below.']] : [
+      ['Runs without asking', !state.executionAvailable && mode !== 'review' ? 'Edits. Commands are unavailable on this device.' : modeInfo.runs(full) + (full && offline ? ' Your privacy settings keep commands offline.' : '')],
+      [mode === 'permissive' ? 'Still asks' : mode === 'auto' ? 'Checked or asked first' : 'Asks first', modeInfo.asks + reviewer],
+      ['Always blocked', 'Key folders such as .ssh, system folders, admin commands, wiping your disk or home folder, and force pushes.'],
+      ...(full ? [['The risk', 'A model can be tricked by instructions hidden in a file or website. Uncensored and small models are more likely to follow them. ' +
+        (mode === 'auto' ? 'Overseer can catch some of these, not all.' : 'Nothing checks them in this mode. Keep passwords and private files out of projects you use it on.')]] : []),
+    ];
+    $('#setup-meaning').replaceChildren(...lines.map(([name, text]) => {
+      const row = document.createElement('p'), title = document.createElement('strong'), body = document.createElement('span');
+      row.className = name === 'The risk' ? 'setup-risk' : '';
+      title.textContent = name; body.textContent = text;
+      row.append(title, body);
+      return row;
+    }));
+    $('#setup-accept-row').hidden = mode !== 'permissive';
+  }
+  function chooseMode(mode) {
+    field('approval').value = mode;
+    const open = OPEN_MODES.includes(mode) && state.executionAvailable;
+    if (open) field('shell').checked = true;
+    field('full').checked = Boolean(open);
+    controls();
+  }
   function describeAccess() {
     if (!original) return;
+    const canOpen = OPEN_MODES.includes(field('approval').value) && state.executionAvailable && field('shell').checked;
+    if (!canOpen) field('full').checked = false;
+    field('full').disabled = submitting || !canOpen;
+    setText('#setup-full-note', canOpen ? 'Commands can use the internet, open folders outside your project and read Git history.' : 'Needs Overseer or YOLO, with Shell on.');
+    describeMode();
     const strict = field('zdr').checked;
     field('routing').disabled = submitting || strict;
     if (strict) field('routing').checked = true;
@@ -161,7 +226,7 @@ window.SetupUI = (() => {
       (state.overseer?.ready ? supervisionLabel() : 'If no reviewer is available, you decide on screened actions.') : ''));
     setText('#setup-shell-note', !state.executionAvailable ? 'Sandbox unavailable on this device.' :
       mode === 'dontAsk' ? 'Headless CI blocks commands even when the shell switch is on.' :
-      'Let Godmode run commands in an isolated workspace to test code, build apps or change files. Commands start offline.');
+      'Let Godmode run commands to test code, build apps or change files.' + (field('full').checked ? '' : ' Commands start offline.'));
     const local = field('local-only').checked;
     const web = field('web');
     web.disabled = submitting || mode === 'custom';
@@ -189,11 +254,14 @@ window.SetupUI = (() => {
     const privacy = state.privacy?.settings;
     if (!Array.isArray(rules) || !privacy) return false;
     const { preset, web } = setupPermissionSelection(rules);
-    original = { preset, web, rules, privacy, shell: RecoveryUI.preferences().executionEnabled };
+    original = { preset, web, rules, privacy, shell: RecoveryUI.preferences().executionEnabled, full: RecoveryUI.preferences().fullAccess === true };
     field('approval').querySelector('[value=custom]').disabled = preset !== 'custom';
     field('approval').value = state.setup?.suggestBalanced && preset === 'safe' && web === 'preset' ? 'balanced' : preset;
     field('web').value = web;
     field('shell').checked = Boolean(state.executionAvailable && (original.shell ?? state.setup?.status === 'pending'));
+    field('full').checked = original.full && OPEN_MODES.includes(field('approval').value);
+    field('accept').checked = original.preset === 'permissive' && original.full;
+    field('tune').open = !MODES.some(m => m.id === field('approval').value);
     for (const [key, id] of Object.entries(fields))
       field(id).checked = key === 'ephemeralSession' ? !privacy[key] : Boolean(privacy[key]);
     const allow = privacy.scopeAllow?.length || 0, deny = privacy.scopeDeny?.length || 0;
@@ -233,7 +301,7 @@ window.SetupUI = (() => {
     controls();
     const body = first ? access : $('#setup-connect');
     body.scrollTop = 0;
-    field(first ? 'approval' : 'local').focus({ preventScroll: true });
+    (first ? $('[data-setup-mode][tabindex="0"]') : field('local'))?.focus({ preventScroll: true });
   }
   async function saveAccess() {
     if (submitting || !original) return;
@@ -261,8 +329,11 @@ window.SetupUI = (() => {
         original.preset = preset; original.web = web;
         changed = true;
       }
-      if (state.executionAvailable && shell !== original.shell) {
-        localStorage.setItem('g0dc0d3.defaults', JSON.stringify({ ...RecoveryUI.preferences(), executionEnabled: shell }));
+      const full = field('full').checked;
+      if (state.executionAvailable && (shell !== original.shell || full !== original.full)) {
+        saveShellDefaults({ executionEnabled: shell, fullAccess: full });
+        if (preset === 'permissive') localStorage.setItem('g0dc0d3.yoloAccepted', '1');
+        original.shell = shell; original.full = full;
         changed = true;
       }
       if (changed) await refresh();
@@ -272,7 +343,23 @@ window.SetupUI = (() => {
       setText('#setup-feedback', (changed ? 'Some settings were saved. ' : '') + error.message);
     } finally { submitting = false; controls(); }
   }
-  access.addEventListener('change', describeAccess);
+  access.addEventListener('change', event => {
+    if (event.target.id === 'setup-approval' && MODES.some(m => m.id === event.target.value)) return chooseMode(event.target.value);
+    controls();
+  });
+  access.addEventListener('click', event => {
+    const button = event.target.closest('[data-setup-mode]');
+    if (button) chooseMode(button.dataset.setupMode);
+  });
+  access.addEventListener('keydown', event => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    const buttons = $$('[data-setup-mode]'), index = buttons.indexOf(event.target);
+    if (!step || index < 0) return;
+    event.preventDefault();
+    const next = buttons[(index + step + buttons.length) % buttons.length];
+    chooseMode(next.dataset.setupMode);
+    next.focus();
+  });
   field('rules').addEventListener('toggle', describeAccess);
   function disclosureHTML(consent) {
     if (!consent?.version || !Array.isArray(consent.disclosures)) return '';
@@ -293,7 +380,7 @@ window.SetupUI = (() => {
     field('shell').disabled = submitting || !state.executionAvailable;
     describeAccess();
     $('#setup-continue').hidden = stage === 'connect' && !chosen.size && !liveProviders().length && !data?.connections.some(item => item.enabled);
-    $('#setup-continue').disabled = stage === 'access' ? submitting || !original : locked || !data;
+    $('#setup-continue').disabled = stage === 'access' ? submitting || !original || (field('approval').value === 'permissive' && !field('accept').checked) : locked || !data;
     $('#setup-continue').textContent = stage === 'access' ? 'Save & continue' : chosen.size ? `Add ${chosen.size} ${chosen.size === 1 ? 'option' : 'options'} & continue` : 'Continue';
     $$('[data-setup-cli]').forEach(input => { const connection = data?.connections.find(item => item.id === input.dataset.setupCli); input.disabled = locked || !connection?.ready || connection.enabled; });
   }
@@ -449,7 +536,7 @@ window.TourUI = (() => {
   const steps = [
     {
       label: 'Permissions', title: 'Know what can run.',
-      body: 'Shell lets Godmode run commands to build apps, test code or change files. Commands start offline, even when web search is on. You can allow network access for one chat in Privacy.',
+      body: 'Your permission mode decides what asks first: Review, Balanced, Overseer or YOLO. Press Shift+Tab to switch. In Overseer and YOLO, Full access lets commands use the internet and your folders. In the others, commands start offline.',
       visual: '<div class="tour-controls"><span><strong>Shell</strong><small>Commands and servers</small></span><span><strong>Web</strong><small>Search and browser</small></span><span><strong>Memory</strong><small>Context across chats</small></span></div>',
       tip: 'Open Run details to see effective permissions, other-chat recall and the last review. AI Screened can approve actions using an Overseer model.'
     },

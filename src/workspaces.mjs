@@ -38,7 +38,7 @@ export async function createConversationTask(runtime, dataDir, input = {}) {
       title: input.title, objective: input.objective, workspace, workspaceKind: 'conversation',
       providers: providerIds, persona: input.persona, ...(input.effort !== undefined ? { effort: input.effort } : {}), ...(input.contextMode !== undefined ? { contextMode: input.contextMode } : {}), answerRace: input.answerRace, generation: input.generation, policy: input.policy,
       execution: input.execution && typeof input.execution === 'object'
-        ? { enabled: Boolean(input.execution.enabled), network: Boolean(input.execution.enabled && input.execution.network), timeoutMs: Number.isInteger(input.execution.timeoutMs) ? input.execution.timeoutMs : 30000 }
+        ? { enabled: Boolean(input.execution.enabled), network: Boolean(input.execution.enabled && input.execution.network), ...(input.execution.enabled && input.execution.fullAccess === true ? { fullAccess: true } : {}), timeoutMs: Number.isInteger(input.execution.timeoutMs) ? input.execution.timeoutMs : 120000 }
         : { enabled: false, network: false }, checks: [], acceptance: { mode: 'owner' }, planMode: Boolean(input.planMode),
       ...(input.permissionRules !== undefined ? { permissionRules: input.permissionRules } : {}),
       ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),
@@ -337,7 +337,7 @@ export async function createLiveWorkspaceTask(runtime, _dataDir, input = {}) {
     ? `Approved extra directories: ${extraDirectories.map(g => `@extra/${g.alias} -> ${g.path} (${g.access})`).join(', ')}.`
     : null;
   const task = await runtime.createTask({
-    title: input.title || validated.label,
+    title: input.title || (input.projectChat ? validated.label : undefined),
     objective: input.objective,
     workspace: validated.path,
     workspaceMode: mode,
@@ -407,7 +407,7 @@ export async function createImportedTask(runtime,dataDir,input) {
     const extraDirectories = await resolveInitialExtraDirectories(runtime, workspace, input.extraDirectories);
     const gitInfo = await detectGitUndoInfo(capture.sourcePath, 'copy');
     const manifest={...capture,files:capture.files.map(({content,data,...file})=>file)};
-    const task=await runtime.createTask({title:input.title||path.basename(capture.sourcePath),objective:input.objective,workspace,workspaceMode:'copy',workspaceGitInfo:gitInfo,extraDirectories,providers:providerIds,policy:input.policy,execution:input.execution,checks:input.checks,persona:input.persona,...(input.effort !== undefined ? { effort: input.effort } : {}),...(input.contextMode !== undefined ? { contextMode: input.contextMode } : {}),planMode:Boolean(input.planMode),
+    const task=await runtime.createTask({title:input.title||(input.projectChat?path.basename(capture.sourcePath):undefined),objective:input.objective,workspace,workspaceMode:'copy',workspaceGitInfo:gitInfo,extraDirectories,providers:providerIds,policy:input.policy,execution:input.execution,checks:input.checks,persona:input.persona,...(input.effort !== undefined ? { effort: input.effort } : {}),...(input.contextMode !== undefined ? { contextMode: input.contextMode } : {}),planMode:Boolean(input.planMode),
       ...(input.permissionRules !== undefined ? { permissionRules: input.permissionRules } : {}),
       ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),
       ...(input.ultraplinian ? { ultraplinian: true } : {}),

@@ -620,6 +620,16 @@ function matchSemanticHardDeny(command, depth = 0) {
   return null;
 }
 
+/** Who decides when a chat needs more than it has: 'open' nobody, 'screened' the Overseer, 'ask' the owner.
+ * Judged from the rules in force, so a custom or changed rule set is never treated as YOLO by its name. */
+export function accessStance(rules) {
+  if (!Array.isArray(rules)) return 'ask';
+  const base = tool => rules.findLast(rule => rule && !rule.pattern && rule.argsHash === undefined && globMatch(rule.tool, tool))?.action || 'allow';
+  const actions = ['process.run', 'repo.write', 'repo.patch', 'repo.move', 'repo.delete'].map(base);
+  if (actions.every(action => action === 'allow')) return 'open';
+  return actions.every(action => action === 'allow' || action === 'auto') && base('process.run') === 'auto' ? 'screened' : 'ask';
+}
+
 /** Last-match-wins evaluation of permission rules. Unknown tools fail closed (deny). */
 // Advertisement only: execution still checks the actual arguments at dispatch.
 // Rules are last-match-wins. A later conditional allow/ask may make a tool usable,

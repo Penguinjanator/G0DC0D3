@@ -22,7 +22,7 @@ import {
 
 const fault = (code, message) => Object.assign(new Error(message), { code });
 const sbQuote = value => JSON.stringify(value);
-export const RUNNER_LIMITS = Object.freeze({ maxTimeoutMs: 120000, maxCheckTimeoutMs: 300000, defaultTimeoutMs: 30000, maxOutputBytes: 65536, maxCommandChars: 16000 });
+export const RUNNER_LIMITS = Object.freeze({ maxTimeoutMs: 120000, maxCheckTimeoutMs: 300000, defaultTimeoutMs: 120000, maxOutputBytes: 65536, maxCommandChars: 16000 });
 export const shellQuote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
 // Use a deliberately narrow literal grammar for credentialed Windows gh.
 // Unsupported quoting/operators never run with GitHub credentials.
@@ -390,7 +390,7 @@ export async function resolveAuthenticatedGh(command, { trustedBinDirs = TRUSTED
 }
 
 /** A deny-by-default Seatbelt profile. Grants contain only canonical task/runtime paths. */
-export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, homeDir = null, tmpDir = null, nodeFile, npmRoot = null, runtimeFiles = [], toolchainRoots = [], extraReadOnlyRoots = [], extraReadWriteRoots = [], protectedRootDirs = null, network = false, allowLoopback = false, proxyPort = null, allowKeychain = false, sshAuthSock = null }) {
+export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, homeDir = null, tmpDir = null, nodeFile, npmRoot = null, runtimeFiles = [], toolchainRoots = [], extraReadOnlyRoots = [], extraReadWriteRoots = [], protectedRootDirs = null, network = false, allowLoopback = false, proxyPort = null, allowKeychain = false, sshAuthSock = null, gitReadable = false }) {
   const readRoots = ['/System/Library', '/System/Cryptexes', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/share', '/bin', '/sbin', '/Library/Apple', ...(npmRoot ? [npmRoot] : []), ...toolchainRoots, ...extraReadOnlyRoots, ...extraReadWriteRoots, workspace, scratch];
   if (typeof nodeFile !== 'string' || !path.isAbsolute(nodeFile)) throw fault('ISOLATION_UNAVAILABLE', 'A canonical Node executable is required.');
   const validSshSock = typeof sshAuthSock === 'string' && path.isAbsolute(sshAuthSock) && !sshAuthSock.includes('\0') ? sshAuthSock : null;
@@ -408,7 +408,10 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
     const g0dCaseRegex = `^${esc}/\\.[gG]0[dD][cC]0[dD]3(/|$)`;
     const claudeCaseRegex = `^${esc}/\\.[cC][lL][aA][uU][dD][eE](/|$)`;
     const opencodeCaseRegex = `^${esc}/\\.[oO][pP][eE][nN][cC][oO][dD][eE](/|$)`;
-    denyReadWriteClauses.push(`(subpath ${sbQuote(path.posix.join(dir, '.git'))}) (subpath ${sbQuote(path.posix.join(dir, '.g0dc0d3'))}) (regex #${sbQuote(gitCaseRegex)}) (regex #${sbQuote(g0dCaseRegex)})`);
+    const gitClause = `(subpath ${sbQuote(path.posix.join(dir, '.git'))}) (regex #${sbQuote(gitCaseRegex)})`;
+    denyReadWriteClauses.push(`(subpath ${sbQuote(path.posix.join(dir, '.g0dc0d3'))}) (regex #${sbQuote(g0dCaseRegex)})`);
+    // Full access lets commands read the project's Git history. Writing stays blocked: Git runs programs named in its config.
+    (gitReadable && dir === workspace ? denyWriteClauses : denyReadWriteClauses).push(gitClause);
     denyWriteClauses.push(`(subpath ${sbQuote(path.posix.join(dir, '.claude'))}) (subpath ${sbQuote(path.posix.join(dir, '.opencode'))}) (regex #${sbQuote(claudeCaseRegex)}) (regex #${sbQuote(opencodeCaseRegex)})`);
   }
   const keychainMach = allowKeychain ? ' (global-name "com.apple.SecurityServer")' : '';
@@ -471,9 +474,11 @@ export async function nodeRuntimePaths(executable = process.execPath) {
 }
 
 /** @param {{enabled?: boolean, network?: boolean, sshAgent?: boolean, projectApi?: boolean, timeoutMs?: number}} [value] @param {{maxTimeoutMs?: number}} [options] */
+/** @param {{enabled?: boolean, network?: boolean, sshAgent?: boolean, projectApi?: boolean, fullAccess?: boolean, timeoutMs?: number}} value
+ * @param {{maxTimeoutMs?: number}} [limits] */
 export function validateExecution(value = {}, { maxTimeoutMs = RUNNER_LIMITS.maxTimeoutMs } = {}) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['enabled', 'network', 'sshAgent', 'projectApi', 'timeoutMs'].includes(key))) throw fault('INVALID_EXECUTION', 'Execution settings contain unsupported fields.');
-  if (value.enabled !== undefined && typeof value.enabled !== 'boolean' || value.network !== undefined && typeof value.network !== 'boolean' || value.sshAgent !== undefined && typeof value.sshAgent !== 'boolean' || value.projectApi !== undefined && typeof value.projectApi !== 'boolean') throw fault('INVALID_EXECUTION', 'Execution grants must be booleans.');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['enabled', 'network', 'sshAgent', 'projectApi', 'fullAccess', 'timeoutMs'].includes(key))) throw fault('INVALID_EXECUTION', 'Execution settings contain unsupported fields.');
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean' || value.network !== undefined && typeof value.network !== 'boolean' || value.sshAgent !== undefined && typeof value.sshAgent !== 'boolean' || value.projectApi !== undefined && typeof value.projectApi !== 'boolean' || value.fullAccess !== undefined && typeof value.fullAccess !== 'boolean') throw fault('INVALID_EXECUTION', 'Execution grants must be booleans.');
   const limit = Number.isInteger(maxTimeoutMs) && maxTimeoutMs >= RUNNER_LIMITS.maxTimeoutMs && maxTimeoutMs <= 3_600_000
     ? maxTimeoutMs
     : RUNNER_LIMITS.maxTimeoutMs;
@@ -486,6 +491,7 @@ export function validateExecution(value = {}, { maxTimeoutMs = RUNNER_LIMITS.max
     network,
     ...(enabled && network && value.sshAgent === true ? { sshAgent: true } : {}),
     ...(enabled && network && value.projectApi === true ? { projectApi: true } : {}),
+    ...(enabled && value.fullAccess === true ? { fullAccess: true } : {}),
     timeoutMs,
   };
 }
@@ -914,6 +920,16 @@ export async function resolveReadOnlySourceNodeModules(task, workspaceRoot) {
 }
 
 /** No host fallback: unsupported or denied isolation is an explicit failure. */
+/** A remote address or header in the config can hold a token, so then the folder stays hidden. */
+async function gitHistoryReadable(root) {
+  try {
+    const dir = path.join(root, '.git');
+    if (!(await fs.lstat(dir)).isDirectory()) return false;
+    const config = await fs.readFile(path.join(dir, 'config'), 'utf8');
+    return !/:\/\/[^/\s]*@|extraheader|\bpassword\b|\btoken\b/i.test(config);
+  } catch { return false; }
+}
+
 export async function runCommand(task, args = {}, options = {}) {
   return withTaskProcess(task, args, options);
 }
@@ -927,6 +943,7 @@ export async function runCommand(task, args = {}, options = {}) {
  * @param {(executable: string, args: string[], options: any) => Promise<any>} [run]
  */
 export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = {}, { signal, input, onOutput, extraEnv = null, maxTimeoutOverrideMs = null, privacy = null, readFiles = [], processEnv = null, allowLoopback = false, authenticateGh = true, readOnly = false, directExe = null, directArgs = null } = {}, run = spawnBounded) {
+  /** @type {number} */
   const effectiveMaxTimeoutMs = Number.isInteger(maxTimeoutOverrideMs) && maxTimeoutOverrideMs >= RUNNER_LIMITS.maxTimeoutMs && maxTimeoutOverrideMs <= 3_600_000
     ? maxTimeoutOverrideMs
     : RUNNER_LIMITS.maxTimeoutMs;
@@ -964,7 +981,9 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
     }
     const extraReadWriteRoots = [...extraReadWriteDirs];
     const extraRootsSig = `${workspaceReadOnly ? 'ro' : 'rw'}:${extraReadOnlyDirs.join(',')}|${extraReadWriteDirs.join(',')}`;
-    const devNetworkEnv = {};
+    const gitReadable = grant.fullAccess === true && process.platform !== 'win32' && await gitHistoryReadable(root);
+    // Reading must not try to refresh the index, which is read-only here.
+    const devNetworkEnv = gitReadable ? { GIT_OPTIONAL_LOCKS: '0' } : {};
     const authenticatedGh = authenticateGh && effectiveNetwork && isReadOnlyGhCommand(command)
       ? await resolveAuthenticatedGh(command, { deniedRoots: [root, task.sourcePath, sourceDeps?.dir, scratch] })
       : null;
@@ -1332,7 +1351,8 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
           if (st.isSymbolicLink()) {
             throw fault('SYMLINK_DENIED', `Protected workspace entry ${name} cannot be a symbolic link.`);
           }
-          if (st.isDirectory()) maskedDirs.push(candidate);
+          if (name === '.git' && gitReadable) readOnlyPaths.push(candidate);
+          else if (st.isDirectory()) maskedDirs.push(candidate);
           else maskedFiles.push(candidate);
         } catch (err) {
           if (err?.code === 'SYMLINK_DENIED') throw err;
@@ -1463,6 +1483,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
       allowLoopback,
       allowKeychain: allowGhAuth,
       sshAuthSock,
+      gitReadable,
     });
     const profileFile = path.join(scratch, 'runner.sb'); await fs.writeFile(profileFile, profile, { mode: 0o600 });
     // Real launch probe (cached per platform+network+workspace+grants, bounded): fails closed when Seatbelt cannot be entered.

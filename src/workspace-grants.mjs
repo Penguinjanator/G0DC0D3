@@ -455,13 +455,16 @@ export async function probeExternalFolderGrant(task, rawPath, { writing = false 
   // Resolve canonical path for candidateDir if it's a symlinked macOS temp dir? No, keep strict symlink rejection
   // inside createSessionDirectoryGrant so symlinked folders are never silently granted.
   try {
+    // A folder opened automatically gives way to its parent. The owner's own grants never do.
+    const inner = grants.filter(grant => grant?.automatic && (writing || grant.access === 'ro') && isPathWithinGrant(grant.path, candidateDir));
     const requestedAccess = writing ? 'rw' : 'ro';
     const pendingGrant = await createSessionDirectoryGrant({
       dirPath: candidateDir,
       access: requestedAccess,
       primaryRoot: wsRoot,
-      existingGrants: grants,
+      existingGrants: grants.filter(grant => !inner.includes(grant)),
     });
+    if (inner.length) pendingGrant.replaces = inner.map(grant => grant.id);
     return {
       needsApproval: true,
       targetDir: pendingGrant.path,
@@ -472,6 +475,112 @@ export async function probeExternalFolderGrant(task, rawPath, { writing = false 
     // Protected system/credential directory, missing dir, symlink, or overlap -> do not prompt; let broker fail closed.
     return { needsApproval: false };
   }
+}
+
+/**
+ * Folders Full access may open without the owner. Application data, settings and hidden
+ * folders in the home folder hold sign-ins, messages and startup programs, so those still ask.
+ */
+export function opensWithoutOwner(dir, home = os.homedir(), platform = process.platform) {
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  if (typeof dir !== 'string' || !paths.isAbsolute(dir)) return false;
+  const fold = value => ['darwin', 'win32'].includes(platform) ? value.toLowerCase() : value;
+  const target = fold(stripTrailingSep(dir, platform)), root = fold(stripTrailingSep(home, platform));
+  if (isPathWithin(root, target, platform)) return false;
+  if (target.split(/[\\/]/).some(part => part.startsWith('.') && part.length > 1)) return false;
+  if (!isPathWithin(target, root, platform)) {
+    if (platform === 'win32') return /^[a-z]:\\./.test(target) && !target.startsWith(fold(process.env.SystemDrive || 'c:'));
+    return /^\/(?:volumes|mnt|media|srv|data)\/[^/]/.test(target.toLowerCase());
+  }
+  const [first, second] = paths.relative(root, target).split(paths.sep);
+  if (first === fold('AppData')) return false;
+  return first !== fold('Library') || ['mobile documents', 'cloudstorage'].includes((second || '').toLowerCase());
+}
+
+const LAST_IS_OUTPUT = new Set(['cp', 'ln', 'install', 'rsync', 'ditto', 'ffmpeg', 'convert', 'magick', 'sips']);
+const ALL_ARE_OUTPUT = new Set(['mv', 'mkdir', 'touch', 'tee', 'truncate', 'mktemp']);
+const TARGET_DIR = /^(?:-t|--target-directory)(?:=|$)/;
+const OUTPUT_OPTION = /^--(?:out|output|outfile|outdir|out-dir|output-dir|output-file|destination)$/;
+const SHORT_OUTPUT = new Set(['python', 'python3', 'node', 'ruby', 'ffmpeg', 'curl', 'pandoc', 'cc', 'gcc', 'clang', 'rustc', 'go', 'sort', 'sips']);
+const RUNNERS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'nice']);
+
+/** The literal value of one shell word, or '' when only the shell could know it. */
+function literalWord(word) {
+  const quoted = word.match(/^(?:"([^"$\\\x60]*)"|'([^']*)')$/);
+  if (quoted) return quoted[1] ?? quoted[2];
+  return /^(?:\\.|[^\s"'$\x60\\])+$/.test(word) ? word.replace(/\\(.)/g, '$1') : '';
+}
+
+/**
+ * Full paths named in a command, and whether it writes there. Known destinations open for writing:
+ * redirects, copies, moves, new folders, in-place edits, unpacking and output options. Everything else
+ * is an input, including what "rm" names, so a delete never opens a folder by itself.
+ */
+export function commandPaths(command) {
+  const segment = () => ({ words: [], inputs: [], outputs: [] });
+  const segments = [segment()];
+  let field = 'words';
+  const tokens = String(command || '').matchAll(/\d*>&\d+|&>>?|\d*>>?|[;&|<()\n]|(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\;&|<>()])+/g);
+  for (const [word] of tokens) {
+    if (/^\d*>&\d+$/.test(word)) continue;
+    if (/^(?:&|\d*)>>?$/.test(word)) { field = 'outputs'; continue; }
+    if (word === '<') { field = 'inputs'; continue; }
+    if (/^[;&|()\n]$/.test(word)) { segments.push(segment()); field = 'words'; continue; }
+    segments.at(-1)[field].push(word);
+    field = 'words';
+  }
+  const found = new Map();
+  const add = (value, writing) => {
+    if (!value.startsWith('/') || value.startsWith('//')) return;
+    const target = value.replace(/\/+$/, '');
+    if (target && (found.size < 8 || found.has(target))) found.set(target, writing || found.get(target) === true);
+  };
+  const parsed = segments.map(({ words, inputs, outputs }) => {
+    let start = 0;
+    while (start < words.length && (/^[A-Za-z_]\w*=/.test(words[start]) || RUNNERS.has(words[start]))) start += 1;
+    return { name: literalWord(words[start] || '').split('/').pop(), prefix: words.slice(0, start), args: words.slice(start + 1), inputs, outputs };
+  });
+  // Only an actual build or install can upgrade the preceding cd. A later cd changes the target.
+  let cwd;
+  for (const { name, prefix, args, inputs, outputs } of parsed) {
+    for (const word of prefix) add(literalWord(word.replace(/^\w+=/, '')), false);
+    if (name === 'cd' || name === 'pushd') cwd = literalWord(args.at(-1) || '');
+    else if (cwd && (['make', 'ninja'].includes(name) ||
+      (['npm', 'pnpm', 'yarn', 'bun', 'cargo'].includes(name) && /^(?:i|install|ci|add|build|run|test)$/.test(args[0])))) add(cwd, true);
+
+    const flags = args.map(arg => literalWord(arg) || arg).filter(arg => arg.startsWith('-'));
+    const deleting = ['rm', 'rmdir', 'shred', 'unlink'].includes(name) || (name === 'find' && flags.includes('-delete')) ||
+      (name === 'rsync' && flags.some(arg => /^--(?:del|remove)/.test(arg)));
+    const targetDir = ['cp', 'mv', 'ln', 'install'].includes(name) && flags.some(arg => TARGET_DIR.test(arg));
+    const inPlace = ['sed', 'gsed', 'perl'].includes(name) && flags.some(arg => /^-(?:[a-zA-Z]*i|-in-place)/.test(arg));
+    const tar = ['tar', 'bsdtar', 'gtar'].includes(name);
+    const extracting = tar && (flags.includes('--extract') || flags.includes('--get') || /^-?[a-zA-Z]*x/.test(args[0]));
+    const creating = tar && (flags.includes('--create') || /^-?[a-zA-Z]*[cru]/.test(args[0]));
+    const plain = args.filter(arg => !arg.startsWith('-'));
+    const clone = name === 'git' && args[0] === 'clone' && args.slice(1).filter((arg, i) =>
+      !arg.startsWith('-') && !['--depth', '--branch', '-b', '--origin', '-o', '--reference', '--filter', '--config', '-c'].includes(args[i])).length === 2;
+    const end = args.indexOf('--');
+    args.forEach((arg, index) => {
+      const options = end < 0 || index < end;
+      const option = options && arg.match(/^(--[\w-]+)=(.*)$/s);
+      const flag = options ? (option ? option[1] : args[index - 1]) : '';
+      const value = literalWord(option ? option[2] : arg);
+      const last = index === args.length - 1 && !option;
+      const input = /^(?:-f|--file|-r|--reference|-i|-filter_script)$/.test(flag);
+      const output = OUTPUT_OPTION.test(flag) || (flag === '-o' && SHORT_OUTPUT.has(name)) ||
+        (targetDir && ['-t', '--target-directory'].includes(flag)) || (name === 'wget' && ['-O', '-P', '--directory-prefix'].includes(flag)) ||
+        (name === 'unzip' && flag === '-d') || (name === 'zip' && arg === plain[0]) ||
+        (extracting && ['-C', '--directory'].includes(flag)) ||
+        (creating && (/^-?[a-zA-Z]*f$/.test(flag) || flag === '--file'));
+      const operand = !option && !input && (inPlace || ALL_ARE_OUTPUT.has(name) ||
+        (LAST_IS_OUTPUT.has(name) && last && plain.length > 1 && !targetDir) ||
+        (clone && last));
+      add(value, !deleting && (output || operand));
+    });
+    for (const word of inputs) add(literalWord(word), false);
+    for (const word of outputs) add(literalWord(word), !deleting);
+  }
+  return [...found].map(([path, writing]) => ({ path, writing, optional: true }));
 }
 
 /**

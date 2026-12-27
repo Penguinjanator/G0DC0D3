@@ -1,4 +1,5 @@
 import { artifactInstructions, isArtifactCheck } from './artifact-checks.mjs';
+import os from 'node:os';
 import { todayLine } from './local-date.mjs';
 /** Versioned controller instructions. Task text, source and learned notes never enter this role. */
 import { TOOL_BATCH_INSTRUCTIONS } from './tool-batch.mjs';
@@ -488,7 +489,7 @@ export function buildCompactFastPlaybook(tools = []) {
   return `\n${lines.join('\n')}`;
 }
 
-export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnabled = false, sshAgentEnabled = false, readOnly = false, transparency = null } = {}) {
+export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnabled = false, sshAgentEnabled = false, fullAccess = false, readOnly = false, transparency = null } = {}) {
   const custom = transparency?.prompts;
   if (custom && typeof custom === 'object' && Object.hasOwn(custom, 'toolPlaybook') && typeof custom.toolPlaybook === 'string') {
     return (custom.toolPlaybook.trim() ? `\n\n${custom.toolPlaybook.trim()}` : '') + (tools.length ? `\n${TOOL_BATCH_INSTRUCTIONS}` : '');
@@ -503,7 +504,7 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   }
   if (readOnly) add('This is a read-only workspace. You cannot change its files.');
   else if (has('repo.patch', 'repo.write')) add(`Editing: ${[set.has('repo.patch') && 'use repo.patch to change part of a file, copying oldText exactly from your latest read', set.has('repo.write') && 'use repo.write for a new file or a full rewrite', has('repo.delete', 'repo.move') && `${list('repo.delete', 'repo.move')} do what they say`].filter(Boolean).join('; ')}. Leave out expectedHash: the harness fills it in.`);
-  if (has('repo.read', 'repo.write')) add(`Files outside the project: ${list('repo.read', 'repo.write')} accept ~/ and absolute paths. The harness asks the user for access. System and credential folders stay blocked.`);
+  if (has('repo.read', 'repo.write')) add(`Files outside the project: ${list('repo.read', 'repo.write')} accept ~/ and absolute paths. ${fullAccess ? 'Full access is on: most folders open when you name a full path in a call. Settings folders still ask.' : 'The harness asks the user for access.'} System and credential folders stay blocked.`);
   if (set.has('repo.write')) add('Reports, pictures and scratch files that are not part of the project: save them under @artifacts/.');
   if (set.has('ui.open')) add('ui.open({ target: "file"|"viewer"|"link", path|url }) shows the user a file, a live preview or a web page.');
   if (set.has('artifact.render')) add('artifact.render turns an HTML, SVG or Markdown file into a PDF or PNG, and you see the image. It works even when shell commands are disabled.');
@@ -520,7 +521,7 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   if (set.has('check.run')) add('check.run runs the checks the user registered for this task, listed in ownerChecks. If there are none, run the project\'s own checks yourself.');
   if (set.has('ui.ask')) add('ui.ask shows the user clickable choices. Use it only for a decision you cannot settle yourself. If they skip it, they have not agreed.');
   if (execEnabled && set.has('process.run')) {
-    add(`Commands (${list('process.run', 'process.start', 'process.logs', 'process.stop')}): run from the project folder, with cwd as a path inside it. In a command, ~ is an empty scratch folder, not the user's home. Nobody can type answers, so pass flags such as --yes. Network is ${networkEnabled ? 'on, for the sites the user allows' : 'off for commands, so installs and downloads will fail. If a check needs one, give the user the command to run'}. The harness asks the user when approval is needed, so call the tool and do not ask in text. A command that reaches the time limit under Environment is stopped: run a smaller part${set.has('process.start') ? ', or use process.start for a server or long job and read it with process.logs' : set.has('tools.discover') ? ', or get the server tools with tools.discover for a long job' : ', or tell the user the limit is too short'}. Commands cannot open .git, so git fails there even in a Git project.${set.has('git.diff') ? ' Use git.diff for status and changes, git.log for history and git.commit to commit.' : ''} For a tag, branch or push, give the user the exact command.`);
+    add(`Commands (${list('process.run', 'process.start', 'process.logs', 'process.stop')}): run from the project folder, with cwd as a path inside it. In a command, ~ is an empty scratch folder, not the user's home.${fullAccess ? ` Write ${os.homedir()} instead. A folder outside the project opens when a command names its full path: for writing where cp, mv, mkdir, tar, an output option or > puts something, otherwise read-only. If another program says "read-only", save its result in the project and cp it out.` : ''} Nobody can type answers, so pass flags such as --yes. Network is ${networkEnabled ? 'on, for the sites the user allows' : 'off for commands, so installs and downloads will fail. If a check needs one, give the user the command to run'}. The harness asks the user when approval is needed, so call the tool and do not ask in text. A command that reaches the time limit under Environment is stopped: run a smaller part${set.has('process.start') ? ', or use process.start for a server or long job and read it with process.logs' : set.has('tools.discover') ? ', or get the server tools with tools.discover for a long job' : ', or tell the user the limit is too short'}. ${fullAccess && process.platform !== 'win32' ? 'Commands can read Git history when available but cannot change it.' : 'Commands cannot open .git, so git fails there even in a Git project.'}${set.has('git.diff') ? ' Use git.diff for status and changes, git.log for history and git.commit to commit.' : ''} For a tag, branch or push, give the user the exact command.`);
     add(`If you built something the user can run, give the file path and the command to start it.${set.has('process.start') ? ' Servers you start stop when the task ends.' : ''}`);
     add(`Places that hold keys, such as ~/.ssh, ~/.aws, ~/.gnupg and the Keychain, are blocked. Do not try to read them. ${sshAgentEnabled ? 'ssh works in commands without reading a key file.' : 'ssh sign-in is off. If the task needs it, ask the user to turn on SSH agent in Privacy.'}`);
   }
@@ -541,7 +542,7 @@ function buildRealWorldInstructions(context = {}) {
   const execEnabled = shellAvailable(task, tools);
   const netEnabled = execEnabled && task.execution?.network === true;
   const execLine = execEnabled
-    ? `process.run enabled (network: ${netEnabled ? 'enabled' : 'disabled'}, time limit: ${Math.round((task.execution?.timeoutMs ?? 30000) / 1000)} seconds per command)`
+    ? `process.run enabled (network: ${netEnabled ? 'enabled' : 'disabled'}, time limit: ${Math.round((task.execution?.timeoutMs ?? 120000) / 1000)} seconds per command)`
     : 'shell commands are off for this task, so you cannot run tests. Say so in your report';
   const isNativeReplay = context.nativePrefixStable === true;
   const scope = workspaceScope(task);
@@ -576,7 +577,7 @@ function buildRealWorldInstructions(context = {}) {
   const hasCustomPlaybook = Boolean(transparency?.prompts && Object.hasOwn(transparency.prompts, 'toolPlaybook'));
   const toolPlaybook = isFastPlainChat && !hasCustomPlaybook
     ? (tools.length ? `\n\nTool Playbook:${buildCompactFastPlaybook(tools)}` : '')
-    : buildToolPlaybook(tools, { execEnabled, networkEnabled: Boolean(task.execution?.network), sshAgentEnabled: Boolean(task.execution?.sshAgent && task.execution?.network), readOnly: task.planMode || task.workspaceMode === 'live_ro', transparency });
+    : buildToolPlaybook(tools, { execEnabled, networkEnabled: Boolean(task.execution?.network), sshAgentEnabled: Boolean(task.execution?.sshAgent && task.execution?.network), fullAccess: Boolean(task.execution?.fullAccess), readOnly: task.planMode || task.workspaceMode === 'live_ro', transparency });
   const effortBlock = effortInstructions(task.effort, transparency);
   const defaultContract = isPlainConversation
     ? `${DEFAULT_CONVERSATION_CONTRACT}${tools.includes('browser.open') ? '\n- Live browsing: when asked to browse a webpage or test a localhost app, proactively call your advertised browser.* tools instead of guessing.' : ''}`
