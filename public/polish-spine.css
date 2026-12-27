@@ -1848,6 +1848,51 @@ body.visualizer-open.sidebar-collapsed .visualizer-dock { grid-column: 2; }
   background: #f59e0b;
   box-shadow: 0 0 6px rgba(245, 158, 11, 0.55);
 }
+/* Overseer eye illuminates its iris & contour directly instead of showing a detached corner dot. */
+.overseer-edge-btn .utility-status-pip {
+  display: none;
+}
+.overseer-edge-btn svg {
+  overflow: visible;
+}
+.overseer-edge-btn svg path,
+.overseer-edge-btn svg circle {
+  transition: stroke .18s ease, fill .18s ease, filter .18s ease;
+}
+.overseer-edge-btn.is-overseer-on svg path {
+  stroke: color-mix(in srgb, var(--lime, #4ade80) 42%, var(--text));
+}
+.overseer-edge-btn.is-overseer-on svg circle {
+  fill: var(--lime, #4ade80);
+  stroke: var(--lime, #4ade80);
+  stroke-width: 1.2;
+  filter: drop-shadow(0 0 3.5px color-mix(in srgb, var(--lime, #4ade80) 72%, transparent));
+}
+.overseer-edge-btn.is-overseer-blocked svg path {
+  stroke: color-mix(in srgb, var(--amber, #f59e0b) 50%, var(--text));
+}
+.overseer-edge-btn.is-overseer-blocked svg circle {
+  fill: var(--amber, #f59e0b);
+  stroke: var(--amber, #f59e0b);
+  stroke-width: 1.2;
+  filter: drop-shadow(0 0 3.5px color-mix(in srgb, var(--amber, #f59e0b) 72%, transparent));
+}
+:root[data-theme="light"] .overseer-edge-btn.is-overseer-on svg path {
+  stroke: color-mix(in srgb, #16a34a 52%, var(--text));
+}
+:root[data-theme="light"] .overseer-edge-btn.is-overseer-on svg circle {
+  fill: #16a34a;
+  stroke: #16a34a;
+  filter: drop-shadow(0 0 2.5px rgba(22, 163, 74, 0.45));
+}
+:root[data-theme="light"] .overseer-edge-btn.is-overseer-blocked svg path {
+  stroke: color-mix(in srgb, #d97706 55%, var(--text));
+}
+:root[data-theme="light"] .overseer-edge-btn.is-overseer-blocked svg circle {
+  fill: #d97706;
+  stroke: #d97706;
+  filter: drop-shadow(0 0 2.5px rgba(217, 119, 6, 0.45));
+}
 .sidebar-utility-btn .utility-count-pip {
   position: absolute;
   top: -3px;
