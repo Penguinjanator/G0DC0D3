@@ -61,9 +61,10 @@ test('pass16: Chromium /v-safe #save-skill-slug pattern, empty-string-safe timel
   assert.ok(settingsJs.includes("panel.querySelectorAll('.terminal-live-block').forEach(el => el.remove())"), 'Commands panel must clear stale live blocks when task is no longer active');
   assert.ok(settingsJs.includes('plainOutput'), 'Commands tab must strip ANSI escapes from Fix prompt payload');
 
-  // 5) Right docks auto-collapse sidebar <= 1220px, expanded docks clear topbar (inset: 52px), jump-latest centered cleanly
+  // 5) Right docks auto-collapse sidebar <= 1220px, expanded docks clear topbar (inset: 52px), jump button belongs to the composer
   assert.ok(appJs.includes('window.innerWidth <= 1220') && appJs.includes('setSidebar(false)'), 'Opening right docks <= 1220px must auto-collapse sidebar cleanly');
   assert.ok(appJs.includes("artifact.entry === 'diagram.svg' || window.innerWidth < 1280"), 'Inline Mermaid and narrow viewports must not auto-open preview dock');
   assert.ok(css.includes('inset: 52px 14px 14px 14px;'), 'Expanded docks must clear top header bar');
-  assert.ok(css.includes('left: 50%;') && css.includes('transform: translateX(-50%);'), 'Jump-to-latest pill must center cleanly above composer without colliding with thinking block');
+  const entry = indexHtml.match(/<div class="composer-entry">([\s\S]*?)<\/div>/)?.[1] || '';
+  assert.match(entry, /<button type="button"[^>]*id="jump-latest"[^>]*aria-controls="task-content"[^>]*aria-label="Jump to latest"/);
 });

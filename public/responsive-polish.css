@@ -394,13 +394,13 @@ body[data-engine-phase="streaming"] .jump-latest:not(.hidden)::before,
 body[data-engine-phase="thinking"] .jump-latest:not(.hidden)::before,
 body[data-engine-phase="tool"] .jump-latest:not(.hidden)::before {
   content: "";
-  display: inline-block;
+  position: absolute;
+  top: 0;
+  right: 0;
   width: 6px;
   height: 6px;
-  margin-right: 7px;
   border-radius: 50%;
   background: var(--violet);
-  vertical-align: middle;
   animation: liveDotBeat 1.4s ease-out infinite;
 }
 /* 6. Living Sidebar Heartbeat & Conclave Swarm Pulse */
@@ -1547,29 +1547,16 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
 .visualizer-dock.is-expanded {
   inset: 52px 14px 14px 14px;
 }
-.jump-latest {
-  position: absolute;
-  z-index: 2;
-  padding: 7px 14px;
-  border: 1px solid #625b6c;
-  border-radius: 20px;
-  font-size: .8125rem;
-  box-shadow: 0 4px 14px #0004;
-  left: 50%;
-  right: auto;
-  bottom: 12px;
-  transform: translateX(-50%);
-  border-color: var(--control-line, var(--line));
+.composer-entry .jump-latest {
+  position: relative;
+  margin-top: .375rem;
+  border: 1px solid var(--control-line, var(--line));
+  border-radius: 50%;
   background: var(--panel-raised);
   color: var(--text);
 }
-.jump-latest.hidden {
-  display: flex !important;
-  opacity: 0;
-  pointer-events: none;
-  visibility: hidden;
-  transition: none;
-}
+.jump-latest svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.jump-latest:is(:hover, :focus-visible) { border-color: var(--violet); }
 .restart-review-card {
   display: flex;
   flex-direction: column;
@@ -1633,17 +1620,6 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
   overflow-wrap: anywhere;
   max-height: 45vh;
   overflow: auto;
-}
-.jump-latest:not(.hidden) {
-  opacity: 1;
-  visibility: visible;
-  transition: opacity .2s, transform .2s;
-  transform: translateX(-50%);
-}
-.jump-latest:hover {
-  background: #403949;
-  box-shadow: 0 6px 20px rgba(0,0,0,.3);
-  transform: translate(-50%, -2px);
 }
 :root[data-theme-skin="minimal"] .composer-options .ultra-switch:not(.enabled):not([aria-checked="true"]) {
   opacity: .88;
