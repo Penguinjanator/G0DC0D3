@@ -162,15 +162,21 @@ export class ToolLoop {
       // actions, failed dispatches and reload itself protected against repeats.
       // Navigating to a different URL makes returning to a previously visited URL
       // stateful rather than an idempotent duplicate, and invalidates prior page evals.
+      // A distinct interactive click/type/select on a localhost SPA also changes
+      // page state so prior-turn actions on that page (e.g. selecting a second
+      // item and re-clicking Submit/Launch) are not blocked as duplicates, while
+      // same-turn batch replays and immediate repeats remain caught.
       const currentSig = this.signature(call);
       const page = (opened || action === 'reload') && previewPage(result.url);
+      const actPage = action && PREVIEW_ACTIONS.has(action) && previewPage(result.url);
       for (const [key, row] of this.recent) {
         if (row.textRead
             || (closed && row.tool === 'browser.open')
             || (opened && row.tool === 'browser.close')
             || (opened && row.tool === 'browser.open' && key !== currentSig)
             || (opened && row.tool === 'browser.eval')
-            || (row.previewPage && row.previewPage === page)) this.recent.delete(key);
+            || (row.previewPage && row.previewPage === page)
+            || (actPage && row.previewPage === actPage && key !== currentSig && row.turn < this.turn)) this.recent.delete(key);
       }
     }
     if ((call.name === 'browser.act' || call.name === 'browser.open' || call.name === 'browser.snapshot')
