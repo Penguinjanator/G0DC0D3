@@ -38,7 +38,7 @@ export async function createConversationTask(runtime, dataDir, input = {}) {
       title: input.title, objective: input.objective, workspace, workspaceKind: 'conversation',
       providers: providerIds, persona: input.persona, ...(input.effort !== undefined ? { effort: input.effort } : {}), ...(input.contextMode !== undefined ? { contextMode: input.contextMode } : {}), answerRace: input.answerRace, generation: input.generation, policy: input.policy,
       execution: input.execution && typeof input.execution === 'object'
-        ? { enabled: Boolean(input.execution.enabled), network: Boolean(input.execution.enabled && input.execution.network), timeoutMs: Number.isInteger(input.execution.timeoutMs) ? input.execution.timeoutMs : 30000 }
+        ? { enabled: Boolean(input.execution.enabled), network: Boolean(input.execution.enabled && input.execution.network), ...(input.execution.enabled && input.execution.fullAccess === true ? { fullAccess: true } : {}), timeoutMs: Number.isInteger(input.execution.timeoutMs) ? input.execution.timeoutMs : 120000 }
         : { enabled: false, network: false }, checks: [], acceptance: { mode: 'owner' }, planMode: Boolean(input.planMode),
       ...(input.permissionRules !== undefined ? { permissionRules: input.permissionRules } : {}),
       ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),

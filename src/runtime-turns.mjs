@@ -19,8 +19,8 @@ import { evaluateOverseerConsensus } from './overseer-consensus.mjs';
 import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, auditCompletion, coachTrajectory } from './overseer.mjs';
 import { replyOutcome } from './outcomes.mjs';
 import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
-import { routineAction, evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
-import { probeExternalFolderGrant, resolveTaskTargetRoot } from './workspace-grants.mjs';
+import { routineAction, accessStance, evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
+import { commandPaths, opensWithoutOwner, probeExternalFolderGrant, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { discoverHooks, runLifecycleHooks } from './hooks.mjs';
 import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPACT_UTILIZATION_THRESHOLD, COMPACTION_KEEP_TAIL_EVENTS, COMPACTION_SUBSTANTIVE_EVENTS } from './compaction.mjs';
 import { effectiveTurnTimeoutMs, normalizeEffort, extractFileWrites, buildContext } from './context-builder.mjs';
@@ -911,6 +911,7 @@ export class RuntimeTurnsMixin {
           let runEnd = idx;
           while (runEnd < response.calls.length && READ_ONLY_TOOLS.has(response.calls[runEnd]?.name)) runEnd += 1;
           runEnd = loop.freshEnd(response.calls, idx, runEnd);
+          this._settleAccess(id);
           const liveTask = this.getTask(id);
           const effectiveRules = this._dispatchPermissionRules(liveTask);
           let canBatch = runEnd - idx >= 2;
@@ -1044,8 +1045,10 @@ export class RuntimeTurnsMixin {
             this._recordInterceptedToolResult(id, call, epoch, loop.take(call));
             continue;
           }
-          const permTask = this.getTask(id);
-          const perm = evaluatePermission(this._dispatchPermissionRules(permTask), call.name, call.args);
+          let permTask = this.getTask(id);
+          const dispatchRules = this._dispatchPermissionRules(permTask);
+          const perm = evaluatePermission(dispatchRules, call.name, call.args);
+          const stance = permTask.execution?.fullAccess ? accessStance(dispatchRules) : 'ask';
           // A grant cannot make a read-only plan writable or connect an absent integration.
           if (perm.action !== 'deny' && permTask.planMode && !PLAN_MODE_TOOLS.has(call.name)) {
             perm.action = 'deny';
@@ -1081,11 +1084,28 @@ export class RuntimeTurnsMixin {
               if (typeof call.args?.outputPath === 'string') list.push({ path: call.args.outputPath, writing: true });
               return list;
             }
+            // A command cannot ask for a folder, so open the ones it names. Others stay out of reach and it fails.
+            if (stance !== 'ask' && ['process.run', 'process.start'].includes(call.name)) {
+              return commandPaths(call.args?.command).map(path => ({ path, writing: true, optional: true }));
+            }
             return [];
           })() : [];
           for (const probeTarget of folderProbeTargets) {
             const folderProbe = await probeExternalFolderGrant(permTask, probeTarget.path, { writing: probeTarget.writing });
             if (folderProbe.needsApproval) {
+              // A folder the owner shared as read-only stays that way until they say otherwise.
+              const shared = folderProbe.upgradeExistingId && !folderProbe.pendingGrant.automatic;
+              const automatic = stance !== 'ask' && !shared && opensWithoutOwner(folderProbe.targetDir);
+              if (probeTarget.optional && !automatic) continue;
+              let screened = null;
+              if (automatic && stance === 'screened') {
+                screened = await this._screenFolder(permTask, call, folderProbe, controller.signal);
+                if (!this._current(id, epoch, controller.signal)) break toolTurn;
+              }
+              if (automatic && (stance === 'open' || screened?.decision === 'allow')) {
+                permTask = this._openFolder(id, call, folderProbe, screened);
+                continue;
+              }
               const modeText = folderProbe.requestedAccess === 'rw' ? 'read/write' : 'read-only';
               const approval = {
                 id: randomUUID(),
@@ -1101,7 +1121,7 @@ export class RuntimeTurnsMixin {
                 ...(folderProbe.upgradeExistingId ? { upgradeExistingId: folderProbe.upgradeExistingId } : {}),
                 trailingCalls: response.calls.slice(idx).map(c => ({ id: c.id, name: c.name })),
                 rule: null,
-                reason: `Allow ${modeText} access to ${folderProbe.targetDir} for this session?`,
+                reason: `Allow ${modeText} access to ${folderProbe.targetDir} for this session?${screened?.reason ? ` Overseer: ${screened.reason}` : ''}`,
                 suggestedPattern: null,
                 risk: { level: probeTarget.writing ? 'medium' : 'low', tags: ['filesystem', folderProbe.requestedAccess] },
                 createdAt: new Date().toISOString()

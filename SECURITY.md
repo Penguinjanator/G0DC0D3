@@ -20,6 +20,16 @@
 
 Local/custom model API keys use the same OS credential store, bound to the exact endpoint and model. Settings contain a reference, not the key. Without an available store, newly entered keys are session-only and require reconnecting after restart; keyless local servers continue to restore normally. Existing plaintext local-key records remain recoverable until a verified migration succeeds, and the UI labels that legacy state. A locked or missing stored key does not become an unauthenticated provider. Credentials are still available to their configured inference service and to this trusted backend while connected.
 
+## Full Access
+
+Full access (`execution.fullAccess`) is an owner grant that only takes effect while the rules in force are Overseer or YOLO. It is judged from those rules, not from a mode name. When they change, the next tool call removes the grant, the command network and every folder it opened.
+
+- It does not remove the OS sandbox. Commands can write only to the workspace and opened folders.
+- A folder opens when a file tool or command names its full path. YOLO opens it. Overseer must return a clear, low-risk approval. Otherwise the owner is asked.
+- Hidden folders, `~/Library` (except iCloud Drive and CloudStorage), `AppData`, other users' homes and a folder the owner shared as read-only never open by themselves. Credential and system folders cannot be granted.
+- On macOS and Linux, commands can read the workspace's `.git`. They cannot write it, because Git runs programs named in its config and hooks. It stays hidden if its config contains a credential.
+- With an unrestricted network, a prompt injection can send out anything the command can read. Overseer lowers that risk. YOLO accepts it.
+
 ## Execution Network Policy
 
 | Effective grant | Enforcement |

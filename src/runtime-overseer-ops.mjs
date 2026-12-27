@@ -9,7 +9,7 @@ import { DEFAULT_BROWSER_SETTINGS, normalizeBrowserSettings, findChromiumBinary 
 import { providerIdentity } from './routing.mjs';
 import { extractDeclineSignature, buildConclaveLeaderboard, eloRankTier, providerDomainStats } from './learning.mjs';
 import { deleteTaskVisualizer } from './visualizer.mjs';
-import { DEFAULT_OVERSEER_SETTINGS, OVERSEER_POSTURES, normalizeOverseerSettings, scoreOverseerSuitability, coachTrajectory, judgeInterruptedOperation, explainPendingApproval } from './overseer.mjs';
+import { DEFAULT_OVERSEER_SETTINGS, OVERSEER_POSTURES, normalizeOverseerSettings, scoreOverseerSuitability, coachTrajectory, judgeInterruptedOperation, explainPendingApproval, judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals } from './overseer.mjs';
 import { DEFAULT_OVERWATCH_SETTINGS, OVERWATCH_MODES, OVERWATCH_SCHEDULE_PRESETS, MAX_HISTORY_REPORTS, MAX_ACTIVE_ALERTS, normalizeOverwatchSettings, recommendOverwatchSweepModel, inspectLiveToolEvent, runOverwatchSweep, runTaskOverwatchScan, computeNextOverwatchRun, describeOverwatchSchedule } from './overwatch.mjs';
 import { DEFAULT_ADVISOR_SETTINGS, ADVISOR_MODES, MAX_PROPOSALS, MAX_DISMISSED, normalizeAdvisorSettings, runAdvisorAnalysis, applyAdvisorProposal } from './overseer-advisor.mjs';
 import { DEFAULT_TRANSPARENCY_CONFIG, normalizeTransparencyConfig, buildTransparencySnapshot } from './prompt-transparency.mjs';
@@ -17,7 +17,7 @@ import { ROUTER_DOMAINS, DEFAULT_ROUTER_SETTINGS, normalizeRouterSettings, loadB
 import { buildDomainMetacognition, detectModelFamily, forgeTaskMegaprompt, normalizeMetacognitionMode, shouldAutoForge } from './metacognition.mjs';
 import { AGENT_ARCHETYPES, buildStarterRoster, computeAgentStats, computeXpLevel, detectExternalHarnesses, EXTERNAL_HARNESSES, normalizeFormation, normalizeRosterAgent, slugifyAgent, STARTER_FORMATIONS } from './conclave-roster.mjs';
 import { replyOutcome } from './outcomes.mjs';
-import { validatePermissionRules, derivePatternRule, insertTaskAllowRule, DEFAULT_SAFE_PRESET, PERMISSION_PRESETS } from './permissions.mjs';
+import { validatePermissionRules, derivePatternRule, insertTaskAllowRule, accessStance, DEFAULT_SAFE_PRESET, PERMISSION_PRESETS } from './permissions.mjs';
 import { normalizeEffort } from './context-builder.mjs';
 import { buildModelGroups } from './model-groups.mjs';
 import { TELEMETRY_POLICY, DEFAULT_PRIVACY_SETTINGS, SECURITY_PROFILES, checkProviderPrivacyAllowed, classifyProviderZdr, normalizePrivacySettings, privacyPolicyTightened } from './privacy.mjs';
@@ -1529,10 +1529,60 @@ export class RuntimeOverseerOpsMixin {
     if (task.status === 'cancelled') throw fault('TASK_TERMINAL', 'Cancelled tasks cannot change permissions.');
     const validated = rules === null ? null : validatePermissionRules(rules);
     this._autoPermissionCache?.delete(id);
-    return this.store.updateTask(id, current => {
+    const updated = this.store.updateTask(id, current => {
       current.permissionRules = validated;
       return current;
     }, 'permissions.updated', { permissionRules: validated, source: 'owner' });
+    return this._settleAccess(id) || updated;
+  }
+  /** Full access belongs to Overseer and YOLO. Leaving them, here or in the global rules, ends it
+   * and closes the folders it opened. Narrowing needs no pause: the next call sees the new access. */
+  _settleAccess(id) {
+    const task = this.getTask(id);
+    const opened = (task.extraDirectories || []).some(grant => grant?.automatic);
+    if (!task.execution?.fullAccess && !opened) return null;
+    if (task.execution?.fullAccess && accessStance(this._effectivePermissionRules(task)) !== 'ask') return null;
+    this.broker.projectConnections?.revoke(id);
+    this._autoPermissionCache?.delete(id);
+    const { fullAccess, sshAgent, projectApi, ...execution } = task.execution;
+    if (fullAccess) execution.network = false;
+    return this.store.updateTask(id, current => {
+      current.execution = execution;
+      current.extraDirectories = (current.extraDirectories || []).filter(grant => !grant?.automatic);
+      return current;
+    }, 'execution.updated', { execution, source: 'permissions', reason: 'Full access ended with its permission mode.' });
+  }
+  async _screenFolder(task, call, probe, signal) {
+    const overseer = this._resolveOverseer();
+    if (!overseer) return { decision: 'ask', reason: 'No reviewer is connected.' };
+    const outbound = this.outboundOptions();
+    const requestedFolder = { path: probe.targetDir, access: probe.requestedAccess };
+    this._emitStream(task.id, { type: 'permission.screening', callId: call.id, tool: call.name, target: probe.targetDir, overseerProviderId: overseer.provider.id });
+    return judgePermissionRisk({
+      provider: overseer.provider, backupProviders: overseer.backupProviders,
+      toolName: call.name, args: call.args || {}, target: probe.targetDir, ...ownerRequest(task),
+      priorOwnerApprovals: collectRecentOwnerApprovals(this.store.getRecentEvents(task.id, 200)),
+      customInstructions: overseer.settings.customInstructions,
+      sandboxContext: { ...permissionSandboxContext(task, call, outbound.privacy), requestedFolder },
+      ...outbound, signal,
+    });
+  }
+  /** Same grant the owner's "Allow" creates, marked so that leaving the mode closes it. */
+  _openFolder(id, call, probe, screened) {
+    const reason = screened?.reason || 'YOLO opens folders without asking';
+    const task = this.store.updateTask(id, current => {
+      const { replaces = [], ...grant } = probe.pendingGrant;
+      const list = (current.extraDirectories || []).filter(item => !replaces.includes(item?.id));
+      const index = list.findIndex(grant => grant?.id === probe.upgradeExistingId);
+      if (index >= 0) list[index] = { ...list[index], access: probe.requestedAccess, automatic: true };
+      else list.push({ ...grant, automatic: true });
+      current.extraDirectories = list;
+      return current;
+    }, 'workspace.grant_added', { path: probe.targetDir, access: probe.requestedAccess, source: screened ? 'overseer' : 'yolo' });
+    const receipt = { callId: call.id, tool: call.name, target: probe.targetDir, overseerProviderId: screened?.providerId || 'yolo', reason };
+    this.store.appendEvent(id, 'permission.auto_approved', receipt);
+    this._emitStream(id, { type: 'permission.auto_approved', ...receipt });
+    return task;
   }
   _approvalScope(task, tool) {
     const browser = tool === 'browser.act' || tool === 'browser.eval'
@@ -1619,8 +1669,8 @@ export class RuntimeOverseerOpsMixin {
       };
       if (current.blocker?.code === 'APPROVAL_REQUIRED') current.blocker = null;
       if (approval.kind === 'folder_grant' && decision !== 'deny' && approval.pendingGrant) {
-        const list = Array.isArray(current.extraDirectories) ? [...current.extraDirectories] : [];
-        const grant = approval.pendingGrant;
+        const { replaces = [], ...grant } = approval.pendingGrant;
+        const list = (Array.isArray(current.extraDirectories) ? current.extraDirectories : []).filter(item => !replaces.includes(item?.id));
         const existingIdx = approval.upgradeExistingId
           ? list.findIndex(g => g && g.id === approval.upgradeExistingId)
           : list.findIndex(g => g && g.path === grant.path);

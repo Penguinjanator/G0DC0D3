@@ -27,6 +27,9 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 - Stop telling the model that its own edits are news. It read its files again instead of continuing, or told you that you had changed them. Only changes made by commands or by you are listed now.
 - Show dates in the commit list the model reads, so it no longer guesses when a version came out.
 - Let the model see the branch, tags and new files, and compare a branch with another one. Commands still cannot open `.git`, and the model is now told why Git fails there.
+- Choose Review, Balanced, Overseer or YOLO on one screen that says what runs, what asks, what is always blocked and what the risk is.
+- Add Full access for Overseer and YOLO: internet for commands, folders outside the project and Git history. YOLO turns it on, Overseer reviews each folder, and leaving those modes turns it off.
+- Let commands run for two minutes by default instead of 30 seconds.
 - Name each project chat after your request. Every chat started in the same folder was named after the folder, so the sidebar showed rows of identical names.
 - Call tools by one name. The instructions said `repo.read` while the model was given `repo__read`.
 - Tell the model the real command time limit. It could ask for up to two minutes, but was always held to the limit in Settings.

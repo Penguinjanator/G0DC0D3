@@ -1493,8 +1493,8 @@ function workspacePermissionChoices() {
   return [
     { id: 'review', icon: '◎', label: 'Review', badge: 'Strict', badgeClass: 'risk-strict', desc: 'Ask before editing files or running commands. Allow local preview interactions.' },
     { id: 'balanced', icon: '⛨', label: 'Balanced', badge: 'Default', badgeClass: 'risk-balanced', desc: 'Allow edits and standard offline tests and builds in a copy. Ask before deletes, commits and external actions.' },
-    { id: 'auto', icon: '✦', label: 'Overseer', badge: 'AI Screened', badgeClass: 'risk-elevated', desc: 'Auto-allows edits and safe offline commands; Overseer AI screens other shell commands, deletes, fetches, browser actions and integrations.' },
-    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', badgeClass: 'risk-high', desc: 'Runs edits and workspace commands automatically without confirmation prompts (hard security protections still apply).' },
+    { id: 'auto', icon: '✦', label: 'Overseer', badge: 'AI Screened', badgeClass: 'risk-elevated', desc: 'A second model checks commands, deletes, folders and outside actions. It allows what is clearly safe and asks you about the rest. Edits run without a check.' },
+    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', badgeClass: 'risk-high', desc: 'Almost nothing asks. Commands can use the internet, open your folders and read Git history. A few hard stops remain.' },
   ];
 }
 
@@ -1658,6 +1658,27 @@ async function loadPermissionsSettings() {
   renderPermissionsSection();
 }
 
+// Full access goes with the two modes that decide without you. Everything else ends it.
+function modeAllowsFullAccess(rules) {
+  return Array.isArray(rules) && ['permissive', 'auto'].includes(permissionSelection(rules).preset);
+}
+
+function saveShellDefaults(patch) {
+  localStorage.setItem('g0dc0d3.defaults', JSON.stringify({ ...RecoveryUI.preferences(), ...patch }));
+}
+
+const YOLO_RISK = 'Models can change, delete or send out files in your project and your other folders, without asking. ' +
+  'Uncensored and small models are more likely to follow harmful instructions hidden in a file or website. ' +
+  'Keep passwords and private files out of projects you use it on.\n\nStill blocked: key folders such as .ssh, system folders, admin commands, wiping your disk or home folder, and force pushes. ' +
+  'App settings folders and saved API keys still ask.';
+
+async function confirmYolo() {
+  try { if (localStorage.getItem('g0dc0d3.yoloAccepted') === '1') return true; } catch {}
+  const ok = await confirmModal({ title: 'Turn on YOLO?', message: YOLO_RISK, confirmLabel: 'Turn on YOLO', danger: true });
+  if (ok) try { localStorage.setItem('g0dc0d3.yoloAccepted', '1'); } catch {}
+  return ok;
+}
+
 async function applyPermissionPreset(preset, explicitTask = undefined) {
   if (settingsBusy || !Object.hasOwn(PERMISSION_PRESET_LABELS, preset)) return;
   const task = explicitTask !== undefined ? explicitTask : settingsTask();
@@ -1671,17 +1692,21 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
       'This replaces custom rules for all chats that inherit defaults, including existing chats.',
     confirmLabel: 'Replace rules', danger: true,
   })) return;
+  if (preset === 'permissive' && !await confirmYolo()) return;
+  const fullAccess = preset === 'permissive' && state.executionAvailable === true;
   // Web access is independent of the tool preset in first-run setup.
-  const body = JSON.stringify(webRules.length ? { rules: [...global.presets[preset], ...webRules] } : { preset });
+  const body = JSON.stringify({ ...(webRules.length ? { rules: [...global.presets[preset], ...webRules] } : { preset }), ...(task && fullAccess ? { fullAccess } : {}) });
+  let pending = false;
   settingsBusy = true;
   syncSettingsLocks();
   settingsFeedback('Saving permission preset…');
   try {
     if (task) {
-      const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/permissions`, {
+      const { task: updated, accessPending } = await api(`/api/tasks/${encodeURIComponent(task.id)}/permissions`, {
         method: 'PATCH',
         body,
       });
+      pending = accessPending;
       if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
     } else {
       const updated = await api('/api/permissions', {
@@ -1690,6 +1715,8 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
       });
       globalPermissionsState = updated;
       state.permissions = updated;
+      if (fullAccess) saveShellDefaults({ executionEnabled: true, fullAccess: true });
+      else if (preset !== 'auto') saveShellDefaults({ fullAccess: false });
     }
     const label = PERMISSION_PRESET_LABELS[preset] || preset;
     const ovState = overseerData || state.overseer || null;
@@ -1700,8 +1727,9 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
       settingsFeedback('Permission gate set to Overseer — enable an Overseer model in Agent behavior for automatic risk judging.');
       toast('Overseer mode active (enable an Overseer model in Agent behavior to auto-approve)');
     } else {
-      settingsFeedback(`Permission gate set to ${label}.`);
-      toast(`Permission gate: ${label}`);
+      const note = pending ? ' · Pause the chat to turn on Full access' : fullAccess ? ' · Full access on' : '';
+      settingsFeedback(`Permission gate set to ${label}.${note}`);
+      toast(`Permission gate: ${label}${note}`);
     }
   } catch (error) {
     settingsFeedback(error.message, true);
@@ -1711,6 +1739,7 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
     renderSettingsValues();
     renderPermissionsSection();
     renderComposer();
+    if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome();
   }
 }
 
@@ -2301,7 +2330,7 @@ function renderSettingsValues() {
   $$('[name="settings-text-size"]').forEach(el => el.checked = el.value === (document.documentElement.dataset.textSize || 'comfortable'));
   $('#settings-execution').checked = task?.execution?.enabled === true;
   $('#settings-network').checked = task?.execution?.network === true;
-  $('#settings-command-timeout').value = (task?.execution?.timeoutMs || 30000) / 1000;
+  $('#settings-command-timeout').value = (task?.execution?.timeoutMs || 120000) / 1000;
   $('#settings-checks').value = task && settingsCheckDrafts.has(task.id) ? settingsCheckDrafts.get(task.id) : (task?.checks || []).map(check => check.command).join('\n');
   VerificationUI.sync('settings', task?.id || '', task ? selectedData?.suggestedChecks : []);
   setVisible('#settings-execution-section', Boolean(task));

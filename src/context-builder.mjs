@@ -81,11 +81,11 @@ export function normalizePolicy(patch = {}, previous = defaultPolicy) {
   return policy;
 }
 
-export function normalizeExecution(patch = {}, previous = { enabled: false, network: false, timeoutMs: 30000 }) {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['enabled', 'network', 'sshAgent', 'projectApi', 'timeoutMs'].includes(key))) {
-    throw fault('INVALID_EXECUTION', 'Execution accepts enabled, network, sshAgent, projectApi and timeoutMs only.');
+export function normalizeExecution(patch = {}, previous = {}) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['enabled', 'network', 'sshAgent', 'projectApi', 'fullAccess', 'timeoutMs'].includes(key))) {
+    throw fault('INVALID_EXECUTION', 'Execution accepts enabled, network, sshAgent, projectApi, fullAccess and timeoutMs only.');
   }
-  return validateExecution({ enabled: false, network: false, timeoutMs: 30000, ...previous, ...patch });
+  return validateExecution({ enabled: false, network: false, timeoutMs: 120000, ...previous, ...patch });
 }
 
 export function normalizeChecks(checks = []) {

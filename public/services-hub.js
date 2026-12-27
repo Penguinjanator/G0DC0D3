@@ -1077,7 +1077,7 @@ function syncSecurityPostureChrome(privacyData = null) {
   const denyLen = Array.isArray(s.scopeDeny) ? s.scopeDeny.length : 0;
   const hasScope = allowLen > 0 || denyLen > 0;
   const activeTask = selectedId && selectedData?.task?.id === selectedId ? selectedData.task : null;
-  if (restricted || selectedId || draftPlanMode || !state.executionAvailable) draftShellNetwork = false;
+  if (restricted || selectedId || draftPlanMode || !state.executionAvailable) draftShellNetwork = draftShellOffline = false;
   const execution = activeTask ? activeTask.execution : !selectedId && draftExecution();
   const shellEnabled = Boolean(execution?.enabled);
   const shellNetOn = Boolean(!restricted && !activeTask?.planMode && state.executionAvailable && shellEnabled && execution?.network);
@@ -1103,7 +1103,7 @@ function syncSecurityPostureChrome(privacyData = null) {
     headerShell.classList.toggle('is-shell-net', shellEnabled && shellNetOn);
     headerShell.classList.toggle('is-shell-off', !shellEnabled);
     headerShell.setAttribute('aria-pressed', String(shellEnabled));
-    setText('#header-shell-label', shellEnabled ? (shellNetOn ? 'Shell+Net' : 'Shell') : 'Shell off');
+    setText('#header-shell-label', !shellEnabled ? 'Shell off' : execution.fullAccess ? 'Full access' : shellNetOn ? 'Shell+Net' : 'Shell');
     const scope = activeTask || (draftShellNetwork && !RecoveryUI.preferences().executionEnabled) ? 'This chat' : 'New chat default';
     const planning = activeTask ? activeTask.planMode : draftPlanMode;
     const status = !shellEnabled ? 'off' : planning ? 'paused' : 'on';

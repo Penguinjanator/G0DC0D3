@@ -1620,7 +1620,7 @@ $('#header-shell-pill')?.addEventListener('click', async (event) => {
   try {
     const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
       method: 'PATCH',
-      body: JSON.stringify({ enabled: nextOn, network: nextOn ? Boolean(task.execution?.network) : false, timeoutMs: task.execution?.timeoutMs || 30000 }),
+      body: JSON.stringify({ enabled: nextOn, network: nextOn ? Boolean(task.execution?.network) : false, timeoutMs: task.execution?.timeoutMs || 120000 }),
     });
     if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
     toast(nextOn ? 'Sandboxed Shell ON for this chat.' : 'Sandboxed Shell OFF for this chat.');
@@ -1693,6 +1693,7 @@ $('#net-pop-shell')?.addEventListener('change', async (event) => {
     }
     if (!task) {
       draftShellNetwork = allowNet;
+      draftShellOffline = !allowNet;
       return;
     }
     const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
@@ -1702,7 +1703,7 @@ $('#net-pop-shell')?.addEventListener('change', async (event) => {
         network: allowNet,
         sshAgent: allowNet ? Boolean(selectedData.task.execution?.sshAgent) : false,
         projectApi: allowNet ? Boolean(selectedData.task.execution?.projectApi) : false,
-        timeoutMs: selectedData.task.execution?.timeoutMs || 30000,
+        timeoutMs: selectedData.task.execution?.timeoutMs || 120000,
       }),
     });
     if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
@@ -1728,7 +1729,7 @@ $('#net-pop-ssh-agent')?.addEventListener('change', async (event) => {
         network: true,
         sshAgent: allowSsh,
         projectApi: Boolean(selectedData.task.execution?.projectApi),
-        timeoutMs: selectedData.task.execution?.timeoutMs || 30000,
+        timeoutMs: selectedData.task.execution?.timeoutMs || 120000,
       }),
     });
     if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
@@ -1754,7 +1755,7 @@ $('#net-pop-project-api')?.addEventListener('change', async (event) => {
         network: true,
         sshAgent: Boolean(selectedData.task.execution?.sshAgent),
         projectApi: allowProjectApi,
-        timeoutMs: selectedData.task.execution?.timeoutMs || 30000,
+        timeoutMs: selectedData.task.execution?.timeoutMs || 120000,
       }),
     });
     if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
@@ -2315,11 +2316,42 @@ function renderPermissionsPopover() {
     <div class="effort-pop-list" role="radiogroup" aria-label="Permission gate preset">
       ${workspacePermissionChoices().map(c => `<button type="button" class="ultra-pop-card effort-pop-card${current === c.id ? ' active' : ''}" role="radio" aria-checked="${current === c.id}" data-perm-choice="${c.id}"><strong><span aria-hidden="true">${c.icon}</span><span>${escapeHTML(c.label)}</span></strong><span>${c.desc}</span></button>`).join('')}
     </div>
+    ${fullAccessRow(task, rules)}
     <div class="ultra-popover-foot">
       <button type="button" class="button button-quiet" data-perm-open-settings>Custom rules &amp; advanced →</button>
     </div>`;
   positionPermissionsPopover();
 }
+
+function fullAccessRow(task, rules) {
+  const allowed = modeAllowsFullAccess(rules);
+  const on = Boolean(allowed && (task ? task.execution : draftExecution())?.fullAccess);
+  const busy = task && (ACTIVE.has(task.status) || task.draining);
+  const note = !state.executionAvailable ? 'Commands are unavailable on this device.'
+    : !allowed ? 'Choose Overseer or YOLO to use it.'
+    : busy ? 'Pause this chat to change it.'
+    : state.privacy?.settings?.localOnly || state.privacy?.settings?.privateOnly ? 'Folders and Git history. Privacy settings keep commands offline.'
+    : 'Internet for commands, folders outside the project and Git history.';
+  return `<label class="net-pop-row full-access-row" for="perm-full-access"><span><strong>Full access</strong><small id="perm-full-access-note">${escapeHTML(note)}</small></span>
+    <input type="checkbox" role="switch" class="toggle" id="perm-full-access" aria-describedby="perm-full-access-note"${on ? ' checked' : ''}${allowed && state.executionAvailable && !busy ? '' : ' disabled'}></label>`;
+}
+
+$('#permissions-popover')?.addEventListener('change', async event => {
+  if (event.target.id !== 'perm-full-access') return;
+  const on = event.target.checked, task = selectedData?.task || null;
+  if (selectedId && task?.id !== selectedId) return;
+  event.target.disabled = true;
+  try {
+    if (task) {
+      const locked = state.privacy?.settings?.localOnly || state.privacy?.settings?.privateOnly;
+      const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, { method: 'PATCH',
+        body: JSON.stringify({ enabled: true, network: on && !locked, sshAgent: false, projectApi: false, fullAccess: on, timeoutMs: Math.max(task.execution?.timeoutMs || 0, 120000) }) });
+      if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
+    } else saveShellDefaults(on ? { executionEnabled: true, fullAccess: true } : { fullAccess: false });
+    toast(`Full access ${on ? 'on' : 'off'} for ${task ? 'this chat' : 'new chats'}.`);
+  } catch (error) { toast(error.message); }
+  finally { renderPermissionsPopover(); syncSecurityPostureChrome(); }
+});
 
 function togglePermissionsPopover(force) {
   const pop = $('#permissions-popover');

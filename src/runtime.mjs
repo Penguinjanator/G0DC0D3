@@ -30,7 +30,7 @@ import { gitAutoCommit, hasGit } from './git.mjs';
 import { MemoryStore } from './memory.mjs';
 import { distillTaskToSkill, extractEpisodicMemories } from './brain.mjs';
 import { saveUserSkill } from './skills.mjs';
-import { HARD_DENY_SHELL_RULES, validatePermissionRules, evaluatePermission, derivePatternRule, assessToolRisk, DEFAULT_SAFE_PRESET } from './permissions.mjs';
+import { accessStance, HARD_DENY_SHELL_RULES, validatePermissionRules, evaluatePermission, derivePatternRule, assessToolRisk, DEFAULT_SAFE_PRESET } from './permissions.mjs';
 import { isSandboxSupportedPlatform, runCommand } from './runner.mjs';
 import {
   WORKSPACE_MODES,
@@ -1511,6 +1511,7 @@ export class Runtime {
   }
   updateExecution(id, patch) {
     const task = this._assertOwnerSettingsIdle(id), execution = normalizeExecution(patch, task.execution);
+    if (execution.fullAccess && accessStance(this._effectivePermissionRules(task)) === 'ask') throw fault('ACCESS_NEEDS_MODE', 'Full access needs Overseer or YOLO mode.');
     if (!execution.enabled || !execution.network || !execution.projectApi) this.broker.projectConnections?.revoke(id);
     this._autoPermissionCache?.delete(id);
     return this.store.updateTask(id, current => {

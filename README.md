@@ -111,13 +111,29 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 | Control | Fresh setup | What you are allowing |
 | --- | --- | --- |
 | Approvals | Balanced | Agents can edit the workspace. With Shell enabled, standard tests and builds can run project code automatically in an offline copy. Deletes, commits, MCP calls and agent-started Autopilot require confirmation. Expand **Exact tool approval rules** for exceptions. |
-| Shell | Preselected where sandboxing is available | Save to enable commands for new chats. The Shell button inside a chat affects that chat only. Command network starts off and requires a separate grant. |
+| Shell | Preselected where sandboxing is available | Save to enable commands for new chats. The Shell button inside a chat affects that chat only. Command network starts off, except with Full access. |
+| Full access | Off | Only for Overseer and YOLO. Commands can use the internet and read the project's Git history, and folders outside the project open when a call names them. Overseer reviews each folder. YOLO opens it. Hidden folders and app data (`~/Library`, `AppData`) still ask. Credential and system folders stay blocked. |
 | Web and browser | Follow approvals | Balanced allows searches, visits and local preview interactions. Other browser interactions and scripts ask first. Choose **Ask first** or **Block** to restrict these independently of provider requests. |
 | Memory and recall | Both on | Relevant saved context and excerpts from other chats may reach the chosen model. Pause memory or turn off cross-chat recall. Pausing keeps existing data. |
 | Provider privacy | Cloud allowed, secret redaction and zero-retention requests on | Requests depend on provider support. Require eligible routes or choose Local Only. A local endpoint may forward requests. |
 | AI Screened | Optional | A reviewer can receive the goal and proposed tool arguments and approve or decline a call. Automatic approval requires a single, explicit low-risk verdict. Ambiguous approvals and unavailable reviewers fall back to you. A matching approval can be reused in that chat for up to ten minutes. |
 
-Use **Shift+Tab** to switch between **Review** (ask before edits and commands), **Balanced**, and **Autonomous** (Overseer screens external browser actions and integrations). If no reviewer is available, you decide. Balanced and Autonomous can screen `npm ci --ignore-scripts` and `npm install --ignore-scripts`. Other installs ask first. The offline shortcut excludes live folders, extra directory grants and provider connections. Only use it with projects you trust.
+### Permission modes
+
+| Mode | Runs without asking | Asks |
+| --- | --- | --- |
+| **Review** | Reading | Every edit and command |
+| **Balanced** *(default)* | Edits, standard tests and builds in an offline copy | Other commands, deletes, commits, folders, integrations |
+| **Overseer** | Edits, and what the reviewer finds clearly safe | What the reviewer is unsure about |
+| **YOLO** | Everything, with Full access on | App settings folders and saved API keys |
+
+A few actions are refused in every mode: `sudo`, wiping a disk or home folder, force pushes and piping a download into a shell. Commands cannot push with your sign-ins unless you turn on **SSH agent** for that chat.
+
+**Know the risk.** A file or website can hide instructions that a model follows. Uncensored (abliterated) and small models are more likely to follow them. With Full access, anything in the project or an opened folder could be changed, deleted or sent out. Overseer can catch some of these, not all. YOLO checks nothing. Keep secrets out of projects you use it on.
+
+Switching to Review or Balanced turns Full access off and closes the folders it opened. Folders you granted yourself stay.
+
+Use **Shift+Tab** to switch modes. **Autonomous**, under More modes, keeps Balanced approvals and lets Overseer screen external browser actions and integrations. If no reviewer is available, you decide. Balanced and Autonomous can screen `npm ci --ignore-scripts` and `npm install --ignore-scripts`. Other installs ask first. The offline shortcut excludes live folders, extra directory grants and provider connections. Only use it with projects you trust.
 
 After edits, Godmode can run a check from an unchanged project manifest with the workspace mounted read-only. **Ready for review** means you can keep chatting or review the result. **Verified** requires passing registered checks for the current snapshot. Applying a copy to the original project is a separate decision.
 

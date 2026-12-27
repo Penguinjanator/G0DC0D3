@@ -294,6 +294,7 @@ function describeEffectiveBoundary(task, { localOnly, globalRules } = {}) {
     else if (airgap === false) networkLine = 'Granted for commands';
     else networkLine = 'Granted; airgap status unavailable';
   }
+  if (cmdEnabled === true && task.execution?.fullAccess) networkLine += ' · Full access';
   const extraChip = extras.length ? ` · +${extras.length} extra ${extras.length === 1 ? 'dir' : 'dirs'}` : '';
   const compactLine = `${modeLabel}${extraChip} · ${approvalsLine} · ${networkLine}`;
   return { mode, modeLabel, root, extras, workspaceLine, approvalsLine, networkLine, compactLine, preset, ruleCount, inherited, cmdEnabled, ws, appr, net };

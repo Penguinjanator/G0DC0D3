@@ -104,6 +104,7 @@ let draftStorageAvailable = true;
 let draftPlanMode = false;
 // A one-chat grant. Never write this into the saved Shell default.
 let draftShellNetwork = false;
+let draftShellOffline = false; // This chat starts offline even though Full access is the default.
 let shellPermissionBusy = false;
 let planModeBusy = false;
 let draftContextMode = 'unified';
@@ -1092,6 +1093,7 @@ function renderComposer() {
     : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
   const shortPermLabel = typeof permissionSummary === 'function' ? permissionSummary(permRulesNow) : 'Permissions';
   setText('#composer-permissions-label', shortPermLabel);
+  $('#composer-permissions').classList.toggle('is-yolo', shortPermLabel.startsWith('YOLO'));
   $('#composer-permissions').title = `Permission Gate: ${shortPermLabel} (Shift+Tab to cycle, click to choose)`;
   $('#composer-model').title = race
     ? 'View the Conclave writers and judge'

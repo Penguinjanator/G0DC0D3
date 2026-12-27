@@ -2946,7 +2946,7 @@ async function createTask(event) {
       }
       request.liveEditConfirmed = true;
     }
-    request.execution = { enabled: $('#create-execution').checked, network: $('#create-network').checked, timeoutMs: 30000 };
+    request.execution = { enabled: $('#create-execution').checked, network: $('#create-network').checked, timeoutMs: 120000 };
     request.checks = VerificationUI.checks($('#create-checks'));
   } else request.fixtureId = $('#create-fixture').value;
   const title = $('#create-task-title').value.trim();

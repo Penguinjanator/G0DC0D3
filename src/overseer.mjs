@@ -540,6 +540,7 @@ export function permissionSandboxContext(task, call, privacy, workerMode = null)
   const grants = workerMode === 'worktree' && call.name === 'process.run' ? [] : task?.extraDirectories || [];
   return {
     networkMode: executionNetworkPolicy(shell, privacy).mode,
+    ...(shell?.fullAccess ? { fullAccess: true } : {}),
     ...(task && !workerMode && routineShellAction(task, call) === 'allow' ? { routineOfflineCheck: true } : {}),
     workspaceMode: workerMode === 'worktree' ? 'copy' : task?.workspaceMode || 'copy',
     ...(workerMode ? { workerMode } : {}),

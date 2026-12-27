@@ -455,13 +455,16 @@ export async function probeExternalFolderGrant(task, rawPath, { writing = false 
   // Resolve canonical path for candidateDir if it's a symlinked macOS temp dir? No, keep strict symlink rejection
   // inside createSessionDirectoryGrant so symlinked folders are never silently granted.
   try {
-    const requestedAccess = writing ? 'rw' : 'ro';
+    // A folder opened automatically gives way to its parent. The owner's own grants never do.
+    const inner = grants.filter(grant => grant?.automatic && isPathWithinGrant(grant.path, candidateDir));
+    const requestedAccess = writing || inner.some(grant => grant.access === 'rw') ? 'rw' : 'ro';
     const pendingGrant = await createSessionDirectoryGrant({
       dirPath: candidateDir,
       access: requestedAccess,
       primaryRoot: wsRoot,
-      existingGrants: grants,
+      existingGrants: grants.filter(grant => !inner.includes(grant)),
     });
+    if (inner.length) pendingGrant.replaces = inner.map(grant => grant.id);
     return {
       needsApproval: true,
       targetDir: pendingGrant.path,
@@ -472,6 +475,32 @@ export async function probeExternalFolderGrant(task, rawPath, { writing = false 
     // Protected system/credential directory, missing dir, symlink, or overlap -> do not prompt; let broker fail closed.
     return { needsApproval: false };
   }
+}
+
+/**
+ * Folders Full access may open without the owner. Application data, settings and hidden
+ * folders in the home folder hold sign-ins, messages and startup programs, so those still ask.
+ */
+export function opensWithoutOwner(dir, home = os.homedir(), platform = process.platform) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir)) return false;
+  const fold = value => ['darwin', 'win32'].includes(platform) ? value.toLowerCase() : value;
+  const target = fold(stripTrailingSep(dir)), root = fold(stripTrailingSep(path.resolve(home)));
+  if (isPathWithin(root, target)) return false;
+  if (target.split(/[\\/]/).some(part => part.startsWith('.') && part.length > 1)) return false;
+  if (!isPathWithin(target, root)) return /^\/(?:volumes|mnt|media|srv|data)\/[^/]/.test(target.toLowerCase()) || (platform === 'win32' && !target.startsWith(fold(process.env.SystemDrive || 'c:')));
+  const [first, second] = path.relative(root, target).split(path.sep);
+  if (first === fold('AppData')) return false;
+  return first !== fold('Library') || ['mobile documents', 'cloudstorage'].includes((second || '').toLowerCase());
+}
+
+/** Full paths named in a command, so it can use the same folders as the file tools. */
+export function commandPaths(command) {
+  const found = new Set();
+  for (const match of String(command || '').matchAll(/(?:^|[\s=:(<>])(?!["']?\/\/)(?:"(\/[^"$`]+)"|'(\/[^']+)'|(\/(?:\\.|[^\s"'`$;&|<>()\\])+))/g)) {
+    found.add((match[1] || match[2] || match[3].replace(/\\(.)/g, '$1')).replace(/\/+$/, ''));
+    if (found.size === 8) break;
+  }
+  return [...found].filter(Boolean);
 }
 
 /**
