@@ -1210,8 +1210,10 @@ function renderOverseerEdge() {
       : owUnread
         ? 'Report'
         : blocked ? 'Blocked' : active ? 'Active' : 'Off';
-    badge.className = `overseer-edge-badge utility-status-pip${owAlerts > 0 ? ' is-blocked' : owUnread ? ' is-active' : active ? ' is-active' : blocked ? ' is-blocked' : ' hidden'}`;
-    btn.classList.toggle('is-overseer-on', active || hasOwNotice);
+    const isBlockedOrAlert = owAlerts > 0 || blocked;
+    badge.className = `overseer-edge-badge utility-status-pip${isBlockedOrAlert ? ' is-blocked' : owUnread ? ' is-active' : active ? ' is-active' : ' hidden'}`;
+    btn.classList.toggle('is-overseer-on', (active || owUnread) && !isBlockedOrAlert);
+    btn.classList.toggle('is-overseer-blocked', isBlockedOrAlert);
     btn.title = owAlerts > 0
       ? `Overseer · ${owAlerts} Overwatch alert${owAlerts === 1 ? '' : 's'} (click to review)`
       : owUnread
