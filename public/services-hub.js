@@ -1145,6 +1145,17 @@ function syncSecurityPostureChrome(privacyData = null) {
   setText('#net-pop-ssh-note', !shellNetOn
     ? 'Turn on Shell command network first to allow ssh-agent signing in this chat.'
     : 'Let sandboxed ssh sign logins via your host ssh-agent without exposing ~/.ssh private keys.');
+  const ghRow = $('#net-pop-github-row');
+  const ghToggle = $('#net-pop-github');
+  const showGhRow = Boolean(activeTask && state.hostPlatform !== 'win32' && !blocked && !activeTask?.planMode);
+  if (ghRow) ghRow.classList.toggle('hidden', !showGhRow);
+  if (ghToggle) {
+    ghToggle.checked = Boolean(shellNetOn && activeTask?.execution?.githubAccess);
+    ghToggle.disabled = Boolean(!shellNetOn || shellPermissionBusy || !showGhRow);
+  }
+  setText('#net-pop-github-note', !shellNetOn
+    ? 'Turn on Shell command network first to allow host GitHub CLI (gh) and git access in this chat.'
+    : 'Let sandboxed gh and git use your host GitHub CLI login for private repos, pull/push, and PRs in this chat.');
   const connections = activeTask?.projectConnections || [];
   const granted = connections.filter(c => c.granted).map(c => c.label);
   const showProjectRow = !restricted && !s.strictZdr && !activeTask?.planMode && connections.length > 0;

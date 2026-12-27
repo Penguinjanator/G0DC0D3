@@ -1544,7 +1544,7 @@ export class RuntimeOverseerOpsMixin {
     if (task.execution?.fullAccess && accessStance(this._effectivePermissionRules(task)) !== 'ask') return null;
     this.broker.projectConnections?.revoke(id);
     this._autoPermissionCache?.delete(id);
-    const { fullAccess, sshAgent, projectApi, ...execution } = task.execution;
+    const { fullAccess, sshAgent, githubAccess, projectApi, ...execution } = task.execution;
     if (fullAccess) execution.network = false;
     return this.store.updateTask(id, current => {
       current.execution = execution;

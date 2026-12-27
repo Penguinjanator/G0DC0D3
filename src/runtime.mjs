@@ -1514,6 +1514,7 @@ export class Runtime {
     if (task.execution?.fullAccess && !execution.fullAccess) {
       execution.network = false;
       delete execution.sshAgent;
+      delete execution.githubAccess;
       delete execution.projectApi;
     }
     if (execution.fullAccess && accessStance(this._effectivePermissionRules(task)) === 'ask') throw fault('ACCESS_NEEDS_MODE', 'Full access needs Overseer or YOLO mode.');
