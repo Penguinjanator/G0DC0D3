@@ -86,6 +86,8 @@ test('Zero-Telemetry Structural Audit: zero analytics SDKs, zero phone-home URLs
   const LOCAL_HF_ONLY_HOSTS = new Set(['huggingface.co']);
   // User-started live benchmark: downloads one public repository at a pinned commit (blocked by Local-Only, zero telemetry)
   const POLYGLOT_ONLY_HOSTS = new Set(['github.com']);
+  // Opt-in per-chat git credential helper host scopes written to sandbox-local .gitconfig (zero outbound fetch/telemetry)
+  const RUNNER_GH_CREDENTIAL_HOSTS = new Set(['github.com', 'gist.github.com']);
   // User-triggered live dashboard widget hosts, strictly scoped to src/widget-engine.mjs (gated by privacy.localOnly, zero telemetry)
   const WIDGET_ONLY_HOSTS = new Set([
     'geocoding-api.open-meteo.com',
@@ -114,6 +116,7 @@ test('Zero-Telemetry Structural Audit: zero analytics SDKs, zero phone-home URLs
         || (name === 'updates.mjs' && UPDATES_ONLY_HOSTS.has(host))
         || (name === 'local-providers.mjs' && LOCAL_HF_ONLY_HOSTS.has(host))
         || (name === 'polyglot-benchmark.mjs' && POLYGLOT_ONLY_HOSTS.has(host))
+        || (name === 'runner.mjs' && RUNNER_GH_CREDENTIAL_HOSTS.has(host))
         || (name === 'widget-engine.mjs' && WIDGET_ONLY_HOSTS.has(host))
         || (name === 'win-native.mjs' && host === 'schemas.microsoft.com');
       assert.equal(permitted, true, `Unexpected outbound host "${host}" in src/${name}`);
