@@ -3133,19 +3133,19 @@ body.is-split-view .workspace {
 }
 
 @container composer-bar (max-width: 580px) {
-  .composer-shell.composer-compact:not(.composer-options-open) :is(#composer-context-mode, #composer-effort) { display: none; }
+  .composer-shell.composer-compact :is(#composer-context-mode, #composer-effort) { display: none; }
 }
 @container composer-bar (max-width: 500px) {
-  .composer-shell.composer-compact:not(.composer-options-open) :is(#composer-project, #composer-permissions) {
+  .composer-shell.composer-compact :is(#composer-project, #composer-permissions) {
     flex: 0 0 30px; min-width: 0; padding: 0; justify-content: center;
   }
-  .composer-shell.composer-compact:not(.composer-options-open) :is(#composer-project, #composer-permissions) > span {
+  .composer-shell.composer-compact :is(#composer-project, #composer-permissions) > span {
     position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
   }
-  .composer-shell.composer-compact:not(.composer-options-open) #composer-model { flex: 1 1 auto; min-width: 48px; }
+  .composer-shell.composer-compact #composer-model { flex: 1 1 auto; min-width: 48px; }
 }
 @container composer-bar (max-width: 335px) {
-  .composer-shell.composer-compact:not(.composer-options-open) #composer-model-icon { display: none; }
+  .composer-shell.composer-compact #composer-model-icon { display: none; }
 }
 @media (max-width: 640px) {
   .conclave-dock .conclave-nav-bar { height: auto; padding: 0 .75rem; }
