@@ -337,7 +337,7 @@ export async function createLiveWorkspaceTask(runtime, _dataDir, input = {}) {
     ? `Approved extra directories: ${extraDirectories.map(g => `@extra/${g.alias} -> ${g.path} (${g.access})`).join(', ')}.`
     : null;
   const task = await runtime.createTask({
-    title: input.title || validated.label,
+    title: input.title || (input.projectChat ? validated.label : undefined),
     objective: input.objective,
     workspace: validated.path,
     workspaceMode: mode,
@@ -407,7 +407,7 @@ export async function createImportedTask(runtime,dataDir,input) {
     const extraDirectories = await resolveInitialExtraDirectories(runtime, workspace, input.extraDirectories);
     const gitInfo = await detectGitUndoInfo(capture.sourcePath, 'copy');
     const manifest={...capture,files:capture.files.map(({content,data,...file})=>file)};
-    const task=await runtime.createTask({title:input.title||path.basename(capture.sourcePath),objective:input.objective,workspace,workspaceMode:'copy',workspaceGitInfo:gitInfo,extraDirectories,providers:providerIds,policy:input.policy,execution:input.execution,checks:input.checks,persona:input.persona,...(input.effort !== undefined ? { effort: input.effort } : {}),...(input.contextMode !== undefined ? { contextMode: input.contextMode } : {}),planMode:Boolean(input.planMode),
+    const task=await runtime.createTask({title:input.title||(input.projectChat?path.basename(capture.sourcePath):undefined),objective:input.objective,workspace,workspaceMode:'copy',workspaceGitInfo:gitInfo,extraDirectories,providers:providerIds,policy:input.policy,execution:input.execution,checks:input.checks,persona:input.persona,...(input.effort !== undefined ? { effort: input.effort } : {}),...(input.contextMode !== undefined ? { contextMode: input.contextMode } : {}),planMode:Boolean(input.planMode),
       ...(input.permissionRules !== undefined ? { permissionRules: input.permissionRules } : {}),
       ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),
       ...(input.ultraplinian ? { ultraplinian: true } : {}),
