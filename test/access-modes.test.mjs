@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +54,10 @@ test('YOLO still refuses the few things that cannot be undone', () => {
 });
 
 test('folders with sign-ins, messages or startup programs never open by themselves', () => {
+  const win = dir => opensWithoutOwner(dir, 'C:\\Users\\Ana', 'win32');
+  assert.equal(win('C:\\Users\\Ana\\Desktop'), true);
+  assert.equal(win('C:\\Users\\Ana\\APPDATA\\Local'), false);
+  assert.equal(win('\\\\server\\share\\docs'), false);
   const mac = dir => opensWithoutOwner(dir, '/Users/ana', 'darwin');
   for (const dir of ['/Users/ana', '/Users', '/', '/Users/ana/.config/gh', '/Users/ana/.zsh', '/Users/ana/Library/LaunchAgents', '/Users/ana/library/Messages',
     '/Users/ana/Library/Application Support/Google/Chrome', '/Users/bob/Documents', '/Applications', '/opt/homebrew/bin', '/private/tmp/x', '/Users/ana/work/.ssh', 'photos']) assert.equal(mac(dir), false, dir);
@@ -60,8 +65,11 @@ test('folders with sign-ins, messages or startup programs never open by themselv
 });
 
 test('a command opens only the full paths it names', () => {
-  assert.deepEqual(commandPaths('cp /home/a/x.txt "/home/a/My Files/y" --out=/home/a/z/ '), ['/home/a/x.txt', '/home/a/My Files/y', '/home/a/z']);
-  assert.deepEqual(commandPaths('ls /home/a/My\\ Files'), ['/home/a/My Files']);
+  const paths = command => commandPaths(command).map(item => item.path);
+  assert.deepEqual(paths('cp /home/a/x.txt "/home/a/My Files/y" --out=/home/a/z/ '), ['/home/a/x.txt', '/home/a/My Files/y', '/home/a/z']);
+  assert.deepEqual(paths('ls /home/a/My\\ Files'), ['/home/a/My Files']);
+  assert.deepEqual(commandPaths('cat "/input/a file" >> /output/b').map(({ writing }) => writing), [false, true]);
+  assert.deepEqual(commandPaths("echo 'look > /not/an/output'"), []);
   assert.deepEqual(commandPaths('curl https://example.com/a/b && ls src/app'), []);
 });
 
@@ -75,6 +83,21 @@ test('YOLO opens a folder without asking, and leaving YOLO closes it again', asy
   assert.deepEqual(after.extraDirectories, []);
   assert.equal(after.execution.fullAccess, undefined);
   assert.equal(after.execution.network, false);
+});
+
+test('turning Full access or Shell off immediately removes automatic grants but keeps owner grants', async t => {
+  for (const patch of [{ fullAccess: false }, { enabled: false }]) {
+    const run = await chat(t, { calls: read, rules: PERMISSION_PRESETS.permissive, access: { ...execution, network: true } });
+    assert.equal(run.task.extraDirectories[0].automatic, true);
+    const shared = path.join(run.outside, '..', 'shared');
+    await mkdir(shared);
+    const { grant: owner } = await run.runtime.grantExtraDirectory(run.id, { path: shared, access: 'ro' });
+    const updated = run.runtime.updateExecution(run.id, patch);
+    assert.equal(updated.execution.network, false);
+    assert.equal(updated.execution.fullAccess, undefined);
+    assert.deepEqual(updated.extraDirectories, [owner]);
+    assert.deepEqual(run.runtime.getTask(run.id).extraDirectories, [owner]);
+  }
 });
 
 test('without Full access, YOLO rules alone still ask for a folder', async t => {
@@ -99,14 +122,34 @@ test('Overseer decides on a folder, and anything but a clear yes goes to the own
   assert.equal(none.task.pendingApproval?.kind, 'folder_grant', 'no reviewer means the owner decides');
 });
 
+test('Overseer reviews the input and output folders separately', { skip: !linux && process.platform !== 'darwin' }, async t => {
+  const run = await chat(t, { rules: PERMISSION_PRESETS.auto,
+    verdict: { decision: 'allow', riskLevel: 'low', reason: 'The owner requested this copy.' },
+    calls: outside => {
+      const dest = path.join(outside, '..', 'output files');
+      mkdirSync(dest);
+      return [{ name: 'process.run', args: { command: `cat "${outside}/note.txt" > "${dest}/copy.txt"` } }];
+    } });
+  assert.deepEqual(run.task.extraDirectories.map(g => g.access), ['ro', 'rw']);
+  assert.equal(await readFile(path.join(run.outside, '..', 'output files', 'copy.txt'), 'utf8'), 'hello from outside');
+});
+
 test('a hidden folder still asks in YOLO', async t => {
   let hidden;
   const run = await chat(t, { rules: PERMISSION_PRESETS.permissive, calls: outside => {
     hidden = path.join(outside, '.tokens');
-    execFileSync('mkdir', [hidden]);
+    mkdirSync(hidden);
     return [{ name: 'repo.read', args: { path: path.join(hidden, 'a.txt') } }];
   } });
   assert.equal(run.task.pendingApproval?.kind, 'folder_grant');
+});
+
+test('reading an external file in a command grants only read access', { skip: !linux && process.platform !== 'darwin' }, async t => {
+  const run = await chat(t, { rules: PERMISSION_PRESETS.permissive, calls: outside => [
+    { name: 'process.run', args: { command: 'cat ' + outside + '/note.txt' } }
+  ] });
+  assert.match(JSON.stringify(run.ops), /hello from outside/);
+  assert.equal(run.task.extraDirectories[0].access, 'ro');
 });
 
 test('YOLO commands reach a named folder', { skip: !linux && process.platform !== 'darwin' }, async t => {

@@ -10,11 +10,11 @@ window.SetupUI = (() => {
       runs: () => 'Reading the files you attach.', asks: 'Every edit and every command.' },
     { id: 'balanced', icon: '⛨', label: 'Balanced', badge: 'Recommended', risk: 'risk-balanced', text: 'Edits and tests a copy of your project. Asks before the rest.',
       runs: () => 'Edits, plus standard tests and builds in an offline copy of your project.', asks: 'Other commands, deletes, commits, new folders and connected services.' },
-    { id: 'auto', icon: '✦', label: 'Overseer', badge: 'AI Screened', risk: 'risk-elevated', text: 'Everything works. A second model checks the risky steps.',
+    { id: 'auto', icon: '✦', label: 'Overseer', badge: 'AI Screened', risk: 'risk-elevated', text: 'A second model reviews risky steps and asks you when unsure.',
       runs: full => 'Edits' + (full ? ', and anything the reviewer finds clearly safe: commands, installs and folders outside your project.' : ', and commands the reviewer finds clearly safe.'),
       asks: 'Whatever the reviewer is unsure about, app settings folders and saved API keys.' },
-    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', risk: 'risk-high', text: 'Everything works. Nothing checks and almost nothing asks.',
-      runs: full => full ? 'Everything: edits, deletes, commands, installs, websites, connected services and any normal folder a model opens.' : 'Edits, deletes, offline commands, websites and connected services.',
+    { id: 'permissive', icon: '▲', label: 'YOLO', badge: 'High risk', risk: 'risk-high', text: 'Runs most actions without asking, including edits and deletes.',
+      runs: full => full ? 'Edits, deletes, commands, installs, websites, connected services and eligible folders outside your project.' : 'Edits, deletes, offline commands, websites and connected services.',
       asks: 'App settings folders and saved API keys.' },
   ];
   function connectionPaths(prefix) {

@@ -456,8 +456,8 @@ export async function probeExternalFolderGrant(task, rawPath, { writing = false 
   // inside createSessionDirectoryGrant so symlinked folders are never silently granted.
   try {
     // A folder opened automatically gives way to its parent. The owner's own grants never do.
-    const inner = grants.filter(grant => grant?.automatic && isPathWithinGrant(grant.path, candidateDir));
-    const requestedAccess = writing || inner.some(grant => grant.access === 'rw') ? 'rw' : 'ro';
+    const inner = grants.filter(grant => grant?.automatic && (writing || grant.access === 'ro') && isPathWithinGrant(grant.path, candidateDir));
+    const requestedAccess = writing ? 'rw' : 'ro';
     const pendingGrant = await createSessionDirectoryGrant({
       dirPath: candidateDir,
       access: requestedAccess,
@@ -482,25 +482,38 @@ export async function probeExternalFolderGrant(task, rawPath, { writing = false 
  * folders in the home folder hold sign-ins, messages and startup programs, so those still ask.
  */
 export function opensWithoutOwner(dir, home = os.homedir(), platform = process.platform) {
-  if (typeof dir !== 'string' || !path.isAbsolute(dir)) return false;
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  if (typeof dir !== 'string' || !paths.isAbsolute(dir)) return false;
   const fold = value => ['darwin', 'win32'].includes(platform) ? value.toLowerCase() : value;
-  const target = fold(stripTrailingSep(dir)), root = fold(stripTrailingSep(path.resolve(home)));
-  if (isPathWithin(root, target)) return false;
+  const target = fold(stripTrailingSep(dir, platform)), root = fold(stripTrailingSep(home, platform));
+  if (isPathWithin(root, target, platform)) return false;
   if (target.split(/[\\/]/).some(part => part.startsWith('.') && part.length > 1)) return false;
-  if (!isPathWithin(target, root)) return /^\/(?:volumes|mnt|media|srv|data)\/[^/]/.test(target.toLowerCase()) || (platform === 'win32' && !target.startsWith(fold(process.env.SystemDrive || 'c:')));
-  const [first, second] = path.relative(root, target).split(path.sep);
+  if (!isPathWithin(target, root, platform)) {
+    if (platform === 'win32') return /^[a-z]:\\./.test(target) && !target.startsWith(fold(process.env.SystemDrive || 'c:'));
+    return /^\/(?:volumes|mnt|media|srv|data)\/[^/]/.test(target.toLowerCase());
+  }
+  const [first, second] = paths.relative(root, target).split(paths.sep);
   if (first === fold('AppData')) return false;
   return first !== fold('Library') || ['mobile documents', 'cloudstorage'].includes((second || '').toLowerCase());
 }
 
-/** Full paths named in a command, so it can use the same folders as the file tools. */
+/** Recognize literal paths only. Arguments are inputs unless the shell redirects output to them. */
 export function commandPaths(command) {
-  const found = new Set();
-  for (const match of String(command || '').matchAll(/(?:^|[\s=:(<>])(?!["']?\/\/)(?:"(\/[^"$`]+)"|'(\/[^']+)'|(\/(?:\\.|[^\s"'`$;&|<>()\\])+))/g)) {
-    found.add((match[1] || match[2] || match[3].replace(/\\(.)/g, '$1')).replace(/\/+$/, ''));
-    if (found.size === 8) break;
+  const found = new Map();
+  let redirect = false;
+  const tokens = String(command || '').matchAll(/>>?|[;&|<()\n]|(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\;&|<>()])+/g);
+  for (const [word] of tokens) {
+    if (word === '>' || word === '>>') { redirect = true; continue; }
+    const output = redirect;
+    redirect = false;
+    const raw = word.replace(/^--?[\w-]+=/, '');
+    const quoted = raw.match(/^(?:"(\/[^"$\\\x60]+)"|'(\/[^']+)')$/);
+    const literal = quoted ? quoted[1] || quoted[2] : /^(?:\\.|[^\s"'$\x60\\])+$/.test(raw) ? raw.replace(/\\(.)/g, '$1') : '';
+    if (!literal.startsWith('/') || literal.startsWith('//')) continue;
+    const target = literal.replace(/\/+$/, '');
+    if (target && (found.size < 8 || found.has(target))) found.set(target, output || found.get(target) === true);
   }
-  return [...found].filter(Boolean);
+  return [...found].map(([path, writing]) => ({ path, writing, optional: true }));
 }
 
 /**

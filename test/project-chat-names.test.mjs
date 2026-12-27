@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -7,7 +7,7 @@ import { Runtime } from '../src/runtime.mjs';
 import { createImportedTask } from '../src/workspaces.mjs';
 
 test('chats started in one project folder are named after the request', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'chat-names-'));
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'chat-names-')));
   const dataDir = path.join(root, 'data'), sourcePath = path.join(root, 'shop');
   await mkdir(sourcePath);
   await writeFile(path.join(sourcePath, 'a.js'), 'export const a = 1;\n');

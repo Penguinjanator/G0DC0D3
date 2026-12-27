@@ -22,10 +22,11 @@ Local/custom model API keys use the same OS credential store, bound to the exact
 
 ## Full Access
 
-Full access (`execution.fullAccess`) is an owner grant that only takes effect while the rules in force are Overseer or YOLO. It is judged from those rules, not from a mode name. When they change, the next tool call removes the grant, the command network and every folder it opened.
+Full access (`execution.fullAccess`) requires Overseer or YOLO rules. Turning it off, disabling Shell or switching the chat to Review or Balanced immediately closes automatically opened folders and turns off command networking. Folders the owner shared separately stay open. Changes to inherited global rules take effect at the next tool dispatch.
 
 - It does not remove the OS sandbox. Commands can write only to the workspace and opened folders.
 - A folder opens when a file tool or command names its full path. YOLO opens it. Overseer must return a clear, low-risk approval. Otherwise the owner is asked.
+- Shell paths request read access by default. An explicit output redirect (`>` or `>>`) requests write access to the destination folder. For other external writes, use the file tools or share the destination explicitly. Folder grants cover the folder and its contents for the chat.
 - Hidden folders, `~/Library` (except iCloud Drive and CloudStorage), `AppData`, other users' homes and a folder the owner shared as read-only never open by themselves. Credential and system folders cannot be granted.
 - On macOS and Linux, commands can read the workspace's `.git`. They cannot write it, because Git runs programs named in its config and hooks. It stays hidden if its config contains a credential.
 - With an unrestricted network, a prompt injection can send out anything the command can read. Overseer lowers that risk. YOLO accepts it.

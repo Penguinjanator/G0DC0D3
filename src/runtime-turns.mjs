@@ -1086,7 +1086,7 @@ export class RuntimeTurnsMixin {
             }
             // A command cannot ask for a folder, so open the ones it names. Others stay out of reach and it fails.
             if (stance !== 'ask' && ['process.run', 'process.start'].includes(call.name)) {
-              return commandPaths(call.args?.command).map(path => ({ path, writing: true, optional: true }));
+              return commandPaths(call.args?.command);
             }
             return [];
           })() : [];
@@ -1102,7 +1102,10 @@ export class RuntimeTurnsMixin {
                 screened = await this._screenFolder(permTask, call, folderProbe, controller.signal);
                 if (!this._current(id, epoch, controller.signal)) break toolTurn;
               }
-              if (automatic && (stance === 'open' || screened?.decision === 'allow')) {
+              // Permissions may have changed during the directory probe or Overseer review.
+              const latest = this.getTask(id);
+              const stillAllowed = latest.execution?.fullAccess && accessStance(this._dispatchPermissionRules(latest)) === stance;
+              if (automatic && stillAllowed && (stance === 'open' || screened?.decision === 'allow')) {
                 permTask = this._openFolder(id, call, folderProbe, screened);
                 continue;
               }

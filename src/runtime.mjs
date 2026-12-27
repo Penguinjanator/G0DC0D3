@@ -1511,10 +1511,16 @@ export class Runtime {
   }
   updateExecution(id, patch) {
     const task = this._assertOwnerSettingsIdle(id), execution = normalizeExecution(patch, task.execution);
+    if (task.execution?.fullAccess && !execution.fullAccess) {
+      execution.network = false;
+      delete execution.sshAgent;
+      delete execution.projectApi;
+    }
     if (execution.fullAccess && accessStance(this._effectivePermissionRules(task)) === 'ask') throw fault('ACCESS_NEEDS_MODE', 'Full access needs Overseer or YOLO mode.');
     if (!execution.enabled || !execution.network || !execution.projectApi) this.broker.projectConnections?.revoke(id);
     this._autoPermissionCache?.delete(id);
     return this.store.updateTask(id, current => {
+      if (!execution.fullAccess) current.extraDirectories = (current.extraDirectories || []).filter(grant => !grant?.automatic);
       current.execution = execution; current.executionSource = 'session'; current.epoch += 1; current.verification = null;
       if (current.status === 'completed') { current.status = 'paused'; current.completionKind = null; delete current.completedAt; delete current.acceptedSnapshotHash; }
       return current;
