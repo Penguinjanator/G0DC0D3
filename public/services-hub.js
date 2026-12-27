@@ -1103,12 +1103,13 @@ function syncSecurityPostureChrome(privacyData = null) {
     headerShell.classList.toggle('is-shell-net', shellEnabled && shellNetOn);
     headerShell.classList.toggle('is-shell-off', !shellEnabled);
     headerShell.setAttribute('aria-pressed', String(shellEnabled));
-    setText('#header-shell-label', !shellEnabled ? 'Shell off' : execution.fullAccess ? (shellNetOn ? 'Full access' : 'Full access, offline') : shellNetOn ? 'Shell+Net' : 'Shell');
     const scope = activeTask || (draftShellNetwork && !RecoveryUI.preferences().executionEnabled) ? 'This chat' : 'New chat default';
     const planning = activeTask ? activeTask.planMode : draftPlanMode;
-    const status = !shellEnabled ? 'off' : planning ? 'paused' : 'on';
-    headerShell.dataset.hint = `Shell ${status} · ${scope}`;
-    headerShell.setAttribute('aria-label', `Shell · ${scope}`);
+    const status = !shellEnabled ? 'Shell off' : planning ? 'Shell paused'
+      : execution.fullAccess ? (shellNetOn ? 'Full access' : 'Full access, offline') : 'Shell on';
+    setText('#header-shell-label', status);
+    headerShell.dataset.hint = [status.startsWith('Shell') ? status : 'Shell · ' + status, scope].join(' · ');
+    headerShell.setAttribute('aria-label', headerShell.dataset.hint);
     const network = planning ? 'Commands are blocked in Plan mode.'
       : restricted ? blocked
       : `Network ${shellNetOn ? 'on' : 'off'}. Right-click or Shift-click for options.`;

@@ -499,8 +499,9 @@ export function opensWithoutOwner(dir, home = os.homedir(), platform = process.p
 
 const LAST_IS_OUTPUT = new Set(['cp', 'ln', 'install', 'rsync', 'ditto', 'ffmpeg', 'convert', 'magick', 'sips']);
 const ALL_ARE_OUTPUT = new Set(['mv', 'mkdir', 'touch', 'tee', 'truncate', 'mktemp']);
-const OUTPUT_OPTION = /^(?:-o|-t|-P|--out(?:put|file|dir|-dir)?|--output-\w+|--target-directory|--directory-prefix|--prefix|--destination)$/;
-const ONLY_READS = new Set(['cd', 'pushd', 'ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'rg', 'wc', 'stat', 'file', 'tree', 'pwd', 'du', 'df', 'echo', 'printf', 'sort', 'uniq', 'cut', 'jq', 'less', 'diff', 'cmp', 'shasum', 'sha256sum', 'md5', 'true', 'test']);
+const TARGET_DIR = /^(?:-t|--target-directory)(?:=|$)/;
+const OUTPUT_OPTION = /^--(?:out|output|outfile|outdir|out-dir|output-dir|output-file|destination)$/;
+const SHORT_OUTPUT = new Set(['python', 'python3', 'node', 'ruby', 'ffmpeg', 'curl', 'pandoc', 'cc', 'gcc', 'clang', 'rustc', 'go', 'sort', 'sips']);
 const RUNNERS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'nice']);
 
 /** The literal value of one shell word, or '' when only the shell could know it. */
@@ -516,16 +517,17 @@ function literalWord(word) {
  * is an input, including what "rm" names, so a delete never opens a folder by itself.
  */
 export function commandPaths(command) {
-  const segments = [{ words: [], outputs: [] }];
-  let redirect = false;
-  const tokens = String(command || '').matchAll(/>>?|[;&|<()\n]|(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\;&|<>()])+/g);
+  const segment = () => ({ words: [], inputs: [], outputs: [] });
+  const segments = [segment()];
+  let field = 'words';
+  const tokens = String(command || '').matchAll(/\d*>&\d+|&>>?|\d*>>?|[;&|<()\n]|(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\;&|<>()])+/g);
   for (const [word] of tokens) {
-    if (word === '>' || word === '>>') { redirect = true; continue; }
-    if (/^[;&|()\n]$/.test(word)) { if (word !== '&' || !redirect) segments.push({ words: [], outputs: [] }); redirect = false; continue; }
-    if (word === '<') { redirect = false; continue; }
-    if (redirect) segments.at(-1).outputs.push(literalWord(word));
-    else segments.at(-1).words.push(word);
-    redirect = false;
+    if (/^\d*>&\d+$/.test(word)) continue;
+    if (/^(?:&|\d*)>>?$/.test(word)) { field = 'outputs'; continue; }
+    if (word === '<') { field = 'inputs'; continue; }
+    if (/^[;&|()\n]$/.test(word)) { segments.push(segment()); field = 'words'; continue; }
+    segments.at(-1)[field].push(word);
+    field = 'words';
   }
   const found = new Map();
   const add = (value, writing) => {
@@ -533,34 +535,50 @@ export function commandPaths(command) {
     const target = value.replace(/\/+$/, '');
     if (target && (found.size < 8 || found.has(target))) found.set(target, writing || found.get(target) === true);
   };
-  const parsed = segments.map(({ words, outputs }) => {
+  const parsed = segments.map(({ words, inputs, outputs }) => {
     let start = 0;
     while (start < words.length && (/^[A-Za-z_]\w*=/.test(words[start]) || RUNNERS.has(words[start]))) start += 1;
-    return { name: literalWord(words[start] || '').split('/').pop(), prefix: words.slice(0, start), args: words.slice(start + 1), outputs };
+    return { name: literalWord(words[start] || '').split('/').pop(), prefix: words.slice(0, start), args: words.slice(start + 1), inputs, outputs };
   });
-  // Work that starts with "cd" happens in that folder, unless it only looks around or deletes.
-  const worksThere = parsed.some(({ name, args }) => name && !ONLY_READS.has(name) &&
-    !(name === 'git' && /^(?:log|status|diff|show|branch|rev-parse|describe|blame)$/.test(args[0] || '')) && !(name === 'find' && !args.some(arg => /^-(?:exec|execdir|ok|fprint)/.test(arg)))) &&
-    !parsed.some(({ name, args }) => ['rm', 'rmdir', 'shred', 'unlink'].includes(name) || (name === 'find' && args.includes('-delete')));
-  for (const { name, prefix, args, outputs } of parsed) {
+  // Only an actual build or install can upgrade the preceding cd. A later cd changes the target.
+  let cwd;
+  for (const { name, prefix, args, inputs, outputs } of parsed) {
     for (const word of prefix) add(literalWord(word.replace(/^\w+=/, '')), false);
-    const options = args.filter(arg => arg.startsWith('-')).join(' ');
-    const inPlace = ['sed', 'gsed', 'perl'].includes(name) && /(?:^|\s)-(?:[a-zA-Z]*i|-in-place)/.test(options);
-    const tarMode = ['tar', 'bsdtar', 'gtar'].includes(name) ? (args.join(' ').match(/^-?[a-zA-Z]*([cxru])/) || [])[1] || (/--(?:extract|get)/.test(options) ? 'x' : /--create/.test(options) ? 'c' : '') : '';
+    if (name === 'cd' || name === 'pushd') cwd = literalWord(args.at(-1) || '');
+    else if (cwd && (['make', 'ninja'].includes(name) ||
+      (['npm', 'pnpm', 'yarn', 'bun', 'cargo'].includes(name) && /^(?:i|install|ci|add|build|run|test)$/.test(args[0])))) add(cwd, true);
+
+    const flags = args.map(arg => literalWord(arg) || arg).filter(arg => arg.startsWith('-'));
+    const deleting = ['rm', 'rmdir', 'shred', 'unlink'].includes(name) || (name === 'find' && flags.includes('-delete')) ||
+      (name === 'rsync' && flags.some(arg => /^--(?:del|remove)/.test(arg)));
+    const targetDir = ['cp', 'mv', 'ln', 'install'].includes(name) && flags.some(arg => TARGET_DIR.test(arg));
+    const inPlace = ['sed', 'gsed', 'perl'].includes(name) && flags.some(arg => /^-(?:[a-zA-Z]*i|-in-place)/.test(arg));
+    const tar = ['tar', 'bsdtar', 'gtar'].includes(name);
+    const extracting = tar && (flags.includes('--extract') || flags.includes('--get') || /^-?[a-zA-Z]*x/.test(args[0]));
+    const creating = tar && (flags.includes('--create') || /^-?[a-zA-Z]*[cru]/.test(args[0]));
     const plain = args.filter(arg => !arg.startsWith('-'));
+    const clone = name === 'git' && args[0] === 'clone' && args.slice(1).filter((arg, i) =>
+      !arg.startsWith('-') && !['--depth', '--branch', '-b', '--origin', '-o', '--reference', '--filter', '--config', '-c'].includes(args[i])).length === 2;
+    const end = args.indexOf('--');
     args.forEach((arg, index) => {
-      const option = arg.match(/^(--[\w-]+)=(.*)$/s), previous = args[index - 1] || '';
+      const options = end < 0 || index < end;
+      const option = options && arg.match(/^(--[\w-]+)=(.*)$/s);
+      const flag = options ? (option ? option[1] : args[index - 1]) : '';
       const value = literalWord(option ? option[2] : arg);
-      const last = arg === plain.at(-1) && index >= args.lastIndexOf(arg);
-      add(value, Boolean(OUTPUT_OPTION.test(option ? option[1] : previous) || inPlace || ALL_ARE_OUTPUT.has(name) ||
-        (LAST_IS_OUTPUT.has(name) && last && plain.length > 1 && !(name === 'rsync' && /--(?:del|remove)/.test(options))) ||
-        (name === 'git' && args[0] === 'clone' && last && plain.length > 2) ||
-        (name === 'unzip' && previous === '-d') || (name === 'zip' && arg === plain[0]) ||
-        (tarMode === 'x' && /^(?:-C|--directory)$/.test(option ? option[1] : previous)) ||
-        (tarMode && tarMode !== 'x' && /^-?[a-zA-Z]*f$/.test(previous)) ||
-        (['cd', 'pushd'].includes(name) && worksThere)));
+      const last = index === args.length - 1 && !option;
+      const input = /^(?:-f|--file|-r|--reference|-i|-filter_script)$/.test(flag);
+      const output = OUTPUT_OPTION.test(flag) || (flag === '-o' && SHORT_OUTPUT.has(name)) ||
+        (targetDir && ['-t', '--target-directory'].includes(flag)) || (name === 'wget' && ['-O', '-P', '--directory-prefix'].includes(flag)) ||
+        (name === 'unzip' && flag === '-d') || (name === 'zip' && arg === plain[0]) ||
+        (extracting && ['-C', '--directory'].includes(flag)) ||
+        (creating && (/^-?[a-zA-Z]*f$/.test(flag) || flag === '--file'));
+      const operand = !option && !input && (inPlace || ALL_ARE_OUTPUT.has(name) ||
+        (LAST_IS_OUTPUT.has(name) && last && plain.length > 1 && !targetDir) ||
+        (clone && last));
+      add(value, !deleting && (output || operand));
     });
-    for (const value of outputs) add(value, true);
+    for (const word of inputs) add(literalWord(word), false);
+    for (const word of outputs) add(literalWord(word), !deleting);
   }
   return [...found].map(([path, writing]) => ({ path, writing, optional: true }));
 }

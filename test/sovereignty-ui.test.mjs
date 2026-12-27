@@ -96,14 +96,18 @@ test('first-run local setup, separate recall control and storage disclosure work
     ] };
     const model = {id:task.providerId, kind:'http', tier:'local'};
     syncSecurityPostureChrome();
-    return {off, enabled, stillEnabled, blocked:modelEligibilityReason(model,task),
-      networkDisabled:document.querySelector('#net-pop-shell').disabled,
-      summary:document.querySelector('#sovereignty-summary').textContent};
+    const summary = document.querySelector('#sovereignty-summary').textContent;
+    task.execution = {enabled:true, fullAccess:true, network:true};
+    syncSecurityPostureChrome();
+    return {off, enabled, stillEnabled, summary, hint:shell.dataset.hint, label:shell.getAttribute('aria-label'), blocked:modelEligibilityReason(model,task),
+      networkDisabled:document.querySelector('#net-pop-shell').disabled};
   })()`);
   assert.equal(check.off, 'false');
   assert.equal(check.enabled, true);
   assert.equal(check.stillEnabled, true, 'switching chats cannot change a saved default');
   assert.equal(check.networkDisabled, true);
+  assert.match(check.hint, /Full access, offline/);
+  assert.equal(check.label, check.hint);
   assert.match(check.blocked, /Airgap/);
   assert.match(check.summary, /13 of 20 left.*Recall off.*Skipped for a short task/s);
   assert.match(check.summary, /Provider policy 1.*LAN 1.*Redactions 2/s);

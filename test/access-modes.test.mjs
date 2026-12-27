@@ -86,6 +86,14 @@ test('a command gets write access only where it puts something', () => {
     ['ffmpeg -i /s/a.mov /d/a.mp4', { '/s/a.mov': 'ro', '/d/a.mp4': 'rw' }], ['git clone https://x.y/z /d/z', { '/d/z': 'rw' }],
     ['make > /d/log 2>&1', { '/d/log': 'rw' }], ['A=/s/x nohup cp a /d/b', { '/s/x': 'ro', '/d/b': 'rw' }],
     ['cd /w/app && npm install', { '/w/app': 'rw' }], ['cd /w/app && ls && git log', { '/w/app': 'ro' }],
+    ['cp -t /d /s/a', { '/d': 'rw', '/s/a': 'ro' }], ['cp --target-directory=/d /s/a /s/b', { '/d': 'rw', '/s/a': 'ro', '/s/b': 'ro' }],
+    ['ls -t /s && grep -o /s/a && cat -- --output /s/b', { '/s': 'ro', '/s/a': 'ro', '/s/b': 'ro' }],
+    ['tee /d/out < /s/in', { '/d/out': 'rw', '/s/in': 'ro' }], ['touch -r /s/ref /d/out', { '/s/ref': 'ro', '/d/out': 'rw' }],
+    ['sed -i -f /s/script /d/x', { '/s/script': 'ro', '/d/x': 'rw' }], ['git clone --depth 1 /s/repo', { '/s/repo': 'ro' }],
+    ['cd /s && cat a && cd /d && npm install', { '/s': 'ro', '/d': 'rw' }],
+    ['cd /s && rsync --delete x /d', { '/s': 'ro', '/d': 'ro' }],
+    ['cp /s/a /d/b 2>/d/log', { '/s/a': 'ro', '/d/b': 'rw', '/d/log': 'rw' }],
+    ['rsync "--delete" /s/ /d/', { '/s': 'ro', '/d': 'ro' }], ['find /s -delete > /s/log', { '/s': 'ro','/s/log': 'ro' }],
     // Deleting never opens a folder.
     ['rm -rf /d', { '/d': 'ro' }], ['cd /d && rm -rf *', { '/d': 'ro' }], ['find /d -name x -delete', { '/d': 'ro' }], ['rsync -a --delete empty/ /d/', { '/d': 'ro' }],
   ]) assert.deepEqual(access(command), expected, command);
