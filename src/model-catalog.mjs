@@ -642,6 +642,9 @@ export function findLiveEntry(liveMap, provider) {
   return null;
 }
 
+// Models whose own name says they read pictures. The size-based entries above cannot know that.
+const VISION_NAME = /(?:^|[-_./:\s\d])vlm?(?=$|[-_./:\s\d])|llava|vision|pixtral|internvl|minicpm[-_.]?[vo]|moondream|molmo|smolvlm|paligemma|gemma[-_.]?3(?!\d)(?!.*(?:270m|(?<!\d)1b))|glm[-_.]?\d(?:\.\d)?v(?![a-z0-9])/i;
+
 export function resolveCatalogEntry(provider, liveMap = null) {
   const haystack = `${provider?.id || ''} ${provider?.model || ''} ${provider?.label || ''}`;
   const paramB = extractParamBillions(haystack);
@@ -663,6 +666,7 @@ export function resolveCatalogEntry(provider, liveMap = null) {
   let pricing = matched?.pricing ? { ...matched.pricing } : null;
   let pricingSource = matched ? 'bundled-estimate' : 'unknown';
   const capabilities = matched?.capabilities ? { ...matched.capabilities } : { tools: true, reasoning: false, vision: false, openWeight: provider?.tier === 'local' };
+  if (VISION_NAME.test(provider?.model || '')) capabilities.vision = true;
   const tags = new Set(matched?.tags || []);
 
   // CLI subscription bridges default to frontier coding capability if no explicit model matched

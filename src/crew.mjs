@@ -288,7 +288,6 @@ export class CrewController {
     return this.summary(parentId);
   }
   async _copy(crew, from, captured, suffix) {
-    if (captured.files.some(file => typeof file.content !== 'string' && !file.encoding)) throw fault('CREW_BINARY_UNSUPPORTED', 'Crew copies currently require text source files.');
     const directory = path.join(this.store.dataDir, 'crews', crew.id);
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     const target = await fs.realpath(await fs.mkdtemp(path.join(directory, suffix + '-')));
@@ -297,7 +296,7 @@ export class CrewController {
         const source = await scopedPath(from, file.path), info = await fs.lstat(source);
         const destination = await scopedPath(target, file.path, { writing: true });
         await fs.mkdir(path.dirname(destination), { recursive: true });
-        await fs.writeFile(destination, file.encoding ? await fs.readFile(source) : file.content, { mode: info.mode & 0o777, flag: 'wx' });
+        await fs.writeFile(destination, typeof file.content === 'string' ? file.content : await fs.readFile(source), { mode: info.mode & 0o777, flag: 'wx' });
       }
       const [original, copy] = await Promise.all([snapshot(from), snapshot(target)]);
       if (original.snapshotHash !== captured.snapshotHash || copy.snapshotHash !== captured.snapshotHash) throw fault('CREW_STALE_CANDIDATE', 'Files changed while copying the crew snapshot.');

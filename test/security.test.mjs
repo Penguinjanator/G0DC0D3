@@ -156,7 +156,7 @@ test('every registered tool returns valid evidence on a disposable Git project',
     assert.equal((await call('check.run')).status, 'pass');
     assert.match((await call('git.diff')).diff, /\+beta/);
     assert.equal((await call('git.commit', { message: 'Update label' })).committed, true);
-    assert.match((await call('git.log')).log, /Update label/);
+    assert.match((await call('git.log')).log, /^[0-9a-f]+ \d{4}-\d\d-\d\d .*Update label/m);
     assert.ok((await call('task.history')).events.length > 0);
     const savedMem = await call('memory.save', { title: 'Label convention', content: 'Use beta in label.txt', scope: 'project', tags: ['label'] });
     assert.equal(savedMem.ok, true);

@@ -135,21 +135,40 @@ export async function gitAutoCommit(workspace, message = 'auto') {
   } catch { return false; }
 }
 
-export async function gitDiff(workspace, { staged = false } = {}) {
+/** Changes since the last commit, or everything that differs from another branch, tag or commit (`base`). */
+export async function gitDiff(workspace, { staged = false, base = '' } = {}) {
+  let from = '';
+  if (base) {
+    // A name that starts with "-" would be read as an option.
+    if (!/^[\w@][\w./@{}^~+-]*$/.test(base)) throw Object.assign(new Error(`Not a branch, tag or commit name: ${base}`), { code: 'INVALID_TOOL' });
+    try { from = (await run(['merge-base', base, 'HEAD'], { cwd: workspace, timeout: 5000 })).trim(); }
+    catch { throw Object.assign(new Error(`This project has no branch, tag or commit named ${base} that shares history with the current one.`), { code: 'INVALID_TOOL' }); }
+  }
   try {
     if (!await hasGit(workspace)) return '';
     const args = ['diff', '--no-ext-diff', '--no-textconv', '--stat', '--patch'];
-    if (staged) args.push('--cached');
+    if (from) args.push(from);
+    else if (staged) args.push('--cached');
     else if (await hasHead(workspace)) args.push('HEAD');
     const output = await run(args, { cwd: workspace, timeout: 10000 });
     return output.slice(0, MAX_OUTPUT);
   } catch { return ''; }
 }
 
+/** Branch, latest tag, and changed or new files, as `git status --short --branch` prints them. */
+export async function gitStatus(workspace) {
+  try {
+    if (!await hasGit(workspace)) return '';
+    const status = await run(['status', '--short', '--branch'], { cwd: workspace, timeout: 5000 });
+    const tag = await run(['describe', '--tags', '--abbrev=0'], { cwd: workspace, timeout: 3000 }).catch(() => '');
+    return (status.trimEnd() + (tag.trim() ? `\nlatest tag: ${tag.trim()}` : '')).slice(0, 8000);
+  } catch { return ''; }
+}
+
 export async function gitLog(workspace, { limit = 20 } = {}) {
   try {
     if (!await hasGit(workspace)) return '';
-    const output = await run(['log', '--oneline', '--no-decorate', `-${Math.min(limit, 50)}`], { cwd: workspace, timeout: 5000 });
+    const output = await run(['log', '--format=%h %cs %s', `-${Math.min(limit, 50)}`], { cwd: workspace, timeout: 5000 });
     return output.slice(0, MAX_OUTPUT);
   } catch { return ''; }
 }
