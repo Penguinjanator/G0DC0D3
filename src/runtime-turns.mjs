@@ -407,12 +407,13 @@ export class RuntimeTurnsMixin {
         // Apply HyperTuner passive Bayesian sampling layer when enabled (never overrides manual sliders)
         const prevAt = this._lastHyperTuner.get(id);
         const isFreshRecovery = Boolean(prevAt && Number(task.recoveries || 0) > Number(prevAt.recoveries || 0));
+        const hasRepeatWarning = Boolean(task.recentToolCalls?.some(r => Number(r?.repeats || 0) >= 1));
         const hyperTunerPick = this._allowsTaskLearning(task) ? selectHyperTunerParams(this._getHyperTunerRaw(), {
           provider,
           objective: task.followups?.at(-1)?.message || task.routing?.originalObjective || task.objective || '',
           effort: task.effort || 'medium',
           manualGeneration: task.generation || {},
-          contextKind: isFreshRecovery ? 'retry' : 'normal',
+          contextKind: (isFreshRecovery || hasRepeatWarning) ? 'retry' : 'normal',
           previousProfileId: prevAt?.profileId || null,
         }) : { active: false, generation: task.generation || {} };
         if (hyperTunerPick.active) {
@@ -430,7 +431,7 @@ export class RuntimeTurnsMixin {
         // Denied calls never reach ToolLoop. Count only consecutive fully
         // blocked turns, even when the model varies the command each time.
         if (context.tools?.length) {
-          context.task.generation = agentSampling(provider, context.task.generation, task.generation, task.recentToolCalls?.length);
+          context.task.generation = agentSampling(provider, context.task.generation, task.generation, task.recentToolCalls?.length, hasRepeatWarning);
         }
         if (synthesize) context = synthesisTurn(context);
         // Live Visualizer guidance is already injected by _buildDispatchContext so dispatch and inspector match identically.

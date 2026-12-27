@@ -60,7 +60,7 @@ export function sanitizeSamplingParams(model, protocol, body) {
 
 // Apply only to agent turns, after automatic tuning. Manual task controls win.
 // Keep provider defaults untouched unless known to encourage repetition.
-export function agentSampling(provider, generated, manual, hasToolHistory) {
+export function agentSampling(provider, generated, manual, hasToolHistory, repeatDetected = false) {
   const protocol = provider?.protocol;
   if (!['openai-chat', 'openai-responses', 'anthropic'].includes(protocol) || locksSampling(provider.model)) return generated;
   if (!hasToolHistory) return generated;
@@ -68,7 +68,8 @@ export function agentSampling(provider, generated, manual, hasToolHistory) {
   const bounds = provider.modelMetadata?.constraints;
   const value = key => params[key] ?? provider.defaultParameters?.[key] ?? bounds?.[key]?.default;
   const temp = value('temperature');
-  if (manual?.temperature == null && temp === 0) {
+  const needsWarmup = temp === 0 || (repeatDetected && typeof temp === 'number' && temp < 0.6);
+  if (manual?.temperature == null && needsWarmup) {
     const next = Math.min(bounds?.temperature?.max ?? 2, Math.max(bounds?.temperature?.min ?? 0, 0.6));
     if (next > 0) params.temperature = next;
   }
