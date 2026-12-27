@@ -26,7 +26,7 @@ Full access (`execution.fullAccess`) requires Overseer or YOLO rules. Turning it
 
 - It does not remove the OS sandbox. Commands can write only to the workspace and opened folders.
 - A folder opens when a file tool or command names its full path. YOLO opens it. Overseer must return a clear, low-risk approval. Otherwise the owner is asked.
-- Shell paths request read access by default. An explicit output redirect (`>` or `>>`) requests write access to the destination folder. For other external writes, use the file tools or share the destination explicitly. Folder grants cover the folder and its contents for the chat.
+- A command that names a folder gets read access. It gets write access when that folder is a known destination: a redirect, `cp`, `mv`, `mkdir`, `touch`, `tee`, an in-place edit, unpacking, an output option, or work after `cd`. `rm`, `find -delete` and `rsync --delete` never open a folder for writing. A folder that is already open for writing can also be deleted from. Access covers the whole folder, not one file.
 - Hidden folders, `~/Library` (except iCloud Drive and CloudStorage), `AppData`, other users' homes and a folder the owner shared as read-only never open by themselves. Credential and system folders cannot be granted.
 - On macOS and Linux, commands can read the workspace's `.git`. They cannot write it, because Git runs programs named in its config and hooks. It stays hidden if its config contains a credential.
 - With an unrestricted network, a prompt injection can send out anything the command can read. Overseer lowers that risk. YOLO accepts it.

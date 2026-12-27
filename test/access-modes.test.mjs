@@ -74,6 +74,26 @@ test('a command opens only the full paths it names', () => {
   assert.deepEqual(commandPaths('curl https://example.com/a/b && ls src/app'), []);
 });
 
+test('a command gets write access only where it puts something', () => {
+  const access = command => Object.fromEntries(commandPaths(command).map(({ path, writing }) => [path, writing ? 'rw' : 'ro']));
+  for (const [command, expected] of [
+    ['cp out.pdf /d/', { '/d': 'rw' }], ['cp /s/a.png "/d/My Files/b.png"', { '/s/a.png': 'ro', '/d/My Files/b.png': 'rw' }],
+    ['mv /s/a /d/', { '/s/a': 'rw', '/d': 'rw' }], ['mkdir -p /d/new && touch /d/new/x', { '/d/new': 'rw', '/d/new/x': 'rw' }],
+    ['echo hi | tee /d/x', { '/d/x': 'rw' }], ["sed -i '' s/a/b/ /d/x", { '/d/x': 'rw' }], ['sed s/a/b/ /d/x', { '/d/x': 'ro' }],
+    ['tar xzf /s/a.tgz -C /d', { '/s/a.tgz': 'ro', '/d': 'rw' }], ['tar czf /d/a.tgz /s/dir', { '/d/a.tgz': 'rw', '/s/dir': 'ro' }],
+    ['unzip /s/a.zip -d /d', { '/s/a.zip': 'ro', '/d': 'rw' }], ['zip -r /d/a.zip /s', { '/d/a.zip': 'rw', '/s': 'ro' }],
+    ['python3 make.py /s/in.csv -o /d/out.png', { '/s/in.csv': 'ro', '/d/out.png': 'rw' }], ['node x.js --output=/d/o', { '/d/o': 'rw' }],
+    ['ffmpeg -i /s/a.mov /d/a.mp4', { '/s/a.mov': 'ro', '/d/a.mp4': 'rw' }], ['git clone https://x.y/z /d/z', { '/d/z': 'rw' }],
+    ['make > /d/log 2>&1', { '/d/log': 'rw' }], ['A=/s/x nohup cp a /d/b', { '/s/x': 'ro', '/d/b': 'rw' }],
+    ['cd /w/app && npm install', { '/w/app': 'rw' }], ['cd /w/app && ls && git log', { '/w/app': 'ro' }],
+    // Deleting never opens a folder.
+    ['rm -rf /d', { '/d': 'ro' }], ['cd /d && rm -rf *', { '/d': 'ro' }], ['find /d -name x -delete', { '/d': 'ro' }], ['rsync -a --delete empty/ /d/', { '/d': 'ro' }],
+  ]) assert.deepEqual(access(command), expected, command);
+  for (const odd of ['"'.repeat(15999), `'"`.repeat(7999), 'cd '.repeat(5000), '-o '.repeat(5000)]) {
+    const start = performance.now(); commandPaths(odd); assert.ok(performance.now() - start < 1000, 'odd input stays fast');
+  }
+});
+
 test('YOLO opens a folder without asking, and leaving YOLO closes it again', async t => {
   const run = await chat(t, { calls: read, rules: PERMISSION_PRESETS.permissive });
   assert.equal(run.task.pendingApproval ?? null, null);
@@ -157,6 +177,13 @@ test('YOLO commands reach a named folder', { skip: !linux && process.platform !=
   const run = await chat(t, { rules: PERMISSION_PRESETS.permissive, calls: outside => [{ name: 'process.run', args: { command: `cat ${outside}/note.txt && echo made > ${outside}/new.txt` } }] });
   assert.match(JSON.stringify(run.ops), /hello from outside/);
   assert.equal(await readFile(path.join(run.outside, 'new.txt'), 'utf8'), 'made\n');
+});
+
+test('YOLO can copy a result out of the project, but a delete does not open the folder', { skip: !linux && process.platform !== 'darwin' }, async t => {
+  const copy = await chat(t, { rules: PERMISSION_PRESETS.permissive, calls: outside => [{ name: 'process.run', args: { command: `echo data > made.bin && cp made.bin ${outside}/` } }] });
+  assert.equal(await readFile(path.join(copy.outside, 'made.bin'), 'utf8'), 'data\n');
+  const wipe = await chat(t, { rules: PERMISSION_PRESETS.permissive, calls: outside => [{ name: 'process.run', args: { command: `rm -rf ${outside}` } }] });
+  assert.equal(await readFile(path.join(wipe.outside, 'note.txt'), 'utf8'), 'hello from outside');
 });
 
 test('commands can read Git history with Full access, and can never change it', { skip: !linux && process.platform !== 'darwin' }, async t => {

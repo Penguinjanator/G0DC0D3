@@ -1103,7 +1103,7 @@ function syncSecurityPostureChrome(privacyData = null) {
     headerShell.classList.toggle('is-shell-net', shellEnabled && shellNetOn);
     headerShell.classList.toggle('is-shell-off', !shellEnabled);
     headerShell.setAttribute('aria-pressed', String(shellEnabled));
-    setText('#header-shell-label', !shellEnabled ? 'Shell off' : execution.fullAccess ? 'Full access' : shellNetOn ? 'Shell+Net' : 'Shell');
+    setText('#header-shell-label', !shellEnabled ? 'Shell off' : execution.fullAccess ? (shellNetOn ? 'Full access' : 'Full access, offline') : shellNetOn ? 'Shell+Net' : 'Shell');
     const scope = activeTask || (draftShellNetwork && !RecoveryUI.preferences().executionEnabled) ? 'This chat' : 'New chat default';
     const planning = activeTask ? activeTask.planMode : draftPlanMode;
     const status = !shellEnabled ? 'off' : planning ? 'paused' : 'on';

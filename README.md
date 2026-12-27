@@ -131,7 +131,7 @@ A few actions are refused in every mode: `sudo`, wiping a disk or home folder, f
 
 **Know the risk.** A file or website can hide instructions that a model follows. Uncensored (abliterated) and small models are more likely to follow them. With Full access, anything in the project or an opened folder could be changed, deleted or sent out. Overseer can catch some of these, not all. YOLO checks nothing. Keep secrets out of projects you use it on.
 
-Turning off Full access or switching the chat to Review or Balanced closes automatically opened folders immediately. Folders you shared yourself stay open. Shell inputs open read-only. Redirecting output with `>` or `>>` requests write access to the destination folder. Use file tools or share the folder explicitly for other writes.
+Turning off Full access or switching the chat to Review or Balanced closes automatically opened folders immediately. Folders you shared yourself stay open. A command opens the folders it reads as read-only. It gets write access where it puts something: the destination of `cp`, `mv`, `mkdir`, `tar`, an output option or `>`, or a folder it works in after `cd`. Deleting never opens a folder by itself.
 
 Use **Shift+Tab** to switch modes. **Autonomous**, under More modes, keeps Balanced approvals and lets Overseer screen external browser actions and integrations. If no reviewer is available, you decide. Balanced and Autonomous can screen `npm ci --ignore-scripts` and `npm install --ignore-scripts`. Other installs ask first. The offline shortcut excludes live folders, extra directory grants and provider connections. Only use it with projects you trust.
 
