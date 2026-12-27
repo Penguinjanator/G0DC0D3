@@ -2169,12 +2169,18 @@ function formatDeltaBadge(pct) {
   return `<span class="wd-delta ${cls}">${sign}${v.toFixed(1)}%</span>`;
 }
 
+// The user's own day, not the UTC one, which changes in the middle of an American evening.
+function localIsoDay(daysAgo = 0) {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
+  return { d, iso: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` };
+}
+
 function computeHabitStreak(days) {
   const set = new Set(Array.isArray(days) ? days : []);
   let streak = 0;
-  const d = new Date();
   for (let i = 0; i < 60; i++) {
-    const iso = new Date(d.getTime() - i * 86400000).toISOString().slice(0, 10);
+    const { iso } = localIsoDay(i);
     if (set.has(iso)) streak += 1;
     else if (i > 0) break;
   }
@@ -2184,10 +2190,9 @@ function computeHabitStreak(days) {
 function last7DayItems() {
   const letters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   const out = [];
-  const now = new Date();
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(now.getTime() - i * 86400000);
-    out.push({ iso: d.toISOString().slice(0, 10), letter: letters[d.getDay()], isToday: i === 0 });
+    const { d, iso } = localIsoDay(i);
+    out.push({ iso, letter: letters[d.getDay()], isToday: i === 0 });
   }
   return out;
 }

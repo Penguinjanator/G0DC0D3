@@ -1,4 +1,5 @@
 import { APP_VERSION } from './version.mjs';
+import { todayLine } from './local-date.mjs';
 import { randomUUID } from 'node:crypto';
 import { planWidgetRequest, parseDurationSeconds, parseWidgetNumber, WIDGET_CAPABILITY_INSTRUCTIONS } from './widget-contract.mjs';
 import {
@@ -823,9 +824,9 @@ export async function generateHomeWidget(providers, body, outboundOpts = {}) {
   if (!candidates.length) {
     return { status: 'ready', widget: finalize(heuristic), model: 'local-fallback', fallback: true };
   }
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const today = todayLine();
   const systemPrompt = [
-    `Configure one ${plan.kind} widget. Today is ${todayIso}. Preserve the validated fields in the request.`,
+    `Configure one ${plan.kind} widget. Today is ${today}. Preserve the validated fields in the request.`,
     `Return only JSON: {"status":"ready","title":"2–3 words","kind":"${plan.kind}","icon":"one glyph","value":"short display","sub":"short hint","config":{...}}`,
     `Config: ${WIDGET_CONFIG_HINTS[plan.kind]}`,
     WIDGET_CAPABILITY_INSTRUCTIONS,

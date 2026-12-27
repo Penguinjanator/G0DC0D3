@@ -19,6 +19,11 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 - Send pictures to local vision models such as Qwen-VL, LLaVA and Gemma. Before, the model was told a picture was attached but never got it. Models that cannot see are now told so.
 - Read, search and edit the "Unicode text" files that Windows programs export.
 - Tell the model how to open PDFs, spreadsheets, Word files and archives instead of only refusing.
+- Show the model its own long replies in full, so that a follow-up such as "make paragraph 20 funnier" works. Before, the middle of any reply over about 4,000 characters was cut out.
+- Read large files without a hidden gap. The middle of a long read was cut out, and the next page started after it.
+- Use your own date, weekday and time zone, for the model, its commands and the habit widget. They used UTC, which is already tomorrow on an American evening.
+- Fit about three times as many files in one file list by leaving out fingerprints the model never uses.
+- Tell the model when a command was stopped halfway, and that `~` in a command is not your home folder.
 - Stop telling the model that its own edits are news. It read its files again instead of continuing, or told you that you had changed them. Only changes made by commands or by you are listed now.
 - Show dates in the commit list the model reads, so it no longer guesses when a version came out.
 - Let the model see the branch, tags and new files, and compare a branch with another one. Commands still cannot open `.git`, and the model is now told why Git fails there.

@@ -286,6 +286,31 @@ export function formatTranscript({ task, events = [], operations = [], diffStat 
   return redactDiagnostics(lines.join('\n'));
 }
 
+function shorterPage(page, limit) {
+  const text = page.content, start = page.offset;
+  const room = limit - JSON.stringify({ ...page, content: '', nextOffset: start + text.length, truncated: true }).length;
+  let low = 0, high = text.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (JSON.stringify(text.slice(0, middle)).length - 2 <= room) low = middle; else high = middle - 1;
+  }
+  const lineEnd = text.lastIndexOf('\n', low - 1) + 1;
+  let end = lineEnd > low / 2 ? lineEnd : low;
+  if (/[\uD800-\uDBFF]/.test(text[end - 1] || '')) end -= 1;
+  const content = text.slice(0, end), wholeLines = content.split('\n').length - 1;
+  return {
+    ...page, content, nextOffset: start + end, truncated: true,
+    ...(Number.isInteger(page.startLine) ? { endLine: page.startLine + Math.max(0, content.endsWith('\n') ? wholeLines - 1 : wholeLines) } : {}),
+  };
+}
+
+// The model is told to leave expectedHash out, so 64 characters for every file only crowd out other files.
+const LISTS = { 'repo.list': 'files', 'repo.glob': 'files', 'repo.search': 'matches' };
+function withoutHashes(name, result) {
+  const key = LISTS[name];
+  return key && Array.isArray(result?.[key]) ? { ...result, [key]: result[key].map(({ sha256: _hash, ...item }) => item) } : result;
+}
+
 export function compactToolResultObject(toolName, result, charLimit = TOOL_RESULT_CHAR_LIMIT) {
   const limit = Number.isInteger(charLimit) && charLimit > 0 ? charLimit : TOOL_RESULT_CHAR_LIMIT;
   const raw = JSON.stringify(result);
@@ -310,15 +335,17 @@ export function compactToolResultObject(toolName, result, charLimit = TOOL_RESUL
     }
     if (JSON.stringify(clone).length <= limit) return clone;
   }
-  // Structured truncation for web.fetch, repo.read, process.run, browser.eval, git.diff, etc.
+  // A page of a longer text keeps one continuous piece from its start, and says where the next one begins.
+  // Cutting out the middle hid part of the file for good: the next page starts after the gap.
+  if (typeof clone.content === 'string' && Number.isInteger(clone.offset)) return shorterPage(clone, limit);
+  // Structured truncation for process.run, browser.eval, git.diff, etc.
   const strCap = Math.max(3200, Math.floor(limit * 0.65));
   const headCap = Math.floor(strCap * 0.8);
   const tailCap = Math.max(400, strCap - headCap - 40);
   for (const key of ['content', 'stdout', 'stderr', 'text', 'result', 'diff', 'log']) {
     if (typeof clone[key] === 'string' && clone[key].length > strCap) {
-      clone[key] = clone[key].slice(0, headCap) + `\n[…truncated ${clone[key].length} chars…]\n` + clone[key].slice(-tailCap);
+      clone[key] = clone[key].slice(0, headCap) + `\n[…${clone[key].length - headCap - tailCap} chars left out here…]\n` + clone[key].slice(-tailCap);
       clone.truncated = true;
-      if (key === 'content' && clone.nextOffset !== undefined) clone.compacted = true;
     }
   }
   if (Array.isArray(clone.elements) && clone.elements.length > 30) {
@@ -403,7 +430,23 @@ function compactToolCallsForHistory(calls, maxArgStr = 1024) {
   });
 }
 
-export function compactEvent(event, tier) {
+// Follow-ups such as "make paragraph 20 funnier" need the model's own reply in full. Only replies
+// that would take more than a fifth of the model's room are shortened, and remarks next to tool calls.
+// Counted in bytes, because an event over 36 KiB is left out completely.
+const REPLY_BYTES = 4096;
+export const replyByteLimit = (provider, room = Infinity) => Math.min(30 * 1024, Math.max(REPLY_BYTES, Math.floor(Math.min(room, resolveContextByteLimit(provider)) / 5)));
+
+function shorterReply(text, limit) {
+  const bytes = Buffer.byteLength(JSON.stringify(text));
+  if (bytes <= limit) return text;
+  for (let share = limit / bytes; ; share *= 0.9) {
+    const head = Math.floor(text.length * share * 0.65), tail = Math.floor(text.length * share * 0.3);
+    const short = `${text.slice(0, head)}\n[…${text.length - head - tail} chars left out here…]\n${text.slice(text.length - tail)}`.toWellFormed();
+    if (Buffer.byteLength(JSON.stringify(short)) <= limit || head < 200) return short;
+  }
+}
+
+export function compactEvent(event, tier, replyBytes = REPLY_BYTES) {
   if (!event.data || typeof event.data !== 'object') return event;
   // Never leak private/synthetic reasoning or partialThinking blocks into portable model context.
   event = scrubPortableEvent(event);
@@ -476,18 +519,19 @@ export function compactEvent(event, tier) {
       }
     } else {
       const tierLimit = tier === 0 ? Math.max(TOOL_RESULT_CHAR_LIMIT, 28 * 1024) : TOOL_RESULT_CHAR_LIMIT;
-      const compacted = compactToolResultObject(event.data.name, result, tierLimit);
+      const shown = withoutHashes(event.data.name, result);
+      const compacted = compactToolResultObject(event.data.name, shown, tierLimit);
       if (compacted !== null) {
         return { ...event, data: { ...event.data, result: compacted, _compacted: 'tier0' } };
       }
+      if (shown !== result) return { ...event, data: { ...event.data, result: shown } };
     }
   }
   // Tier 0: truncate large model response text
   if (tier >= 0 && event.type === 'model.response' && event.data.response?.text) {
-    const text = event.data.response.text;
-    if (text.length > 4096) {
-      return { ...event, data: { ...event.data, response: { ...event.data.response, text: text.slice(0, 1536) + '\n[…truncated ' + text.length + ' chars…]\n' + text.slice(-512) }, _compacted: 'tier0' } };
-    }
+    const { text, type } = event.data.response;
+    const short = type !== 'tool' ? shorterReply(text, replyBytes) : text.length > REPLY_BYTES ? shorterReply(text, REPLY_BYTES / 2) : text;
+    if (short !== text) return { ...event, data: { ...event.data, response: { ...event.data.response, text: short }, _compacted: 'tier0' } };
   }
   return event;
 }
@@ -862,10 +906,11 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     }
   }
   const included = new Set();
+  const replyBytes = replyByteLimit(provider, byteLimit);
   // O(N) incremental byte accounting instead of O(N^2) full-context JSON.stringify per event/file
   let approxBytes = size(context);
   const addEvent = (event, tier) => {
-    const compacted = compactEvent(event, tier);
+    const compacted = compactEvent(event, tier, replyBytes);
     const delta = size(compacted) + 1;
     if (approxBytes + delta > byteLimit - 2048) return;
     context.history.unshift(compacted);
@@ -971,7 +1016,7 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
       && event.data.response.calls.some(c => c?.id && includedToolCallIds.has(c.id));
     const tier = (nativePrefixStable || isParentOfIncludedTools) ? 0 : (idx < recentCutoff ? 1 : 0);
     if (tier >= 1 && event.type === 'tool.completed') maskedToolCount += 1;
-    let compacted = compactEvent(event, tier);
+    let compacted = compactEvent(event, tier, replyBytes);
     let evBytes = size(compacted);
     if (evBytes > 36 * 1024 && isParentOfIncludedTools) {
       compacted = {

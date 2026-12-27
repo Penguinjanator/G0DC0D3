@@ -1,3 +1,4 @@
+import { localDate } from './local-date.mjs';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { allowsMemoryContext, allowsTaskLearning } from './privacy.mjs';
@@ -154,7 +155,7 @@ function defaultTwinState() {
     maxAutopilotTurns: 3,
     allowWrites: false,
     turnsUsedToday: 0,
-    turnsUsedDate: new Date().toISOString().slice(0, 10),
+    turnsUsedDate: localDate(),
     lastSynthesizedAt: null,
     profile: {
       sampleCount: 0,
@@ -281,7 +282,7 @@ export class OverseerTwinManager {
   }
 
   _rolloverDailyCounter() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDate();
     if (this.state.turnsUsedDate !== today) {
       this.state.turnsUsedDate = today;
       this.state.turnsUsedToday = 0;
