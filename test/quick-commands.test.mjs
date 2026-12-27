@@ -72,6 +72,9 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   await openCommands();
   await waitFor(() => read(options), 'reopened command list');
   await clickStable('[data-commands-tab="slash"]');
+  await clickStable('[data-quick-cmd-cat="chat"]');
+  assert.ok(await read("document.querySelector('#commands-popover [data-quick-cmd-cat=chat][aria-selected=true]')?.checkVisibility()"), 'chat filter keeps the picker open');
+  await clickStable('[data-quick-cmd-cat="all"]');
   await pool.act(id, { action: 'type', selector: '#commands-popover-search', text: '/plan' });
   await clickStable('[data-quick-slash-cmd="/plan"]');
   const draft = "document.querySelector('#composer-input').value";
@@ -84,6 +87,9 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   await waitFor(async () => (await read(draft)) === '/rename Keep this draft', 'command takes arguments without sending');
   await openCommands();
   await clickStable('[data-commands-tab="bang"]');
+  await clickStable('[data-quick-cmd-cat="mine"]');
+  assert.ok(await read("document.querySelector('#commands-popover [data-quick-cmd-cat=mine][aria-selected=true]')?.checkVisibility()"), 'mine filter keeps the picker open');
+  await clickStable('[data-quick-cmd-cat="all"]');
   const first = '#commands-popover-list [data-quick-cmd-tag]:first-child';
   const tag = await read("document.querySelector('" + first + "').dataset.quickCmdTag");
   await clickStable(first);

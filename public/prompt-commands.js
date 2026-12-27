@@ -468,7 +468,8 @@ $('#commands-popover-manage')?.addEventListener('click', () => {
 document.addEventListener('click', (event) => {
   const pop = $('#commands-popover');
   if (!pop || pop.classList.contains('hidden')) return;
-  if (!pop.contains(event.target) && !$('#composer-commands')?.contains(event.target)) {
+  // Filtering replaces the clicked category before this event reaches document.
+  if (!event.composedPath().includes(pop) && !$('#composer-commands')?.contains(event.target)) {
     closeQuickCommandsPopover();
   }
 });
