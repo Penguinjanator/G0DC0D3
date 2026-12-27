@@ -10,10 +10,10 @@ import { StringDecoder } from 'node:string_decoder';
 import { RUNNER_LIMITS, withTaskProcess, validateExecution, isSandboxSupportedPlatform, redactCredentialOutput } from './runner.mjs';
 import { executionNetworkPolicy } from './execution-network.mjs';
 
-const MAX_DAEMONS_PER_TASK = 4;
-const MAX_LOG_CHARS = 32768;
-const MAX_DAEMON_TTL_MS = 15 * 60 * 1000;
-const MAX_RETAINED_EXITED = 8;
+export const MAX_DAEMONS_PER_TASK = 12;
+export const MAX_LOG_CHARS = 131072;
+const MAX_DAEMON_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_RETAINED_EXITED = 24;
 
 /** @param {string} code @param {string} message */
 function fault(code, message) {
@@ -88,7 +88,7 @@ export class ProcessDaemonPool {
         throw fault('ISOLATION_UNAVAILABLE', 'Sandboxed background daemons require macOS Seatbelt, Linux bubblewrap or Windows AppContainer.');
       }
       if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > RUNNER_LIMITS.maxCommandChars) {
-        throw fault('INVALID_TOOL', 'Command must be nonempty and at most 16000 characters.');
+        throw fault('INVALID_TOOL', `Command must be nonempty and at most ${RUNNER_LIMITS.maxCommandChars} characters.`);
       }
       if (signal?.aborted) throw fault('EXECUTION_CANCELLED', 'Background process cancelled before dispatch.');
       const taskId = String(task.id || 'default');

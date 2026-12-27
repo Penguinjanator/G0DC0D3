@@ -7,7 +7,7 @@ import http from 'node:http';
 import { runCommand, sandboxProfile, isSandboxSupportedPlatform } from '../src/runner.mjs';
 import { callMcpServerTool, probeMcpServer } from '../src/mcp-registry.mjs';
 import { taskTools } from '../src/broker.mjs';
-import { ProcessDaemonPool } from '../src/process-daemons.mjs';
+import { ProcessDaemonPool, MAX_DAEMONS_PER_TASK } from '../src/process-daemons.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { waitFor } from './helpers/wait-for.mjs';
 
@@ -167,10 +167,10 @@ test('concurrent background starts reserve slots and remain visible to task clea
   const pool = new ProcessDaemonPool();
   t.after(() => pool.closeAll());
   const start = () => pool.start(task, { command: 'node -e "setTimeout(() => {}, 30000)"', waitMs: 150 });
-  const started = Promise.all(Array.from({ length: 4 }, start));
+  const started = Promise.all(Array.from({ length: MAX_DAEMONS_PER_TASK }, start));
   await assert.rejects(start(), { code: 'DAEMON_LIMIT' });
   const [jobs] = await Promise.all([started, pool.stopAllForTask(task.id)]);
-  assert.equal(jobs.length, 4);
+  assert.equal(jobs.length, MAX_DAEMONS_PER_TASK);
   assert.ok(jobs.every(job => job.networkMode === 'offline'));
   assert.deepEqual(pool.logs(task.id).processes, []);
   for (const job of jobs) assert.throws(() => process.kill(job.pid, 0), { code: 'ESRCH' });

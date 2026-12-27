@@ -451,8 +451,8 @@ function streamIdleTimeoutsForProvider(provider, turnTimeoutMs = null) {
     const cap = configured > 0 ? Math.min(configured, 600000) : 300000;
     return { firstChunkMs: Math.max(180000, cap), idleMs: Math.max(120000, Math.min(cap, 300000)) };
   }
-  const firstChunkMs = configured >= 180000 ? Math.min(configured, 180000) : 90000;
-  const idleMs = configured >= 120000 ? Math.min(configured, 120000) : 60000;
+  const firstChunkMs = configured >= 300000 ? Math.min(configured, 300000) : 180000;
+  const idleMs = configured >= 180000 ? Math.min(configured, 180000) : 120000;
   return { firstChunkMs, idleMs };
 }
 
@@ -495,7 +495,7 @@ async function* iterateWithIdleTimeout(body, { idleMs = 60000, firstChunkMs = 90
   }
 }
 
-async function readBoundedTextResponse(response, maxBytes = 8 * 1024 * 1024, label = 'Provider response') {
+async function readBoundedTextResponse(response, maxBytes = 32 * 1024 * 1024, label = 'Provider response') {
   if (!response?.body || typeof response.body[Symbol.asyncIterator] !== 'function') {
     if (typeof response?.text === 'function') {
       const txt = await response.text();
@@ -1420,7 +1420,7 @@ export class HttpProvider {
       const toolAccum = new Map();
       const rawToolIdxToSlot = new Map();
       const decoder = new TextDecoder();
-      const MAX_STREAM_THINKING = 65536;
+      const MAX_STREAM_THINKING = 262144;
       const scrubKey = s => (key && typeof s === 'string' ? s.split(key).join('[redacted credential]') : s);
       const emitThink = (chunk) => {
         const cleanR = scrubKey(chunk);

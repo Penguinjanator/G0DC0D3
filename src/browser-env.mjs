@@ -65,9 +65,9 @@ const CHROMIUM_CANDIDATES = process.platform === 'win32'
       '/usr/local/bin/chromium',
     ];
 
-const IDLE_TTL_MS = 3 * 60 * 1000;
-const MAX_CONSOLE_LOG = 40;
-const MAX_EVAL_CHARS = 16000;
+const IDLE_TTL_MS = 15 * 60 * 1000;
+const MAX_CONSOLE_LOG = 200;
+const MAX_EVAL_CHARS = 65536;
 const FRAME_EMIT_INTERVAL_MS = 95;
 
 // Track every Chromium child PID spawned by this Node process so an unexpected exit
@@ -812,7 +812,7 @@ export class CdpSession {
     if (this.consoleLogs.length > MAX_CONSOLE_LOG) this.consoleLogs.shift();
   }
 
-  send(method, params = {}, timeoutMs = 15000, sessionId = null) {
+  send(method, params = {}, timeoutMs = 30000, sessionId = null) {
     if (this.closed || this.disconnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return Promise.reject(fault('BROWSER_CLOSED', 'Contained browser session is closed.'));
     }
@@ -839,7 +839,7 @@ export class CdpSession {
     if (clamped > 0) await new Promise(r => setTimeout(r, clamped));
   }
 
-  async waitForLoad(timeoutMs = 15000) {
+  async waitForLoad(timeoutMs = 30000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline && !this.closed && !this.disconnected) {
       try {
@@ -892,8 +892,8 @@ export class CdpSession {
   }
 
   /** @param {{maxChars?: number, ref?: string, selector?: string}} [options] */
-  async snapshot({ maxChars = 8000, ref, selector } = {}) {
-    const limit = Math.max(500, Math.min(24000, Number(maxChars) || 8000));
+  async snapshot({ maxChars = 12000, ref, selector } = {}) {
+    const limit = Math.max(500, Math.min(65536, Number(maxChars) || 12000));
     const snapshotArgs = JSON.stringify({ maxChars: limit, namespace: this.refNamespace, sequence: ++this.snapshotSequence, ref, selector });
     let evaluated;
     try {
@@ -1426,7 +1426,7 @@ export class BrowserPool {
       this.sessions.delete(taskId);
       await existing.close().catch(() => {});
     }
-    const MAX_SESSIONS = 4;
+    const MAX_SESSIONS = 8;
     if (this.sessions.size >= MAX_SESSIONS) {
       let victimId = null;
       let oldestAt = Infinity;

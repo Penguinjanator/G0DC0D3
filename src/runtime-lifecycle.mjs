@@ -23,7 +23,7 @@ import { PERMISSION_PRESETS } from './permissions.mjs';
 import { COMPACTION_KEEP_TAIL_EVENTS, computeCompactionWatermark, distillSemanticSummary, extractDeterministicHighlights, mergeAnchoredSemantic } from './compaction.mjs';
 import { defaultPolicy, normalizeEffort, formatTranscript } from './context-builder.mjs';
 import { checkProviderPrivacyAllowed } from './privacy.mjs';
-import { active, terminal, reconcileTodosForStatus, fault, taskSnapshot, validateAttachments, assertClipSupport, messageCharLimit, validateMessage, checkMessageLimit, withFollowups, copyWorkspaceSafely } from './runtime-helpers.mjs';
+import { active, terminal, reconcileTodosForStatus, fault, taskSnapshot, validateAttachments, assertClipSupport, messageCharLimit, validateMessage, checkMessageLimit, withFollowups, copyWorkspaceSafely, MAX_SIDECARS_PER_TASK } from './runtime-helpers.mjs';
 
 function attachmentsDigest(attachments) {
   if (!Array.isArray(attachments) || !attachments.length) return '';
@@ -660,8 +660,8 @@ export class RuntimeLifecycleMixin {
       if (task.status === 'cancelled' || (isRunning && terminal.has(task.status))) {
         throw fault('TASK_TERMINAL', 'This task cannot receive parallel instructions.');
       }
-      if ((this._sidecars.get(id)?.size || 0) >= 3) {
-        throw fault('SIDECAR_LIMIT', 'Up to 3 parallel sidecars can run concurrently per task. Wait for one to finish.');
+      if ((this._sidecars.get(id)?.size || 0) >= MAX_SIDECARS_PER_TASK) {
+        throw fault('SIDECAR_LIMIT', `Up to ${MAX_SIDECARS_PER_TASK} parallel sidecars can run concurrently per task. Wait for one to finish.`);
       }
       const checked = await runLifecycleHooks('UserPromptSubmit', task, '', {}, { prompt: message });
       if (checked.blocked) throw fault('HOOK_BLOCKED', `A hook stopped this message: ${checked.reason || 'no reason given'}`);
