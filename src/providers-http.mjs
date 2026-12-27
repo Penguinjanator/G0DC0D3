@@ -1141,7 +1141,7 @@ export class HttpProvider {
   }
   catalogChoice({ id, label, model, limit, supportsReasoning = false, supportsFunctionCalling = false, modelMetadata }) {
     limit = Math.min(limit, this.explicitOutputCeiling ?? limit);
-    const reasoningFloor = supportsReasoning ? Math.max(this.maxOutputTokens, 16384) : this.maxOutputTokens;
+    const reasoningFloor = supportsReasoning ? Math.max(this.maxOutputTokens, this.maxOutputTokens >= 16000 ? 32768 : 16384) : this.maxOutputTokens;
     const initialTokens = Math.min(limit, reasoningFloor);
     const choice = { id, label, model, maxOutputTokens: initialTokens, maxOutputTokensCeiling: limit,
       supportsReasoning: Boolean(supportsReasoning),
@@ -1176,7 +1176,7 @@ export class HttpProvider {
     const reasoningCap = opts.requestProfile?.reasoningCap;
     const effortCeiling = choice.maxOutputTokensCeiling
       ? (effort === 'max'
-          ? Math.min(choice.maxOutputTokensCeiling, Math.max(choice.maxOutputTokens, 65536))
+          ? Math.min(choice.maxOutputTokensCeiling, Math.max(choice.maxOutputTokens, 131072))
           : effort === 'high'
             ? Math.min(choice.maxOutputTokensCeiling, Math.max(choice.maxOutputTokens, 32768))
             : choice.maxOutputTokens)
@@ -1528,7 +1528,16 @@ export class HttpProvider {
       }
       const assembledCalls = [...toolAccum.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
       if (assembledCalls.length && (!sFinish || sFinish === 'length')) {
-        return { type: 'error', code: sFinish === 'length' ? (isVenice ? 'VENICE_OUTPUT_LIMIT' : 'output_limit') : 'provider_incomplete', httpStatus: res.status, retryable: true, message: 'Streaming tool call ended before completion; no tool calls were executed.', ...(sThinking ? { thinking: sThinking } : {}) };
+        return {
+          type: 'error',
+          code: sFinish === 'length' ? (isVenice ? 'VENICE_OUTPUT_LIMIT' : 'output_limit') : 'provider_incomplete',
+          httpStatus: res.status,
+          retryable: true,
+          message: 'Streaming tool call ended before completion; no tool calls were executed.',
+          ...(sFinish === 'length' ? { truncatedToolCall: true } : {}),
+          ...(sFinish === 'length' && sThinking ? { exhaustedReasoning: true } : {}),
+          ...(sThinking ? { thinking: sThinking } : {}),
+        };
       }
       if (!sFinish && !sRefusal) {
         return { type: 'error', code: 'provider_incomplete', httpStatus: res.status, retryable: true, message: 'Streaming response ended before a finish reason arrived.', ...(sThinking ? { thinking: sThinking } : {}) };
@@ -1700,7 +1709,7 @@ export class HttpProvider {
     const generation=parametersFor(this,context.task?.generation);
     const taskEffortForTokens = String(context.task?.effort || 'medium').toLowerCase();
     const effortTokenFloor = this.maxOutputTokensCeiling
-      ? (taskEffortForTokens === 'max' ? Math.min(this.maxOutputTokensCeiling, 64000)
+      ? (taskEffortForTokens === 'max' ? Math.min(this.maxOutputTokensCeiling, 131072)
         : taskEffortForTokens === 'high' ? Math.min(this.maxOutputTokensCeiling, 32768) : 0)
       : 0;
     const targetOutputTokens = Math.max(profile.maxOutputTokens, effortTokenFloor);

@@ -288,37 +288,61 @@ export class RuntimeRecoveryMixin {
         const currentProfile = requestProfile(task, provider);
         const effortNow = normalizeEffort(task.effort);
         const effortFloor = limits?.max
-          ? (effortNow === 'max' ? Math.min(limits.max, 65536) : effortNow === 'high' ? Math.min(limits.max, 32768) : 0)
+          ? (effortNow === 'max' ? Math.min(limits.max, 131072) : effortNow === 'high' ? Math.min(limits.max, 32768) : 0)
           : 0;
         const currentMax = Math.max(currentProfile?.maxOutputTokens ?? limits?.initial ?? 0, effortFloor);
         const boostKey = `${task.contractVersion || 1}:${providerKey}`;
-        if (limits && currentMax > 0 && currentMax < limits.max && !task.routing?.veniceOutputBoosted?.[boostKey]) {
-          const nextProfile = { maxOutputTokens: Math.min(limits.max, Math.max(currentMax * 2, 32768)) };
+        const prevBoostedTo = Number(task.routing?.veniceOutputBoosted?.[boostKey] || 0);
+        if (limits && currentMax > 0 && currentMax < limits.max && prevBoostedTo < limits.max) {
+          const nextMax = Math.min(limits.max, Math.max(currentMax * 2, 65536));
+          const nextProfile = { ...(currentProfile || {}), maxOutputTokens: nextMax };
           return this.store.updateTask(id, current => {
             current.routing ||= {};
             current.routing.requestProfiles ||= {};
             current.routing.requestProfiles[providerKey] = nextProfile;
             current.routing.veniceOutputBoosted ||= {};
-            current.routing.veniceOutputBoosted[boostKey] = true;
+            current.routing.veniceOutputBoosted[boostKey] = nextMax;
+            if (incident.truncatedToolCall) {
+              current.routing.overseerGuidance = 'Your previous streaming tool call hit the output token limit before finishing and was not executed. Keep reasoning concise and split large file writes into smaller incremental repo.patch edits.';
+            }
             current.lastIncident = incident;
             current.recoveries += 1;
             current.status = 'recovering';
             return current;
-          }, 'routing.profile_changed', { providerId: task.providerId, diagnosis: 'output_limit', before: currentProfile, requestProfile: nextProfile, reason: 'Venice reached output limit before visible text; retrying with higher token ceiling.' });
+          }, 'routing.profile_changed', { providerId: task.providerId, diagnosis: 'output_limit', before: currentProfile, requestProfile: nextProfile, reason: incident.truncatedToolCall ? `Streaming tool call hit output limit; retrying with ${nextMax} max output tokens.` : 'Venice reached output limit before visible text; retrying with higher token ceiling.' });
         }
-        // If already at ceiling on high/max effort and reasoning exhausted the entire output budget, step down reasoning effort on the same model before failing over.
-        if (incident.exhaustedReasoning && ['high', 'max'].includes(effortNow) && currentProfile?.reasoningCap !== 'low') {
-          const nextCap = currentProfile?.reasoningCap === 'medium' ? 'low' : 'medium';
-          const nextProfile = { ...(currentProfile || { maxOutputTokens: Math.max(currentMax || 16384, limits?.max || 16384) }), reasoningCap: nextCap };
+        // If already at ceiling and reasoning or a huge streaming tool call exhausted the output budget,
+        // step down reasoning effort on the same model (and coach smaller incremental edits) before failing over or pausing.
+        const canStepReasoning = (incident.exhaustedReasoning || incident.truncatedToolCall)
+          && (['high', 'max'].includes(effortNow) || incident.truncatedToolCall)
+          && currentProfile?.reasoningCap !== 'low';
+        if (canStepReasoning) {
+          const nextCap = (effortNow === 'medium' || effortNow === 'fast' || currentProfile?.reasoningCap === 'medium') ? 'low' : 'medium';
+          const nextProfile = { ...(currentProfile || { maxOutputTokens: Math.max(currentMax || 32768, limits?.max || 32768) }), reasoningCap: nextCap };
           return this.store.updateTask(id, current => {
             current.routing ||= {};
             current.routing.requestProfiles ||= {};
             current.routing.requestProfiles[providerKey] = nextProfile;
+            if (incident.truncatedToolCall) {
+              current.routing.overseerGuidance = 'Your previous streaming tool call was truncated at the output token ceiling and was not executed. Keep reasoning brief and split large file writes into smaller incremental repo.patch edits or chunked writes.';
+            }
             current.lastIncident = incident;
             current.recoveries += 1;
             current.status = 'recovering';
             return current;
-          }, 'routing.profile_changed', { providerId: task.providerId, diagnosis: 'output_limit', before: currentProfile, requestProfile: nextProfile, reason: `Internal reasoning exhausted output ceiling; retrying same model with ${nextCap} reasoning cap.` });
+          }, 'routing.profile_changed', { providerId: task.providerId, diagnosis: 'output_limit', before: currentProfile, requestProfile: nextProfile, reason: incident.truncatedToolCall ? `Streaming tool call exhausted output ceiling; retrying same model with ${nextCap} reasoning cap and chunked-edit guidance.` : `Internal reasoning exhausted output ceiling; retrying same model with ${nextCap} reasoning cap.` });
+        }
+        if (incident.truncatedToolCall && !task.routing?.truncatedToolCoached?.[boostKey]) {
+          return this.store.updateTask(id, current => {
+            current.routing ||= {};
+            current.routing.truncatedToolCoached ||= {};
+            current.routing.truncatedToolCoached[boostKey] = true;
+            current.routing.overseerGuidance = 'Your previous streaming tool call was cut off at the hard output token limit and was not executed. Do NOT emit a single giant write; break the change into smaller repo.patch hunks or multiple smaller calls.';
+            current.lastIncident = incident;
+            current.recoveries += 1;
+            current.status = 'recovering';
+            return current;
+          }, 'recovery.coached', { code: 'VENICE_OUTPUT_LIMIT', reason: 'Streaming tool call exceeded hard output ceiling; coaching smaller incremental edits.' });
         }
         const limitKey = `${task.contractVersion || 1}`;
         const exhaustedLimit = Array.isArray(task.routing?.outputLimitedProviders?.[limitKey]) ? [...task.routing.outputLimitedProviders[limitKey]] : [];
@@ -585,28 +609,31 @@ export class RuntimeRecoveryMixin {
       const effectiveProfileMax = profile
         ? Math.max(
             profile.maxOutputTokens,
-            effortNowAdaptive === 'max' ? Math.min(provider.capabilities.outputTokens.max, 64000)
+            effortNowAdaptive === 'max' ? Math.min(provider.capabilities.outputTokens.max, 131072)
               : effortNowAdaptive === 'high' ? Math.min(provider.capabilities.outputTokens.max, 32768) : 0
           )
         : 0;
-      if (diagnosis.category === 'output_limit' && incident.exhaustedReasoning && profile && profile.reasoningCap !== 'low'
+      if (diagnosis.category === 'output_limit' && (incident.exhaustedReasoning || incident.truncatedToolCall) && profile && profile.reasoningCap !== 'low'
         && !candidateEligibility(provider, this._requiredTools(task))) {
         const nextCap = (effortNowAdaptive === 'medium' || effortNowAdaptive === 'fast' || profile.reasoningCap === 'medium') ? 'low' : 'medium';
         const nextProfile = {
           ...profile,
-          maxOutputTokens: Math.min(Math.max(effectiveProfileMax * 2, 16384), provider.capabilities.outputTokens.max),
+          maxOutputTokens: Math.min(Math.max(effectiveProfileMax * 2, 32768), provider.capabilities.outputTokens.max),
           reasoningCap: nextCap,
         };
         return this.store.updateTask(id, current => {
           current.routing.requestProfiles ||= {}; current.routing.requestProfiles[providerKey] = nextProfile;
           current.routing.outputAdjustments ||= {}; current.routing.outputAdjustments[checkpointKey] = true;
+          if (incident.truncatedToolCall) {
+            current.routing.overseerGuidance = 'Your previous streaming tool call was truncated at the output token ceiling and was not executed. Keep reasoning brief and split large file writes into smaller incremental repo.patch edits or chunked writes.';
+          }
           current.strategy = failedStrategy;
           return current;
-        }, 'routing.profile_changed', { providerId: task.providerId, diagnosis: diagnosis.category, before: profile, requestProfile: nextProfile, reason: `Internal reasoning exhausted output budget; retrying with ${nextCap} reasoning cap and ${nextProfile.maxOutputTokens} max output tokens.` });
+        }, 'routing.profile_changed', { providerId: task.providerId, diagnosis: diagnosis.category, before: profile, requestProfile: nextProfile, reason: incident.truncatedToolCall ? `Streaming tool call exhausted output budget; retrying with ${nextCap} reasoning cap and ${nextProfile.maxOutputTokens} max output tokens.` : `Internal reasoning exhausted output budget; retrying with ${nextCap} reasoning cap and ${nextProfile.maxOutputTokens} max output tokens.` });
       }
       if (diagnosis.category === 'output_limit' && profile && !task.routing.outputAdjustments?.[checkpointKey]
         && effectiveProfileMax < provider.capabilities.outputTokens.max && !candidateEligibility(provider, this._requiredTools(task))) {
-        const nextProfile = { maxOutputTokens: Math.min(Math.max(effectiveProfileMax * 2, 32768), provider.capabilities.outputTokens.max) };
+        const nextProfile = { maxOutputTokens: Math.min(Math.max(effectiveProfileMax * 2, 65536), provider.capabilities.outputTokens.max) };
         return this.store.updateTask(id, current => {
           current.routing.requestProfiles ||= {}; current.routing.requestProfiles[providerKey] = nextProfile;
           current.routing.outputAdjustments ||= {}; current.routing.outputAdjustments[checkpointKey] = true;

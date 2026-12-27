@@ -98,7 +98,7 @@ function releaseReferenceSecret(secrets, secret) {
 
 function referenceProvider(profile, definition, key, secrets = null) {
   try {
-    const provider = new HttpProvider({ id: profile.id, label: `${definition.label} · ${profile.model}`, protocol: 'openai-chat', baseUrl: definition.endpoint, model: profile.model, credential: key, timeoutMs: 180000, maxOutputTokens: 16000, maxOutputTokensCeiling: 64000 });
+    const provider = new HttpProvider({ id: profile.id, label: `${definition.label} · ${profile.model}`, protocol: 'openai-chat', baseUrl: definition.endpoint, model: profile.model, credential: key, timeoutMs: 180000, maxOutputTokens: 32768, maxOutputTokensCeiling: 200000 });
     retainReferenceSecret(secrets, key);
     const close = provider.close.bind(provider);
     const wrapMethod = (methodName, { returnErrorOnClosed = true } = {}) => {

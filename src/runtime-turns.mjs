@@ -72,6 +72,7 @@ export function normalizeProviderErrorIncident(err, { durationMs, retryAt, kind 
     ...(Array.isArray(err?.attemptHistory) ? { attemptHistory: err.attemptHistory } : {}),
     ...(err?.usage ? { usage: err.usage } : {}),
     ...(err?.exhaustedReasoning ? { exhaustedReasoning: true } : {}),
+    ...(err?.truncatedToolCall ? { truncatedToolCall: true } : {}),
     ...(code === 'TOOL_BATCH_LIMIT' && Number.isSafeInteger(err?.receivedCalls) ? { receivedCalls: err.receivedCalls, maxCalls: err.maxCalls } : {}),
     ...(Number.isFinite(durationMs) ? { durationMs } : {}),
     ...(retryAt !== undefined ? { retryAt } : {}),
