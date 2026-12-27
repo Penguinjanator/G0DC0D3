@@ -282,3 +282,34 @@ test('a new change in the same hunk must start unreviewed', async t => {
     assert.equal(calls, 4);
   }
 });
+
+test('conversation chats without configured checks or project copies suppress the manual review banner', async t => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-quiet-review-')));
+  let calls = 0;
+  const provider = {
+    id: 'demo', model: 'Hermes-4-405B', label: 'Demo', kind: 'http', available: true,
+    baseUrl: 'https://example.invalid/v1', capabilities: { tools: true, nativeTools: true },
+    async turn() {
+      if (++calls === 1) {
+        return { type: 'tool', calls: [{ id: 'w1', name: 'repo.write', args: { path: 'notes.md', content: '# Draft\n' } }], finish: 'continue' };
+      }
+      return { type: 'message', text: 'Saved notes.md.', finish: 'done' };
+    },
+  };
+  const app = await createApp({ dataDir: path.join(dir, 'data'), providers: new Map([[provider.id, provider]]),
+    auth: false, startScheduler: false, cliDiscovery: { home: dir, environment: { PATH: '' } } });
+  const pool = new BrowserPool(), id = 'quiet-review';
+  t.after(async () => {
+    await pool.closeAll();
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await openConclaveFixture(app, pool, id, await app.listen(0));
+  const wait = (expression, label) => waitForBrowserState(pool, id, expression, label, process.platform === 'win32' ? 45000 : 20000);
+  const read = async expression => (await pool.evaluate(id, { expression })).result;
+  const type = (selector, text, submit = false) => pool.act(id, { action: 'type', selector, text, clear: true, submit }, { privacy: { localOnly: false } });
+  await type('#composer-input', 'Create notes.md', true);
+  await wait("selectedData?.task?.status === 'waiting_input' && selectedData?.diff?.length === 1 && !refreshing", 'conversation turn completed with file diff');
+  assert.equal(await read("Boolean($('.result-summary'))"), 'false');
+  assert.equal(await read("taskStatusLabel(selectedData.task)"), 'Replied');
+});

@@ -1440,7 +1440,7 @@ function renderSelected(data, force = false, opts = {}) {
       });
     } else if (ACTIVE.has(previous.status) && (task.status === 'completed' || needsOwnerReview(task))) {
       window.G0DAlerts?.notifyEvent('completed', {
-        title: needsOwnerReview(task) ? 'Ready for review' : 'Task finished',
+        title: needsOwnerReview(task) && hasManualReviewSurface(task) ? 'Ready for review' : 'Task finished',
         body: task.title || 'Conversation',
         taskId: task.id,
         dedupeKey: `completed:${task.id}:${task.version ?? ''}`,
