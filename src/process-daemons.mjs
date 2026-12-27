@@ -13,7 +13,7 @@ import { executionNetworkPolicy } from './execution-network.mjs';
 export const MAX_DAEMONS_PER_TASK = 12;
 export const MAX_LOG_CHARS = 131072;
 const MAX_DAEMON_TTL_MS = 2 * 60 * 60 * 1000;
-const MAX_RETAINED_EXITED = 24;
+export const MAX_RETAINED_EXITED = 24;
 
 /** @param {string} code @param {string} message */
 function fault(code, message) {

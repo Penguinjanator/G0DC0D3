@@ -81,7 +81,7 @@ test('Seatbelt ring-buffer keeps head+tail without SIGKILLing noisy commands and
   const chunks = [];
   const res = await runCommand(
     { workspace, execution: { enabled: true, timeoutMs: 10000 } },
-    { command: 'node -e "process.stdout.write(\'HEAD_MARKER\\n\' + \'x\'.repeat(90000) + \'\\nTAIL_MARKER\\n\')"' },
+    { command: 'node -e "process.stdout.write(\'HEAD_MARKER\\n\' + \'x\'.repeat(300000) + \'\\nTAIL_MARKER\\n\')"' },
     { onOutput: (stream, text) => chunks.push({ stream, text }) }
   );
   assert.equal(res.exitCode, 0, res.stderr);

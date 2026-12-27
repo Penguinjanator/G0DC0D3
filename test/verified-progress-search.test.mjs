@@ -193,5 +193,5 @@ test('build identity resolves normal, detached, shared loose and packed worktree
 });
 
 test('an oversized search response cannot become a successful partial result', async () => {
-  await assert.rejects(search(resultHtml + ' '.repeat(3 * 1024 * 1024)), { code: 'SEARCH_RESPONSE_TRUNCATED' });
+  await assert.rejects(search(resultHtml + ' '.repeat(9 * 1024 * 1024)), { code: 'SEARCH_RESPONSE_TRUNCATED' });
 });

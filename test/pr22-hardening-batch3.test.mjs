@@ -7,7 +7,7 @@ import { normalizeNorthStarInput, extractMetric, targetReached, isStrictlyBetter
 import { clampProfileToProvider } from '../src/hypertuner.mjs';
 import { buildContext } from '../src/context-builder.mjs';
 import { computeCompactionWatermark } from '../src/compaction.mjs';
-import { appendRing, evictExitedDaemons } from '../src/process-daemons.mjs';
+import { appendRing, evictExitedDaemons, MAX_RETAINED_EXITED } from '../src/process-daemons.mjs';
 
 test('1. NorthStar scoring aligns 256/257 regex limits, defaults exit_code to maximize, and gates nonzero exits explicitly', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'godmode-b3-ns-'));
@@ -126,13 +126,14 @@ test('5 & 6. Daemon logs preserve UTF-16 surrogate pairs on ring truncation and 
     assert.ok(!(code >= 0xDC00 && code <= 0xDFFF), 'no lone low surrogate allowed');
   }
 
-  // Failed daemon launches must evict down to the 8-record cap just like normal exits
+  // Failed daemon launches must evict down to MAX_RETAINED_EXITED just like normal exits
   const map = new Map();
-  for (let i = 0; i < 12; i++) {
+  const total = MAX_RETAINED_EXITED + 4;
+  for (let i = 0; i < total; i++) {
     map.set(`fail_${i}`, { processId: `fail_${i}`, running: false, startedAt: 1000 + i });
     evictExitedDaemons(map);
   }
-  assert.equal(map.size, 8, 'exited/failed daemon map must be capped at 8 records');
+  assert.equal(map.size, MAX_RETAINED_EXITED, `exited/failed daemon map must be capped at ${MAX_RETAINED_EXITED} records`);
   assert.equal(map.has('fail_0'), false);
-  assert.equal(map.has('fail_11'), true);
+  assert.equal(map.has(`fail_${total - 1}`), true);
 });

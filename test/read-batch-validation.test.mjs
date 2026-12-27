@@ -25,7 +25,7 @@ test('executeReadBatch isolates INVALID_TOOL schema errors to the bad call inste
   const broker = new Broker({ store });
 
   const results = await broker.executeReadBatch(task.id, [
-    { id: 'c1', name: 'repo.search', args: { path: 'hello.txt', query: 'a'.repeat(250), limit: 100 } },
+    { id: 'c1', name: 'repo.search', args: { path: 'hello.txt', query: 'a'.repeat(1050), limit: 100 } },
     { id: 'c2', name: 'repo.read', args: { path: 'hello.txt' } },
   ], { epoch: 1 });
 
