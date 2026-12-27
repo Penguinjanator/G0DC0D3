@@ -395,6 +395,8 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
   if (typeof nodeFile !== 'string' || !path.isAbsolute(nodeFile)) throw fault('ISOLATION_UNAVAILABLE', 'A canonical Node executable is required.');
   const validSshSock = typeof sshAuthSock === 'string' && path.isAbsolute(sshAuthSock) && !sshAuthSock.includes('\0') ? sshAuthSock : null;
   const ancestors = new Set(); for (const root of [...readRoots, nodeFile, ...runtimeFiles, ...(validSshSock ? [validSshSock] : [])]) { let part = path.dirname(root); while (part !== path.dirname(part)) { ancestors.add(part); part = path.dirname(part); } }
+  // /usr/share/zoneinfo resolves through the /var symlink, including in offline commands.
+  ancestors.add('/var');
   const baseWriteRoots = workspaceReadOnly ? [] : [workspace];
   const writeRoots = homeDir && tmpDir ? [...baseWriteRoots, ...extraReadWriteRoots, homeDir, tmpDir] : [...baseWriteRoots, ...extraReadWriteRoots, scratch];
   const rootsToProtect = [...new Set([workspace, ...(Array.isArray(protectedRootDirs) ? protectedRootDirs : []), ...extraReadWriteRoots].filter(Boolean))];
