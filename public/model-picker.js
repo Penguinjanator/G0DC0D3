@@ -14,60 +14,72 @@
   let acTokenRange = null;
 
   const SLASH_COMMANDS = [
-    { cmd: '/godmode', hint: 'Switch to GODMODƎ sovereign local chat interface' },
-    { cmd: '/godcode', hint: 'Switch to GODCODƎ autonomous coding & worktree workspace' },
-    { cmd: '/system', hint: 'Inspect & edit all system prompts and tool schemas' },
-    { cmd: '/prefill', hint: 'Open Prefills & Message Shaping (chat & reasoning prefills)' },
-    { cmd: '/models', hint: 'Model connections' },
-    { cmd: '/prompts', hint: 'Prompt library' },
-    { cmd: '/rewind', hint: 'Edit or rewind this conversation' },
-    { cmd: '/plan', hint: 'Switch to read-only Plan Mode' },
-    { cmd: '/build', hint: 'Switch to Build Mode (allow edits)' },
-    { cmd: '/effort', hint: 'Set thinking & planning effort (/effort fast | medium | high | max)' },
-    { cmd: '/fast', hint: 'Switch to Fast / Instant mode (skip todo planning)' },
-    { cmd: '/compact', hint: 'Compact context into fresh-eyes summary' },
-    { cmd: '/diff', hint: 'View workspace changes' },
-    { cmd: '/undo', hint: 'Rewind last git checkpoint (/undo [steps])' },
-    { cmd: '/rename', hint: 'Rename the current conversation (/rename New Title)' },
-    { cmd: '/fork', hint: 'Fork this conversation into a new task (/fork [title])' },
-    { cmd: '/export', hint: 'Copy Markdown transcript to clipboard' },
-    { cmd: '/migrate', hint: 'Import a workspace from Codex, Claude Code, Antigravity, Gemini CLI or Pi' },
-    { cmd: '/import', hint: 'Migrate chat history from Claude Code, Codex, Antigravity, Gemini or exports' },
-    { cmd: '/overwatch', hint: 'Configure Overseer Overwatch security sweeps (Off / Daily / Active)' },
-    { cmd: '/sweep', hint: 'Run an immediate Overseer Overwatch security sweep' },
-    { cmd: '/advise', hint: 'Overseer Advisor — review or generate prompt, /skill & framework upgrades' },
-    { cmd: '/remember', hint: 'Save a note to persistent memory (/remember <note>)' },
-    { cmd: '/memory', hint: 'Search or manage persistent memory (/memory [query])' },
-    { cmd: '/skill', hint: 'Save reusable skill (/skill save <name> <instructions>)' },
-    { cmd: '/save-skill', hint: 'Save current conversation as a reusable /skill' },
-    { cmd: '/privacy', hint: 'Open Privacy & ZDR Shield (zero telemetry & egress controls)' },
-    { cmd: '/loops', hint: 'Open Loops hub (Dreams, Schedules, North Star & Autopilot)' },
-    { cmd: '/schedules', hint: 'Open Scheduled Jobs & Cron Automations (/cron)' },
-    { cmd: '/northstar', hint: 'Launch a multi-hour North Star AutoResearch hill-climb (/climb)' },
-    { cmd: '/autopilot', hint: 'Put this conversation on time-boxed or milestone Autopilot (1h–12h · Overseer Twin)' },
-    { cmd: '/cron', hint: 'Manage recurring cron jobs & timers' },
-    { cmd: '/alerts', hint: 'Configure optional sounds & desktop notifications' },
-    { cmd: '/mute', hint: 'Toggle Do Not Disturb (mute / unmute sounds & alerts)' },
-    { cmd: '/schemas', hint: 'Inspect & edit all JSON tool schemas' },
-    { cmd: '/inject', hint: 'Open Prefills & Message Shaping lab' },
-    { cmd: '/model', hint: 'Choose or switch model route' },
-    { cmd: '/review', hint: 'Review current changes for bugs & tests' },
-    { cmd: '/test', hint: 'Run targeted tests & checks' },
-    { cmd: '/help', hint: 'Show available slash commands & shortcuts' },
-    { cmd: '/router', hint: 'Open Smart Router to choose Auto or compare answers' },
-    { cmd: '/ultra', hint: 'Toggle Godmode recovery' },
-    { cmd: '/fixtures', hint: 'Browse test fixtures' },
-    { cmd: '/theme', hint: 'Switch UI theme (/theme obsidian | minimal | nocturne | light | volcano | psychedelic | hacker | synthwave | ancient | celestial | mosaic)' },
-    { cmd: '/settings', hint: 'Open settings' },
-    { cmd: '/forge', hint: 'Forge a task-specific Megaprompt & rubric into the composer (/forge <prompt>)' },
-    { cmd: '/visualize', hint: 'Open bespoke Live Sidecar Visualizer for what the agent is doing (/visualize [refinement])' },
-    { cmd: '/browser', hint: 'Open Live Browser mirror (/browser window | headless | close)' },
-    { cmd: '/harness', hint: 'Message a project app · /harness codex, claude or antigravity' },
-    { cmd: '/conclave', hint: 'Open The Conclave or launch directly (/conclave <mission> | roster | demo | forge)' },
-    { cmd: '/swarm', hint: 'Open The Conclave multi-agent swarm visualizer' },
-    { cmd: '/benchmark', hint: 'Run offline harness diagnostics' },
-    { cmd: '/clear', hint: 'Start a new conversation' },
+    { cmd: '/godmode', hint: 'Switch to GODMODƎ sovereign local chat interface', cat: 'modes' },
+    { cmd: '/godcode', hint: 'Switch to GODCODƎ autonomous coding & worktree workspace', cat: 'modes' },
+    { cmd: '/system', hint: 'Inspect & edit all system prompts and tool schemas', cat: 'tools' },
+    { cmd: '/prefill', hint: 'Open Prefills & Message Shaping (chat & reasoning prefills)', cat: 'tools' },
+    { cmd: '/models', hint: 'Model connections', cat: 'tools' },
+    { cmd: '/prompts', hint: 'Prompt library', cat: 'tools' },
+    { cmd: '/rewind', hint: 'Edit or rewind this conversation', cat: 'chat' },
+    { cmd: '/plan', hint: 'Switch to read-only Plan Mode', cat: 'modes' },
+    { cmd: '/build', hint: 'Switch to Build Mode (allow edits)', cat: 'modes' },
+    { cmd: '/effort', hint: 'Set thinking & planning effort (/effort fast | medium | high | max)', cat: 'modes', args: true },
+    { cmd: '/fast', hint: 'Switch to Fast / Instant mode (skip todo planning)', cat: 'modes' },
+    { cmd: '/compact', hint: 'Compact context into fresh-eyes summary', cat: 'chat' },
+    { cmd: '/diff', hint: 'View workspace changes', cat: 'chat' },
+    { cmd: '/undo', hint: 'Rewind last git checkpoint (/undo [steps])', cat: 'chat', args: true },
+    { cmd: '/rename', hint: 'Rename the current conversation (/rename New Title)', cat: 'chat', args: true },
+    { cmd: '/fork', hint: 'Fork this conversation into a new task (/fork [title])', cat: 'chat', args: true },
+    { cmd: '/export', hint: 'Copy Markdown transcript to clipboard', cat: 'chat' },
+    { cmd: '/migrate', hint: 'Import a workspace from Codex, Claude Code, Antigravity, Gemini CLI or Pi', cat: 'tools' },
+    { cmd: '/import', hint: 'Migrate chat history from Claude Code, Codex, Antigravity, Gemini or exports', cat: 'tools' },
+    { cmd: '/overwatch', hint: 'Configure Overseer Overwatch security sweeps (Off / Daily / Active)', cat: 'tools' },
+    { cmd: '/sweep', hint: 'Run an immediate Overseer Overwatch security sweep', cat: 'tools' },
+    { cmd: '/advise', hint: 'Overseer Advisor — review or generate prompt, /skill & framework upgrades', cat: 'tools' },
+    { cmd: '/remember', hint: 'Save a note to persistent memory (/remember <note>)', cat: 'chat', args: true },
+    { cmd: '/memory', hint: 'Search or manage persistent memory (/memory [query])', cat: 'chat', args: true },
+    { cmd: '/skill', hint: 'Save reusable skill (/skill save <name> <instructions>)', cat: 'tools', args: true },
+    { cmd: '/save-skill', hint: 'Save current conversation as a reusable /skill', cat: 'tools' },
+    { cmd: '/privacy', hint: 'Open Privacy & ZDR Shield (zero telemetry & egress controls)', cat: 'tools' },
+    { cmd: '/loops', hint: 'Open Loops hub (Dreams, Schedules, North Star & Autopilot)', cat: 'loops' },
+    { cmd: '/schedules', hint: 'Open Scheduled Jobs & Cron Automations (/cron)', cat: 'loops' },
+    { cmd: '/northstar', hint: 'Launch a multi-hour North Star AutoResearch hill-climb (/climb)', cat: 'loops' },
+    { cmd: '/autopilot', hint: 'Put this conversation on time-boxed or milestone Autopilot (1h–12h · Overseer Twin)', cat: 'loops' },
+    { cmd: '/cron', hint: 'Manage recurring cron jobs & timers', cat: 'loops' },
+    { cmd: '/alerts', hint: 'Configure optional sounds & desktop notifications', cat: 'tools' },
+    { cmd: '/mute', hint: 'Toggle Do Not Disturb (mute / unmute sounds & alerts)', cat: 'tools' },
+    { cmd: '/schemas', hint: 'Inspect & edit all JSON tool schemas', cat: 'tools' },
+    { cmd: '/inject', hint: 'Open Prefills & Message Shaping lab', cat: 'tools' },
+    { cmd: '/model', hint: 'Choose or switch model route', cat: 'modes' },
+    { cmd: '/review', hint: 'Review current changes for bugs & tests', cat: 'chat', args: true },
+    { cmd: '/test', hint: 'Run targeted tests & checks', cat: 'chat', args: true },
+    { cmd: '/help', hint: 'Show available slash commands & shortcuts', cat: 'tools' },
+    { cmd: '/router', hint: 'Open Smart Router to choose Auto or compare answers', cat: 'modes' },
+    { cmd: '/ultra', hint: 'Toggle Godmode recovery', cat: 'modes' },
+    { cmd: '/fixtures', hint: 'Browse test fixtures', cat: 'tools' },
+    { cmd: '/theme', hint: 'Switch UI theme (/theme obsidian | minimal | nocturne | light | volcano | psychedelic | hacker | synthwave | ancient | celestial | mosaic)', cat: 'tools', args: true },
+    { cmd: '/settings', hint: 'Open settings', cat: 'tools' },
+    { cmd: '/forge', hint: 'Forge a task-specific Megaprompt & rubric into the composer (/forge <prompt>)', cat: 'tools', args: true },
+    { cmd: '/visualize', hint: 'Open bespoke Live Sidecar Visualizer for what the agent is doing (/visualize [refinement])', cat: 'tools' },
+    { cmd: '/browser', hint: 'Open Live Browser mirror (/browser window | headless | close)', cat: 'tools' },
+    { cmd: '/harness', hint: 'Message a project app · /harness codex, claude or antigravity', cat: 'tools', args: true },
+    { cmd: '/conclave', hint: 'Open The Conclave or launch directly (/conclave <mission> | roster | demo | forge)', cat: 'loops', args: true },
+    { cmd: '/swarm', hint: 'Open The Conclave multi-agent swarm visualizer', cat: 'loops' },
+    { cmd: '/benchmark', hint: 'Run offline harness diagnostics', cat: 'tools' },
+    { cmd: '/clear', hint: 'Start a new conversation', cat: 'chat' },
   ];
+  // Keep the picker and typed autocomplete on the same list, including project skills.
+  const builtInNames = new Set(SLASH_COMMANDS.map(c => c.cmd));
+  function slashSkills() {
+    return (state.skills || []).map(skill => ({
+      cmd: (skill.command || '/' + skill.name).toLowerCase(),
+      hint: skill.description || '',
+      scope: skill.scope || 'global',
+      cat: 'skills',
+      args: true,
+    })).filter(skill => !builtInNames.has(skill.cmd));
+  }
+  window.getSlashCommands = () => [...slashSkills(), ...SLASH_COMMANDS];
 
   function formatFileBytes(bytes) {
     if (!Number.isFinite(bytes)) return '';
@@ -98,19 +110,12 @@
       const builtIns = SLASH_COMMANDS
         .filter(c => c.cmd.startsWith(query))
         .map(c => ({ value: c.cmd, label: c.cmd, hint: c.hint, kind: '/' }));
-      const builtInSet = new Set(SLASH_COMMANDS.map(c => c.cmd));
-      const dynamicSkills = (state.skills || [])
-        .map(skill => {
-          const cmd = (skill.command || `/${skill.name}`).toLowerCase();
-          return {
-            value: `${cmd} `,
-            label: cmd,
-            hint: `${skill.scope === 'project' ? 'project' : 'skill'}${skill.description ? ` · ${skill.description}` : ''}`,
-            kind: 'skill',
-            scope: skill.scope || 'global',
-          };
-        })
-        .filter(s => !builtInSet.has(s.label) && (s.label.startsWith(query) || s.hint.toLowerCase().includes(query.slice(1))));
+      const dynamicSkills = slashSkills()
+        .map(({ cmd, hint, scope }) => ({
+          value: cmd + ' ', label: cmd, kind: 'skill', scope,
+          hint: (scope === 'project' ? 'project' : 'skill') + (hint ? ' · ' + hint : ''),
+        }))
+        .filter(s => s.label.startsWith(query) || s.hint.toLowerCase().includes(query.slice(1)));
       return [...dynamicSkills, ...builtIns].slice(0, 30);
     }
     return [];

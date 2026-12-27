@@ -367,7 +367,7 @@
     justify-content: flex-start;
   }
 }
-.version-label, .shortcut-key { font-family: var(--mono); }
+.shortcut-key { font-family: var(--mono); }
 @media (min-width: 700px) {
   #workspace-subcontext, .header-slash { display: block; }
   #workspace-subcontext { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
@@ -3539,6 +3539,43 @@ dialog.modal {
   width: min(540px, calc(100vw - 24px));
 }
 .commands-popover.hidden { display: none; }
+.commands-popover-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.commands-popover-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 999px;
+  background: var(--panel-soft);
+}
+.commands-tab-pill {
+  height: 24px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: .74rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s ease, color .12s ease;
+}
+.commands-tab-pill:hover { color: var(--text); }
+.commands-tab-pill.is-active {
+  background: var(--panel-raised);
+  color: var(--text);
+  font-weight: 600;
+}
 .commands-popover-head {
   display: flex;
   align-items: center;
@@ -3564,12 +3601,12 @@ dialog.modal {
 }
 .commands-popover-manage {
   flex-shrink: 0;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 10px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
   display: inline-flex;
   align-items: center;
-  font-size: .75rem;
+  font-size: .74rem;
   border-radius: 8px;
 }
 .commands-popover-cats {
@@ -3648,15 +3685,26 @@ dialog.modal {
   font-size: .78rem;
   color: var(--text-secondary);
 }
-.commands-popover-add {
+.commands-popover-add,
+.commands-popover-badge {
   flex: 0 0 auto;
-  font-size: .69rem;
-  font-weight: 600;
-  padding: 2px 8px;
+  font-size: .68rem;
+  font-weight: 500;
+  padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   color: var(--muted);
   white-space: nowrap;
+}
+.commands-popover-badge {
+  opacity: .72;
+  transition: opacity .12s ease, border-color .12s ease, color .12s ease;
+}
+.commands-popover-item:hover .commands-popover-badge,
+.commands-popover-item:focus-visible .commands-popover-badge {
+  opacity: 1;
+  border-color: var(--line);
+  color: var(--text-secondary);
 }
 .commands-popover-empty {
   margin: 10px 4px;

@@ -99,7 +99,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <p>Quickly revisit first-run connections or take the interactive walkthrough.</p>
         </div>
         <div class="setting-row"><div><h3>Inference connections &amp; permissions</h3><p>Change approvals, Shell, web tools, memory and provider access. Review connections.</p></div><button type="button" class="button button-secondary" data-open-setup>Review setup</button></div>
-        <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Smart Router, and params.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
+        <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Smart Router, and Tune.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
       </div>
 
       <div class="settings-card" id="settings-updates-card">
@@ -107,6 +107,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <div>
             <h4>Software updates</h4>
             <p>Installed <span id="settings-app-version">v0.5.0</span></p>
+            <button type="button" class="button button-quiet" id="about-open" aria-haspopup="dialog" aria-controls="about-dialog">Build notes &amp; license</button>
           </div>
           <button type="button" class="button button-secondary" id="settings-check-updates">Check for updates</button>
         </div>

@@ -47,13 +47,16 @@ test('v0.3.1 Phase 1 Declutter: Settings consolidation, aliases, unified catalog
   assert.ok(settingsJs.includes('id="unified-catalog-bar"'));
   assert.ok(settingsJs.includes('id="unified-catalog-search"'));
 
-  // Compact 2-row sidebar utility strip preserved with all IDs
+  // Build notes stay reachable in Settings without taking up a quick-control slot.
   assert.ok(indexHtml.includes('class="sidebar-utility-strip"'));
-  for (const id of ['theme-toggle', 'overseer-toggle', 'loops-sidebar-btn', 'about-open', 'settings-open']) {
+  for (const id of ['theme-toggle', 'overseer-toggle', 'loops-sidebar-btn', 'settings-open']) {
     assert.ok(indexHtml.includes(`id="${id}"`), `Sidebar control #${id} must remain in DOM`);
     const tag = indexHtml.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0] || '';
     assert.doesNotMatch(tag, /class="[^"]*\bhidden\b|\shidden[\s>]/, `Sidebar control #${id} must stay reachable, not just present`);
   }
+
+  assert.doesNotMatch(indexHtml, /id="about-open"/);
+  assert.match(settingsJs, /id="settings-updates-card"[\s\S]*?id="about-open"/);
 
   // Zero inline style= attributes in newly touched HTML/JS templates
   for (const [name, src] of [['index.html', indexHtml], ['settings.js', settingsJs], ['conclave.js', conclaveJs], ['northstar.js', northstarJs], ['app.js', appJs]]) {

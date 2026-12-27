@@ -759,7 +759,7 @@ async function executeSlashCommand(raw) {
   const clearInput = () => {
     const kept = TEXTLESS_COMMANDS.has(cmd) ? arg : '';
     if (composerDrafts.get(key) === raw) saveComposerDraft(key, kept);
-    if (composerScope === key) { $('#composer-input').value = kept; resizeComposer(); }
+    if (composerScope === key && $('#composer-input').value === raw) { $('#composer-input').value = kept; resizeComposer(); }
     composerErrors.delete(key);
     renderComposer();
   };

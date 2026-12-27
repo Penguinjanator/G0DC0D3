@@ -251,12 +251,49 @@ $('#prompt-accept').addEventListener('click',()=>{
   settingsFeedback('Revision added to the draft. Save to keep it.');
 });
 
+const QUICK_CMD_TAB_KEY = 'g0dc0d3.commandsPopoverTab';
+let quickCmdTab = (() => {
+  try {
+    const saved = localStorage.getItem(QUICK_CMD_TAB_KEY);
+    return saved === 'bang' || saved === 'slash' ? saved : 'bang';
+  } catch { return 'bang'; }
+})();
 let quickCmdCategory = 'all';
 
-function renderQuickCommandsPopover() {
-  const catsEl = $('#commands-popover-cats');
-  const listEl = $('#commands-popover-list');
-  if (!catsEl || !listEl) return;
+function setQuickCommandsTab(tab) {
+  quickCmdTab = tab;
+  quickCmdCategory = 'all';
+  try { localStorage.setItem(QUICK_CMD_TAB_KEY, tab); } catch {}
+  for (const btn of document.querySelectorAll('[data-commands-tab]')) {
+    const active = btn.dataset.commandsTab === tab;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  }
+  const search = $('#commands-popover-search');
+  search.value = '';
+  search.placeholder = tab === 'slash' ? 'Filter /commands and skills…' : 'Filter !prompts…';
+  $('#commands-popover-manage').title = tab === 'slash' ? 'Manage skills in Settings' : 'Manage prompts in Settings';
+  renderQuickCommandsPopover();
+  search.focus({ preventScroll: true });
+}
+
+function slashPickerItems() {
+  const combined = window.getSlashCommands().map(({ cmd, hint, scope, cat, args }) => ({
+    tag: cmd, summary: hint, category: cat, args,
+    badge: scope ? (scope === 'project' ? 'Project' : 'Skill') : (args ? 'Insert' : 'Run'),
+  }));
+  const cats = [
+    { id: 'all', label: 'All' },
+    { id: 'skills', label: 'Skills' },
+    { id: 'chat', label: 'Chat & Git' },
+    { id: 'modes', label: 'Modes' },
+    { id: 'loops', label: 'Loops' },
+    { id: 'tools', label: 'Tools' },
+  ].filter(c => c.id === 'all' || combined.some(item => item.category === c.id));
+  return { combined, cats };
+}
+
+function promptPickerItems() {
   const combined = [];
   const seen = new Set();
   for (const c of promptLibrary) {
@@ -283,6 +320,16 @@ function renderQuickCommandsPopover() {
     { id: 'mine', label: 'Mine' },
     ...promptCatalogCategories,
   ];
+  return { combined, cats };
+}
+
+function renderQuickCommandsPopover() {
+  const catsEl = $('#commands-popover-cats');
+  const listEl = $('#commands-popover-list');
+  if (!catsEl || !listEl) return;
+  const slash = quickCmdTab === 'slash';
+  const { combined, cats } = slash ? slashPickerItems() : promptPickerItems();
+  if (!cats.some(cat => cat.id === quickCmdCategory)) quickCmdCategory = 'all';
   catsEl.replaceChildren(...cats.map(c => {
     const tab = document.createElement('button');
     tab.type = 'button';
@@ -304,7 +351,7 @@ function renderQuickCommandsPopover() {
   if (!visible.length) {
     const empty = document.createElement('p');
     empty.className = 'commands-popover-empty';
-    empty.textContent = 'No matching !commands.';
+    empty.textContent = slash ? 'No matching commands.' : 'No matching prompts.';
     listEl.replaceChildren(empty);
     return;
   }
@@ -313,8 +360,13 @@ function renderQuickCommandsPopover() {
     button.type = 'button';
     button.className = 'commands-popover-item';
     button.setAttribute('role', 'option');
-    button.dataset.quickCmdTag = item.tag;
-    button.dataset.quickCmdInstalled = item.installed ? '1' : '0';
+    if (slash) {
+      button.dataset.quickSlashCmd = item.tag;
+      button.dataset.quickSlashArgs = item.args ? '1' : '0';
+    } else {
+      button.dataset.quickCmdTag = item.tag;
+      button.dataset.quickCmdInstalled = item.installed ? '1' : '0';
+    }
     const label = (variant, text) => {
       const span = document.createElement('span');
       span.className = 'commands-popover-' + variant;
@@ -323,7 +375,8 @@ function renderQuickCommandsPopover() {
     };
     label('tag', item.tag);
     label('desc', item.summary);
-    if (!item.installed) label('add', '+ Add');
+    if (slash) label('badge', item.badge);
+    else if (!item.installed) label('add', '+ Add');
     return button;
   }));
 }
@@ -353,16 +406,23 @@ async function openQuickCommandsPopover() {
     try { await loadPromptLibrary(); } catch {}
   }
   if (pop.classList.contains('hidden')) return;
-  quickCmdCategory = 'all';
-  const search = $('#commands-popover-search');
-  if (search) search.value = '';
-  renderQuickCommandsPopover();
-  search?.focus({ preventScroll: true });
+  setQuickCommandsTab(quickCmdTab);
 }
 
 $('#composer-commands')?.addEventListener('click', (event) => {
   event.stopPropagation();
   void openQuickCommandsPopover();
+});
+const commandTabs = $('.commands-popover-tabs');
+commandTabs.addEventListener('click', event => {
+  const tab = event.target.closest('[data-commands-tab]');
+  if (tab) setQuickCommandsTab(tab.dataset.commandsTab);
+});
+commandTabs.addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  setQuickCommandsTab(quickCmdTab === 'bang' ? 'slash' : 'bang');
+  commandTabs.querySelector('[aria-selected="true"]').focus();
 });
 $('#commands-popover-search')?.addEventListener('input', renderQuickCommandsPopover);
 $('#commands-popover-cats')?.addEventListener('click', (event) => {
@@ -372,6 +432,20 @@ $('#commands-popover-cats')?.addEventListener('click', (event) => {
   renderQuickCommandsPopover();
 });
 $('#commands-popover-list')?.addEventListener('click', async (event) => {
+  const slash = event.target.closest('[data-quick-slash-cmd]');
+  if (slash) {
+    const cmd = slash.dataset.quickSlashCmd;
+    closeQuickCommandsPopover();
+    if (slash.dataset.quickSlashArgs !== '1') {
+      const result = await executeSlashCommand(cmd);
+      if (result?.handled) return;
+    }
+    const input = $('#composer-input');
+    input.value = cmd + ' ' + input.value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    return;
+  }
   const btn = event.target.closest('[data-quick-cmd-tag]');
   if (!btn) return;
   const tag = btn.dataset.quickCmdTag;
@@ -389,7 +463,7 @@ $('#commands-popover-list')?.addEventListener('click', async (event) => {
 });
 $('#commands-popover-manage')?.addEventListener('click', () => {
   closeQuickCommandsPopover();
-  if (typeof openSettings === 'function') openSettings('prompts');
+  if (typeof openSettings === 'function') openSettings(quickCmdTab === 'slash' ? 'memory' : 'prompts');
 });
 document.addEventListener('click', (event) => {
   const pop = $('#commands-popover');

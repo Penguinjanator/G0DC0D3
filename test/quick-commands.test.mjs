@@ -56,6 +56,7 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
     'enabled composer in the empty workspace');
 
   assert.deepEqual(await read("Array.from(document.querySelectorAll('#composer-delivery-label [data-delivery]'), x => x.dataset.delivery)"), ['steer', 'queue']);
+  assert.equal(await read("document.querySelector('#composer-commands').textContent"), 'Commands');
   await openCommands();
   const options = "document.querySelectorAll('#commands-popover-list [data-quick-cmd-tag]').length";
   await waitFor(() => read(options), 'command list');
@@ -70,9 +71,45 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   await pool.act(id, { action: 'type', selector: '#composer-input', text: 'Keep this draft' });
   await openCommands();
   await waitFor(() => read(options), 'reopened command list');
+  await clickStable('[data-commands-tab="slash"]');
+  await pool.act(id, { action: 'type', selector: '#commands-popover-search', text: '/plan' });
+  await clickStable('[data-quick-slash-cmd="/plan"]');
+  const draft = "document.querySelector('#composer-input').value";
+  await waitFor(async () => (await read(draft)) === 'Keep this draft' && await read("document.querySelector('#commands-popover').classList.contains('hidden')"), 'mode switch preserves the draft');
+  await openCommands();
+  assert.equal(await read("document.querySelector('[data-commands-tab=slash]').getAttribute('aria-selected')"), 'true');
+  assert.equal(await read("localStorage.getItem('g0dc0d3.commandsPopoverTab')"), 'slash');
+  await pool.act(id, { action: 'type', selector: '#commands-popover-search', text: '/rename' });
+  await clickStable('[data-quick-slash-cmd="/rename"]');
+  await waitFor(async () => (await read(draft)) === '/rename Keep this draft', 'command takes arguments without sending');
+  await openCommands();
+  await clickStable('[data-commands-tab="bang"]');
   const first = '#commands-popover-list [data-quick-cmd-tag]:first-child';
   const tag = await read("document.querySelector('" + first + "').dataset.quickCmdTag");
   await clickStable(first);
-  await waitFor(async () => (await read("document.querySelector('#composer-input').value")) === tag + ' Keep this draft', 'command inserted without sending');
+  await waitFor(async () => (await read("document.querySelector('#composer-input').value")) === tag + ' /rename Keep this draft', 'command inserted without sending');
   assert.ok(await read('promptLibrary.some(item => item.tag === ' + JSON.stringify(tag) + ')'));
+  assert.equal(await read('state.tasks.length'), 0);
+
+  if (!await read("document.querySelector('#sidebar').checkVisibility()")) await clickStable('#sidebar-toggle');
+  assert.ok(await read(`(() => {
+    const bell = document.querySelector('#notifications-toggle');
+    const count = document.querySelector('#notifications-badge');
+    bell.classList.add('has-unread');
+    count.classList.remove('hidden');
+    return ['1','12','99+'].every(n => {
+      count.textContent = n;
+      const box = count.getBoundingClientRect();
+      return box.width > 0 && box.left >= bell.querySelector('svg').getBoundingClientRect().right
+        && box.right <= bell.getBoundingClientRect().right;
+    });
+  })()`), 'notification counts fit beside the bell');
+  assert.ok(await read("document.querySelector('#settings-open').getBoundingClientRect().bottom <= innerHeight"));
+  await clickStable('#settings-open');
+  await waitFor(() => read("document.querySelector('#settings-dialog').open"), 'settings open');
+  await pool.evaluate(id, { expression: "document.querySelector('#about-open').scrollIntoView({block:'center', behavior:'instant'})" });
+  await clickStable('#about-open');
+  await waitFor(() => read("document.querySelector('#about-dialog').open && document.querySelector('#about-content').textContent.includes('License')"), 'license available from Settings');
+  await clickStable('#about-dialog .dialog-close');
+  assert.equal(await read("document.querySelector('#settings-dialog').open"), true);
 });

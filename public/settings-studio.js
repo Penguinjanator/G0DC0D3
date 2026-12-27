@@ -2068,6 +2068,10 @@ async function checkForUpdates({ openSettings: shouldOpenSettings = false, annou
   }
 }
 window.checkForUpdates = checkForUpdates;
+$('#about-open').addEventListener('click', () => {
+  renderAbout();
+  $('#about-dialog').showModal();
+});
 $('#settings-check-updates')?.addEventListener('click', () => void checkForUpdates({ openSettings: false }));
 
 function renderCliInstallStatus(st) {
