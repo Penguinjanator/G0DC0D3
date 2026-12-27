@@ -2408,7 +2408,6 @@ $('#live-bench-copy').addEventListener('click', async () => {
   try { await copyWhenReady(api('/api/bench/live?format=markdown').then(res => res.markdown)); toast('Results copied.'); }
   catch { toast('Could not copy the results.'); }
 });
-$('#about-open').addEventListener('click', () => { dismissDrawers(); renderAbout(); if (!$('#about-dialog').open) $('#about-dialog').showModal(); });
 $('#security-posture-pill')?.addEventListener('click', () => { toggleOverseerPopover(false); openSettings('privacy'); });
 $('#loops-sidebar-btn')?.addEventListener('click', () => {
   toggleOverseerPopover(false);

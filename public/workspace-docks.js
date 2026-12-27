@@ -2705,13 +2705,6 @@ async function refresh() {
       updateHeaderServicesBadge();
       if (!servicesLoadedOnce && !servicesBusy) loadServices();
       setVisible('#global-error', false);
-      const verStr = data.version ? `v${data.version}` : 'MVP';
-      setText('#version-label', verStr);
-      const aboutBtn = $('#about-open');
-      if (aboutBtn && data.version) {
-        aboutBtn.title = `About G0DM0D3 (${verStr})`;
-        aboutBtn.setAttribute('aria-label', `About G0DM0D3 (${verStr})`);
-      }
       renderTasks();
       if (selectedData?.task) renderBranchLineage(selectedData.task);
       renderFixtures();
