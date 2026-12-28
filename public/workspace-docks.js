@@ -1503,15 +1503,15 @@ function renderSelected(data, force = false, opts = {}) {
   const scroller = $('#task-content');
   const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 95;
   const oldScroll = scroller.scrollTop;
-  // When user is scrolled up reading older history, anchor to the first visible message node
-  // so sliding-window evictions at the top of #timeline-history never shift their reading position.
+  // Always capture the first visible timeline node before DOM reconciliation so
+  // sliding-window evictions, node swaps, or upward scroll transitions never snap to top.
   let scrollAnchorNode = null;
   let scrollAnchorOffset = 0;
-  if (!taskChanged && !opts.scrollToBottom && currentTab === 'timeline' && (!autoFollowPinned || !nearBottom)) {
-    const historyEl = $('#timeline-history');
-    if (historyEl && historyEl.children.length) {
-      const scrollerTop = scroller.getBoundingClientRect().top;
-      for (const child of historyEl.children) {
+  if (!taskChanged && !opts.scrollToBottom && currentTab === 'timeline') {
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    for (const container of [$('#timeline-history'), $('#timeline-live-rail')]) {
+      if (!container || !container.children.length) continue;
+      for (const child of container.children) {
         const r = child.getBoundingClientRect();
         if (r.bottom > scrollerTop + 8) {
           scrollAnchorNode = child;
@@ -1519,6 +1519,7 @@ function renderSelected(data, force = false, opts = {}) {
           break;
         }
       }
+      if (scrollAnchorNode) break;
     }
   }
   detailSignature = signature;
@@ -1594,7 +1595,6 @@ function renderSelected(data, force = false, opts = {}) {
   setVisible('#workspace-expired', Boolean(data.workspaceExpired));
   renderTasks();
   const recentUpward = (Date.now() - lastUpwardScrollAt) < 450;
-  const activelyScrolling = (Date.now() - lastUserScrollAt) < 250;
   if (opts.scrollToBottom) {
     autoFollowPinned = true;
     scroller.scrollTop = scroller.scrollHeight;
@@ -1606,8 +1606,10 @@ function renderSelected(data, force = false, opts = {}) {
     const nextOffset = scrollAnchorNode.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     const delta = nextOffset - scrollAnchorOffset;
     if (Math.abs(delta) > 1) scroller.scrollTop += delta;
-  } else if (!activelyScrolling && Math.abs(scroller.scrollTop - oldScroll) > 1) {
-    scroller.scrollTop = oldScroll;
+  } else if (oldScroll > 0 && Math.abs(scroller.scrollTop - oldScroll) > 1) {
+    // renderSelected() runs synchronously after reading oldScroll, so any scrollTop drop
+    // here is browser layout clamping — restore it even when user was actively scrolling.
+    scroller.scrollTop = Math.min(oldScroll, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
   }
   updateLatestButton();
   syncArtifactDockForTask(data, taskChanged);

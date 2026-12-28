@@ -1400,6 +1400,8 @@ function renderTimeline(events, total, task) {
     enhanceMessageNode(nextNode, isPlanCard);
     desiredNodes.push(nextNode);
   }
+  const prevHistoryHeight = historyEl.offsetHeight;
+  if (historyEl.style && prevHistoryHeight > 0) historyEl.style.minHeight = `${prevHistoryHeight}px`;
   if (typeof historyEl.insertBefore === 'function') {
     for (const child of [...historyEl.children]) {
       if (!reusedSet.has(child)) child.remove();
@@ -1415,6 +1417,7 @@ function renderTimeline(events, total, task) {
     historyEl.textContent = '';
     for (const node of desiredNodes) historyEl.appendChild(node);
   }
+  if (historyEl.style) historyEl.style.minHeight = '';
 
   if (messages.__liveActive) {
     let railSection = liveRailEl.querySelector(':scope > section.live-work-rail');
@@ -1457,8 +1460,11 @@ function renderTimeline(events, total, task) {
     const nextLiveHtml = messages.__liveRailHtml || '';
     const liveHash = quickHash(nextLiveHtml);
     if (liveRailEl.dataset.tlHash !== liveHash || liveRailEl.querySelector(':scope > section.live-work-rail')) {
+      const prevLiveHeight = liveRailEl.offsetHeight;
+      if (liveRailEl.style && prevLiveHeight > 0) liveRailEl.style.minHeight = `${prevLiveHeight}px`;
       liveRailEl.dataset.tlHash = liveHash;
       liveRailEl.innerHTML = nextLiveHtml;
+      if (liveRailEl.style) liveRailEl.style.minHeight = '';
     }
   }
 

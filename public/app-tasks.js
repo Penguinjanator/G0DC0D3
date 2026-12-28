@@ -80,7 +80,10 @@ function confirmModal({ title = 'Confirm', message = '', confirmLabel = 'Confirm
     confirmResolver = finish;
     if (accept) accept.onclick = () => finish(true);
     if (cancel) cancel.onclick = () => finish(false);
-    dlg.onclose = () => finish(false);
+    // HTMLDialogElement.close() queues 'close' asynchronously. When two confirmModal()
+    // prompts run back-to-back (e.g. Custom rules -> YOLO), the previous dialog's stale
+    // 'close' event arrives after showModal() has reopened dlg — ignore while dlg.open.
+    dlg.onclose = () => { if (!dlg.open) finish(false); };
     dlg.showModal();
     (danger ? cancel : accept)?.focus();
   });
