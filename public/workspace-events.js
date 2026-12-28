@@ -137,8 +137,10 @@ document.addEventListener('click', (event) => {
     const hash = restoreCp.dataset.restoreCheckpoint;
     confirmModal({
       title: 'Restore Git checkpoint?',
-      message: `This runs git reset --hard and git clean -fd to ${hash.slice(0, 8)}, discarding later commits and uncommitted workspace edits.`,
-      confirmLabel: 'Restore checkpoint',
+      message: task.workspaceMode === 'live_rw'
+        ? `This is your real project, not a copy. Your branch goes back to ${hash.slice(0, 8)}. Your later commits leave the branch, and unsaved edits and new files are deleted for good.`
+        : `This runs git reset --hard and git clean -fd to ${hash.slice(0, 8)}, discarding later commits and uncommitted workspace edits.`,
+      confirmLabel: task.workspaceMode === 'live_rw' ? 'Reset my project' : 'Restore checkpoint',
       danger: true,
     }).then(ok => { if (ok && selectedData?.task?.id === task.id) restoreCheckpointAction(task, hash); });
     return;

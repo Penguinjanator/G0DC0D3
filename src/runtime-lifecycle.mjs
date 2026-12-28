@@ -573,6 +573,10 @@ export class RuntimeLifecycleMixin {
     if (task.workspaceMode === 'live_ro') {
       throw Object.assign(new Error('Workspace is opened in read-only live mode; git rewind is disabled.'), { status: 403, code: 'WORKSPACE_READ_ONLY', boundaryCategory: 'workspace_scope' });
     }
+    // A live folder's history is the owner's own. Going back resets their branch and deletes unsaved work, so "one step back" never applies there.
+    if (task.workspaceMode === 'live_rw' && !(hasHash && opts.confirmLive === true)) {
+      throw Object.assign(new Error('Undo is off in a live folder. It would remove your own last commit and unsaved work. Reject edits in Changes, or restore a commit you choose from the checkpoint list.'), { status: 409, code: 'LIVE_FOLDER_UNDO' });
+    }
     // Acquire the broker's workspace fence synchronously, before git can yield.
     // Run/resume, source changes, acceptance and owner edits all honor this lock.
     let release;

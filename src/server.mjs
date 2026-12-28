@@ -1570,8 +1570,8 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if(req.method==='POST'&&action==='rewind') {
           const body=await readBody(req, 24 * 1024 * 1024);
           if (!Object.hasOwn(body,'messageId') && !Object.hasOwn(body,'revision') && !Object.hasOwn(body,'regenerate') && !Object.hasOwn(body,'message')) {
-            if (Object.keys(body).some(key=>!['hash','steps'].includes(key))) throw Object.assign(new Error('Unknown checkpoint rewind field.'),{status:400});
-            const opts=body.hash!==undefined?{hash:body.hash}:{steps:body.steps===undefined?1:body.steps};
+            if (Object.keys(body).some(key=>!['hash','steps','confirmLive'].includes(key))) throw Object.assign(new Error('Unknown checkpoint rewind field.'),{status:400});
+            const opts=body.hash!==undefined?{hash:body.hash,confirmLive:body.confirmLive===true}:{steps:body.steps===undefined?1:body.steps};
             const result=await runtime.rewindTask(id,opts);
             return send(res,200,{task:publicTask(result.task,runtime),rewind:result.rewind});
           }

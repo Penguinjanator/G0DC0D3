@@ -22,6 +22,8 @@ const isTextRead = call => call.name === 'browser.eval' && typeof call.args?.exp
 const PREVIEW_ACTIONS = new Set(['click', 'type', 'select']);
 const previewPage = url => typeof url === 'string' && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//i.test(url)
   ? sha256(url) : null;
+// How often one localhost button may be pressed again after others were used in between.
+const MAX_REPRESSES = 8;
 const FILE_EDITS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
 const EXTERNAL_STATE_TOOLS = new Set(['browser.open', 'browser.act', 'browser.eval', 'process.start', 'process.stop']);
 const SYNTHESIZE = 'Tool loop paused because an identical tool call repeated. Your tools and shell/network permissions are NOT disabled — for this reply only, synthesize your progress from prior results without calling tools, and state any remaining uncertainty or next step.';
@@ -89,7 +91,8 @@ export class ToolLoop {
     const search = historySearch(call);
     // A reused operation ID can return an old batch skip after an edit.
     // Only a different ID may request the command that never ran.
-    if (!prior || (prior.batchSkipped && prior.callId !== call.id)) {
+    const presses = prior?.pressable && (prior.presses || 0) < MAX_REPRESSES ? (prior.presses || 0) + 1 : 0;
+    if (!prior || presses || (prior.batchSkipped && prior.callId !== call.id)) {
       const pages = search === null ? 0 : this.historyPages(search);
       if (search !== null && pages >= pageLimit(search)) {
         const entry = { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: pages, search };
@@ -117,7 +120,7 @@ export class ToolLoop {
           }
         }
       }
-      this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0, ...(search === null ? {} : { search }) });
+      this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0, ...(presses ? { presses } : {}), ...(search === null ? {} : { search }) });
       return null;
     }
     const repeats = prior.repeats + 1;
@@ -184,8 +187,9 @@ export class ToolLoop {
             || (opened && row.tool === 'browser.close')
             || (opened && row.tool === 'browser.open' && key !== currentSig)
             || (opened && row.tool === 'browser.eval')
-            || (row.previewPage && row.previewPage === page)
-            || (actPage && row.previewPage === actPage && key !== currentSig && row.turn < this.turn)) this.recent.delete(key);
+            || (row.previewPage && row.previewPage === page)) this.recent.delete(key);
+        // Pressing something else may have made an earlier press useful again, but not forever.
+        else if (actPage && row.previewPage === actPage && key !== currentSig && row.turn < this.turn) row.pressable = true;
       }
     }
     if ((call.name === 'browser.act' || call.name === 'browser.open' || call.name === 'browser.snapshot')

@@ -1155,7 +1155,7 @@ function syncSecurityPostureChrome(privacyData = null) {
   }
   setText('#net-pop-github-note', !shellNetOn
     ? 'Turn on Shell command network first to allow host GitHub CLI (gh) and git access in this chat.'
-    : 'Let sandboxed gh and git use your host GitHub CLI login for private repos, pull/push, and PRs in this chat.');
+    : 'Let gh and git act as you on GitHub in this chat: read private repos, push, open and merge PRs, or delete. Commands can also read your sign-in token.' + (state.hostPlatform === 'darwin' ? '' : ' Here, commands cannot commit in this project’s own Git folder.'));
   const connections = activeTask?.projectConnections || [];
   const granted = connections.filter(c => c.granted).map(c => c.label);
   const showProjectRow = !restricted && !s.strictZdr && !activeTask?.planMode && connections.length > 0;
