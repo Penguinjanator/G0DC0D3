@@ -674,13 +674,14 @@ function newConversationProviders() {
   // available to ordinary chats, but cannot be their primary or fallback here.
   const allowCatalog = !projectCopy && !state.privacy?.settings?.localOnly;
   const locked = state.privacy?.settings?.privateOnly || state.privacy?.settings?.strictZdr;
-  const catalogModels = allowCatalog ? veniceCatalog.models.filter(m => !locked || isProviderPrivacyAllowed(m)) : [];
+  const catalogModels = allowCatalog ? veniceCatalog.models.filter(m => m.available !== false && isProviderPrivacyAllowed(m)) : [];
   const veniceConnection = allowCatalog ? state.veniceConnectionId : null;
   const pol = RecoveryUI.policy(null);
   const godmodeOn = pol.mode !== 'ask' && (pol.maxAttempts || 0) > 0;
   const liveIds = new Set(live.map(p => p.id));
   const canPick = id => liveIds.has(id) || (allowCatalog && catalogId(id) && (!locked || catalogModels.some(m => m.id === id)));
   const allGroup = Array.isArray(state.modelGroups) ? state.modelGroups.find(g => g.id === 'all-smartest') : null;
+  // A default can only fill an empty choice, using this chat's eligible routes.
   const godmodeDefault = godmodeOn
     ? (RecoveryUI.findVeniceUncensored?.(live, veniceConnection, catalogModels) || RecoveryUI.findOpenRouterGodmode?.(live))
     : null;

@@ -118,9 +118,36 @@ document.body.insertAdjacentHTML('beforeend', `
     <p id="params-scope" class="field-help" hidden>Changes apply to all chats on this device. <button type="button" id="params-retry" class="button button-quiet" hidden>Retry</button></p>
     <form id="generation-form" class="params-tab-panel" role="tabpanel" aria-labelledby="tune-tab-sampling" data-params-panel="sampling">
       <details class="run-disclosure"><summary>Run details</summary><div id="generation-run"></div></details>
-      <p class="field-help" id="generation-help"></p><div class="generation-fields">${generationFields.map(([key,label,min,max,step]) => `<label class="field-label" for="generation-${key}">${label}<input id="generation-${key}" name="${key}" type="number" min="${min}" max="${max}" step="${step}" placeholder="Model default"></label>`).join('')}</div>
+      <section class="params-hypertuner-bar" id="params-hypertuner" aria-label="HyperTuner adaptive sampling">
+        <div class="params-ht-head">
+          <div class="params-ht-title">
+            <strong>◈ HyperTuner</strong>
+            <span class="params-ht-meta" id="params-ht-status">Loading…</span>
+          </div>
+          <div class="params-ht-controls">
+            <div class="params-ht-modes" role="group" aria-label="HyperTuner mode">
+              <button type="button" class="params-ht-mode-btn" data-params-ht-mode="off" aria-pressed="false">Off</button>
+              <button type="button" class="params-ht-mode-btn" data-params-ht-mode="passive" aria-pressed="false">Passive</button>
+              <button type="button" class="params-ht-mode-btn" data-params-ht-mode="active" aria-pressed="false">Active</button>
+            </div>
+            <button type="button" class="button button-quiet params-ht-full" id="params-ht-full" title="Open full HyperTuner stats and per-model pins in Settings">Full ↗</button>
+          </div>
+        </div>
+        <div class="params-ht-sub" id="params-ht-sub" hidden>
+          <label class="params-ht-pin-label" for="params-ht-pin">Profile</label>
+          <select id="params-ht-pin" class="hypertuner-pin-select params-ht-pin" aria-label="Pin HyperTuner sampling profile for current model">
+            <option value="">Auto (Learned)</option>
+          </select>
+          <span class="params-ht-note">Applies to this model across chats. Task pins and manual sliders take priority.</span>
+        </div>
+      </section>
+      <div class="params-sampling-head">
+        <p class="field-help" id="generation-help"></p>
+        <button type="button" id="generation-reset" class="button button-quiet params-reset-btn" title="Clear all manual overrides and use model defaults">↺ Use model defaults</button>
+      </div>
+      <div class="generation-fields">${generationFields.map(([key,label,min,max,step]) => `<label class="field-label" for="generation-${key}">${label}<input id="generation-${key}" name="${key}" type="number" min="${min}" max="${max}" step="${step}" placeholder="Model default"></label>`).join('')}</div>
       <p class="field-help">Drag a slider or type an exact value. Reset leaves the parameter at its default. Model limits are refreshed automatically. Seed is a repeatability hint; results may still vary.</p>
-      <p id="generation-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="button" id="generation-reset" class="button button-secondary">Use model defaults</button><button type="submit" class="button button-primary">Save controls</button></div>
+      <p id="generation-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="submit" class="button button-primary">Save</button></div>
     </form>
     <div class="params-tab-panel hidden" id="params-system" role="tabpanel" aria-labelledby="tune-tab-system" data-params-panel="system">
       <div class="params-sys-head">
@@ -507,6 +534,121 @@ for (const section of ['sys', 'prefill']) {
   });
 }
 
+let paramsHtReqSeq = 0;
+let paramsHtTarget = null;
+function resolveParamsHtModel(task) {
+  const pid = task?.providerId || (Array.isArray(task?.providers) && task.providers[0]) || (typeof newConversationProviders === 'function' ? newConversationProviders()[0] : '') || '';
+  const provider = (state?.providers || []).find(p => p.id === pid);
+  // Keep the full provider namespace, as in normalizeModelKey in src/hypertuner.mjs.
+  const raw = provider?.model || pid.replace(/^venice-catalog:/, '');
+  if (!raw) return '';
+  const key = String(raw).trim().toLowerCase().replace(/[^a-z0-9._:/-]/g, '').replace(/::+/g, ':').slice(0, 96);
+  return !key || /^(?:__proto__|constructor|prototype)$/.test(key) ? 'default' : key;
+}
+function renderParamsHyperTuner(data, task) {
+  const bar = $('#params-hypertuner');
+  const statusEl = $('#params-ht-status');
+  const subEl = $('#params-ht-sub');
+  const pinEl = $('#params-ht-pin');
+  if (!bar || !statusEl || !data) return;
+  const mode = String(data.mode || 'passive').toLowerCase();
+  bar.querySelectorAll('[data-params-ht-mode]').forEach(btn => {
+    const active = btn.dataset.paramsHtMode === mode;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const obs = Number(data.totalObservations || 0);
+  const modelKey = resolveParamsHtModel(task);
+  paramsHtTarget = modelKey ? { modelKey, domain: '*' } : null;
+  const curPin = data.pins?.[`${modelKey}::*`] || '';
+  if (mode === 'off') {
+    statusEl.textContent = 'Off · manual/default sampling';
+  } else {
+    const modeLbl = mode === 'active' ? 'Active' : 'Passive';
+    statusEl.textContent = `${modeLbl} · ${obs} observation${obs === 1 ? '' : 's'}`;
+  }
+  if (subEl && pinEl) {
+    subEl.hidden = mode === 'off' || !modelKey;
+    const profiles = Array.isArray(data.profiles) ? data.profiles : [];
+    pinEl.dataset.saved = curPin;
+    pinEl.replaceChildren();
+    const autoOpt = document.createElement('option');
+    autoOpt.value = '';
+    autoOpt.textContent = 'Auto (Learned)';
+    pinEl.append(autoOpt);
+    for (const p of profiles) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label || p.id;
+      pinEl.append(opt);
+    }
+    pinEl.value = curPin;
+  }
+}
+async function loadParamsHyperTuner(task) {
+  paramsHtTarget = null;
+  $('#params-ht-sub').hidden = true;
+  const statusEl = $('#params-ht-status');
+  if (!statusEl) return;
+  const seq = ++paramsHtReqSeq;
+  try {
+    const data = await api('/api/hypertuner');
+    if (seq !== paramsHtReqSeq || !$('#generation-dialog')?.open) return;
+    if (typeof renderHyperTunerCard === 'function') renderHyperTunerCard(data);
+    renderParamsHyperTuner(data, task);
+  } catch (err) {
+    if (seq !== paramsHtReqSeq) return;
+    statusEl.textContent = err?.message || 'Unavailable';
+  }
+}
+$('#params-hypertuner')?.addEventListener('click', async event => {
+  const btn = event.target.closest('[data-params-ht-mode]');
+  if (!btn) return;
+  const nextMode = btn.dataset.paramsHtMode;
+  const buttons = [...$('#params-hypertuner').querySelectorAll('[data-params-ht-mode]')];
+  buttons.forEach(b => { b.disabled = true; });
+  const seq = ++paramsHtReqSeq;
+  try {
+    const updated = await api('/api/hypertuner', { method: 'PATCH', body: JSON.stringify({ mode: nextMode }) });
+    if (seq !== paramsHtReqSeq) return;
+    if (typeof renderHyperTunerCard === 'function') renderHyperTunerCard(updated);
+    renderParamsHyperTuner(updated, selectedId ? selectedData?.task : null);
+    toast(`HyperTuner set to ${nextMode}.`);
+  } catch (err) {
+    if (seq === paramsHtReqSeq) toast(err?.message || 'Could not update HyperTuner mode.');
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+  }
+});
+$('#params-ht-pin')?.addEventListener('change', async event => {
+  const sel = event.currentTarget;
+  if (!paramsHtTarget) return;
+  const val = sel.value;
+  const body = val
+    ? { pin: { modelKey: paramsHtTarget.modelKey, domain: paramsHtTarget.domain, profileId: val } }
+    : { unpin: { modelKey: paramsHtTarget.modelKey, domain: paramsHtTarget.domain } };
+  const seq = ++paramsHtReqSeq;
+  sel.disabled = true;
+  try {
+    const updated = await api('/api/hypertuner', { method: 'PATCH', body: JSON.stringify(body) });
+    if (seq !== paramsHtReqSeq) return;
+    if (typeof renderHyperTunerCard === 'function') renderHyperTunerCard(updated);
+    renderParamsHyperTuner(updated, selectedId ? selectedData?.task : null);
+    toast(val ? `Pinned HyperTuner profile: ${val}` : 'Restored HyperTuner Auto selection.');
+  } catch (err) {
+    if (seq === paramsHtReqSeq) {
+      sel.value = sel.dataset.saved || '';
+      toast(err?.message || 'Could not update HyperTuner pin.');
+    }
+  } finally {
+    sel.disabled = false;
+  }
+});
+$('#params-ht-full')?.addEventListener('click', () => {
+  tuneDialog.close();
+  if (typeof openSettings === 'function') openSettings('hypertuner');
+});
+
 $('#composer-parameters').addEventListener('click', () => {
   const task = selectedId ? selectedData?.task : null;
   if (selectedId && selectedId !== task?.id) return;
@@ -527,6 +669,7 @@ $('#composer-parameters').addEventListener('click', () => {
   setParamsModalTab(paramsModalTab);
   $('#generation-dialog').showModal();
   refreshGenerationLimits(task,true);
+  loadParamsHyperTuner(task);
 });
 $('#generation-reset').addEventListener('click', () => { for (const [key] of generationFields) $(`#generation-${key}`).value = ''; generationControls.sync(); });
 $('#generation-form').addEventListener('submit', async event => {

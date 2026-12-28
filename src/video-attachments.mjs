@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { constants, promises as fs } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { attachmentLimits } from './attachment-limits.mjs';
@@ -27,7 +27,7 @@ function container(header, ext) {
 async function findEncoder() {
   // Never search the project, current directory or a model-controlled PATH.
   const dirs = process.platform === 'win32' ? ['C:\\Program Files\\ffmpeg\\bin', 'C:\\ffmpeg\\bin'] :
-    ['/usr/bin', '/opt/homebrew/bin', '/usr/local/bin'];
+    [path.join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
   for (const dir of dirs) {
     const binary = path.join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
     try { await fs.access(binary, constants.X_OK); return binary; } catch {}
