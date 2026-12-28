@@ -1111,7 +1111,8 @@ export async function driveSubagentSession(session, {
       lastRefused = false;
       try {
         const generation = sanitizeParametersForProviders([prov], parentTask.generation || {}).generation;
-        context.task.generation = agentSampling(prov, generation, parentTask.generation, recentCalls.length);
+        const hasRepeatWarning = Boolean(recentCalls?.some(r => Number(r?.repeats || 0) >= 1));
+        context.task.generation = agentSampling(prov, generation, parentTask.generation, recentCalls.length, hasRepeatWarning);
         // Workers spend the parent chat's budget, so they stop at the same limit.
         const overspent = spendBlocker(runtime.getTask(parentTask.id), [prov], runtime.modelCatalog);
         if (overspent) throw Object.assign(new Error(overspent.message), { code: overspent.code });

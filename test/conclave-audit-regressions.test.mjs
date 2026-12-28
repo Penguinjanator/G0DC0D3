@@ -121,7 +121,7 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
     // Audit #1 + #2: Hold R1 in flight, send live nudge, release -> must GATE before R2/Synthesis!
     let unblock;
     releaseR1 = new Promise(r => { unblock = r; });
-    let runErr = null;
+    let runErr = null, gated;
     const runPromise = runConclaveSession({
       runtime: app.runtime,
       taskId,
@@ -130,15 +130,21 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
       mode: 'debate',
       recordUserMessage: true,
     }).catch(e => { runErr = e; return null; });
-    for (let i = 0; i < 200 && r1StartedCount < 2 && !runErr; i++) await new Promise(r => setTimeout(r, 10));
+    try {
+      // Windows may still be preparing the workers after the journal burst.
+      await waitFor(() => {
+        if (runErr) throw runErr;
+        return r1StartedCount >= 2;
+      }, 'both Round 1 workers to reach the provider');
+      assert.equal(r1StartedCount, 2);
+      const nudgeRes = await app.runtime.queueWorkerSteer(taskId, 'orchestrator', 'prioritize offline recovery');
+      assert.equal(nudgeRes.target, 'conclave', 'Active Conclave nudge must target conclave, not ordinary chat followups');
+    } finally {
+      unblock();
+      releaseR1 = null;
+      gated = await runPromise;
+    }
     if (runErr) throw runErr;
-    assert.equal(r1StartedCount, 2, `Expected 2 Round 1 turns started, got ${r1StartedCount}`);
-    const nudgeRes = await app.runtime.queueWorkerSteer(taskId, 'orchestrator', 'prioritize offline recovery');
-    assert.equal(nudgeRes.target, 'conclave', 'Active Conclave nudge must target conclave, not ordinary chat followups');
-    unblock();
-    releaseR1 = null;
-
-    const gated = await runPromise;
     assert.equal(gated.outcome, 'waiting_human', 'Tight mode + STOP + unresolved fork must pause before synthesis');
     assert.equal(synthCalls, 0, 'Synthesizer must NOT run while human gate is active');
     assert.equal(app.runtime.getTask(taskId).status, 'waiting_input');
@@ -178,13 +184,7 @@ test('Audit #1, #2, #4, #5, #6, #7: Tight/STOP gates, live nudges, Resume contin
       body: JSON.stringify({}),
     });
     assert.equal(resumeHttp.status, 200);
-    // Wait for resumed Conclave to finish Round 2 + Synthesis
-    for (let i = 0; i < 60; i++) {
-      const t = app.runtime.getTask(taskId);
-      if (t.status === 'completed') break;
-      await new Promise(r => setTimeout(r, 40));
-    }
-    assert.equal(app.runtime.getTask(taskId).status, 'completed');
+    await waitFor(() => app.runtime.getTask(taskId).status === 'completed', 'resumed Conclave to finish Round 2 and synthesis');
     assert.equal(synthCalls, 1, 'Resumed Conclave must complete through synthesis');
     assert.ok(r2Prompts.length >= 2, 'Resumed Conclave must execute Round 2 cross-examination');
     assert.ok(r2Prompts.every(p => p.includes('prioritize offline recovery')), 'Live nudge must reach Round 2 prompts');

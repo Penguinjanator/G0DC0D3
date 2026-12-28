@@ -187,13 +187,19 @@ test('specialist worker shares duplicate policy and requests a text-only synthes
     [undefined, 'DEDUPED_IN_BATCH', 'REPEAT_DETECTED', 'CIRCUIT_BREAKER_TRIGGERED']);
 });
 
-test('loop sampling corrects unsafe defaults, respects explicit task overrides and locked models', () => {
+test('loop sampling corrects unsafe defaults, warms low temperatures after repeat warnings, and respects overrides and locked models', () => {
   const p = { protocol: 'openai-chat', model: 'test' };
   const bad = { temperature: 0, frequency_penalty: 0.4 };
   assert.deepEqual(agentSampling(p, bad, {}, true), { temperature: 0.6, frequency_penalty: 0 });
   assert.deepEqual(agentSampling(p, bad, bad, true), bad);
   assert.deepEqual(agentSampling({ ...p, model: 'gpt-5' }, {}, {}, true), {});
   assert.deepEqual(agentSampling(p, {}, {}, false), {});
+  // Low HyperTuner temperature (e.g. Surgical 0.1) stays untouched on normal turns,
+  // but warms up to 0.6 after a REPEAT_DETECTED warning to break greedy repetition loops.
+  assert.deepEqual(agentSampling(p, { temperature: 0.1 }, {}, true, false), { temperature: 0.1 });
+  assert.deepEqual(agentSampling(p, { temperature: 0.1 }, {}, true, true), { temperature: 0.6 });
+  assert.deepEqual(agentSampling(p, { temperature: 0.1 }, { temperature: 0.1 }, true, true), { temperature: 0.1 });
+  assert.deepEqual(agentSampling(p, { temperature: 0.8 }, {}, true, true), { temperature: 0.8 });
 });
 
 for (const protocol of ['anthropic', 'openai-responses']) {
