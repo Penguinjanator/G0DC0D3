@@ -12,7 +12,8 @@ const MAKE = /\b(?:write|create|make|generate|produce|build|draft|prepare|export
 const NOT_MAKE = /\b(?:read|reads|open|from|using|use|see|like|check|fix|look at|don['’]?t|do not|never|not|without|instead of|delete|remove|rename|sure|if|when|where|called with|based on|e\.g\.|such as|example)\b/i;
 // "It should write chart.png" describes what a program does, not a file to hand over now.
 const PROGRAM = /\b(?:it|script|program|command|tool|button|app|page|function|cli|endpoint|job|which|that)\s+(?:should |will |must |can |also |to |then )*$/i;
-const CLAIM = /\b(?:saved|created|wrote|written|generated|exported|produced|built|ready|attached|delivered|here(?:['’]s| is| are)|(?:is|are|report|results?|numbers|summary) in)\b/i;
+// “Here is example.js” can just introduce an inline snippet. Require a delivery or location claim.
+const CLAIM = /\b(?:saved|created|wrote|written|generated|exported|produced|built|ready|attached|delivered|(?:is|are|report|results?|numbers|summary) in)\b/i;
 const NOT_CLAIM = /\b(?:not|n['’]t|no|never|without|delete|deleted|remove|removed|rename|renamed|if|would|could|can|will|should|to create|missing|run|running|once|after|when|unless|example)\b/i;
 const EXCUSE = /\b(?:not (?:done|finished|started|created|made|written|complete)|(?:could|did|have|has|was|were|is|are)(?: not|n['’]t)|cannot|can['’]t|unable|blocked|skipped|left out|leaves? out|still (?:to do|open|missing|needs?)|remaining|remains|missing|need(?:s)? (?:your|you)|waiting (?:for|on))\b/i;
 const FILLER = /\b(?:TODO|TBD|FIXME)\b[:\s-]*(?:fill|write|add|complete|insert|describe|finish)\b|\blorem ipsum\b|\[(?:insert|your|add|fill)\b[^\]\n]{0,60}\]|\b(?:content|text|details) (?:goes|go) here\b/i;

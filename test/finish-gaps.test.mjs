@@ -129,6 +129,8 @@ test('a pre-existing deliverable must change, including on a new request in the 
   assert.deepEqual(updated.sentBack, []);
   const again = await job(t, 'Write report.csv.', [write('report.csv'), saved, saved], { followup: 'Write report.csv with the revised totals.' });
   assert.equal(again.sentBack.length, 1);
+  const claim = await job(t, 'Build a landing page.', [say('Built `index.html`.')], { files: { 'index.html': 'old' } });
+  assert.equal(claim.sentBack.length, 1);
   const reference = await job(t, 'Where are the totals?', [say('The results are in report.csv.')], { files: { 'report.csv': 'old' } });
   assert.deepEqual(reference.sentBack, []);
   const oldSheet = await job(t, 'Create a spreadsheet.', [say('Done.')], { files: { 'old.csv': 'unused' } });
@@ -184,4 +186,12 @@ test('even steady progress stops after three correction rounds', async t => {
   ]);
   assert.equal(result.sentBack.length, 3);
   assert.deepEqual(result.task.finishCheck.gaps.map(gap => gap.name), ['d.md']);
+});
+
+test('an inline code example never triggers a retry or requests a file write', async t => {
+  const reply = say('Here is `example.js`:\n```js\nconsole.log("hi");\n```');
+  const result = await job(t, 'Show an example.js snippet', [reply], { workspaceKind: 'conversation' });
+  assert.equal(result.turns, 1);
+  assert.equal(result.task.completionKind, 'answered');
+  assert.deepEqual(result.sentBack, []);
 });
