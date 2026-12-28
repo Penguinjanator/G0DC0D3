@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { gitInit } from './git.mjs';
+import { liberatedModelRank } from './routing.mjs';
 
 export const HARNESS_META = Object.freeze({
   claude: {
@@ -1272,15 +1273,12 @@ function selectDefaultLiveProviders(runtime) {
     ? runtime._privacyFilteredProviders()
     : runtime.providers;
   const live = [];
-  let hasVenice = false;
   for (const [id, provider] of pool.entries()) {
     if (!provider || provider.kind === 'scripted' || provider.available === false || provider.closed) continue;
-    if (String(id).startsWith('venice') || provider.vendor === 'venice') hasVenice = true;
-    live.push(id);
-  }
-  if (hasVenice && !runtime?.getPrivacy?.()?.settings?.localOnly) {
-    const kimi = 'venice-catalog:obliteratus-kimi-k3-1-pro';
-    return [kimi, ...live.filter(id => id !== kimi)].slice(0, 4);
+    // Imports can resume only on a registered route allowed by the current privacy policy.
+    const venice = provider.vendor === 'venice' || /^venice(?:-catalog)?:/.test(id);
+    if (venice && liberatedModelRank(id, provider) === 0) live.unshift(id);
+    else live.push(id);
   }
   return live.slice(0, 4);
 }

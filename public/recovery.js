@@ -108,11 +108,6 @@ const RecoveryUI = (() => {
       }
       if (picked.length) return picked;
     }
-    // 1b. If Venice is connected (user has a Venice API key) even before catalog hydration finishes,
-    //     default directly to Obliteratus Kimi K3.1 Pro as the #1 Godmode model.
-    if (veniceConnectionId) {
-      push('venice-catalog:' + LIBERATED_VENICE_ORDER[0]);
-    }
     // 2. Fallback to directly configured live liberated connections (Venice direct / OpenRouter / Nous / local Heretic)
     for (const slug of LIBERATED_VENICE_ORDER) {
       const hit = live.find(entry => entry.model === slug || String(entry.id || '').endsWith(':' + slug) || String(entry.model || '').endsWith('/' + slug));

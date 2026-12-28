@@ -131,6 +131,25 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.ok(await ev('pickerModels.some(p => p.id.startsWith("venice-catalog:"))'));
     await ev('document.querySelector("#model-picker").close()');
     assert.deepEqual(await ev(`(() => { const previous=pendingProject; try { pendingProject={sourcePath:'/fixture'}; const models=selectableModels(null); const unsupported=models.find(m=>m.model==='choice-139'); return {catalogAliases:models.filter(m=>catalogId(m.id)).length,modelCount:models.length,unsupported:modelEligibilityReason(unsupported,null)}; } finally {pendingProject=previous;} })()`), {catalogAliases:0,modelCount:141,unsupported:'No tool support'});
+    const kimi = 'venice-catalog:obliteratus-kimi-k3-1-pro';
+    const defaults = await ev(`(() => {
+      const previous = veniceCatalog.models, saved = preferredProvider;
+      try {
+        preferredProvider = null;
+        const before = newConversationProviders();
+        veniceCatalog.models = [...previous, {id:'${kimi}', available:true}];
+        const available = newConversationProviders();
+        preferredProvider = 'venice-catalog:choice-001';
+        const selected = newConversationProviders();
+        preferredProvider = null;
+        veniceCatalog.models.at(-1).available = false;
+        return {before, available, selected, unavailable:newConversationProviders()};
+      } finally { veniceCatalog.models = previous; preferredProvider = saved; }
+    })()`);
+    assert.ok(!defaults.before.includes(kimi));
+    assert.deepEqual(defaults.available, [kimi]);
+    assert.deepEqual(defaults.selected, ['venice-catalog:choice-001']);
+    assert.ok(!defaults.unavailable.includes(kimi));
     const copiedProjectRoute = await ev(`(() => { const previous=pendingProject, preferred=preferredProvider; try { pendingProject={path:'/fixture',mode:'copy'}; preferredProvider='venice-catalog:choice-001'; return newConversationProviders(); } finally {pendingProject=previous; preferredProvider=preferred;} })()`);
     assert.ok(copiedProjectRoute.length > 0);
     assert.ok(copiedProjectRoute.every(id => providers.has(id)), JSON.stringify(copiedProjectRoute));

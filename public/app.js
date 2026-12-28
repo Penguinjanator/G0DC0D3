@@ -674,25 +674,22 @@ function newConversationProviders() {
   // available to ordinary chats, but cannot be their primary or fallback here.
   const allowCatalog = !projectCopy && !state.privacy?.settings?.localOnly;
   const locked = state.privacy?.settings?.privateOnly || state.privacy?.settings?.strictZdr;
-  const catalogModels = allowCatalog ? veniceCatalog.models.filter(m => !locked || isProviderPrivacyAllowed(m)) : [];
+  const catalogModels = allowCatalog ? veniceCatalog.models.filter(m => m.available !== false && isProviderPrivacyAllowed(m)) : [];
   const veniceConnection = allowCatalog ? state.veniceConnectionId : null;
   const pol = RecoveryUI.policy(null);
   const godmodeOn = pol.mode !== 'ask' && (pol.maxAttempts || 0) > 0;
   const liveIds = new Set(live.map(p => p.id));
   const canPick = id => liveIds.has(id) || (allowCatalog && catalogId(id) && (!locked || catalogModels.some(m => m.id === id)));
   const allGroup = Array.isArray(state.modelGroups) ? state.modelGroups.find(g => g.id === 'all-smartest') : null;
+  // A default can only fill an empty choice, using this chat's eligible routes.
   const godmodeDefault = godmodeOn
-    ? (RecoveryUI.findVeniceUncensored?.(live, state.privacy?.settings?.localOnly ? null : state.veniceConnectionId, catalogModels) || RecoveryUI.findOpenRouterGodmode?.(live))
+    ? (RecoveryUI.findVeniceUncensored?.(live, veniceConnection, catalogModels) || RecoveryUI.findOpenRouterGodmode?.(live))
     : null;
   const gemini4Neon = !godmodeOn ? RecoveryUI.findGemini4Neon(live, veniceConnection, catalogModels) : null;
   const preferred = ((!locked && allowCatalog) || canPick(preferredProvider)) ? preferredProvider : null;
-  const preferredIsLiberated = Boolean(preferred && /obliterat|abliterat|heretic|uncensored|dolphin|venice[-_.]?edition/i.test(preferred));
-  const defaultChoice = (godmodeOn && state.veniceConnectionId && !state.privacy?.settings?.localOnly && godmodeDefault && !preferredIsLiberated)
-    ? godmodeDefault
-    : (preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => (!projectCopy && !locked) || liveIds.has(id)) ?? null));
-  const routeVeniceConn = state.privacy?.settings?.localOnly ? null : state.veniceConnectionId;
-  const base = RecoveryUI.initialChatRoute(live, defaultChoice, routeVeniceConn, preferredVeniceBackup, catalogModels)
-    .filter(id => !locked || canPick(id) || id === godmodeDefault);
+  const defaultChoice = preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => (!projectCopy && !locked) || liveIds.has(id)) ?? null);
+  const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels)
+    .filter(id => !locked || canPick(id));
   if (locked && !base.length && catalogModels.length) base.push(catalogModels[0].id);
   if (!godmodeOn || !base.length || catalogId(base[0])) return base;
   // A group is a snapshot of the route the owner applied. New connections

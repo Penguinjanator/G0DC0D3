@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  importNormalizedChat,
   parseClaudeJsonl,
   parseCodexJsonl,
   parseAntigravityJsonl,
@@ -14,6 +15,27 @@ import {
 import { createApp } from '../src/server.mjs';
 
 const jsonl = (...rows) => rows.map(r => JSON.stringify(r)).join('\n');
+
+test('import defaults use only registered, privacy-eligible routes and respect a matched model', async t => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'import-defaults-'));
+  t.after(() => fs.rm(dataDir, {recursive:true, force:true}));
+  const glm = 'venice:glm', kimi = 'venice:obliteratus-kimi-k3-1-pro';
+  const pool = new Map([[glm, {}], [kimi, {}]]);
+  const runtime = {providers:pool, _privacyFilteredProviders: () => new Map([[glm, {}]])};
+  const chat = {harness:'codex', title:'Test', messages:[{role:'user', text:'Hello'}]};
+  let task;
+  const store = {transaction:fn => fn(), createTask:value => { task = value; }, _appendEvent() {}};
+  async function route(matchModel) {
+    await importNormalizedChat({runtime, store, dataDir, chat, options:{deferGit:true, importMap:new Map(), matchModel}});
+    return task.providers;
+  }
+  assert.deepEqual(await route(), [glm]);
+  runtime._privacyFilteredProviders = () => pool;
+  assert.deepEqual(await route(), [kimi, glm]);
+  assert.deepEqual(await route(glm), [glm]);
+  pool.set(kimi, {available:false});
+  assert.deepEqual(await route(), [glm]);
+});
 
 test('parseClaudeJsonl filters sidechains & system wrappers while preserving turns and thinking', () => {
   const raw = jsonl(
