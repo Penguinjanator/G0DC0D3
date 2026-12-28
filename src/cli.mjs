@@ -427,6 +427,7 @@ async function runChat(runtime, providers, pipedInput = '') {
       if (line.startsWith('/')) {
         const [rawCmd, ...rest] = line.split(/\s+/);
         const cmd = rawCmd.toLowerCase();
+        let asPrompt = false;
         const arg = rest.join(' ').trim();
         try {
           if (cmd === '/quit' || cmd === '/exit') { out('Bye.'); break; }
@@ -544,6 +545,8 @@ async function runChat(runtime, providers, pipedInput = '') {
               task = res.task;
               out(`Revoked extra directory @extra/${res.revoked.alias} (${res.revoked.path}).`);
             }
+          } else if (oneShotPrompt && rest.length) {
+            asPrompt = true; // A request such as "/orders returns 500" is work, not a command.
           } else {
             out(`Unknown command ${cmd}. Type /help for available commands.`);
           }
@@ -553,7 +556,7 @@ async function runChat(runtime, providers, pipedInput = '') {
         }
         // "/plan <message>" switches mode and then sends the message.
         if ((cmd === '/plan' || cmd === '/build') && arg) line = line.slice(rawCmd.length).trim();
-        else {
+        else if (!asPrompt) {
           if (isTTY) { rl.setPrompt(promptText()); rl.prompt(); }
           continue;
         }

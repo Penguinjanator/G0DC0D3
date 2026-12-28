@@ -127,7 +127,7 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 | **Overseer** | Edits, and what the reviewer finds clearly safe | What the reviewer is unsure about |
 | **YOLO** | Everything, with Full access on | App settings folders and saved API keys |
 
-A few actions are refused in every mode: `sudo`, wiping a disk or home folder, force pushes and piping a download into a shell. Commands cannot push with your sign-ins unless you turn on **SSH agent** for that chat.
+A few actions are refused in every mode: `sudo`, wiping a disk or home folder, force pushes, deleting a GitHub repository and piping a download into a shell. Commands cannot push with your sign-ins unless you turn on **SSH agent** or **GitHub CLI & Git** for that chat. With GitHub access on, commands act as you on GitHub and can read your sign-in token.
 
 **Know the risk.** A file or website can hide instructions that a model follows. Uncensored (abliterated) and small models are more likely to follow them. With Full access, anything in the project or an opened folder could be changed, deleted or sent out. Overseer can catch some of these, not all. YOLO checks nothing. Keep secrets out of projects you use it on.
 
@@ -272,7 +272,7 @@ calls. Independent tool loops inside an external CLI remain under its control.
 
 ### Undo, rewind and fork
 
-- `/undo` restores the project files to the checkpoint before the last change. `/undo 3` goes back three.
+- `/undo` restores the project files to the checkpoint before the last change. `/undo 3` goes back three. It is off in a live folder, because it would remove your own commits and unsaved work.
 - `/rewind` in the app does the same for a project. In a chat, it opens your last message for editing.
 - `/fork` in the app starts a copy of the session, so you can try another approach and keep the first.
 

@@ -78,3 +78,12 @@ test('/plan <message> switches mode and sends the message', async t => {
   assert.match(asked.join(), /sketch the PELICAN page/);
   assert.doesNotMatch(out, /scripted-primary/, 'test models are not offered next to real ones');
 });
+
+test('a one-shot request that starts with a path is sent, but a lone unknown command is not', async t => {
+  const { run, asked } = await setup(t);
+  await run(['/orders returns the wrong total', '--standalone', '--yolo', '-m', 'local']);
+  assert.ok(asked.some(body => body.includes('/orders returns the wrong total')));
+  const before = asked.length, typo = await run(['/pln', '--standalone', '-m', 'local']);
+  assert.match(typo.out + typo.err, /Unknown command \/pln/);
+  assert.equal(asked.length, before);
+});

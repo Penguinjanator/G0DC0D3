@@ -606,10 +606,17 @@ function matchSemanticHardDeny(command, depth = 0) {
       const pushIdx = tokens.indexOf('push');
       if (pushIdx > 0) {
         const pushArgs = tokens.slice(pushIdx + 1);
-        if (pushArgs.some(a => a === '-f' || a === '--force' || a === '--delete' || a.startsWith('+') || /^:[^\s]+$/.test(a) || (a.startsWith('-') && !a.startsWith('--') && /[fd]/.test(a.slice(1))))) {
+        if (pushArgs.some(a => a === '-f' || a === '--force' || a === '--delete' || a === '--mirror' || a.startsWith('+') || /^:[^\s]+$/.test(a) || (a.startsWith('-') && !a.startsWith('--') && /[fd]/.test(a.slice(1))))) {
           return 'Block force push or remote branch deletion';
         }
       }
+    }
+    // Deleting a repository cannot be undone, so no mode does it for the owner.
+    if (cmd === 'gh') {
+      const args = tokens.slice(1);
+      if (args.includes('repo') && args[args.indexOf('repo') + 1] === 'delete') return 'Block GitHub repository deletion';
+      if (args.includes('api') && args.some((arg, index) => /^(?:-[a-z]*x=?|--method=)delete$/i.test(arg) || (/^(?:-[a-z]*x|--method)$/i.test(arg) && /^delete$/i.test(args[index + 1] || '')))
+        && args.some(arg => /(?:^|\/)repos\/[^/\s]+\/[^/\s]+\/?$/i.test(arg))) return 'Block GitHub repository deletion';
     }
   }
   // Detect piped or evaluated remote script execution (curl/wget -> [wrappers] sh/bash/zsh/dash/ksh/python/node/eval)

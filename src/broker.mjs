@@ -624,7 +624,8 @@ const IMAGE_EXT_MIME = new Map([
   ['.webp', 'image/webp'],
   ['.gif', 'image/gif'],
 ]);
-const MAX_IMAGE_READ_BYTES = 12 * 1024 * 1024;
+// Pictures grow by a third when encoded, and the Claude API refuses more than 10 MB encoded.
+const MAX_IMAGE_READ_BYTES = 7 * 1024 * 1024;
 
 function hasValidImageMagic(buf, mime) {
   if (!buf || buf.length < 8) return false;
