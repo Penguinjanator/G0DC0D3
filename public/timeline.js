@@ -906,6 +906,10 @@ function renderTimeline(events, total, task) {
       const contributions = entries.length ? `${submitted} of ${entries.length} contributions` : 'No contributions recorded';
       const bbHtml = entries.map(e => `<div class="conclave-bb-entry"><div class="conclave-bb-head"><strong>R${escapeHTML(e.round)} · ${escapeHTML(e.agentName || e.role)}</strong><span class="conclave-bb-kind">${e.ok === false ? 'Failed' : escapeHTML(e.kind || 'finding')} · ${escapeHTML(e.modelLabel || 'Auto')}</span></div><p class="conclave-bb-excerpt">${escapeHTML(String(e.excerpt || '').slice(0, 600))}</p></div>`).join('');
       messages.push(`<details class="overseer-receipt conclave-verdict-receipt" data-disclosure="${escapeHTML(cKey)}" ${openDetails.has(cKey) ? 'open' : ''}><summary><span aria-hidden="true">✦</span><span class="overseer-receipt-title">Conclave · ${escapeHTML(cd.modeLabel || cd.mode || 'Council')} (${escapeHTML(cd.rounds || 2)} rounds)</span><span>${contributions}${cd.durationMs ? ` · ${escapeHTML(duration(cd.durationMs))}` : ''}</span></summary><div class="overseer-receipt-body">${bbHtml || '<p class="field-help">No worker notes recorded.</p>'}</div></details>`);
+    } else if (event.type === 'operations.reconciled' && event.data?.auto) {
+      flush();
+      const settled = event.data, what = settled.command ? `“${settled.command}”` : settled.name || 'A step';
+      messages.push(`<p class="field-help" role="note">${escapeHTML(what)} was cut off. Overseer marked it as ${settled.resolution === 'succeeded' ? 'finished' : 'not finished'}, and the agent carried on.${settled.reason ? ` Why: ${escapeHTML(settled.reason)}` : ''}</p>`);
     } else if (event.type === 'conclave.worker_paused' && event.data) {
       flush();
       const paused = event.data;

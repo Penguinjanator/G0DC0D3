@@ -472,3 +472,45 @@ test('runtime: Overseer auto-reconciles OUTCOME_UNKNOWN on resume and continues 
   assert.equal(end3.status, 'blocked');
   assert.equal(end3.blocker?.code, 'OUTCOME_UNKNOWN');
 });
+
+test('runtime: a command cut off by a crash is never settled or repeated without the owner, even with everything allowed', async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-crash-once-'));
+  let judged = 0, turns = 0, lastContext = null;
+  const provider = {
+    id: 'mock-overseer', label: 'Mock Overseer', kind: 'http', available: true,
+    async turn(context) { turns++; lastContext = JSON.stringify(context.history); return { type: 'message', text: 'Done.', finish: 'done' }; },
+    async draft() { judged++; return { text: JSON.stringify({ resolution: 'failed', reason: 'No completion evidence.' }) }; },
+  };
+  const runtime = new Runtime({ dataDir, providers: new Map([[provider.id, provider]]), startScheduler: false });
+  t.after(async () => { await runtime.close(); await fs.rm(dataDir, { recursive: true, force: true }); });
+  runtime.updateOverseer({ enabled: true, providerId: provider.id });
+  const make = async (name, operation) => {
+    const workspace = path.join(dataDir, name);
+    await fs.mkdir(workspace, { recursive: true });
+    const task = await runtime.createTask({ objective: 'Deploy the site', workspace, providerId: provider.id, permissionRules: [] });
+    runtime.store.appendEvent(task.id, 'model.response', { providerId: provider.id, response: { type: 'tool', calls: [{ id: 'deploy', name: 'process.run', args: { command: './deploy.sh' } }] } });
+    runtime.store.putOperation({ id: `${task.id}:deploy`, taskId: task.id, callId: 'deploy', name: 'process.run', args: { command: './deploy.sh' }, ...operation });
+    return task;
+  };
+
+  // The app died while the command ran, or after it finished but before its result was saved.
+  const crashed = await make('crashed', { status: 'running' });
+  const stopped = await runtime.run(crashed.id);
+  assert.equal(stopped.status, 'blocked');
+  assert.equal(stopped.blocker?.code, 'OUTCOME_UNKNOWN');
+  assert.equal(runtime.getOperations(crashed.id)[0].status, 'outcome_unknown');
+  assert.deepEqual([judged, turns], [0, 0]);
+
+  // A saved clean exit cannot be talked into "failed".
+  const clean = await make('clean', { status: 'outcome_unknown', executionResult: { exitCode: 0, stdout: 'deployed' } });
+  assert.equal((await runtime.run(clean.id)).status, 'blocked');
+  assert.equal(turns, 0);
+
+  // A step with a saved result may be settled, but the agent is told to look before repeating it.
+  const killed = await make('killed', { status: 'outcome_unknown', executionResult: { exitCode: null, signal: 'SIGKILL', timedOut: true } });
+  assert.notEqual((await runtime.run(killed.id)).status, 'blocked');
+  assert.match(lastContext, /may have partly or fully happened/);
+  assert.equal(runtime.getOperations(killed.id)[0].result.error.code, 'INTERRUPTED_MAY_HAVE_RUN');
+  const note = runtime.getEvents(killed.id).find(event => event.type === 'operations.reconciled');
+  assert.equal(note.data.command, './deploy.sh');
+});

@@ -24,6 +24,19 @@ import { TELEMETRY_POLICY, DEFAULT_PRIVACY_SETTINGS, SECURITY_PROFILES, checkPro
 import { active, terminal, fault } from './runtime-helpers.mjs';
 import { ownerRequest } from './permission-review.mjs';
 
+/** What the agent is told once Overseer settles a step that was cut off. "Failed" is a judgement, not proof that nothing happened. */
+export function settledByOverseer(operation, resolution) {
+  const previous = operation.result && typeof operation.result === 'object' ? operation.result : {};
+  if (resolution === 'succeeded') {
+    const { error, ...rest } = previous;
+    return { ...rest, ok: true };
+  }
+  return { ...previous, ok: false, error: {
+    code: 'INTERRUPTED_MAY_HAVE_RUN',
+    message: 'This step was cut off. It may have partly or fully happened. Check the current state before you repeat it, and do not repeat it if it already took effect.',
+  } };
+}
+
 export class RuntimeOverseerOpsMixin {
   _privacyFilteredProviders() {
     const settings = this.getPrivacy().settings;
@@ -1803,11 +1816,12 @@ export class RuntimeOverseerOpsMixin {
     const remaining = pending.length - unresolved.length;
     const resolvedAt = new Date().toISOString();
     for (const op of unresolved) {
+      const settled = source === 'overseer' ? settledByOverseer(op, resolution) : null;
       this.store.putOperation({
         ...op,
         status: resolution,
         result: {
-          ...(op.result && typeof op.result === 'object' ? op.result : {}),
+          ...(settled || (op.result && typeof op.result === 'object' ? op.result : {})),
           ok: resolution === 'succeeded',
           reconciledByOwner: source === 'owner',
           ...(source === 'overseer' ? { reconciledByOverseer: true, overseerProviderId } : {}),
@@ -1815,7 +1829,7 @@ export class RuntimeOverseerOpsMixin {
           resolvedAt,
         },
         updatedAt: resolvedAt,
-      });
+      }, ...(settled ? ['tool.reconciled', { operationId: op.id, status: resolution, result: settled }] : []));
     }
     const updated = this.store.updateTask(id, current => {
       if (remaining) return { ...current, status: 'blocked', blocker: { code: 'OUTCOME_UNKNOWN', message: 'Review the remaining interrupted steps.' } };
@@ -1904,6 +1918,9 @@ export class RuntimeOverseerOpsMixin {
     for (let i = 0; i < maxOps; i++) {
       if (this.closed || !this._current(id, epoch, signal)) break;
       const op = list[i];
+      // A crash leaves no recorded result, so a finished deploy looks the same as one that never ran.
+      // Only the owner can settle that. The broker already settled read-only steps and files it could compare.
+      if (!op.executionResult) continue;
       let verdict;
       try {
         verdict = await judgeInterruptedOperation({
@@ -1922,15 +1939,17 @@ export class RuntimeOverseerOpsMixin {
       }
       if (this.closed || !this._current(id, epoch, signal)) break;
       if (!verdict?.ok || !['failed', 'succeeded'].includes(verdict.resolution)) continue;
+      // A recorded clean exit outranks an opinion that the step failed.
+      if (verdict.resolution === 'failed' && op.executionResult.exitCode === 0) continue;
       const resolvedAt = new Date().toISOString();
       const overseerProviderId = verdict.providerId || overseer.provider?.id || null;
       const note = `Overseer auto-reconciled (${overseerProviderId || 'overseer'}): ${verdict.reason}`;
+      const settled = settledByOverseer(op, verdict.resolution);
       this.store.putOperation({
         ...op,
         status: verdict.resolution,
         result: {
-          ...(op.result && typeof op.result === 'object' ? op.result : {}),
-          ok: verdict.resolution === 'succeeded',
+          ...settled,
           reconciledByOwner: false,
           reconciledByOverseer: true,
           autoReconciled: true,
@@ -1939,10 +1958,12 @@ export class RuntimeOverseerOpsMixin {
           resolvedAt,
         },
         updatedAt: resolvedAt,
-      });
+      }, 'tool.reconciled', { operationId: op.id, status: verdict.resolution, result: settled });
       const payload = {
         count: 1,
         operationId: op.id,
+        name: op.name,
+        command: typeof op.args?.command === 'string' ? op.args.command.slice(0, 200) : null,
         resolution: verdict.resolution,
         source: 'overseer',
         auto: true,
