@@ -3,6 +3,7 @@ import { ownerRequest, projectEvidence } from './permission-review.mjs';
 import { suggestedProjectCheck } from './project-check.mjs';
 import { useProjectPaths } from './project-paths.mjs';
 import { finishWarning, unbackedClaim, unreportedFailure } from './finish-check.mjs';
+import { finishGaps, gapsForModel, gapsForOwner } from './finish-gaps.mjs';
 import { runAnswerRace } from './answer-race.mjs';
 import { stitchContinuation } from './providers.mjs';
 import { isCatalogModel, veniceEndpoint } from './venice-catalog.mjs';
@@ -20,7 +21,7 @@ import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permis
 import { replyOutcome } from './outcomes.mjs';
 import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
 import { routineAction, accessStance, evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
-import { commandPaths, opensWithoutOwner, probeExternalFolderGrant, resolveTaskTargetRoot } from './workspace-grants.mjs';
+import { commandPaths, opensWithoutOwner, probeExternalFolderGrant, resolveTaskArtifactsDir, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { discoverHooks, runLifecycleHooks } from './hooks.mjs';
 import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPACT_UTILIZATION_THRESHOLD, COMPACTION_KEEP_TAIL_EVENTS, COMPACTION_SUBSTANTIVE_EVENTS } from './compaction.mjs';
 import { effectiveTurnTimeoutMs, normalizeEffort, extractFileWrites, buildContext } from './context-builder.mjs';
@@ -178,6 +179,12 @@ export class RuntimeTurnsMixin {
     let lastTurnProvider = null;
     let stopHolds = 0;
     let failureHeld = false;
+    // What was already settled when this run began. A later pass of the same run must still see the whole request.
+    const settled = this.getTask(id)?.finishCheck || null;
+    // "Continue" after an unfinished answer picks the old request up again. Any other message stands on its own.
+    const resumes = Boolean(settled?.gaps?.length) && /^\W*(?:(?:ok|okay|yes|yeah|please|pls|now)\W+)*(?:continue|go on|go ahead|keep going|carry on|finish|resume|do (?:it|that|them|the rest))\b/i.test(this.getTask(id).followups?.[settled.followups]?.message || '');
+    const startsAt = settled ? (resumes ? settled.from : settled.followups) : -1;
+    let gapRounds = 0, gapCount = Infinity;
     let unknownToolTurns = 0;
     let repeatedText = null;
     let checkAttempts = 0;
@@ -768,6 +775,34 @@ export class RuntimeTurnsMixin {
         const said = [stop.reason, stop.context].filter(Boolean).join('\n');
         if (said) this.store.appendEvent(id, 'hook.context', { hook: 'Stop', text: said });
         if (stop.blocked) { stopHolds++; continue; }
+      }
+      // Send a job back while something it was asked for is plainly missing. Stop after three rounds, or when a round closed no gap.
+      if (response.type === 'message' && response.finish === 'done' && !synthesize && !replyOutcome(response) && !task.fixtureId && !task.planMode && !task.crewMember
+        && context.tools?.some(tool => ['repo.write', 'process.run'].includes(tool.name))) {
+        const live = this.getTask(id);
+        const messages = (live.followups || []).map(item => item.message || '');
+        const gaps = await finishGaps({
+          request: [live.objective || '', ...messages].slice(startsAt + 1).join('\n'),
+          reply: response.text,
+          todos: resumes || (live.todoUpdates || 0) > (settled?.todoUpdates || 0) ? live.todos : [],
+          roots: [live.workspace, await resolveTaskArtifactsDir(live, this.store?.dataDir), ...(live.extraDirectories || []).map(item => item?.path)],
+          before: new Set((live.initialSnapshot?.files || []).map(file => file.path)),
+        }).catch(() => []);
+        if (!this._current(id, epoch, controller.signal)) break;
+        if (gaps.length && gapRounds < 3 && gaps.length < gapCount && live.calls < (live.policy?.maxCalls ?? Infinity)) {
+          gapRounds++; gapCount = gaps.length;
+          // Say everything at once, so that one mistake never costs two extra replies.
+          const operations = this.getOperations(id), failed = failureHeld ? null
+            : unreportedFailure(operations, epoch, response.text) || (live.workspaceKind !== 'conversation' && unbackedClaim(operations, READ_ONLY_TOOLS, response.text)) || null;
+          if (failed) failureHeld = true;
+          this.store.appendEvent(id, 'hook.context', { hook: 'Finish check', text: [gapsForModel(gaps), failed].filter(Boolean).join('\n\n') });
+          continue;
+        }
+        this.store.updateTask(id, current => {
+          current.finishCheck = { from: startsAt, followups: messages.length, todoUpdates: current.todoUpdates || 0, gaps };
+          current.finishWarning = gapsForOwner(gaps, current.todos);
+          return current;
+        });
       }
       // Use the ordinary tool path, including hooks, Overwatch and the durable
       // journal. A successful probe needs no extra model completion.
@@ -2257,9 +2292,9 @@ export class RuntimeTurnsMixin {
       const pending = this.getTask(id);
       // A model may repeat a claim after being corrected. Show the owner the record.
       const warning = pending.fixtureId || pending.planMode ? null
-        : finishWarning(this.getOperations(id), epoch, pending.workspaceKind === 'conversation' ? null : READ_ONLY_TOOLS, response.text);
+        : [finishWarning(this.getOperations(id), epoch, pending.workspaceKind === 'conversation' ? null : READ_ONLY_TOOLS, response.text), gapsForOwner(pending.finishCheck?.gaps, pending.todos)].filter(Boolean).join('\n') || null;
       if ((pending.finishWarning || null) !== warning) this.store.updateTask(id, current => { current.finishWarning = warning; return current; });
-      if (evaluation.status === 'unknown' && (!pending.fixtureId || pending.followups?.length) && pending.acceptance?.mode === 'owner' && response.finish !== 'continue') return this._status(id, epoch, 'waiting_input', { code: 'UNREGISTERED_ACCEPTANCE', message: 'Ready for review. No independent acceptance checks were registered. You can review the changes or continue chatting.', snapshotHash: evaluation.snapshotHash });
+      if (evaluation.status === 'unknown' && (!pending.fixtureId || pending.followups?.length) && pending.acceptance?.mode === 'owner' && response.finish !== 'continue') return this._status(id, epoch, 'waiting_input', { code: 'UNREGISTERED_ACCEPTANCE', message: pending.finishCheck?.gaps?.length ? 'Some of it is not finished. Review what is there, or reply "continue".' : 'Ready for review. No independent acceptance checks were registered. You can review the changes or continue chatting.', snapshotHash: evaluation.snapshotHash });
       if (evaluation.status === 'unknown' && !pending.fixtureId && !(pending.checks?.length && pending.checksContractVersion === (pending.contractVersion || 1)) && response.finish !== 'continue' && typeof response.text === 'string' && response.text.trim()) {
         const outcome = replyOutcome(response);
         if (outcome?.kind !== 'declined') {

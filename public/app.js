@@ -593,7 +593,7 @@ function checksCurrent(task) {
 function taskStatusLabel(task) {
   if (task.pendingApproval) return 'Approval needed';
   if (task.pendingQuestion) return 'Answer needed';
-  if (needsOwnerReview(task)) return hasManualReviewSurface(task) ? 'Ready for review' : 'Replied';
+  if (needsOwnerReview(task)) return task.outcome?.label === 'Not finished' ? 'Not finished' : hasManualReviewSurface(task) ? 'Ready for review' : 'Replied';
   if (task.completionKind === 'verified' && checksCurrent(task)) return 'Verified';
   if (task.status === 'waiting_input' && !task.outcome?.label) return 'Needs input';
   return task.outcome?.label || (task.completionKind === 'imported' ? 'Imported' : task.completionKind === 'answered' ? 'Replied' : task.status === 'recovering' ? 'Recovering' : humanize(task.status));
@@ -2083,7 +2083,7 @@ function renderTodoStrip(task) {
   const title = allDone
     ? `✓ Plan complete: ${doneCount}/${todos.length} done`
     : !isActive
-      ? (task?.blocker?.code === 'PLAN_READY' ? `Plan ready: ${todos.length} steps` : `Plan paused: ${doneCount}/${todos.length} done`)
+      ? (task?.blocker?.code === 'PLAN_READY' ? `Plan ready: ${todos.length} steps` : `${task?.status === 'completed' || task?.blocker?.code === 'UNREGISTERED_ACCEPTANCE' ? 'Not finished' : 'Plan paused'}: ${doneCount}/${todos.length} done`)
       : `Plan progress: ${doneCount}/${todos.length} done`;
   setText('#todo-strip-title', title);
   setText('#todo-strip-active', activeItem ? activeItem.text : '');

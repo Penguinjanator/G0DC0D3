@@ -749,6 +749,18 @@ function renderTimeline(events, total, task) {
   const mediaOwner = followups.findLast(f => f.attachmentsHash);
   const messages = [conversationMessage({ role: 'user', text: task.objective, time: task.createdAt, key: `objective-${task.id}`, attachments: mediaOwner ? null : task.attachments }, openDetails)];
   const followupById = new Map(followups.map((followup) => [followup.id, followup]));
+  // The finish check can send an answer back. If the same answer comes again, show it once.
+  const sentBack = new Set();
+  let heldAnswer = null;
+  for (const event of events) {
+    const text = event.type === 'model.response' && event.data?.response?.type === 'message' ? event.data.response.text?.trim() : null;
+    if (event.type === 'user.message' || event.type === 'user.messages.applied') heldAnswer = null;
+    else if (event.type === 'hook.context' && event.data?.hook === 'Finish check' && heldAnswer) heldAnswer.held = true;
+    else if (text) {
+      if (heldAnswer?.held && heldAnswer.text === text) sentBack.add(heldAnswer.seq);
+      heldAnswer = { seq: event.seq, text, held: false };
+    }
+  }
   const conversationEvents = events.flatMap(event => event.type === 'user.messages.applied'
     ? [event, ...(event.data?.ids || []).map(id => followupById.get(id)).filter(Boolean).map(followup => ({ type: 'user.message', time: followup.appliedAt, data: followup }))]
     : [event]);
@@ -836,6 +848,8 @@ function renderTimeline(events, total, task) {
         (data.syntaxErrors ? ' · ' + data.syntaxErrors + ' with syntax errors' : '') + ' · ' + (data.objective || ''),
         'code.applied': 'Applied ' + data.provider + ' patch', 'code.checked': (data.cancelled ? 'Check cancelled' : data.timedOut ? 'Check timed out' : 'Check exited ' + data.exitCode) + ' · ' + (data.command || ''), 'code.removed': 'Worktree removed' };
       messages.push('<div class="code-receipt"><span class="brand-mark" aria-hidden="true"></span><strong class="wordmark" role="img" aria-label="GodCode">GODCODƎ</strong><span>' + escapeHTML(summary[event.type] || event.type) + '</span></div>');
+    } else if (sentBack.has(event.seq)) {
+      continue;
     } else if (event.type === 'model.response' && !event.data?.superseded && typeof assistantText === 'string' && assistantText.trim()) {
       const isToolNarration = event.data?.response?.type === 'tool';
       flush();

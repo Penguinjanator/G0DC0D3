@@ -267,7 +267,7 @@ test('pass22: Plan progress todos reconcile on pause, completion (UNREGISTERED_A
       assert.equal(paused.todos[0].status, 'pending');
       assert.equal(paused.todos[1].status, 'pending');
 
-      // Completing via UNREGISTERED_ACCEPTANCE marks remaining todos done
+      // Finishing keeps unfinished steps open, so the owner sees what is missing
       runtime.store.updateTask(task.id, (c) => {
         c.status = 'running';
         c.todos[0].status = 'in_progress';
@@ -275,7 +275,16 @@ test('pass22: Plan progress todos reconcile on pause, completion (UNREGISTERED_A
       });
       const currentEpoch = runtime.getTask(task.id).epoch;
       const finished = runtime._status(task.id, currentEpoch, 'waiting_input', { code: 'UNREGISTERED_ACCEPTANCE', message: 'Review changes' });
-      assert.ok(finished.todos.every((t) => t.status === 'done'), 'all todos must be marked done when turn finishes cleanly');
+      assert.deepEqual(finished.todos.map((t) => t.status), ['pending', 'pending', 'pending'], 'open steps are never shown as done');
+
+      // One step left running is only a forgotten tick
+      runtime.store.updateTask(task.id, (c) => {
+        c.status = 'running';
+        c.todos = c.todos.map((t, index) => ({ ...t, status: index ? 'done' : 'in_progress' }));
+        return c;
+      });
+      const ticked = runtime._status(task.id, currentEpoch, 'waiting_input', { code: 'UNREGISTERED_ACCEPTANCE', message: 'Review changes' });
+      assert.ok(ticked.todos.every((t) => t.status === 'done'));
 
       // Explicit clearTodos() removes the checklist completely
       const cleared = runtime.clearTodos(task.id);

@@ -13,7 +13,12 @@ export const turnFinished = task => task.status === 'completed' || (task.status 
 export function reconcileTodosForStatus(todos, status, blockerCode = null) {
   if (!Array.isArray(todos) || !todos.length) return todos;
   const finished = status === 'completed' || (status === 'waiting_input' && blockerCode === 'UNREGISTERED_ACCEPTANCE');
-  if (finished) return todos.map(item => (item.status === 'done' ? item : { ...item, status: 'done' }));
+  if (finished) {
+    // Models often leave the step they just finished marked as running. Any other open step stays open: the owner must see it.
+    const open = todos.filter(item => item.status !== 'done');
+    const status = open.length === 1 && open[0].status === 'in_progress' ? 'done' : 'pending';
+    return todos.map(item => (item.status === 'in_progress' ? { ...item, status } : item));
+  }
   const isActive = status === 'running' || status === 'recovering' || status === 'verifying' || status === 'queued';
   if (!isActive) return todos.map(item => (item.status === 'in_progress' ? { ...item, status: 'pending' } : item));
   return todos;

@@ -247,7 +247,7 @@ export function deriveTaskStatusView(task, { events = [], operations = [], liveR
   } else if (status === 'blocked') {
     currentAction = task?.blocker?.message || 'Blocked';
   } else if (status === 'waiting_input') {
-    currentAction = review ? 'Ready for review' : task?.blocker?.message || 'Needs input';
+    currentAction = review ? (task.finishCheck?.gaps?.length ? 'Not finished' : 'Ready for review') : task?.blocker?.message || 'Needs input';
   } else if (status === 'paused') {
     currentAction = draining ? 'Pausing (settling active work)' : 'Paused';
   } else if (status === 'verifying') {
