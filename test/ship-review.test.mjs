@@ -59,13 +59,18 @@ async function fixture(t) {
     assert.equal(res.status,200,JSON.stringify(data));
     return data;
   };
-  return { app, task, post, request, token, host, sourcePath };
+  return { app, task, post, request, token, cookie, host, sourcePath };
 }
 
 test('owner-only preview, selection, replay, destination changes, privacy and retry after a push', async t => {
-  const {app,task,post,request,token,host,sourcePath} = await fixture(t);
+  const {app,task,post,request,token,cookie,host,sourcePath} = await fixture(t);
   assert.equal((await post('-preview', {}, {})).status,401);
   assert.equal((await post('', {}, { authorization:'Bearer '+token })).status,403);
+  for (const action of ['-preview', '', '-retry', '-log', '-status']) {
+    assert.equal((await post(action, {}, {cookie,origin:''})).status,403);
+    assert.equal((await post(action, {}, {cookie,origin:'https://example.invalid'})).status,403);
+    assert.equal((await post(action, {}, {cookie,authorization:'Bearer '+token})).status,403);
+  }
   assert.equal(host.opens,0);
   const preview = await request('-preview',{});
   assert.equal(preview.files[0].before,'one');
@@ -78,6 +83,12 @@ test('owner-only preview, selection, replay, destination changes, privacy and re
   const review = () => request('-preview', { fingerprint:later.fingerprint,paths:['a.txt'],allowSecrets:[],branch:'fix/a',title:'Fix',body:'',name:'A',email:'a@example.com' });
   const plan = async () => ({previewId:(await review()).previewId,paths:['a.txt'],allowSecrets:[]});
   assert.equal((await post('', {...await plan(),paths:['extra']})).status,409);
+  const expired = await plan();
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 601000;
+    assert.equal((await post('',expired)).status,409);
+  } finally { Date.now = now; }
   const moved = await plan();
   host.repo = 'other/repo';
   assert.equal((await post('',moved)).status,409);
@@ -126,7 +137,12 @@ test('Ship it shows the public destination, waits for a real click, and quotes f
   await wait("$('#ship-confirm').textContent.includes('Push')");
   await ev("$('#ship-confirm').click()");
   assert.equal(host.pushes,0);
+  host.failOpen = true;
   await click('#ship-confirm');
+  await wait("document.querySelector('.ship-card')?.textContent.includes('Open pull request') || false");
+  assert.equal(host.pushes,1);
+  host.failOpen = false;
+  await click('.ship-card button');
   await wait("document.querySelector('.ship-card')?.textContent.includes('Fix this') || false");
   assert.equal(host.pushes,1);
   assert.equal(await ev("!!document.querySelector('.ship-card b')"),'false');

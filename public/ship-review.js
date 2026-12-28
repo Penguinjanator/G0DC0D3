@@ -127,12 +127,15 @@ window.ShipReview = (() => {
   function sync(task, node) {
     if (review && review.id !== task.id) dialog.close();
     const receipt = task.shipReceipt;
-    if (card === node && node?.dataset.commit === receipt?.commit && node?.hasChildNodes()) return;
+    // Opening a PR after a failed first attempt changes its number without a second push.
+    const pull = String(receipt?.number || '');
+    if (card === node && node?.dataset.commit === receipt?.commit && node?.dataset.pull === pull && node?.hasChildNodes()) return;
     clearTimeout(timer);
     card = node;
     if (!node || !receipt) return;
     const { commit, repo, branch, number, url } = receipt;
     node.dataset.commit = commit;
+    node.dataset.pull = pull;
     const live = () => node === card && node.isConnected && task.id === selectedId && node.dataset.commit === commit;
     node.replaceChildren(element('strong', repo + ' · ' + branch + ' · ' + commit.slice(0, 7)));
     if (!number) {
@@ -146,6 +149,7 @@ window.ShipReview = (() => {
     link.rel = 'noopener noreferrer';
     const details = element('div');
     node.append(link, details);
+    let emptyChecks = 0;
     async function poll() {
       if (!live()) return;
       clearTimeout(timer);
@@ -174,7 +178,9 @@ window.ShipReview = (() => {
           for (const text of data.comments) notes.append(element('p', text));
           details.append(notes);
         }
-        if (data.state === 'OPEN' && data.checks.some(c => ['QUEUED','IN_PROGRESS','PENDING','WAITING','REQUESTED'].includes(c.status)))
+        // A new PR can be visible before GitHub registers its first jobs.
+        const starting = !data.checks.length && ++emptyChecks <= 3;
+        if (data.state === 'OPEN' && (starting || data.checks.some(c => ['QUEUED','IN_PROGRESS','PENDING','WAITING','REQUESTED'].includes(c.status))))
           timer = setTimeout(poll, 30000);
       } catch (err) { if (live()) details.textContent = err.message; }
     }
