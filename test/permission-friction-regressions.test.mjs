@@ -501,9 +501,16 @@ test('runtime: a command cut off by a crash is never settled or repeated without
   assert.equal(runtime.getOperations(crashed.id)[0].status, 'outcome_unknown');
   assert.deepEqual([judged, turns], [0, 0]);
 
+  const empty = await make('empty', { status: 'outcome_unknown', executionResult: {} });
+  assert.equal((await runtime.run(empty.id)).status, 'blocked');
+  assert.deepEqual([judged, turns], [0, 0]);
+
   // A saved clean exit cannot be talked into "failed".
   const clean = await make('clean', { status: 'outcome_unknown', executionResult: { exitCode: 0, stdout: 'deployed' } });
   assert.equal((await runtime.run(clean.id)).status, 'blocked');
+  const manual = await runtime.reconcileOperationWithOverseer(clean.id, { resume: false });
+  assert.equal(manual.resolution, 'uncertain');
+  assert.equal(manual.resolvedCount, 0);
   assert.equal(turns, 0);
 
   // A step with a saved result may be settled, but the agent is told to look before repeating it.

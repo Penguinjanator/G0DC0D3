@@ -20,12 +20,12 @@ import { replyOutcome } from './outcomes.mjs';
 import { validatePermissionRules, derivePatternRule, insertTaskAllowRule, accessStance, DEFAULT_SAFE_PRESET, PERMISSION_PRESETS } from './permissions.mjs';
 import { normalizeEffort } from './context-builder.mjs';
 import { buildModelGroups } from './model-groups.mjs';
-import { TELEMETRY_POLICY, DEFAULT_PRIVACY_SETTINGS, SECURITY_PROFILES, checkProviderPrivacyAllowed, classifyProviderZdr, normalizePrivacySettings, privacyPolicyTightened } from './privacy.mjs';
+import { redactOutboundText, TELEMETRY_POLICY, DEFAULT_PRIVACY_SETTINGS, SECURITY_PROFILES, checkProviderPrivacyAllowed, classifyProviderZdr, normalizePrivacySettings, privacyPolicyTightened } from './privacy.mjs';
 import { active, terminal, fault } from './runtime-helpers.mjs';
 import { ownerRequest } from './permission-review.mjs';
 
 /** What the agent is told once Overseer settles a step that was cut off. "Failed" is a judgement, not proof that nothing happened. */
-export function settledByOverseer(operation, resolution) {
+function settledByOverseer(operation, resolution) {
   const previous = operation.result && typeof operation.result === 'object' ? operation.result : {};
   if (resolution === 'succeeded') {
     const { error, ...rest } = previous;
@@ -1920,7 +1920,8 @@ export class RuntimeOverseerOpsMixin {
       const op = list[i];
       // A crash leaves no recorded result, so a finished deploy looks the same as one that never ran.
       // Only the owner can settle that. The broker already settled read-only steps and files it could compare.
-      if (!op.executionResult) continue;
+      const result = op.executionResult;
+      if (!result || !(Number.isInteger(result.exitCode) || result.signal || result.timedOut || result.cancelled || result.detachedObserved || result.drainUncertain)) continue;
       let verdict;
       try {
         verdict = await judgeInterruptedOperation({
@@ -1939,8 +1940,6 @@ export class RuntimeOverseerOpsMixin {
       }
       if (this.closed || !this._current(id, epoch, signal)) break;
       if (!verdict?.ok || !['failed', 'succeeded'].includes(verdict.resolution)) continue;
-      // A recorded clean exit outranks an opinion that the step failed.
-      if (verdict.resolution === 'failed' && op.executionResult.exitCode === 0) continue;
       const resolvedAt = new Date().toISOString();
       const overseerProviderId = verdict.providerId || overseer.provider?.id || null;
       const note = `Overseer auto-reconciled (${overseerProviderId || 'overseer'}): ${verdict.reason}`;
@@ -1963,12 +1962,12 @@ export class RuntimeOverseerOpsMixin {
         count: 1,
         operationId: op.id,
         name: op.name,
-        command: typeof op.args?.command === 'string' ? op.args.command.slice(0, 200) : null,
+        command: typeof op.args?.command === 'string' ? redactOutboundText(op.args.command, extraSecrets).text.slice(0, 200) : null,
         resolution: verdict.resolution,
         source: 'overseer',
         auto: true,
         overseerProviderId,
-        reason: verdict.reason,
+        reason: redactOutboundText(verdict.reason, extraSecrets).text,
       };
       this.store.appendEvent(id, 'operations.reconciled', payload);
       this._emitStream(id, { type: 'operations.reconciled', ...payload });

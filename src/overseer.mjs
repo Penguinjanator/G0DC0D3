@@ -707,6 +707,10 @@ export async function judgeInterruptedOperation({ provider, backupProviders = []
       reason: res.error || 'Overseer unavailable; please choose Mark failed or Mark succeeded manually.',
     };
   }
+  // A model's opinion cannot override a saved clean exit, even on manual review.
+  if (execRes.exitCode === 0 && res.json.resolution === 'failed') {
+    return { ok: false, resolution: 'uncertain', reason: 'The command exited successfully. Check its effects before marking it failed.' };
+  }
   const resolution = ['failed', 'succeeded', 'uncertain'].includes(res.json.resolution) ? res.json.resolution : 'uncertain';
   return {
     ok: true,
