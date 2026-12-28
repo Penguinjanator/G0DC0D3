@@ -492,8 +492,13 @@
       if (prefs.onlyWhenUnfocused && focused) return false;
     }
 
-    const safeTitle = String(title || meta.sampleTitle || 'G0DM0D3').slice(0, 120);
-    const safeBody = String(body || meta.sampleBody || '').slice(0, 260);
+    // The lock screen must never echo chat, schedule, file or command text.
+    const safeTitle = [
+      'Not finished', 'Task finished', 'Ready for review', 'Approval required', 'Question to answer',
+      'Task waiting for input', 'Task paused', 'Task blocked', 'Task failed', 'Task paused (budget limit)',
+      'Scheduled job blocked', 'Scheduled job failed', 'Scheduled job finished', 'Conclave finished',
+    ].includes(title) ? title : meta.sampleTitle;
+    const safeBody = taskId ? 'Open Godmode to view this chat.' : 'Open Godmode for details.';
 
     if (hasNativeBridge()) {
       return postNative({
@@ -590,33 +595,36 @@
         status: String(task.status || ''),
         pendingApproval: Boolean(task.pendingApproval),
         pendingApprovalId: String(task.pendingApprovalId || task.pendingApproval?.id || ''),
-        title: String(task.title || 'Conversation'),
+        activeSince: ACTIVE_STATUSES.has(prev?.status) ? prev.activeSince : Date.now(),
+        pendingQuestion: Boolean(task.pendingQuestion),
       };
 
       if (seededTasks && prev) {
-        if (cur.pendingApproval && cur.status !== 'cancelled' && (!prev.pendingApproval || (cur.pendingApprovalId && cur.pendingApprovalId !== prev.pendingApprovalId))) {
-          const toolName = task.pendingApprovalTool || task.pendingApproval?.tool || '';
-          const tool = toolName ? ` (${toolName})` : '';
+        if (ACTIVE_STATUSES.has(prev.status) && (cur.status === 'completed' || ERROR_STATUSES.has(cur.status))
+            && Date.now() - prev.activeSince >= 60000 && !prefs.notificationsEnabled && !isAppFocused()) {
+          window.dispatchEvent(new CustomEvent('godmode-background-finished'));
+        }
+        if (cur.pendingQuestion && !prev.pendingQuestion && cur.status !== 'cancelled') {
+          triggered.push({ kind: 'approval', taskId: task.id });
+          notifyEvent('approval', { title: 'Question to answer', taskId: task.id, dedupeKey: 'question:' + task.id + ':' + task.version });
+        } else if (cur.pendingApproval && cur.status !== 'cancelled' && (!prev.pendingApproval || (cur.pendingApprovalId && cur.pendingApprovalId !== prev.pendingApprovalId))) {
           triggered.push({ kind: 'approval', taskId: task.id });
           notifyEvent('approval', {
-            title: `Approval required${tool}`,
-            body: cur.title,
+            title: 'Approval required',
             taskId: task.id,
             dedupeKey: approvalDedupeKey(task),
           });
         } else if (ACTIVE_STATUSES.has(prev.status) && cur.status === 'completed') {
           triggered.push({ kind: 'completed', taskId: task.id });
           notifyEvent('completed', {
-            title: 'Task finished',
-            body: cur.title,
+            title: task.outcome?.label === 'Not finished' ? 'Not finished' : 'Task finished',
             taskId: task.id,
             dedupeKey: `completed:${task.id}:${task.version ?? ''}`,
           });
         } else if (ACTIVE_STATUSES.has(prev.status) && ERROR_STATUSES.has(cur.status)) {
           triggered.push({ kind: 'error', taskId: task.id });
           notifyEvent('error', {
-            title: taskErrorLabel(cur.status),
-            body: cur.title,
+            title: task.outcome?.label === 'Not finished' ? 'Not finished' : taskErrorLabel(cur.status),
             taskId: task.id,
             dedupeKey: `error:${task.id}:${cur.status}:${task.version ?? ''}`,
           });

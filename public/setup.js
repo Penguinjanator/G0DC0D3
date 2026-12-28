@@ -123,6 +123,15 @@ window.SetupUI = (() => {
         <p>Read from top to bottom. The last match wins. “Auto” sends the decision to Overseer. Unmatched known tools are allowed. Sandbox, privacy and hard command blocks still apply.</p>
         <pre id="setup-rule-list"></pre>
       </details>
+      <section id="setup-alerts" class="setup-note" hidden>
+        <strong>Tell me when a job finishes or needs me</strong>
+        <p>Desktop alerts keep chat and file details private. Change this anytime in Settings.</p>
+        <div class="setup-actions">
+          <button type="button" class="button button-secondary" id="setup-alerts-on">Turn on</button>
+          <button type="button" class="button button-quiet" id="setup-alerts-skip">Not now</button>
+        </div>
+        <span role="status" id="setup-alerts-result"></span>
+      </section>
       <p class="setup-note">Approvals apply to chats using global rules. Chat overrides stay separate. Privacy changes apply across the app. Skipping this step leaves saved choices alone.</p>
     </div>
     <div class="setup-body" id="setup-connect" hidden><p id="setup-connection-note">Choose how to connect. You can add more models later.</p>
@@ -483,9 +492,40 @@ window.SetupUI = (() => {
       }
     } finally { submitting = false; controls(); }
   }
+  const alertsCard = $('#setup-alerts');
+  const alertChoice = 'g0dc0d3.setup.alerts.v1';
+  let alertAsked = false;
+  try { alertAsked = !!localStorage.getItem(alertChoice); } catch {}
+  function rememberOffer() {
+    alertAsked = true;
+    try { localStorage.setItem(alertChoice, 'seen'); } catch {}
+  }
+  function canOffer() {
+    const alerts = window.G0DAlerts;
+    return alerts && !alertAsked && !alerts.get().notificationsEnabled && !alerts.get().muted &&
+      !['unsupported', 'denied'].includes(alerts.getPermissionStatus());
+  }
+  $('#setup-alerts-on').addEventListener('click', async event => {
+    if (!event.isTrusted) return;
+    rememberOffer();
+    event.currentTarget.disabled = true;
+    const status = await window.G0DAlerts.requestNotificationPermission({ enableOnGrant: true });
+    setText('#setup-alerts-result', status === 'granted' ? 'Alerts are on.' : 'Alerts are off. Check notification permissions in Settings.');
+    $('#setup-alerts-on').hidden = true;
+    setText('#setup-alerts-skip', 'Done');
+  });
+  $('#setup-alerts-skip').addEventListener('click', () => { rememberOffer(); alertsCard.hidden = true; });
+  window.addEventListener('godmode-background-finished', () => {
+    if (state.setup?.status !== 'deferred' || !canOffer() || dialog.open) return;
+    rememberOffer();
+    // Offer inline when the owner returns. Never open a permission dialog in the background.
+    $('#composer-shell').prepend(alertsCard);
+    alertsCard.hidden = false;
+  });
   async function open(composer = false) {
     if (dialog.open) return;
     fromComposer = composer;
+    if (access.contains(alertsCard)) alertsCard.hidden = fromComposer || !canOffer();
     shown = true; data = null; chosen.clear(); opener = document.activeElement;
     $('#setup-connections').innerHTML = '<p class="field-help">Checking local CLI status…</p>';
     $('#setup-disclosure').replaceChildren();

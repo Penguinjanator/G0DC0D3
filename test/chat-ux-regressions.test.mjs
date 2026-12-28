@@ -363,3 +363,19 @@ test('live rail resolves process.run command and tool targets from operations wh
   assert.match(timelineSrc, /toolPhaseLabel\(streamToolName,\s*streamToolArgs\)/);
   assert.match(timelineSrc, /toolPhaseLabel\(recent\.data\?\.name \|\| 'tool',\s*lookupOperationArgs\(recent\.data\)\)/);
 });
+
+test('Waiting for you includes actionable chats once, oldest first', () => {
+  const { context, list } = inbox();
+  context.state.tasks = [
+    { id:'done', status:'completed', title:'Done' },
+    { id:'blocked', interrupted:true, updatedAt:'2026-01-05' },
+    { id:'unfinished', outcome:{label:'Not finished'}, updatedAt:'2026-01-02' },
+    { id:'asked', pendingQuestion:true, waitingSince:'2026-01-03' },
+    pending('owner'),
+  ];
+  context.renderGlobalApprovalBar();
+  assert.equal(context.count,'4');
+  assert.deepEqual([...list.html.matchAll(/data-jump-approval-task="([^"]+)"/g)].map(m => m[1]), ['owner','unfinished','asked','blocked']);
+  assert.match(list.html,/Question to answer/);
+  assert.match(list.html,/Check interrupted step/);
+});

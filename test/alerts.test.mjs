@@ -245,7 +245,7 @@ test('G0DAlerts detects background cron completions via CronScheduler.summary() 
     assert.equal(hit?.jobId, job.id);
     assert.equal(webNotifs.length, 1);
     assert.match(webNotifs[0].title, /Scheduled job finished/);
-    assert.match(webNotifs[0].opts.body, /Morning digest/);
+    assert.doesNotMatch(webNotifs[0].opts.body, /Morning digest/);
 
     // Repeat poll is idempotent
     assert.equal(api.observeSchedulesSummary(after), null);
@@ -273,4 +273,32 @@ test('G0DAlerts detects background cron completions via CronScheduler.summary() 
     store.close();
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('question and unfinished alerts open the right chat without exposing private text', async () => {
+  const { api, win, webNotifs } = await loadAlertsModule({ stored: { notificationsEnabled:true, onlyWhenUnfocused:false }, notificationPerm:'granted' });
+  const opened = [];
+  win.selectTask = id => opened.push(id);
+  const chats = ['question','unfinished'].map(id => ({id, status:'running', title:'Private title'}));
+  api.observeTasks(chats);
+  api.observeTasks([{ ...chats[0], status:'waiting_input', pendingQuestion:true },
+    { ...chats[1], status:'waiting_input', outcome:{label:'Not finished'} }]);
+  assert.deepEqual(webNotifs.map(n => n.title), ['Question to answer','Not finished']);
+  for (const note of webNotifs) note.onclick();
+  assert.deepEqual(opened,['question','unfinished']);
+  api.sendNotification('approval', { title:'Secret command', body:'Sensitive path', taskId:'test' });
+  assert.doesNotMatch(JSON.stringify(webNotifs), /Secret command|Sensitive path|Private title/);
+});
+
+test('a long background job offers alerts without requesting system permission', async () => {
+  const { api, dispatched, FakeNotification } = await loadAlertsModule({focused:false});
+  const task = {id:'long',status:'running'};
+  api.observeTasks([task]);
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 61000;
+    api.observeTasks([{...task,status:'completed'}]);
+  } finally { Date.now = now; }
+  assert.equal(dispatched.filter(e => e.type === 'godmode-background-finished').length,1);
+  assert.equal(FakeNotification.permission,'default');
 });

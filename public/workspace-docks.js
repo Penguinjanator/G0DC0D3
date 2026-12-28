@@ -1430,7 +1430,9 @@ function renderSelected(data, force = false, opts = {}) {
     const enteredRecovery = task.status === 'recovering' && previous.status !== 'recovering';
     const bumpedRecovery = Number(task.recoveries || 0) > Number(previous.recoveries || 0);
     if (enteredRecovery || bumpedRecovery) triggerGodmodeSurge();
-    if (!previous.pendingApproval && task.pendingApproval && task.status !== 'cancelled') {
+    if (!previous.pendingQuestion && task.pendingQuestion && task.status !== 'cancelled') {
+      window.G0DAlerts?.notifyEvent('approval', { title: 'Question to answer', taskId: task.id, dedupeKey: 'question:' + task.id + ':' + task.version });
+    } else if (!previous.pendingApproval && task.pendingApproval && task.status !== 'cancelled') {
       const tool = task.pendingApproval?.tool ? ` (${task.pendingApproval.tool})` : '';
       window.G0DAlerts?.notifyEvent('approval', {
         title: `Approval required${tool}`,
