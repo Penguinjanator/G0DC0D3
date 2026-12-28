@@ -1447,7 +1447,29 @@ export class Broker {
           result = { ...result, stderr: [result.stderr?.trimEnd(), note].filter(Boolean).join('\n') + '\n' };
         }
         operation.executionResult = result;
-        if (result.detachedObserved || result.drainUncertain) throw error('EXECUTION_OUTCOME_UNKNOWN', 'Detached activity or uncertain command drainage was observed. Cleanup was attempted; owner review is required before continuing.');
+        if (result.detachedObserved || result.drainUncertain) {
+          const reason = result.detachedObserved
+            ? 'Command left a detached background process running; the sandbox stopped it.'
+            : 'Command stdout/stderr did not finish draining cleanly after exit.';
+          const hint = 'Use process.start for long-running servers or background services instead of spawning daemons inside process.run, and inspect current state before retrying.';
+          const noted = {
+            ...result,
+            stderr: [result.stderr?.trimEnd(), `Note from the app: ${reason} ${hint}`].filter(Boolean).join('\n') + '\n',
+          };
+          operation.executionResult = noted;
+          operation.status = 'failed';
+          operation.result = {
+            ...noted,
+            ok: false,
+            error: {
+              code: result.detachedObserved ? 'DETACHED_PROCESS_STOPPED' : 'COMMAND_DRAIN_UNCERTAIN',
+              message: `${reason} ${hint}`,
+            },
+          };
+          operation.finishedAt = new Date().toISOString();
+          this.store.putOperation(operation, 'tool.completed', { operationId: id, name: operation.name, status: 'failed', result: operation.result });
+          return operation.result;
+        }
         operation.status = 'effect_recorded';
         if (this.faultInjector) await this.faultInjector('after_effect', { taskId, operation });
       } else if (call.name === 'process.start') {

@@ -1887,6 +1887,73 @@ export class RuntimeOverseerOpsMixin {
       providerId: verdict.providerId || overseer.provider?.id || null,
     };
   }
+  async _autoReconcileUnknownOperations(id, epoch, unknownOps = [], signal) {
+    if (this.closed || !this._current(id, epoch, signal)) return unknownOps;
+    const list = Array.isArray(unknownOps) ? unknownOps.filter(op => op && !['succeeded', 'failed'].includes(op.status)) : [];
+    if (!list.length) return [];
+    const task = this.getTask(id);
+    if (!task || task.pendingApproval || task.pendingQuestion) return list;
+    const isStrictPreset = ['default', 'strict', 'review'].includes(task.permissionPreset)
+      || ['default', 'strict', 'review'].includes(task.permissions?.preset)
+      || (Array.isArray(task.permissionRules) && task.permissionRules.some(r => r?.tool === 'repo.write' && r?.action === 'ask' && !r?.pattern));
+    if (isStrictPreset) return list;
+    const overseer = this._resolveOverseer();
+    if (!overseer) return list;
+    const { privacy, onOutbound, extraSecrets } = this.outboundOptions();
+    const maxOps = Math.min(list.length, 4);
+    for (let i = 0; i < maxOps; i++) {
+      if (this.closed || !this._current(id, epoch, signal)) break;
+      const op = list[i];
+      let verdict;
+      try {
+        verdict = await judgeInterruptedOperation({
+          provider: overseer.provider,
+          backupProviders: overseer.backupProviders || [],
+          operation: op,
+          objective: ownerRequest(task).objective,
+          customInstructions: overseer.settings?.customInstructions || '',
+          privacy,
+          onOutbound,
+          extraSecrets,
+          signal,
+        });
+      } catch {
+        continue;
+      }
+      if (this.closed || !this._current(id, epoch, signal)) break;
+      if (!verdict?.ok || !['failed', 'succeeded'].includes(verdict.resolution)) continue;
+      const resolvedAt = new Date().toISOString();
+      const overseerProviderId = verdict.providerId || overseer.provider?.id || null;
+      const note = `Overseer auto-reconciled (${overseerProviderId || 'overseer'}): ${verdict.reason}`;
+      this.store.putOperation({
+        ...op,
+        status: verdict.resolution,
+        result: {
+          ...(op.result && typeof op.result === 'object' ? op.result : {}),
+          ok: verdict.resolution === 'succeeded',
+          reconciledByOwner: false,
+          reconciledByOverseer: true,
+          autoReconciled: true,
+          overseerProviderId,
+          note: String(note).slice(0, 400),
+          resolvedAt,
+        },
+        updatedAt: resolvedAt,
+      });
+      const payload = {
+        count: 1,
+        operationId: op.id,
+        resolution: verdict.resolution,
+        source: 'overseer',
+        auto: true,
+        overseerProviderId,
+        reason: verdict.reason,
+      };
+      this.store.appendEvent(id, 'operations.reconciled', payload);
+      this._emitStream(id, { type: 'operations.reconciled', ...payload });
+    }
+    return this.getOperations(id).filter(op => !['succeeded', 'failed'].includes(op.status));
+  }
   renameTask(id, title) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     if (typeof title !== 'string' || !title.trim() || title.trim().length > 200 || /[\0\r\n]/.test(title)) {
