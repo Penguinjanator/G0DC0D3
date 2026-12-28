@@ -9,11 +9,11 @@ import { APP_VERSION } from './version.mjs';
 import { decodeMappedIpv4, isPrivateIp } from './network-addresses.mjs';
 export { decodeMappedIpv4, isPrivateIp } from './network-addresses.mjs';
 
-const MAX_REDIRECTS = 6;
-const MAX_RESPONSE_BYTES = 1024 * 1024;
-const MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024;
-const DEFAULT_MAX_CHARS = 12000;
-const HARD_MAX_CHARS = 24000;
+const MAX_REDIRECTS = 10;
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_CHARS = 24000;
+const HARD_MAX_CHARS = 100000;
 const SEARCH_MIN_SPACING_MS = 1100;
 
 let searchPaceTail = Promise.resolve();
@@ -534,7 +534,7 @@ export async function safeWebSearch({ query, limit = 6 } = {}, { privacy = DEFAU
   signal = withPolicySignal(signal, policySignal);
   const q = String(query || '').trim();
   if (!q || q.length > 300) throw fault('INVALID_QUERY', 'Provide a search query between 1 and 300 characters.');
-  const maxResults = Math.max(1, Math.min(10, Number(limit) || 6));
+  const maxResults = Math.max(1, Math.min(25, Number(limit) || 6));
   if (networkLocked(privacy)) {
     onOutbound?.({ providerId: 'web.search', host: 'html.duckduckgo.com', protocol: 'https', zdrClass: 'web-search', zdrFlags: [], secretsRedacted: 0, blocked: true, reason: privacy?.privateOnly ? 'Blocked by Private mode.' : 'Blocked by Local-Only privacy mode.' });
     throw fault('PRIVACY_LOCAL_ONLY', privacy?.privateOnly ? 'Private mode blocks web.search.' : 'Local-only inference is enabled; outbound web.search is blocked.');

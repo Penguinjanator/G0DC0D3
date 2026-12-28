@@ -7,7 +7,7 @@ import { createAcpSandboxHandlers } from '../src/acp-client.mjs';
 import { AntigravityCliProvider, AcpHarnessProvider } from '../src/providers-cli.mjs';
 import { captureCheckpointSnapshot, restoreCheckpointSnapshot } from '../src/runtime-turns.mjs';
 import { Runtime } from '../src/runtime.mjs';
-import { checkMessageLimit } from '../src/runtime-helpers.mjs';
+import { checkMessageLimit, MAX_SIDECARS_PER_TASK } from '../src/runtime-helpers.mjs';
 import { detectSupersedes } from '../src/memory.mjs';
 import { extractEpisodicMemories } from '../src/brain.mjs';
 import { detectRefusal } from '../src/routing.mjs';
@@ -189,21 +189,21 @@ test('5, 6, 7. Rejected 4th sidecar leaves no receipt; images skip text budget; 
   const task = await runtime.createTask({ objective: 'Main', workspace: ws, providers: ['p-hold'] });
   runtime.store.updateTask(task.id, c => { c.status = 'running'; return c; });
 
-  // Launch 3 concurrent sidecars
-  await runtime.submitMessage(task.id, 's1', 'm1', 'parallel');
-  await runtime.submitMessage(task.id, 's2', 'm2', 'parallel');
-  await runtime.submitMessage(task.id, 's3', 'm3', 'parallel');
-  // 4th must be rejected with SIDECAR_LIMIT and NOT leave a receipt
-  await assert.rejects(() => runtime.submitMessage(task.id, 's4', 'm4', 'parallel'), err => err.code === 'SIDECAR_LIMIT');
+  // Launch MAX_SIDECARS_PER_TASK concurrent sidecars
+  for (let i = 1; i <= MAX_SIDECARS_PER_TASK; i++) {
+    await runtime.submitMessage(task.id, `s${i}`, `m${i}`, 'parallel');
+  }
+  // Next one must be rejected with SIDECAR_LIMIT and NOT leave a receipt
+  await assert.rejects(() => runtime.submitMessage(task.id, 's-over', 'm-over', 'parallel'), err => err.code === 'SIDECAR_LIMIT');
 
-  // Release first 3 sidecars and wait for them to finish
+  // Release first batch of sidecars and wait for them to finish
   const set3 = [...(runtime._sidecars.get(task.id) || [])];
   releaseGate();
   await Promise.all(set3.map(e => e.promise));
 
-  // Retrying m4 must launch a real worker (NOT return duplicate:true for a worker that never ran!)
-  const retry4 = await runtime.submitMessage(task.id, 's4', 'm4', 'parallel');
-  assert.ok(!retry4.duplicate, 'retry after rejected 4th sidecar must launch a real worker, not return phantom duplicate');
+  // Retrying m-over must launch a real worker (NOT return duplicate:true for a worker that never ran!)
+  const retry4 = await runtime.submitMessage(task.id, 's-over', 'm-over', 'parallel');
+  assert.ok(!retry4.duplicate, 'retry after rejected overflow sidecar must launch a real worker, not return phantom duplicate');
   const set4 = [...(runtime._sidecars.get(task.id) || [])];
   await Promise.all(set4.map(e => e.promise));
 

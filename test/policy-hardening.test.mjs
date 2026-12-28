@@ -51,22 +51,22 @@ test('DEFAULT_SAFE_PRESET, STRICT_DEFAULT_PRESET, and DONT_ASK_PRESET cover comm
   assert.equal(evaluatePermission(DONT_ASK_PRESET, 'memory.delete', { id: 'm1' }).action, 'deny');
 });
 
-test('per-check timeoutMs supports up to 300s without raising global process.run 120s ceiling', () => {
-  assert.equal(RUNNER_LIMITS.maxTimeoutMs, 120000);
-  assert.equal(RUNNER_LIMITS.maxCheckTimeoutMs, 300000);
+test('per-check timeoutMs supports up to 900s above global process.run 600s ceiling', () => {
+  assert.equal(RUNNER_LIMITS.maxTimeoutMs, 600000);
+  assert.equal(RUNNER_LIMITS.maxCheckTimeoutMs, 900000);
   const checks = validateChecks([
-    { name: 'unit', command: 'npm test', timeoutMs: 240000 },
+    { name: 'unit', command: 'npm test', timeoutMs: 720000 },
     { name: 'lint', command: 'npm run lint' },
   ]);
-  assert.equal(checks[0].timeoutMs, 240000);
+  assert.equal(checks[0].timeoutMs, 720000);
   assert.equal(checks[1].timeoutMs, undefined);
-  assert.throws(() => validateChecks([{ name: 'too-long', command: 'npm test', timeoutMs: 300001 }]), /INVALID_CHECKS|timeoutMs/);
+  assert.throws(() => validateChecks([{ name: 'too-long', command: 'npm test', timeoutMs: 900001 }]), /INVALID_CHECKS|timeoutMs/);
 
   const totalEvalMs = evaluationTimeoutMs({
     checks,
-    execution: { enabled: true, network: false, timeoutMs: 30000 },
+    execution: { enabled: true, network: false, timeoutMs: 120000 },
   });
-  assert.equal(totalEvalMs, 2000 + (240000 + 5000) + (30000 + 5000));
+  assert.equal(totalEvalMs, 2000 + (720000 + 5000) + (120000 + 5000));
 });
 
 test('native multi-turn replay deterministically bounds oversized tool results with head+tail preservation', () => {

@@ -139,7 +139,7 @@ export function createProjectConnections({ profiles, savedKeys, disabledProfiles
         if (json.includes(token) || json.includes(key)) return fail(400, 'Remove credentials from the request body');
         const response = await fetchImpl(url, { method: 'POST', redirect: 'error',
           headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-          body: json, signal: AbortSignal.any([stop, client.signal, AbortSignal.timeout(120000)]) });
+          body: json, signal: AbortSignal.any([stop, client.signal, AbortSignal.timeout(300000)]) });
         if (!response.ok) {
           await response.body?.cancel();
           return fail(response.status >= 400 ? response.status : 502, 'Provider rejected the request');

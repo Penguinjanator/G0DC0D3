@@ -401,7 +401,7 @@ document.addEventListener('click', (event) => {
   // (Cmd/Ctrl/Shift/middle-click still opens externally).
   const anchorEl = event.target.closest('a[href]');
   if (anchorEl && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0
-      && !anchorEl.closest('#artifact-dock') && !anchorEl.hasAttribute('data-sign-in-link') && typeof normalizeLocalPreviewUrl === 'function' && typeof openLocalUrlPreview === 'function') {
+      && !anchorEl.closest('#artifact-dock') && !anchorEl.hasAttribute('data-sign-in-link') && !anchorEl.hasAttribute('data-open-external') && typeof normalizeLocalPreviewUrl === 'function' && typeof openLocalUrlPreview === 'function') {
     const localUrl = normalizeLocalPreviewUrl(anchorEl.getAttribute('href') || anchorEl.href);
     if (localUrl) {
       event.preventDefault();
@@ -1702,6 +1702,7 @@ $('#net-pop-shell')?.addEventListener('change', async (event) => {
         enabled: true,
         network: allowNet,
         sshAgent: allowNet ? Boolean(selectedData.task.execution?.sshAgent) : false,
+        githubAccess: allowNet ? Boolean(selectedData.task.execution?.githubAccess) : false,
         projectApi: allowNet ? Boolean(selectedData.task.execution?.projectApi) : false,
         timeoutMs: selectedData.task.execution?.timeoutMs || 120000,
       }),
@@ -1728,6 +1729,7 @@ $('#net-pop-ssh-agent')?.addEventListener('change', async (event) => {
         enabled: true,
         network: true,
         sshAgent: allowSsh,
+        githubAccess: Boolean(selectedData.task.execution?.githubAccess),
         projectApi: Boolean(selectedData.task.execution?.projectApi),
         timeoutMs: selectedData.task.execution?.timeoutMs || 120000,
       }),
@@ -1736,6 +1738,33 @@ $('#net-pop-ssh-agent')?.addEventListener('change', async (event) => {
     toast(allowSsh ? 'SSH agent signing enabled for this chat (~/.ssh keys remain blocked).' : 'SSH agent disabled for this chat.');
   } catch (err) {
     toast(err?.message || 'Could not update SSH agent permission.');
+  } finally {
+    shellPermissionBusy = false;
+    syncSecurityPostureChrome();
+  }
+});
+$('#net-pop-github')?.addEventListener('change', async (event) => {
+  const task = selectedId && selectedData?.task?.id === selectedId ? selectedData.task : null;
+  if (!task || shellPermissionBusy || shellNetworkBlock(task) || !task.execution?.network) return syncSecurityPostureChrome();
+  const allowGh = event.target.checked;
+  shellPermissionBusy = true;
+  event.target.disabled = true;
+  try {
+    const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        enabled: true,
+        network: true,
+        sshAgent: Boolean(selectedData.task.execution?.sshAgent),
+        githubAccess: allowGh,
+        projectApi: Boolean(selectedData.task.execution?.projectApi),
+        timeoutMs: selectedData.task.execution?.timeoutMs || 120000,
+      }),
+    });
+    if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
+    toast(allowGh ? 'GitHub CLI & Git access enabled for this chat via host gh login.' : 'GitHub CLI & Git access disabled for this chat.');
+  } catch (err) {
+    toast(err?.message || 'Could not update GitHub CLI permission.');
   } finally {
     shellPermissionBusy = false;
     syncSecurityPostureChrome();
@@ -1754,6 +1783,7 @@ $('#net-pop-project-api')?.addEventListener('change', async (event) => {
         enabled: true,
         network: true,
         sshAgent: Boolean(selectedData.task.execution?.sshAgent),
+        githubAccess: Boolean(selectedData.task.execution?.githubAccess),
         projectApi: allowProjectApi,
         timeoutMs: selectedData.task.execution?.timeoutMs || 120000,
       }),
@@ -1885,7 +1915,7 @@ $('#plan-keep-refining')?.addEventListener('click',()=>{
   $('#composer-input')?.focus();
 });
 $('#composer-ultra').addEventListener('click',()=>toggleUltra(selectedData?.task || null));
-$('#composer-recovery-settings').addEventListener('click',()=>openSettings('recovery'));
+$('#composer-recovery-settings').addEventListener('click',()=>{ setComposerOptionsOpen(false); openSettings('recovery'); });
 $('#inspector-recovery-settings').addEventListener('click',()=>openSettings('recovery'));
 $('#composer-model').addEventListener('click', openModels);
 $('#composer-options-toggle')?.addEventListener('click', (event) => {
@@ -1893,10 +1923,28 @@ $('#composer-options-toggle')?.addEventListener('click', (event) => {
   const shell = $('#composer-shell');
   setComposerOptionsOpen(!shell?.classList.contains('composer-options-open'));
 });
+$('#co-pop-close')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setComposerOptionsOpen(false);
+  $('#composer-options-toggle')?.focus();
+});
+$('#co-proxy-permissions')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setComposerOptionsOpen(false);
+  $('#composer-permissions')?.click();
+});
+$('#co-proxy-project')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setComposerOptionsOpen(false);
+  $('#composer-project')?.click();
+});
+$('#composer-parameters')?.addEventListener('click', () => {
+  if ($('#composer-shell')?.classList.contains('composer-options-open')) setComposerOptionsOpen(false);
+});
 document.addEventListener('click', (event) => {
   const shell = $('#composer-shell');
   if (!shell?.classList.contains('composer-options-open')) return;
-  if (event.target.closest('#composer-shell, #effort-popover, #context-popover, #permissions-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
+  if (event.target.closest('#composer-options-popover, #composer-options-toggle, #effort-popover, #context-popover, #permissions-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
   setComposerOptionsOpen(false);
 });
 function closeUltraPopover(restoreFocus = false) {
@@ -2345,7 +2393,7 @@ $('#permissions-popover')?.addEventListener('change', async event => {
     if (task) {
       const locked = state.privacy?.settings?.localOnly || state.privacy?.settings?.privateOnly;
       const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, { method: 'PATCH',
-        body: JSON.stringify({ enabled: true, network: on && !locked, sshAgent: false, projectApi: false, fullAccess: on, timeoutMs: Math.max(task.execution?.timeoutMs || 0, 120000) }) });
+        body: JSON.stringify({ enabled: true, network: on && !locked, sshAgent: false, githubAccess: false, projectApi: false, fullAccess: on, timeoutMs: Math.max(task.execution?.timeoutMs || 0, 120000) }) });
       if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
     } else saveShellDefaults(on ? { executionEnabled: true, fullAccess: true } : { fullAccess: false });
     toast(`Full access ${on ? 'on' : 'off'} for ${task ? 'this chat' : 'new chats'}.`);

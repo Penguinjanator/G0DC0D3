@@ -297,16 +297,16 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <details class="settings-disclosure">
           <summary>Advanced recovery limits, timeouts &amp; strategies</summary>
           <div class="settings-limits">
-            <label>Retry limit<span class="settings-field-hint">Max recovery attempts before asking you</span><input id="settings-attempts" data-policy="maxAttempts" type="number" min="0" max="100" required></label>
+            <label>Retry limit<span class="settings-field-hint">Max recovery attempts before asking you</span><input id="settings-attempts" data-policy="maxAttempts" type="number" min="0" max="250" required></label>
             <label>Model call limit<span class="settings-field-hint">Defaults to 5000 calls with up to 3000 more on follow-ups (Autopilot scales higher with duration). Set a fixed limit here.</span><input id="settings-calls" data-policy="maxCalls" type="number" min="1" max="100000" required></label>
             <label>Spending limit per chat (US$)<span class="settings-field-hint">Pauses at this estimated cost. Leave empty for no limit. Counts replies, chat summaries, Smart Router drafts and sub-agents; not AI reviews or Conclave.</span><input id="settings-cost" data-policy="maxCostUsd" type="number" min="0.01" max="10000" step="0.01" placeholder="No limit"></label>
           </div>
           <fieldset class="plain-fieldset"><legend>Recovery behavior</legend><div class="recovery-choices">${[['adaptive','GODMODƎ enabled (Recommended — adapts strategy & model)'],['ask','Ask me before switching or retrying'],['switch_model','Switch models only'],['prompt_strategies','Change prompt approach only'],['hybrid','Change approach first, then switch model']].map(([value,label])=>choice('settings-mode',value,label)).join('')}</div></fieldset>
           <div class="setting-row"><label for="settings-auto-continue">Auto-continue truncated replies<small>Automatically stitch follow-up continuations when a model hits its single-turn output token limit.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-auto-continue" data-policy="autoContinue"></div>
           <div class="settings-limits settings-limits-three">
-            <label>Request timeout (seconds)<span class="settings-field-hint">Edits cap new requests; automatic defaults adapt to model speed.</span><input id="settings-timeout" data-policy="requestTimeoutMs" type="number" min="0.01" max="900" step="0.01" required></label>
-            <label>No-progress limit<span class="settings-field-hint">Turns before intervening (default 6)</span><input id="settings-stalls" data-policy="maxNoProgressTurns" type="number" min="2" max="30" required></label>
-            <label>Max continuation hops<span class="settings-field-hint">Auto-stitch passes (0–12, default 10)</span><input id="settings-max-continuations" data-policy="maxContinuations" type="number" min="0" max="12" required></label>
+            <label>Request timeout (seconds)<span class="settings-field-hint">Edits cap new requests; automatic defaults adapt to model speed.</span><input id="settings-timeout" data-policy="requestTimeoutMs" type="number" min="0.01" max="1800" step="0.01" required></label>
+            <label>No-progress limit<span class="settings-field-hint">Turns before intervening (default 6)</span><input id="settings-stalls" data-policy="maxNoProgressTurns" type="number" min="2" max="60" required></label>
+            <label>Max continuation hops<span class="settings-field-hint">Auto-stitch passes (0–50, default 24)</span><input id="settings-max-continuations" data-policy="maxContinuations" type="number" min="0" max="50" required></label>
           </div>
           <div class="settings-field-block">
             <label class="field-label" for="settings-strategies">Recovery approaches</label>
@@ -384,7 +384,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <section id="settings-execution-section"><form id="execution-form">
           <div class="setting-row"><label for="settings-execution">Allow terminal commands<small>Let Godmode run commands to test code, build apps or change files in this workspace.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-execution"></div>
           <div class="setting-row"><label for="settings-network">Allow command network access<small>Turn on terminal commands first. This lets commands reach local services and the internet for this chat only.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-network"></div>
-          <div class="setting-row"><label for="settings-command-timeout">Command timeout<small>Maximum seconds a single shell command may run before stopping.</small></label><input id="settings-command-timeout" type="number" min="0.1" max="120" step="0.1" required></div>
+          <div class="setting-row"><label for="settings-command-timeout">Command timeout<small>Maximum seconds a single shell command may run before stopping.</small></label><input id="settings-command-timeout" type="number" min="0.1" max="600" step="0.1" required></div>
         </form><form id="checks-form"><textarea id="settings-checks" rows="3" aria-label="Verification checks, one per line" placeholder="npm test&#10;@file README.md" hidden></textarea><button class="button button-secondary" type="submit">Save checks</button></form></section>
         <p id="settings-tools-locked" class="field-help"></p>
       </div>
@@ -2303,7 +2303,7 @@ function renderSettingsValues() {
   $('#settings-ultra').setAttribute('aria-checked', String(view.enabled));
   setText('#settings-ultra span', view.state);
   setText('#settings-recovery-state', task ? `${view.detail} · ${task.recoveries}/${view.policy.maxAttempts} recovery attempts · ${task.calls}/${view.policy.maxCalls} calls` : view.detail);
-  const values = { 'settings-attempts': view.policy.maxAttempts, 'settings-calls': view.policy.maxCalls, 'settings-cost': view.policy.maxCostUsd ?? '', 'settings-timeout': view.policy.requestTimeoutMs / 1000, 'settings-stalls': view.policy.maxNoProgressTurns, 'settings-max-continuations': view.policy.maxContinuations ?? 10, 'settings-strategies': view.policy.strategies.join(', ') };
+  const values = { 'settings-attempts': view.policy.maxAttempts, 'settings-calls': view.policy.maxCalls, 'settings-cost': view.policy.maxCostUsd ?? '', 'settings-timeout': view.policy.requestTimeoutMs / 1000, 'settings-stalls': view.policy.maxNoProgressTurns, 'settings-max-continuations': view.policy.maxContinuations ?? 24, 'settings-strategies': view.policy.strategies.join(', ') };
   for (const [id, value] of Object.entries(values)) { const el = $('#' + id); if (el) el.value = value; }
   const direct = catalogId(task?.providers?.[0] || (!task && newConversationProviders()[0]));
   $('label[for="settings-return"] small').textContent = direct ? 'Start the next message on the preferred model.' : 'After a fallback makes progress.';

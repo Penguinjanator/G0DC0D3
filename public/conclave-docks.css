@@ -147,14 +147,14 @@
   }
   body.artifact-open .artifact-splitter { display: none !important; }
 }
-/* ── Auto-Compacting Composer & Narrow-Pane QoL ────────────────────────── */
+/* ── Auto-Compacting Composer & Floating Chat Controls Popover ──────────── */
 .composer-options-toggle {
   display: none;
   position: relative;
   flex-shrink: 0;
   width: 30px;
   height: 30px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid transparent;
   color: var(--text-secondary);
 }
@@ -171,62 +171,49 @@
   background: var(--panel-raised);
   color: var(--text);
 }
-.composer-options-dot {
-  display: none;
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--violet, var(--signal));
-}
-.composer-options-toggle.has-active-modes .composer-options-dot {
-  display: block;
-}
 .composer-shell.composer-compact .composer-options-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.composer-shell.composer-compact:not(.composer-options-open) .composer-secondary {
+.composer-shell.composer-compact .composer-secondary {
   display: none !important;
 }
-.composer-shell.composer-compact:not(.composer-options-open) .conversation-controls:not(:has(#composer-delivery-label:not([hidden]))) {
+.composer-shell.composer-compact .conversation-controls:not(:has(#composer-delivery-label:not([hidden]))) {
   display: none;
 }
-.composer-shell.composer-compact:not(.composer-options-open) .recovery-strip {
+.composer-shell.composer-compact .recovery-strip {
   display: none;
 }
-.composer-shell.composer-compact:not(.composer-options-open) .composer-toolbar {
+.composer-shell.composer-compact .composer-toolbar {
   align-items: center;
   flex-wrap: nowrap;
   gap: 4px;
   padding: 5px 8px;
 }
-.composer-shell.composer-compact:not(.composer-options-open) .composer-options {
+.composer-shell.composer-compact .composer-options {
   flex: 1 1 auto;
   flex-wrap: nowrap;
   overflow: hidden;
   gap: 2px;
 }
-.composer-shell.composer-compact:not(.composer-options-open) #composer-model {
+.composer-shell.composer-compact #composer-model {
   flex: 0 1 auto;
   max-width: 175px;
   min-height: 28px;
   padding: 4px 6px;
   font-size: .78rem;
 }
-.composer-shell.composer-compact:not(.composer-options-open) #composer-effort {
+.composer-shell.composer-compact #composer-effort {
   flex: 0 0 auto;
   min-height: 28px;
   padding: 4px 7px;
   gap: 2px;
 }
-.composer-shell.composer-compact:not(.composer-options-open) #composer-effort-label {
+.composer-shell.composer-compact #composer-effort-label {
   display: none;
 }
-.composer-shell.composer-compact:not(.composer-options-open) .composer-shortcut {
+.composer-shell.composer-compact .composer-shortcut {
   display: none;
 }
 .composer-shell.composer-compact .composer-attach-btn,
@@ -237,30 +224,249 @@
   min-width: 30px;
   min-height: 30px;
 }
-.composer-shell.composer-compact.composer-options-open .composer-toolbar {
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 9px;
-}
-.composer-shell.composer-compact.composer-options-open .composer-options {
-  flex: 1 1 100%;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding-bottom: 5px;
-  margin-bottom: 1px;
-  border-bottom: 1px solid var(--line-subtle, var(--line));
-}
 .composer-shell.composer-compact.composer-options-open .composer-options-toggle {
   background: var(--panel-raised);
-  border-color: var(--violet, var(--signal));
+  border-color: var(--line-strong, var(--line));
   color: var(--text);
-  margin-right: auto;
 }
-:root[data-theme="light"] .composer-shell.composer-compact.composer-options-open .composer-options-toggle {
-  background: #efeaf8;
-  border-color: #7c5cbf;
-  color: #3b246b;
+.composer-options-popover {
+  position: fixed;
+  z-index: 62;
+  width: min(332px, calc(100vw - 24px));
+  max-height: calc(100dvh - 84px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 13px;
+  background: var(--panel);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, .44);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.composer-options-popover.hidden { display: none; }
+:root[data-theme="light"] .composer-options-popover {
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .06);
+}
+.co-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.co-pop-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: .84rem;
+  color: var(--text);
+}
+.co-pop-title .meta-chip {
+  font-size: .68rem;
+  letter-spacing: .04em;
+  padding: 2px 7px;
+}
+.co-pop-title .meta-chip.is-active {
+  color: var(--emerald, var(--text));
+  border-color: color-mix(in srgb, var(--emerald, var(--line)) 45%, transparent);
+  background: color-mix(in srgb, var(--emerald, var(--panel-soft)) 12%, transparent);
+}
+.co-pop-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.co-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+.co-pop-row.hidden { display: none; }
+.co-pop-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.co-pop-meta strong {
+  font-size: .79rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.co-pop-meta small {
+  font-size: .72rem;
+  color: var(--text-secondary);
+}
+.co-pop-slot {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.composer-options-popover .composer-option,
+.composer-options-popover .plan-mode-switch {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: .76rem;
+  font-weight: 500;
+  flex: 0 0 auto;
+  max-width: 176px;
+}
+.composer-options-popover .composer-option:hover,
+.composer-options-popover .plan-mode-switch:hover {
+  background: var(--panel-raised);
+  border-color: var(--line);
+}
+.composer-options-popover .composer-option svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+}
+.composer-options-popover .ultra-switch {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.composer-options-popover .ultra-switch .wordmark {
+  font-size: .68rem;
+  letter-spacing: .09em;
+}
+.composer-options-popover .ultra-switch-track {
+  display: inline-block;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 42%, var(--panel-soft));
+  border: 1px solid var(--line);
+  position: relative;
+  flex-shrink: 0;
+  transition: background .18s ease, border-color .18s ease;
+}
+.composer-options-popover .ultra-switch-thumb {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--muted);
+  transform: translate(0, -50%);
+  transition: transform .18s cubic-bezier(.2,.9,.3,1.1), background .18s ease, box-shadow .18s ease;
+}
+.composer-options-popover .ultra-switch.enabled,
+.composer-options-popover .ultra-switch[aria-checked="true"] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--signal) 10%, var(--panel));
+  border-color: var(--signal-line, color-mix(in srgb, var(--signal) 48%, var(--line)));
+}
+.composer-options-popover .ultra-switch.enabled .ultra-switch-track,
+.composer-options-popover .ultra-switch[aria-checked="true"] .ultra-switch-track {
+  background: color-mix(in srgb, var(--signal) 24%, var(--bg));
+  border-color: color-mix(in srgb, var(--signal) 58%, var(--line));
+}
+.composer-options-popover .ultra-switch.enabled .ultra-switch-thumb,
+.composer-options-popover .ultra-switch[aria-checked="true"] .ultra-switch-thumb {
+  transform: translate(12px, -50%);
+  background: var(--signal);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--signal) 65%, transparent);
+}
+.composer-options-popover .co-proxy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: .76rem;
+  font-weight: 500;
+  max-width: 176px;
+}
+.composer-options-popover .co-proxy-btn > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.composer-options-popover .co-proxy-btn > span:last-child {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+.composer-options-popover .co-proxy-btn:hover {
+  background: var(--panel-raised);
+  border-color: var(--line);
+}
+.co-pop-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.co-pop-actions > button,
+.co-pop-actions :is(#composer-parameters, #composer-commands) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid var(--line-subtle);
+  border-radius: 9px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font-size: .79rem;
+  font-weight: 550;
+  letter-spacing: 0;
+  opacity: 1;
+}
+.co-pop-actions > button:hover,
+.co-pop-actions :is(#composer-parameters, #composer-commands):hover {
+  background: var(--panel-raised);
+  border-color: var(--line);
+  color: var(--text);
+}
+.co-pop-foot {
+  padding-top: 6px;
+  border-top: 1px solid var(--line-subtle);
+  display: flex;
+}
+.co-pop-foot .recovery-detail {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 6px;
+  border-radius: 7px;
+  font-size: .74rem;
+  color: var(--text-secondary);
+}
+.co-pop-foot .recovery-detail:hover {
+  background: var(--panel-soft);
+  color: var(--text);
 }
 /* Compact narrow task header & single-row scrollable tabs */
 body.artifact-open .task-workspace.workspace-compact,
@@ -1291,14 +1497,14 @@ body[data-app-mode="godcode"] .composer-options #composer-race {
   stroke-width: 2;
 }
 /* Keep compact-mode textarea breathing room clean (never jam > into text) */
-.composer-shell.composer-compact:not(.composer-options-open) .composer-entry {
+.composer-shell.composer-compact .composer-entry {
   padding-inline: .75rem;
   padding: 2px 12px 2px 14px;
 }
-.composer-shell.composer-compact:not(.composer-options-open) .composer-entry::before {
+.composer-shell.composer-compact .composer-entry::before {
   margin-top: 15px;
 }
-.composer-shell.composer-compact:not(.composer-options-open) #composer-input {
+.composer-shell.composer-compact #composer-input {
   min-height: 46px;
   padding: 9px 10px 6px 10px;
 }

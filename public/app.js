@@ -579,6 +579,13 @@ function needsOwnerReview(task) {
   return task.status === 'waiting_input' && task.blocker?.code === 'UNREGISTERED_ACCEPTANCE'
     && !task.pendingApproval && !task.pendingQuestion && !task.pendingMessages?.length && !task.deferredMessages?.length;
 }
+function hasManualReviewSurface(task) {
+  return Boolean(
+    (task.sourcePath && task.workspaceMode === 'copy')
+    || task.fixtureId
+    || task.checks?.length
+  );
+}
 function checksCurrent(task) {
   const hash = selectedData?.task?.id === task.id && selectedData.snapshotHash;
   return Boolean(hash && task.verification?.status === 'pass' && task.verification.snapshotHash === hash);
@@ -586,7 +593,7 @@ function checksCurrent(task) {
 function taskStatusLabel(task) {
   if (task.pendingApproval) return 'Approval needed';
   if (task.pendingQuestion) return 'Answer needed';
-  if (needsOwnerReview(task)) return 'Ready for review';
+  if (needsOwnerReview(task)) return hasManualReviewSurface(task) ? 'Ready for review' : 'Replied';
   if (task.completionKind === 'verified' && checksCurrent(task)) return 'Verified';
   if (task.status === 'waiting_input' && !task.outcome?.label) return 'Needs input';
   return task.outcome?.label || (task.completionKind === 'imported' ? 'Imported' : task.completionKind === 'answered' ? 'Replied' : task.status === 'recovering' ? 'Recovering' : humanize(task.status));
@@ -772,14 +779,138 @@ function applyComposerHeight(px) {
   syncAdaptiveCompactUI();
 }
 
+const composerOptionPortals = [];
+
+function portalComposerControl(el, slot) {
+  if (!el || !slot) return false;
+  if (!composerOptionPortals.some(item => item.el === el)) {
+    composerOptionPortals.push({ el, parent: el.parentNode, nextSibling: el.nextSibling });
+  }
+  slot.appendChild(el);
+  return true;
+}
+
+function restoreComposerOptionPortals() {
+  for (let i = composerOptionPortals.length - 1; i >= 0; i--) {
+    const { el, parent, nextSibling } = composerOptionPortals[i];
+    if (!el || !parent) continue;
+    if (nextSibling && nextSibling.parentNode === parent) parent.insertBefore(el, nextSibling);
+    else parent.appendChild(el);
+  }
+  composerOptionPortals.length = 0;
+}
+
+function positionComposerOptionsPopover() {
+  const pop = $('#composer-options-popover');
+  const btn = $('#composer-options-toggle');
+  if (!pop || !btn || pop.classList.contains('hidden')) return;
+  const rect = btn.getBoundingClientRect();
+  const popW = pop.offsetWidth || Math.min(332, window.innerWidth - 24);
+  const popH = pop.offsetHeight || 240;
+  const rightAligned = rect.right - popW;
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rightAligned));
+  const preferredBottom = window.innerHeight - rect.top + 8;
+  const maxBottom = Math.max(12, window.innerHeight - popH - 12);
+  const bottom = Math.max(12, Math.min(maxBottom, preferredBottom));
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.bottom = `${Math.round(bottom)}px`;
+}
+
+function syncComposerOptionsPopoverState() {
+  const pop = $('#composer-options-popover');
+  if (!pop || pop.classList.contains('hidden')) return;
+  const ultraOn = $('#composer-ultra')?.getAttribute('aria-checked') === 'true';
+  const badge = $('#co-pop-badge');
+  if (badge) {
+    badge.textContent = ultraOn ? 'GODMODƎ ON' : 'Standard';
+    badge.classList.toggle('is-active', ultraOn);
+  }
+  const permLabel = $('#composer-permissions-label')?.textContent?.trim() || 'Ask First';
+  const projLabel = $('#composer-project-label')?.textContent?.trim() || 'Folder';
+  const proxyPerm = $('#co-proxy-permissions-label');
+  const proxyProj = $('#co-proxy-project-label');
+  if (proxyPerm) proxyPerm.textContent = permLabel;
+  if (proxyProj) proxyProj.textContent = projLabel;
+}
+
+function isComposerControlOverflowed(el, optionsEl) {
+  if (!el || el.classList.contains('hidden')) return false;
+  if (!el.checkVisibility?.()) return true;
+  if (!optionsEl) return false;
+  const er = el.getBoundingClientRect();
+  const or = optionsEl.getBoundingClientRect();
+  if (er.width <= 0 || er.height <= 0) return true;
+  return er.right > or.right + 1 || er.left < or.left - 1;
+}
+
 function setComposerOptionsOpen(open) {
   const shell = $('#composer-shell');
   const btn = $('#composer-options-toggle');
+  const pop = $('#composer-options-popover');
   if (!shell || !btn) return;
   const next = Boolean(open && shell.classList.contains('composer-compact'));
+  if (next && typeof closeAllPopovers === 'function') closeAllPopovers('composer-options');
   shell.classList.toggle('composer-options-open', next);
   btn.setAttribute('aria-expanded', String(next));
-  btn.setAttribute('aria-label', next ? 'Hide composer options' : 'Show composer options');
+  btn.setAttribute('aria-label', next ? 'Close chat controls' : 'Chat controls');
+  if (!pop) return;
+  if (!next) {
+    pop.classList.add('hidden');
+    restoreComposerOptionPortals();
+    return;
+  }
+  restoreComposerOptionPortals();
+  const optionsEl = $('#composer-options');
+  const barW = Math.round($('.composer-toolbar')?.getBoundingClientRect?.().width || shell.getBoundingClientRect().width || 0);
+  const narrowIcons = barW > 0 && barW <= 500;
+
+  const ultraEl = $('#composer-ultra');
+  const showUltra = Boolean(ultraEl && !ultraEl.classList.contains('hidden'));
+  $('#co-row-ultra')?.classList.toggle('hidden', !showUltra);
+  if (showUltra) portalComposerControl(ultraEl, $('#co-slot-ultra'));
+
+  const planEl = $('#composer-plan-mode');
+  const showPlan = Boolean(planEl && appMode === 'godcode' && !planEl.classList.contains('hidden'));
+  $('#co-row-plan')?.classList.toggle('hidden', !showPlan);
+  if (showPlan) portalComposerControl(planEl, $('#co-slot-plan'));
+
+  const raceEl = $('#composer-race');
+  const showRace = Boolean(raceEl && !raceEl.classList.contains('hidden'));
+  $('#co-row-race')?.classList.toggle('hidden', !showRace);
+  if (showRace) portalComposerControl(raceEl, $('#co-slot-race'));
+
+  const ctxEl = $('#composer-context-mode');
+  const showCtx = Boolean(ctxEl && isComposerControlOverflowed(ctxEl, optionsEl));
+  $('#co-row-context')?.classList.toggle('hidden', !showCtx);
+  if (showCtx) portalComposerControl(ctxEl, $('#co-slot-context'));
+
+  const effortEl = $('#composer-effort');
+  const showEffort = Boolean(effortEl && isComposerControlOverflowed(effortEl, optionsEl));
+  $('#co-row-effort')?.classList.toggle('hidden', !showEffort);
+  if (showEffort) portalComposerControl(effortEl, $('#co-slot-effort'));
+
+  const permEl = $('#composer-permissions');
+  const showPermProxy = Boolean(permEl && !permEl.classList.contains('hidden') && (narrowIcons || isComposerControlOverflowed(permEl, optionsEl)));
+  $('#co-row-permissions')?.classList.toggle('hidden', !showPermProxy);
+
+  const projEl = $('#composer-project');
+  const showProjProxy = Boolean(projEl && !projEl.classList.contains('hidden') && (narrowIcons || isComposerControlOverflowed(projEl, optionsEl)));
+  $('#co-row-project')?.classList.toggle('hidden', !showProjProxy);
+
+  const actionsSlot = $('#co-slot-actions');
+  const paramsEl = $('#composer-parameters');
+  const cmdsEl = $('#composer-commands');
+  if (actionsSlot) {
+    if (paramsEl) portalComposerControl(paramsEl, actionsSlot);
+    if (cmdsEl) portalComposerControl(cmdsEl, actionsSlot);
+  }
+  const recBtn = $('#composer-recovery-settings');
+  const footSlot = $('#co-slot-foot');
+  if (recBtn && footSlot) portalComposerControl(recBtn, footSlot);
+
+  pop.classList.remove('hidden');
+  syncComposerOptionsPopoverState();
+  positionComposerOptionsPopover();
 }
 
 function syncAdaptiveCompactUI() {
@@ -796,6 +927,8 @@ function syncAdaptiveCompactUI() {
     if (isCompact !== wasCompact) {
       shell.classList.toggle('composer-compact', isCompact);
       if (wasCompact && !isCompact) setComposerOptionsOpen(false);
+    } else if (isCompact && shell.classList.contains('composer-options-open')) {
+      positionComposerOptionsPopover();
     }
   }
   const ws = $('#task-workspace');
@@ -1117,10 +1250,10 @@ function renderComposer() {
     const routerMode = state.router?.mode || ultraRouterData?.settings?.mode || '';
     if (race || ['auto_route', 'auto_arena'].includes(routerMode)) activeFlags.push('Smart Router');
     if (planOn) activeFlags.push('Plan Mode');
-    optToggle.classList.toggle('has-active-modes', activeFlags.length > 0);
     optToggle.title = activeFlags.length
-      ? `Composer options (${activeFlags.join(' · ')})`
-      : 'Show more composer options';
+      ? `Chat controls (${activeFlags.join(' · ')})`
+      : 'Chat controls';
+    syncComposerOptionsPopoverState();
   }
   renderPlanReadyBanner(task, loading || !online);
   renderApprovalBanner(task, loading || !online);

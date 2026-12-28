@@ -769,8 +769,8 @@ export class RuntimeRecoveryMixin {
       this.store.appendEvent(id, 'routing.decision', { diagnosis: diagnosis.category, from: task.providerId, selected: next?.id || null, strategy: next?.nextStrategy || null, candidates: rankings, learning: this._allowsTaskLearning(task), requiredTools: this._requiredTools(task) });
       if (!next) {
         const retries = task.routing.transportRetries?.[checkpointKey] || 0;
-        if (diagnosis.category === 'transport' && retries < 2 && !candidateEligibility(provider, this._requiredTools(task))) {
-          const backoff = 500 * 2 ** retries + parseInt(checkpointKey.slice(0, 4), 16) % 101;
+        if (diagnosis.category === 'transport' && retries < 5 && !candidateEligibility(provider, this._requiredTools(task))) {
+          const backoff = Math.min(20000, 500 * 2 ** retries) + parseInt(checkpointKey.slice(0, 4), 16) % 101;
           const retryAt = Math.max(Date.now() + backoff, task.providerNotBefore?.[providerKey] || 0);
           this.store.updateTask(id, current => {
             current.routing.transportRetries ||= {}; current.routing.transportRetries[checkpointKey] = retries + 1;
@@ -786,7 +786,7 @@ export class RuntimeRecoveryMixin {
             changed: 'backoff_retry',
             retryAt,
             retry: retries + 1,
-            maxRetries: 2,
+            maxRetries: 5,
           });
           if (retryAt - Date.now() > 60000) return this._status(id, epoch, 'waiting_input', { code: 'RETRY_AFTER_LIMIT', message: 'Provider requested a longer wait. Resume after the recorded time or choose another provider.', retryAt });
           return this.getTask(id);

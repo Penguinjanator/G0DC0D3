@@ -45,7 +45,7 @@ import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPA
 import { hasEnabledMcpServersSync } from './mcp-registry.mjs';
 import { defaultPolicy, effectiveTurnTimeoutMs, normalizePolicy, normalizeExecution, normalizeChecks, normalizePersona, EFFORT_LEVELS, normalizeEffort, normalizeContextMode, extractFileWrites, formatTranscript, extractFileMentions, buildContext } from './context-builder.mjs';
 import { OutboundAuditLog, checkProviderPrivacyAllowed, environmentSecrets, allowsMemoryContext, allowsTaskLearning, allowsCrossChatRecall } from './privacy.mjs';
-import { active, terminal, turnFinished, reconcileTodosForStatus, catalogWaitKey, fault, taskSnapshot, validateAttachments, assertClipSupport, messageCharLimit, checkMessageLimit, withFollowups } from './runtime-helpers.mjs';
+import { active, terminal, turnFinished, reconcileTodosForStatus, catalogWaitKey, fault, taskSnapshot, validateAttachments, assertClipSupport, messageCharLimit, checkMessageLimit, withFollowups, MAX_SIDECARS_PER_TASK } from './runtime-helpers.mjs';
 import { attachRuntimeMixin } from './runtime-helpers.mjs';
 import { RuntimeSubagentsConclaveMixin } from './runtime-subagents-conclave.mjs';
 import { RuntimeRecoveryMixin } from './runtime-recovery.mjs';
@@ -792,8 +792,8 @@ export class Runtime {
     const parentTask = this.getTask(id);
     let taskSidecars = this._sidecars.get(id);
     if (!taskSidecars) { taskSidecars = new Set(); this._sidecars.set(id, taskSidecars); }
-    if (taskSidecars.size >= 3) {
-      throw fault('SIDECAR_LIMIT', 'Up to 3 parallel sidecars can run concurrently per task. Wait for one to finish.');
+    if (taskSidecars.size >= MAX_SIDECARS_PER_TASK) {
+      throw fault('SIDECAR_LIMIT', `Up to ${MAX_SIDECARS_PER_TASK} parallel sidecars can run concurrently per task. Wait for one to finish.`);
     }
     const workerId = requestedWorkerId || `sidecar-${randomUUID().slice(0, 8)}`;
     const startedAt = new Date().toISOString();
@@ -1514,6 +1514,7 @@ export class Runtime {
     if (task.execution?.fullAccess && !execution.fullAccess) {
       execution.network = false;
       delete execution.sshAgent;
+      delete execution.githubAccess;
       delete execution.projectApi;
     }
     if (execution.fullAccess && accessStance(this._effectivePermissionRules(task)) === 'ask') throw fault('ACCESS_NEEDS_MODE', 'Full access needs Overseer or YOLO mode.');

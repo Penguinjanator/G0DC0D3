@@ -187,6 +187,62 @@ function messageLinkAt(source, start) {
   return { label, image, isFileLink: true, filePath: rawFile, line: lineNum, title: suffix[1] ?? suffix[2], end: linkEnd };
 }
 
+function trimBareUrl(raw) {
+  let url = String(raw || '');
+  while (url.length) {
+    const ch = url[url.length - 1];
+    if (/[.,;:!?'"`~]/.test(ch)) {
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      const open = ch === ')' ? '(' : ch === ']' ? '[' : '{';
+      let opens = 0, closes = 0;
+      for (let i = 0; i < url.length; i++) {
+        if (url[i] === open) opens++;
+        else if (url[i] === ch) closes++;
+      }
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return url;
+}
+
+function normalizeAutoUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || /[\s<>"'\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  let href = trimmed;
+  if (/^(?:localhost|127\.0\.0\.1):\d{2,5}(?:\/[^\s]*)?$/i.test(trimmed)) {
+    href = 'http://' + trimmed;
+  } else if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const u = new URL(href);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (!u.hostname) return null;
+    const host = u.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+    return { href: u.href, label: trimmed, isLocal };
+  } catch {
+    return null;
+  }
+}
+
+function renderAutoUrlLink(info, { codeSpan = false } = {}) {
+  const hrefEsc = messageEscape(info.href);
+  const inner = codeSpan ? `<code>${messageEscape(info.label)}</code>` : messageEscape(info.label);
+  const cls = `${codeSpan ? 'md-auto-link md-code-link' : 'md-auto-link'}${info.isLocal ? ' md-local-link' : ''}`;
+  if (info.isLocal) {
+    return `<span class="md-local-link-wrap"><a href="${hrefEsc}" target="_blank" rel="noopener noreferrer" class="${cls}" title="Open in Live Preview (⌘-click for browser)">${inner}</a><a href="${hrefEsc}" target="_blank" rel="noopener noreferrer" class="md-ext-pop" data-open-external="1" title="Open ${hrefEsc} in browser" aria-label="Open ${hrefEsc} in browser"></a></span>`;
+  }
+  return `<a href="${hrefEsc}" target="_blank" rel="noopener noreferrer" class="${cls}" title="Open ${hrefEsc} in browser">${inner}</a>`;
+}
+
 function messageInline(text, depth = 0, inLink = false) {
   const rawInput = String(text);
   if (depth > 2 || (depth === 0 && markdownBudgetRemaining(rawInput) < 0)) return messageEscape(rawInput);
@@ -208,10 +264,10 @@ function messageInline(text, depth = 0, inLink = false) {
     closer[r] = lastByLen.get(runs[r][1]);
     lastByLen.set(runs[r][1], r);
   }
-  const spans = /(`+)|\*\*((?:`[^`\n]+`|[^*`\n]|\*(?!\*))+)\*\*|\*([^*\n]+)\*|(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])|~~([^~\n]+)~~|(!?\[)|(<(?:https?:\/\/|mailto:)[^<>\s]+>)|(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)|\\([!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~])/g;
+  const spans = /(`+)|\*\*((?:`[^`\n]+`|[^*`\n]|\*(?!\*))+)\*\*|\*([^*\n]+)\*|(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])|~~([^~\n]+)~~|(!?\[)|(<(?:https?:\/\/|mailto:)[^<>\s]+>)|(?<![A-Za-z0-9._/@:=-])(https?:\/\/[^\s<>'"]+|(?:localhost|127\.0\.0\.1):\d{2,5}(?:\/[^\s<>'"]*)?)|(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)|\\([!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~])/g;
   let html = '', end = 0, newline = -1, match;
   while ((match = spans.exec(source))) {
-    const [whole, ticks, strong, emStar, emUnder, strike, linkStart, autoLink, inlineMath, escaped] = match;
+    const [whole, ticks, strong, emStar, emUnder, strike, linkStart, autoLink, bareUrl, inlineMath, escaped] = match;
     if (escaped !== undefined) {
       html += unesc(source.slice(end, match.index)) + messageEscape(escaped);
       end = spans.lastIndex;
@@ -231,6 +287,15 @@ function messageInline(text, depth = 0, inLink = false) {
           (link.image ? 'Image: ' : '') + (autoLink ? messageEscape(link.label) : messageInline(link.label, depth + 1, true)) + '</a>';
       }
       end = spans.lastIndex = link.end;
+      continue;
+    }
+    if (bareUrl !== undefined) {
+      if (inLink) continue;
+      const trimmed = trimBareUrl(bareUrl);
+      const info = normalizeAutoUrl(trimmed);
+      if (!info) continue;
+      html += unesc(source.slice(end, match.index)) + renderAutoUrlLink(info);
+      end = spans.lastIndex = match.index + trimmed.length;
       continue;
     }
     const em = emStar !== undefined ? emStar : emUnder;
@@ -259,7 +324,8 @@ function messageInline(text, depth = 0, inLink = false) {
       if (close === undefined || runs[close][0] > newline || runs[close][0] === open) continue;
       let code = source.slice(open, runs[close][0]);
       if (ticks.length > 1 && code.length > 2 && code[0] === ' ' && code[code.length - 1] === ' ' && code.trim()) code = code.slice(1, -1);
-      html += unesc(source.slice(end, match.index)) + '<code>' + messageEscape(code) + '</code>';
+      const codeUrl = !inLink ? normalizeAutoUrl(code) : null;
+      html += unesc(source.slice(end, match.index)) + (codeUrl ? renderAutoUrlLink(codeUrl, { codeSpan: true }) : '<code>' + messageEscape(code) + '</code>');
       end = runs[close][0] + ticks.length;
       spans.lastIndex = end;
       continue;

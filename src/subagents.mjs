@@ -17,14 +17,14 @@ import { createGitPatch } from './patch-export.mjs';
 import { detectRefusal } from './routing.mjs';
 import { ToolLoop, synthesisTurn } from './tool-loop.mjs';
 import { agentSampling } from './provider-sampling.mjs';
-import { assertToolCallBatch, MAX_TOOL_BATCH_REPAIRS, toolBatchRepairGuidance } from './tool-batch.mjs';
+import { assertToolCallBatch, MAX_TOOL_BATCH_REPAIRS, MAX_TOOL_CALLS_PER_RESPONSE, toolBatchRepairGuidance } from './tool-batch.mjs';
 import { verifyDirectoryIdentity } from './workspace-grants.mjs';
 import { sanitizeParametersForProviders } from './conversation-controls.mjs';
 import { clipMiddle } from './prompt-text.mjs';
 
 const SUBAGENT_READ_TOOLS = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'git.diff', 'git.log', 'memory.search']);
 const SUBAGENT_WORKTREE_WRITE_TOOLS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
-const MAX_SUBAGENT_HISTORY_BYTES = 64 * 1024;
+const MAX_SUBAGENT_HISTORY_BYTES = 256 * 1024;
 const MAX_SUBAGENT_WRITE_BYTES = MAX_TEXT_FILE_BYTES;
 
 const SUBAGENT_PACING_DISCIPLINE = ' Batch independent read-only tool calls in parallel, never re-read unchanged files, and stop with a concise evidence-backed summary as soon as you have enough findings.';
@@ -123,8 +123,8 @@ export async function discoverSubagents(task, runtime = null) {
   ];
   const seen = new Set();
   const trustedSlugs = new Set();
-  const MAX_AGENT_FILES_PER_DIR = 32;
-  const MAX_AGENT_BYTES = 64 * 1024;
+  const MAX_AGENT_FILES_PER_DIR = 128;
+  const MAX_AGENT_BYTES = 256 * 1024;
   for (const { root, segments, trusted } of dirSpecs) {
     const resolved = await resolveNoSymlinkDir(root, segments);
     if (!resolved || seen.has(resolved)) continue;
@@ -936,8 +936,8 @@ export async function driveSubagentSession(session, {
     return out;
   }
 
-  const defaultTurns = session.mode === 'worktree' ? 16 : 8;
-  const maxAllowedTurns = session.mode === 'worktree' ? 24 : 16;
+  const defaultTurns = session.mode === 'worktree' ? 40 : 24;
+  const maxAllowedTurns = session.mode === 'worktree' ? 80 : 60;
   const requestedTurns = Number.isInteger(maxTurns) && maxTurns >= 1 ? maxTurns : defaultTurns;
   const boundTurns = Math.max(1, Math.min(maxAllowedTurns, remainingBudget, requestedTurns));
   session.status = 'running';
@@ -1236,7 +1236,7 @@ export async function driveSubagentSession(session, {
         session.lastResult = incompleteResult;
         return incompleteResult;
       }
-      const MAX_SUBAGENT_BATCH = 32;
+      const MAX_SUBAGENT_BATCH = MAX_TOOL_CALLS_PER_RESPONSE;
       const batch = res.calls.slice(0, MAX_SUBAGENT_BATCH);
       const overflowCalls = res.calls.slice(MAX_SUBAGENT_BATCH);
       const loop = new ToolLoop(SUBAGENT_READ_TOOLS, session.totalCalls, recentCalls, batch);
