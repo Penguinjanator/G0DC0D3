@@ -97,6 +97,12 @@ export async function ship({ remote, base, branch, title, body = '', author, fil
     try { await git(['fetch', '-q', '--no-tags', '--depth=1', '--filter=blob:none', remote, `+refs/heads/${update ? branch : base}:refs/ship/base`]); } catch (error) {
       throw fail(/couldn't find remote ref/i.test(error.stderr) ? 'SHIP_BASE' : 'SHIP_FETCH', /couldn't find remote ref/i.test(error.stderr) ? `The repository has no branch named ${base}.` : 'Could not reach the repository. Check your connection and GitHub sign-in.', 502);
     }
+    if (!push && !update) {
+      const refs = await git(['ls-remote', '--heads', remote, 'refs/heads/' + branch]).catch(() => {
+        throw fail('SHIP_FETCH', 'Could not verify the new branch. Check your connection and GitHub sign-in.', 502);
+      });
+      if (refs.trim()) throw fail('SHIP_BRANCH_EXISTS', 'That branch already exists. Choose a new branch name.');
+    }
     // Later reads of single files come from the same place.
     await git(['config', 'remote.ship.url', remote]); await git(['config', 'remote.ship.promisor', 'true']);
     const parent = (await git(['rev-parse', 'refs/ship/base'])).trim(), index = { GIT_INDEX_FILE: path.join(dir, 'ship-index') };

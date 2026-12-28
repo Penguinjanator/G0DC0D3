@@ -46,6 +46,7 @@ test('a check run sends nothing, and an existing branch is never overwritten', a
   assert.equal(branches(), 'main');
   await send([edit]);
   const first = git(online, 'rev-parse', 'fix/one');
+  await assert.rejects(send([edit], { push: false }), { code: 'SHIP_BRANCH_EXISTS' });
   await assert.rejects(send([{ ...edit, after: 'three\n' }]), { code: 'SHIP_BRANCH_EXISTS' });
   assert.equal(git(online, 'rev-parse', 'fix/one'), first);
   for (const branch of ['main', '-f', '../x', 'a..b', 'x.lock', 'a b', '', '+main', 'x:main']) await assert.rejects(send([edit], { branch }), { code: 'SHIP_BRANCH' }, branch);
