@@ -682,13 +682,17 @@ function newConversationProviders() {
   const canPick = id => liveIds.has(id) || (allowCatalog && catalogId(id) && (!locked || catalogModels.some(m => m.id === id)));
   const allGroup = Array.isArray(state.modelGroups) ? state.modelGroups.find(g => g.id === 'all-smartest') : null;
   const godmodeDefault = godmodeOn
-    ? (RecoveryUI.findVeniceUncensored?.(live, veniceConnection, catalogModels) || RecoveryUI.findOpenRouterGodmode?.(live))
+    ? (RecoveryUI.findVeniceUncensored?.(live, state.privacy?.settings?.localOnly ? null : state.veniceConnectionId, catalogModels) || RecoveryUI.findOpenRouterGodmode?.(live))
     : null;
   const gemini4Neon = !godmodeOn ? RecoveryUI.findGemini4Neon(live, veniceConnection, catalogModels) : null;
   const preferred = ((!locked && allowCatalog) || canPick(preferredProvider)) ? preferredProvider : null;
-  const defaultChoice = preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => (!projectCopy && !locked) || liveIds.has(id)) ?? null);
-  const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels)
-    .filter(id => !locked || canPick(id));
+  const preferredIsLiberated = Boolean(preferred && /obliterat|abliterat|heretic|uncensored|dolphin|venice[-_.]?edition/i.test(preferred));
+  const defaultChoice = (godmodeOn && state.veniceConnectionId && !state.privacy?.settings?.localOnly && godmodeDefault && !preferredIsLiberated)
+    ? godmodeDefault
+    : (preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => (!projectCopy && !locked) || liveIds.has(id)) ?? null));
+  const routeVeniceConn = state.privacy?.settings?.localOnly ? null : state.veniceConnectionId;
+  const base = RecoveryUI.initialChatRoute(live, defaultChoice, routeVeniceConn, preferredVeniceBackup, catalogModels)
+    .filter(id => !locked || canPick(id) || id === godmodeDefault);
   if (locked && !base.length && catalogModels.length) base.push(catalogModels[0].id);
   if (!godmodeOn || !base.length || catalogId(base[0])) return base;
   // A group is a snapshot of the route the owner applied. New connections
