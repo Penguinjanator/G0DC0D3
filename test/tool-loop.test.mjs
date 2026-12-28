@@ -937,3 +937,51 @@ test('only an exact command batch replay can reuse results predating a later com
     assert.equal(last.take(again[1])?.code, 'REPEAT_DETECTED', 'protect the final side effect');
   }
 });
+
+test('localhost SPA interactive actions invalidate prior-turn form actions while keeping immediate and batch replays guarded', () => {
+  const url = 'http://127.0.0.1:8667/index.html';
+  const selectA = id => ({ id, name: 'browser.act', args: { action: 'click', ref: 'target-a' } });
+  const selectB = id => ({ id, name: 'browser.act', args: { action: 'click', ref: 'target-b' } });
+  const fillPrompt = id => ({ id, name: 'browser.act', args: { action: 'type', ref: 'goal-input', text: 'Run evaluation' } });
+  const launch = id => ({ id, name: 'browser.act', args: { action: 'click', ref: 'launch-btn' } });
+
+  // Turn 1: select target A, fill prompt, click Launch
+  const t1 = new ToolLoop(READ_ONLY_TOOLS, 1);
+  for (const c of [selectA('a1'), fillPrompt('p1'), launch('l1')]) {
+    assert.equal(t1.take(c), null);
+    t1.afterEffect(c, { ok: true, url });
+  }
+
+  // Immediate repeat of Launch without a distinct intervening action is still caught
+  const immediate = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  assert.equal(immediate.take(launch('l-dup'))?.code, 'REPEAT_DETECTED');
+
+  // Exact same-turn batch replay is still caught
+  const batchReplay = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  assert.equal(batchReplay.take(selectA('a-dup'))?.code, 'REPEAT_DETECTED');
+  assert.equal(batchReplay.take(fillPrompt('p-dup'))?.code, 'REPEAT_DETECTED');
+  assert.equal(batchReplay.take(launch('l-dup2'))?.code, 'REPEAT_DETECTED');
+
+  // Turn 2: selecting distinct target B on the same localhost SPA invalidates prior-turn prompt/launch
+  const t2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()]);
+  const pickB = selectB('b1');
+  assert.equal(t2.take(pickB), null);
+  t2.afterEffect(pickB, { ok: true, url });
+  const p2 = fillPrompt('p2');
+  assert.equal(t2.take(p2), null);
+  t2.afterEffect(p2, { ok: true, url });
+  const l2 = launch('l2');
+  assert.equal(t2.take(l2), null);
+  t2.afterEffect(l2, { ok: true, url });
+  assert.equal(t2.tripped, null);
+
+  // Remote origins remain strictly guarded even after a distinct click
+  const remoteUrl = 'https://example.org/app';
+  const r1 = new ToolLoop(READ_ONLY_TOOLS, 1);
+  assert.equal(r1.take(launch('rl1')), null);
+  r1.afterEffect(launch('rl1'), { ok: true, url: remoteUrl });
+  const r2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...r1.recent.values()]);
+  assert.equal(r2.take(selectB('rb1')), null);
+  r2.afterEffect(selectB('rb1'), { ok: true, url: remoteUrl });
+  assert.equal(r2.take(launch('rl2'))?.code, 'REPEAT_DETECTED');
+});
