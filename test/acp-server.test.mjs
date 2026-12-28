@@ -51,13 +51,18 @@ const open = async e => { await e.request('initialize', { protocolVersion: 1 });
 test('an editor approves an edit from its diff, and nothing changes without a yes', { skip, timeout: 60000 }, async t => {
   let choice = 'once';
   // Every call uses the same ID, as some local model servers do.
-  const e = await editor(t, [call('repo.write', { path: 'app.js', content: 'let a = 2;\n' }), text('Changed.')], { onPermission: () => choice });
+  const e = await editor(t, [call('repo.write', { path: 'app.js', content: 'let a = 2;\n' }), text('Saved `app.js`.')], { onPermission: () => choice });
   await assert.rejects(e.request('session/new', { cwd: e.cwd }), /initialize/);
   const { sessionId, modes, configOptions } = await open(e);
   assert.equal(modes.currentModeId, 'ask');
   assert.deepEqual(configOptions[0].options.map(option => option.name), ['Model A', 'Model B']);
   assert.deepEqual(await e.prompt(sessionId, 'change it'), { stopReason: 'end_turn' });
   assert.deepEqual(e.asked[0].toolCall.content, [{ type: 'diff', path: path.join(e.cwd, 'app.js'), oldText: 'let a = 1;\n', newText: 'let a = 2;\n' }]);
+  // Approval resumes the same request. Finish Check must recognize the edit without another turn.
+  const [task] = e.runtime.store.listTaskSummaries();
+  const writes = e.runtime.getOperations(task.id).filter(op => op.name === 'repo.write');
+  assert.deepEqual(writes.map(op => op.status), ['succeeded'], JSON.stringify(writes.map(op => op.result?.error || op.status)));
+  assert.equal(e.seen.length, 2, 'one write request and one answer');
   assert.equal(await e.file(), 'let a = 2;\n');
   assert.ok(e.updates.some(item => item.sessionUpdate === 'tool_call_update' && item.status === 'completed' && item.content?.[0].type === 'diff'));
 
