@@ -82,8 +82,8 @@ export function normalizePolicy(patch = {}, previous = defaultPolicy) {
 }
 
 export function normalizeExecution(patch = {}, previous = {}) {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['enabled', 'network', 'sshAgent', 'projectApi', 'fullAccess', 'timeoutMs'].includes(key))) {
-    throw fault('INVALID_EXECUTION', 'Execution accepts enabled, network, sshAgent, projectApi, fullAccess and timeoutMs only.');
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['enabled', 'network', 'sshAgent', 'githubAccess', 'projectApi', 'fullAccess', 'timeoutMs'].includes(key))) {
+    throw fault('INVALID_EXECUTION', 'Execution accepts enabled, network, sshAgent, githubAccess, projectApi, fullAccess and timeoutMs only.');
   }
   return validateExecution({ enabled: false, network: false, timeoutMs: 120000, ...previous, ...patch });
 }

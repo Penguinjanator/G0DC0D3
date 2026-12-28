@@ -347,7 +347,34 @@ function isReadOnlyGhCommand(command) {
   if (/[;&|`$<>()\r\n]/.test(trimmed)) return false;
   if (/^gh\s+auth(?:\s|$)/.test(trimmed)) return /^gh\s+auth\s+status$/.test(trimmed);
   if (/(?:^|\s)(?:-t|--show-token)(?:=|\s|$)/.test(trimmed)) return false;
+  if (/^gh\s+api\b/.test(trimmed)) {
+    if (/(?:^|\s)(?:-f|-F|--field|--raw-field|--input)(?:=|\s|$)/.test(trimmed)) return false;
+    const methodMatch = trimmed.match(/(?:^|\s)(?:-X|--method)(?:=|\s+)([A-Za-z]+)/);
+    if (methodMatch && methodMatch[1].toUpperCase() !== 'GET') return false;
+    return true;
+  }
+  if (/^gh\s+search\s+(?:repos|issues|prs|commits|code)\b/.test(trimmed)) return true;
   return /^gh\s+(?:(?:repo|pr|issue|release|run|workflow)\s+(?:list|view|diff|checks|status)\b|status\b)/.test(trimmed);
+}
+
+export async function resolveHostGhBinary({ trustedBinDirs = TRUSTED_GH_BINS, deniedRoots = [] } = {}) {
+  const excluded = await Promise.all(deniedRoots.filter(Boolean).map(root => fs.realpath(root).catch(() => path.resolve(root))));
+  const ghNames = process.platform === 'win32' ? ['gh.exe'] : ['gh'];
+  for (const directory of trustedBinDirs) {
+    if (!path.isAbsolute(directory)) continue;
+    for (const ghName of ghNames) {
+      try {
+        const binary = await fs.realpath(path.join(directory, ghName));
+        if (excluded.some(root => withinRoot(binary, root)) || binary.split(path.sep).some(seg => seg.toLowerCase() === 'node_modules')) continue;
+        const stat = await fs.stat(binary);
+        if (!stat.isFile()) continue;
+        if (process.platform !== 'win32' && (stat.mode & 0o022)) continue;
+        await fs.access(binary, process.platform === 'win32' ? fsConstants.R_OK : fsConstants.X_OK);
+        return binary;
+      } catch {}
+    }
+  }
+  return null;
 }
 
 const TRUSTED_GH_BINS = process.platform === 'win32'
@@ -390,7 +417,7 @@ export async function resolveAuthenticatedGh(command, { trustedBinDirs = TRUSTED
 }
 
 /** A deny-by-default Seatbelt profile. Grants contain only canonical task/runtime paths. */
-export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, homeDir = null, tmpDir = null, nodeFile, npmRoot = null, runtimeFiles = [], toolchainRoots = [], extraReadOnlyRoots = [], extraReadWriteRoots = [], protectedRootDirs = null, network = false, allowLoopback = false, proxyPort = null, allowKeychain = false, sshAuthSock = null, gitReadable = false }) {
+export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, homeDir = null, tmpDir = null, nodeFile, npmRoot = null, runtimeFiles = [], toolchainRoots = [], extraReadOnlyRoots = [], extraReadWriteRoots = [], protectedRootDirs = null, network = false, allowLoopback = false, proxyPort = null, allowKeychain = false, sshAuthSock = null, gitReadable = false, gitWritable = false }) {
   const readRoots = ['/System/Library', '/System/Cryptexes', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/share', '/bin', '/sbin', '/Library/Apple', ...(npmRoot ? [npmRoot] : []), ...toolchainRoots, ...extraReadOnlyRoots, ...extraReadWriteRoots, workspace, scratch];
   if (typeof nodeFile !== 'string' || !path.isAbsolute(nodeFile)) throw fault('ISOLATION_UNAVAILABLE', 'A canonical Node executable is required.');
   const validSshSock = typeof sshAuthSock === 'string' && path.isAbsolute(sshAuthSock) && !sshAuthSock.includes('\0') ? sshAuthSock : null;
@@ -410,8 +437,20 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
     const opencodeCaseRegex = `^${esc}/\\.[oO][pP][eE][nN][cC][oO][dD][eE](/|$)`;
     const gitClause = `(subpath ${sbQuote(path.posix.join(dir, '.git'))}) (regex #${sbQuote(gitCaseRegex)})`;
     denyReadWriteClauses.push(`(subpath ${sbQuote(path.posix.join(dir, '.g0dc0d3'))}) (regex #${sbQuote(g0dCaseRegex)})`);
-    // Full access lets commands read the project's Git history. Writing stays blocked: Git runs programs named in its config.
-    (gitReadable && dir === workspace ? denyWriteClauses : denyReadWriteClauses).push(gitClause);
+    // Full access lets commands read Git history; explicit GitHub access also lets git fetch/pull/push
+    // update refs/objects while keeping .git/config and .git/hooks write-denied to prevent hook/config RCE.
+    if (gitWritable && dir === workspace) {
+      const gitConfigRegex = `^${esc}/\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG]$`;
+      const gitHooksRegex = `^${esc}/\\.[gG][iI][tT]/[hH][oO][oO][kK][sS](/|$)`;
+      denyWriteClauses.push(
+        `(literal ${sbQuote(path.posix.join(dir, '.git', 'config'))})`,
+        `(subpath ${sbQuote(path.posix.join(dir, '.git', 'hooks'))})`,
+        `(regex #${sbQuote(gitConfigRegex)})`,
+        `(regex #${sbQuote(gitHooksRegex)})`
+      );
+    } else {
+      (gitReadable && dir === workspace ? denyWriteClauses : denyReadWriteClauses).push(gitClause);
+    }
     denyWriteClauses.push(`(subpath ${sbQuote(path.posix.join(dir, '.claude'))}) (subpath ${sbQuote(path.posix.join(dir, '.opencode'))}) (regex #${sbQuote(claudeCaseRegex)}) (regex #${sbQuote(opencodeCaseRegex)})`);
   }
   const keychainMach = allowKeychain ? ' (global-name "com.apple.SecurityServer")' : '';
@@ -473,12 +512,11 @@ export async function nodeRuntimePaths(executable = process.execPath) {
   return { nodeFile, npmRoot, runtimeFiles };
 }
 
-/** @param {{enabled?: boolean, network?: boolean, sshAgent?: boolean, projectApi?: boolean, timeoutMs?: number}} [value] @param {{maxTimeoutMs?: number}} [options] */
-/** @param {{enabled?: boolean, network?: boolean, sshAgent?: boolean, projectApi?: boolean, fullAccess?: boolean, timeoutMs?: number}} value
+/** @param {{enabled?: boolean, network?: boolean, sshAgent?: boolean, githubAccess?: boolean, projectApi?: boolean, fullAccess?: boolean, timeoutMs?: number}} value
  * @param {{maxTimeoutMs?: number}} [limits] */
 export function validateExecution(value = {}, { maxTimeoutMs = RUNNER_LIMITS.maxTimeoutMs } = {}) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['enabled', 'network', 'sshAgent', 'projectApi', 'fullAccess', 'timeoutMs'].includes(key))) throw fault('INVALID_EXECUTION', 'Execution settings contain unsupported fields.');
-  if (value.enabled !== undefined && typeof value.enabled !== 'boolean' || value.network !== undefined && typeof value.network !== 'boolean' || value.sshAgent !== undefined && typeof value.sshAgent !== 'boolean' || value.projectApi !== undefined && typeof value.projectApi !== 'boolean' || value.fullAccess !== undefined && typeof value.fullAccess !== 'boolean') throw fault('INVALID_EXECUTION', 'Execution grants must be booleans.');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['enabled', 'network', 'sshAgent', 'githubAccess', 'projectApi', 'fullAccess', 'timeoutMs'].includes(key))) throw fault('INVALID_EXECUTION', 'Execution settings contain unsupported fields.');
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean' || value.network !== undefined && typeof value.network !== 'boolean' || value.sshAgent !== undefined && typeof value.sshAgent !== 'boolean' || value.githubAccess !== undefined && typeof value.githubAccess !== 'boolean' || value.projectApi !== undefined && typeof value.projectApi !== 'boolean' || value.fullAccess !== undefined && typeof value.fullAccess !== 'boolean') throw fault('INVALID_EXECUTION', 'Execution grants must be booleans.');
   const limit = Number.isInteger(maxTimeoutMs) && maxTimeoutMs >= RUNNER_LIMITS.maxTimeoutMs && maxTimeoutMs <= 3_600_000
     ? maxTimeoutMs
     : RUNNER_LIMITS.maxTimeoutMs;
@@ -490,6 +528,7 @@ export function validateExecution(value = {}, { maxTimeoutMs = RUNNER_LIMITS.max
     enabled,
     network,
     ...(enabled && network && value.sshAgent === true ? { sshAgent: true } : {}),
+    ...(enabled && network && value.githubAccess === true ? { githubAccess: true } : {}),
     ...(enabled && network && value.projectApi === true ? { projectApi: true } : {}),
     ...(enabled && value.fullAccess === true ? { fullAccess: true } : {}),
     timeoutMs,
@@ -981,16 +1020,24 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
     }
     const extraReadWriteRoots = [...extraReadWriteDirs];
     const extraRootsSig = `${workspaceReadOnly ? 'ro' : 'rw'}:${extraReadOnlyDirs.join(',')}|${extraReadWriteDirs.join(',')}`;
-    const gitReadable = grant.fullAccess === true && process.platform !== 'win32' && await gitHistoryReadable(root);
-    // Reading must not try to refresh the index, which is read-only here.
-    const devNetworkEnv = gitReadable ? { GIT_OPTIONAL_LOCKS: '0' } : {};
-    const authenticatedGh = authenticateGh && effectiveNetwork && isReadOnlyGhCommand(command)
+    const explicitGithubAccess = authenticateGh && grant.githubAccess === true && effectiveNetwork && process.platform !== 'win32';
+    const hasReadableGit = process.platform !== 'win32' && await gitHistoryReadable(root);
+    const gitWritable = Boolean(explicitGithubAccess && !workspaceReadOnly && hasReadableGit);
+    const gitReadable = Boolean((grant.fullAccess === true || explicitGithubAccess) && hasReadableGit);
+    // Reading must not try to refresh the index when .git is read-only.
+    const devNetworkEnv = gitReadable && !gitWritable ? { GIT_OPTIONAL_LOCKS: '0' } : {};
+    const authenticatedGh = !explicitGithubAccess && authenticateGh && effectiveNetwork && isReadOnlyGhCommand(command)
       ? await resolveAuthenticatedGh(command, { deniedRoots: [root, task.sourcePath, sourceDeps?.dir, scratch] })
       : null;
-    const allowGhAuth = Boolean(authenticatedGh);
+    const hostGhBinary = explicitGithubAccess
+      ? await resolveHostGhBinary({ deniedRoots: [root, task.sourcePath, sourceDeps?.dir, scratch] })
+      : authenticatedGh?.binary || null;
+    const allowGhAuth = Boolean(authenticatedGh || explicitGithubAccess);
     if (authenticatedGh) {
       command = authenticatedGh.command;
       if (process.platform !== 'win32') extraReadOnlyRoots.push(authenticatedGh.binary);
+    } else if (explicitGithubAccess && hostGhBinary) {
+      extraReadOnlyRoots.push(hostGhBinary);
     }
     let realUserKeychains = null;
     if (allowGhAuth && USER_HOME) {
@@ -1024,6 +1071,16 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
         await fs.symlink(realUserKeychains, path.join(home, 'Library', 'Keychains'));
       } catch {}
       devNetworkEnv.XDG_STATE_HOME = path.join(home, '.local', 'state');
+    }
+    if (explicitGithubAccess && hostGhBinary) {
+      const gitConfigPath = path.join(home, '.gitconfig');
+      const helperLine = `!${shellQuote(hostGhBinary)} auth git-credential`;
+      await fs.writeFile(
+        gitConfigPath,
+        `[credential "https://github.com"]\n\thelper =\n\thelper = ${helperLine}\n[credential "https://gist.github.com"]\n\thelper =\n\thelper = ${helperLine}\n`,
+        { mode: 0o600 }
+      );
+      devNetworkEnv.GIT_CONFIG_GLOBAL = gitConfigPath;
     }
     const userBinCandidates = USER_HOME ? [
       path.join(USER_HOME, '.cargo', 'bin'),
@@ -1484,10 +1541,11 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
       allowKeychain: allowGhAuth,
       sshAuthSock,
       gitReadable,
+      gitWritable,
     });
     const profileFile = path.join(scratch, 'runner.sb'); await fs.writeFile(profileFile, profile, { mode: 0o600 });
     // Real launch probe (cached per platform+network+workspace+grants, bounded): fails closed when Seatbelt cannot be entered.
-    const macProbeKey = `darwin:${effectiveNetwork ? 1 : 0}:${sshAuthSock ? 1 : 0}:${root}:${sourceDeps?.dir || ''}:${extraRootsSig}`;
+    const macProbeKey = `darwin:${effectiveNetwork ? 1 : 0}:${sshAuthSock ? 1 : 0}:${allowGhAuth ? 1 : 0}:${gitWritable ? 1 : 0}:${root}:${sourceDeps?.dir || ''}:${extraRootsSig}`;
     if (!verifiedSandboxProbes.has(macProbeKey)) {
       const probe = await spawnBounded('/usr/bin/sandbox-exec', ['-f', profileFile, node, '-e', 'process.exit(0)'], { cwd: directory, env, timeoutMs: 2000, signal });
       if (probe.exitCode !== 0 || probe.timedOut || probe.cancelled) throw fault(probe.cancelled ? 'EXECUTION_CANCELLED' : 'ISOLATION_UNAVAILABLE', `Could not enter the required OS sandbox (exit ${probe.exitCode}, signal ${probe.signal}, timeout ${probe.timedOut}): ${probe.stderr.slice(0, 300)}`);
