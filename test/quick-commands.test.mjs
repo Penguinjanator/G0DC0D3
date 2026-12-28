@@ -16,7 +16,7 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
     async turn() { throw new Error('No model requests expected'); } };
   const app = await createApp({ dataDir: dir, auth: false, providers: new Map([[provider.id, provider]]),
     startScheduler: false, cliDiscovery: { home: dir, environment: { HOME: dir, PATH: dir } } });
-  const pool = new BrowserPool(), id = 'composer-controls';
+  const pool = new BrowserPool({ forceHeadless: true }), id = 'composer-controls';
   t.after(async () => {
     await pool.closeAll();
     await app.close();
@@ -45,6 +45,13 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
     await waitFor(() => read("document.querySelector('#composer-commands').getAttribute('aria-expanded') === 'true'"), 'open commands popover');
   };
   createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
+  // Check the fixture over HTTP before the browser starts its own first refresh.
+  // This separates cold runtime startup from a blocked or broken composer.
+  const stateResponse = await fetch(root + '/api/state', {
+    headers: { 'x-g0d-request': '1' }, signal: AbortSignal.timeout(30000),
+  });
+  assert.equal(stateResponse.status, 200);
+  assert.equal((await stateResponse.json()).setup.status, 'deferred');
   const launch = () => pool.open(id, { url: root, viewport: { width, height } });
   try {
     await launch();
@@ -59,8 +66,8 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   // and keep the two-frame hit test above for each actual click.
   await waitFor(() => read("document.readyState === 'complete' && document.fonts.status === 'loaded' && !!window.G0DApp"),
     'loaded workspace scripts and fonts', 30000);
-  await waitFor(() => read("state.setup?.status === 'deferred' && !document.querySelector('dialog[open]')"),
-    'deferred setup without an open dialog', 20000);
+  await waitFor(() => read("state.setup?.status === 'deferred'"), 'workspace to load the deferred setup state', 30000);
+  await waitFor(() => read("!document.querySelector('dialog[open]')"), 'unobstructed composer', 20000);
   await waitFor(() => read("!state.tasks.length && document.querySelector('#composer-input')?.checkVisibility() && !document.querySelector('#composer-input').disabled"),
     'enabled composer in the empty workspace');
 
