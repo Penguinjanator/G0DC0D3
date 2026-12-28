@@ -35,9 +35,13 @@ test('composer uses actual routing, effort and permission state and only approve
   const run = expression => pool.evaluate(id, { expression });
   const click = selector => pool.act(id, { action: 'click', selector });
   await pool.open(id, { url: root + '/', viewport: { width: 1280, height: 820 } });
-  await waitFor(() => read("!!window.G0DApp && !refreshing && !!$('#setup-dialog')?.open"), 'setup');
-  await run("$('#setup-skip').click(); newConversation();");
-  await waitFor(() => read("!$('dialog[open]') && !refreshing"), 'empty chat');
+  // A background poll can overlap setup. Wait for the exact controls and
+  // permission data this test uses, then let dismissal finish before switching chats.
+  await waitFor(() => read("!!window.G0DApp && !!$('#setup-dialog')?.open && $('#setup-skip').checkVisibility() && !$('#setup-skip').disabled"), 'setup', 30000);
+  await click('#setup-skip');
+  await waitFor(() => read("!$('dialog[open]') && !!state.permissions?.presets?.safe"), 'setup dismissed and permissions loaded', 30000);
+  await run('newConversation();');
+  await waitFor(() => read("!selectedId && $('#composer-input').checkVisibility()"), 'empty chat');
   let withGrants = insertTaskAllowRule(rules, { tool: 'repo.delete', action: 'allow', argsHash: 'a'.repeat(64),
     reason: 'Approved exact arguments for this task' });
   withGrants = insertTaskAllowRule(withGrants, { tool: 'process.run', action: 'allow', pattern: 'npm test*',
