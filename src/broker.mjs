@@ -1532,6 +1532,7 @@ export class Broker {
         const summary = { count: items.length, done, inProgress, pending, items, ...(focus ? { focus } : {}) };
         this.store.updateTask(taskId, current => {
           current.todos = items;
+          current.todoUpdates = (current.todoUpdates || 0) + 1;
           if (focus) current.liveFocus = focus;
           else if (done === items.length && items.length > 0) current.liveFocus = null;
           return current;

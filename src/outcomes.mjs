@@ -67,7 +67,7 @@ export function displayOutcomes(events) {
 export function taskOutcome(task) {
   if (task.status === 'waiting_input' && task.blocker?.code === 'UNREGISTERED_ACCEPTANCE' &&
       !task.pendingApproval && !task.pendingQuestion && !task.pendingMessages?.length && !task.deferredMessages?.length)
-    return { kind: 'review', label: 'Ready for review', detail: task.blocker.message };
+    return { kind: 'review', label: task.finishCheck?.gaps?.length ? 'Not finished' : 'Ready for review', detail: task.blocker.message };
   if (task.status === 'completed' && task.completionKind === 'answered') {
     return task.replyOutcome?.kind === 'declined'
       ? { ...task.replyOutcome, detail: 'The model declined this request.' }

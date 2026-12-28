@@ -388,7 +388,8 @@ test('Desktop UI E2E in real headless Chromium: live token/cost meter, Live Prev
       return {
         type: 'message',
         finish: 'done',
-        text: 'Built `index.html` with a Launch Rocket button.',
+        // The fixture already contains the page. A false creation claim would trigger a second billed turn.
+        text: 'The Launch Rocket button is in `index.html`.',
         usage: { input_tokens: 18000, output_tokens: 4000 },
       };
     },
@@ -426,7 +427,7 @@ test('Desktop UI E2E in real headless Chromium: live token/cost meter, Live Prev
     workspace: ws,
     workspaceKind: 'conversation',
     title: 'Mission Control UI',
-    objective: 'Build interactive Mission Control landing page',
+    objective: 'Where is the Launch Rocket button on the Mission Control landing page?',
     providers: [pricedProvider.id],
     acceptance: { mode: 'owner' },
   });

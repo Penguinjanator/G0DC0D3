@@ -282,6 +282,8 @@ In the terminal, use `/undo` in a chat session. In a project copy, your original
 
 If a model finishes without mentioning that its last command failed, or reports a fix when no file was changed and no command was run, Godmode sends the reply back once. If the model repeats the claim, a note under the reply tells you what the record shows.
 
+It also sends a job back when steps on its list are still open, a file you asked for is missing, unchanged, empty or clearly malformed, a document still holds filler text, or the reply only announces the next step. It does this at most three times, and stops when a round closes no gap. If something is still missing, the chat says **Not finished** and lists it. Reply `continue` to go on.
+
 ### Request timeouts
 
 Untouched automatic timeouts allow extra patience for slow local models and higher
