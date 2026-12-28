@@ -229,6 +229,8 @@ test('a file saved to an approved folder outside the project counts as delivered
 });
 
 test('an outside file that cannot be checked is not called missing', async t => {
+  assert.match((await savedElsewhere(t, 'Write report.md for the desktop app', () => 'I created report.md.', { save: false })).finishWarning, /report\.md was not made/);
+  assert.match((await savedElsewhere(t, 'Write docs/report.md', () => 'I created docs/report.md.')).finishWarning, /docs\/report\.md was not made/);
   assert.equal((await savedElsewhere(t, 'Save report.md on my Desktop', () => 'The report is on your Desktop as `report.md`.', { save: false })).finishWarning || null, null);
   assert.match((await savedElsewhere(t, 'Write report.md', () => 'The report is ready in `report.md`.', { save: false })).finishWarning, /report\.md was not made/);
 });

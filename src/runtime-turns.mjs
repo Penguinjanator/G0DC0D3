@@ -36,6 +36,24 @@ import { normalizeQuestions } from './questions.mjs';
 import { evaluateTurnProgress, decideTurnAction } from './recovery-controller.mjs';
 import { computeCompletionLedger } from './completion-ledger.mjs';
 
+// Recheck current grants and reject redirected paths before inspecting any external delivery.
+async function externalDeliveries(task, operations, since) {
+  const paths = new Set();
+  for (const op of operations) {
+    if (op.status !== 'succeeded' || op.result?.skipped || !(Date.parse(op.createdAt || op.updatedAt) >= since)) continue;
+    const dest = op.name === 'repo.move' ? op.args?.to : ['repo.write', 'repo.patch'].includes(op.name) ? op.args?.path : null;
+    if (typeof dest === 'string') paths.add(dest);
+  }
+  const files = [];
+  for (const dest of paths) {
+    const scope = await resolveTaskTargetRoot(task, dest).catch(() => null);
+    if (!scope?.isExtra) continue;
+    const file = await scopedPath(scope.root, scope.relPath, { withStat: true }).catch(() => null);
+    if (file?.stat?.isFile()) files.push(file.target);
+  }
+  return files;
+}
+
 function mergeTokenUsage(baseUsage, nextUsage) {
   if (!nextUsage || typeof nextUsage !== 'object') return baseUsage || undefined;
   if (!baseUsage || typeof baseUsage !== 'object') return { ...nextUsage };
@@ -784,15 +802,15 @@ export class RuntimeTurnsMixin {
         && context.tools?.some(tool => ['repo.write', 'process.run'].includes(tool.name))) {
         const live = this.getTask(id);
         const messages = (live.followups || []).map(item => item.message || '');
+        const since = Date.parse(live.followups?.[startsAt]?.createdAt || live.createdAt);
         const gaps = await finishGaps({
           request: [live.objective || '', ...messages].slice(startsAt + 1).join('\n'),
           reply: response.text,
           todos: resumes || (live.todoUpdates || 0) > (settled?.todoUpdates || 0) ? live.todos : [],
           workspace: live.workspace, artifacts: await resolveTaskArtifactsDir(live, this.store?.dataDir),
           initial: startsAt < 0 ? live.initialSnapshot : null, snapshot,
-          since: Date.parse(live.followups?.[startsAt]?.createdAt || live.createdAt),
-          written: this.getOperations(id).filter(op => op.status === 'succeeded' && ['repo.write', 'repo.patch', 'repo.move'].includes(op.name)
-            && Date.parse(op.createdAt || op.updatedAt || 0) >= Date.parse(live.followups?.[startsAt]?.createdAt || live.createdAt)).map(op => op.args?.to || op.result?.path || op.args?.path).filter(item => typeof item === 'string'),
+          since,
+          written: live.extraDirectories?.length ? await externalDeliveries(live, this.getOperations(id), since) : [],
         }).catch(() => []);
         if (!this._current(id, epoch, controller.signal)) break;
         if (gaps.length && gapRounds < 3 && gaps.length < gapCount && live.calls < (live.policy?.maxCalls ?? Infinity)) {
