@@ -141,9 +141,13 @@ document.body.insertAdjacentHTML('beforeend', `
           <span class="params-ht-note">Manual sliders below always take priority.</span>
         </div>
       </section>
-      <p class="field-help" id="generation-help"></p><div class="generation-fields">${generationFields.map(([key,label,min,max,step]) => `<label class="field-label" for="generation-${key}">${label}<input id="generation-${key}" name="${key}" type="number" min="${min}" max="${max}" step="${step}" placeholder="Model default"></label>`).join('')}</div>
+      <div class="params-sampling-head">
+        <p class="field-help" id="generation-help"></p>
+        <button type="button" id="generation-reset" class="button button-quiet params-reset-btn" title="Clear all manual overrides and use model defaults">↺ Use model defaults</button>
+      </div>
+      <div class="generation-fields">${generationFields.map(([key,label,min,max,step]) => `<label class="field-label" for="generation-${key}">${label}<input id="generation-${key}" name="${key}" type="number" min="${min}" max="${max}" step="${step}" placeholder="Model default"></label>`).join('')}</div>
       <p class="field-help">Drag a slider or type an exact value. Reset leaves the parameter at its default. Model limits are refreshed automatically. Seed is a repeatability hint; results may still vary.</p>
-      <p id="generation-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="button" id="generation-reset" class="button button-secondary">Use model defaults</button><button type="submit" class="button button-primary">Save controls</button></div>
+      <p id="generation-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="submit" class="button button-primary">Save</button></div>
     </form>
     <div class="params-tab-panel hidden" id="params-system" role="tabpanel" aria-labelledby="tune-tab-system" data-params-panel="system">
       <div class="params-sys-head">

@@ -1679,6 +1679,24 @@ body.visualizer-open.sidebar-collapsed .visualizer-dock { grid-column: 2; }
   color: var(--text-tertiary, var(--text-secondary));
   margin-left: auto;
 }
+.params-sampling-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 2px 0 4px;
+}
+.params-sampling-head #generation-help {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.params-reset-btn {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
 :root[data-theme="light"] .params-hypertuner-bar {
   background: #f5f3ff;
   border-color: #ddd6fe;
