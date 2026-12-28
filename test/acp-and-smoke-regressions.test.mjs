@@ -60,7 +60,7 @@ rl.on('line', (line) => {
           });
           send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
         }
-      }, 25);
+      }, 100);
       return;
     }
     if (mode === 'idle_stall') {
@@ -94,7 +94,8 @@ rl.on('line', (line) => {
 test('ACP sustained reasoning beyond old 48K/cutoff succeeds while idle streams and hard deadlines still terminate', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-acp-reasoning-'));
   try {
-    // 1. Sustained reasoning (64K chars across 400ms with 150ms idleTimeoutMs & 5000ms hard deadline) MUST succeed
+    // 1. The 1.6s stream must outlast multiple 600ms idle windows. Keep the
+    // same ratio while allowing the two processes to be scheduled on busy CI.
     const sustainedScript = await writeMockAcpServer(dir, 'sustained_reasoning');
     const c1 = new AcpClient({ binary: process.execPath, args: [sustainedScript], cwd: dir });
     try {
@@ -103,7 +104,7 @@ test('ACP sustained reasoning beyond old 48K/cutoff succeeds while idle streams 
         sessionId,
         text: 'Solve complex scheduling problem',
         timeoutMs: 5000,
-        idleTimeoutMs: 150,
+        idleTimeoutMs: 600,
         effort: 'high',
       });
       assert.equal(res.text, 'Final verified answer after deep reasoning.');
@@ -131,7 +132,7 @@ test('ACP sustained reasoning beyond old 48K/cutoff succeeds while idle streams 
     try {
       const { sessionId } = await c3.createSession({ cwd: dir });
       await assert.rejects(
-        () => c3.prompt({ sessionId, text: 'Deadline test', timeoutMs: 250, idleTimeoutMs: 150 }),
+        () => c3.prompt({ sessionId, text: 'Deadline test', timeoutMs: 1000, idleTimeoutMs: 600 }),
         (err) => err?.code === 'ETIMEDOUT',
       );
     } finally {
