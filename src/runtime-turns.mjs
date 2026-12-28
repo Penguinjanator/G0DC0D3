@@ -791,6 +791,8 @@ export class RuntimeTurnsMixin {
           workspace: live.workspace, artifacts: await resolveTaskArtifactsDir(live, this.store?.dataDir),
           initial: startsAt < 0 ? live.initialSnapshot : null, snapshot,
           since: Date.parse(live.followups?.[startsAt]?.createdAt || live.createdAt),
+          written: this.getOperations(id).filter(op => op.status === 'succeeded' && ['repo.write', 'repo.patch', 'repo.move'].includes(op.name)
+            && Date.parse(op.createdAt || op.updatedAt || 0) >= Date.parse(live.followups?.[startsAt]?.createdAt || live.createdAt)).map(op => op.args?.to || op.result?.path || op.args?.path).filter(item => typeof item === 'string'),
         }).catch(() => []);
         if (!this._current(id, epoch, controller.signal)) break;
         if (gaps.length && gapRounds < 3 && gaps.length < gapCount && live.calls < (live.policy?.maxCalls ?? Infinity)) {

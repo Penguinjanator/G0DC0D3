@@ -122,8 +122,12 @@ function blockers(reply) {
   return { blockedFile, blockedKind, blockedStep };
 }
 
+// A place outside the project. Without a record of the write, its files can neither be confirmed nor called missing.
+const OUTSIDE = /\b(?:desktop|documents|downloads|home (?:folder|directory))\b|(?:^|[\s`"'(])(?:~|[A-Za-z]:)?[\\/][\w.-]+[\\/]/i;
+const elsewhereNames = text => new Set(sentences(text).filter(s => OUTSIDE.test(s)).flatMap(s => [...s.matchAll(FILE)].map(m => fileName(m).toLowerCase())));
+
 /** Use existing workspace hashes where available. Artifacts and follow-ups belong to this request only. */
-export async function finishGaps({ request, reply, todos = [], workspace, artifacts, initial, snapshot, since }) {
+export async function finishGaps({ request, reply, todos = [], workspace, artifacts, initial, snapshot, since, written = [] }) {
   const gaps = [], add = (kind, name, text) => { if (!gaps.some(gap => gap.name === name)) gaps.push({ kind, name, text }); };
   const { blockedFile, blockedKind, blockedStep } = blockers(reply);
   const open = todos.filter(item => item?.status !== 'done');
@@ -149,6 +153,13 @@ export async function finishGaps({ request, reply, todos = [], workspace, artifa
       const names = new Set([...asked, ...claimed.filter(name => name.includes('/') || !asked.some(file => file.endsWith('/' + name)))]);
       const required = new Set([...asked, ...claimedFiles(reply, true)]);
       const delivered = new Set();
+      // Files this request saved in another opened folder. Only recorded writes count, so no other folder is searched.
+      const saved = [];
+      for (const full of new Set(written)) {
+        if (!path.isAbsolute(full) || [workspace, artifacts].some(root => root && !path.relative(root, full).startsWith('..') && !path.isAbsolute(path.relative(root, full)))) continue;
+        if ((await fs.lstat(full).catch(() => null))?.isFile()) saved.push({ full, root: null, rel: full.split(path.sep).join('/') });
+      }
+      const outside = new Set([...elsewhereNames(request), ...elsewhereNames(reply)]);
       for (const name of names) {
         if (blockedFile(name)) continue;
         const artifact = name.startsWith('@artifacts/');
@@ -156,6 +167,9 @@ export async function finishGaps({ request, reply, todos = [], workspace, artifa
         // A bare name can be delivered in the chat's artifact folder. A path is exact.
         const matches = files.filter(f => f.rel === wanted && (!name.includes('/') || f.root === (artifact ? artifacts : workspace)));
         if (!matches.length) {
+          const other = artifact ? null : saved.find(f => f.rel.endsWith('/' + wanted));
+          if (other) { delivered.add(other); continue; }
+          if (outside.has(name.toLowerCase())) continue;
           add('missing', name, claimed.includes(name) ? `Your reply says ${name} is there, but no such file exists.` : `The user asked for ${name}, but no such file exists.`);
           continue;
         }
@@ -175,7 +189,8 @@ export async function finishGaps({ request, reply, todos = [], workspace, artifa
           delivered.add(file);
           if (++made === 4) break;
         }
-        if (!made) add('missing', kind.label, `The user asked for ${kind.label}, but none was made.`);
+        for (const file of saved) if (kind.ext.test(file.rel)) { delivered.add(file); made++; }
+        if (!made && !OUTSIDE.test(request) && !OUTSIDE.test(reply)) add('missing', kind.label, `The user asked for ${kind.label}, but none was made.`);
       }
       const checkFiller = !TEMPLATE.test(request) && !/\b(?:TODO|TBD|placeholder|blank|fill (?:it )?in|filled in)\b/i.test(reply);
       for (const file of delivered) {
