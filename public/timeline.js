@@ -1308,7 +1308,7 @@ function renderTimeline(events, total, task) {
       });
       const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
         acceptNode(tn) {
-          if (!tn.nodeValue || !tn.nodeValue.includes('@')) return NodeFilter.FILTER_REJECT;
+          if (!tn.nodeValue || (!tn.nodeValue.includes('@') && !tn.nodeValue.includes('/') && !tn.nodeValue.includes('.'))) return NodeFilter.FILTER_REJECT;
           const p = tn.parentElement;
           if (!p || !p.closest('.message-body') || p.closest('pre, code, button, a, summary')) return NodeFilter.FILTER_REJECT;
           return NodeFilter.FILTER_ACCEPT;
@@ -1316,14 +1316,17 @@ function renderTimeline(events, total, task) {
       });
       const textNodes = [];
       while (walker.nextNode()) textNodes.push(walker.currentNode);
-      const mentionRe = /(^|[\s([{"'])@((?:\.\/)?[A-Za-z0-9._/@-]+?)(?::L?(\d+)(?:[-–]L?\d+)?)?(?=$|[\s.,:;!?)\]}'"])/g;
+      const fileRefRe = /(^|[\s([{"'])(@(?:\.\/)?[A-Za-z0-9._/@-]+?|(?:(?:\.\/)?[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\.(?:mjs|cjs|js|ts|tsx|jsx|py|rs|go|swift|c|cpp|h|hpp|java|rb|sh|css|html|json|yaml|yml|toml|md|sql|svg|pdf|png|jpg|jpeg|webp|gif))(?::L?(\d+)(?:[-–]L?\d+)?)?(?=$|[\s.,:;!?)\]}'"])/g;
       for (const tn of textNodes) {
         const text = tn.nodeValue;
         let last = 0, m, changed = false;
         const frag = document.createDocumentFragment();
-        while ((m = mentionRe.exec(text)) !== null) {
+        while ((m = fileRefRe.exec(text)) !== null) {
           const prefix = m[1];
-          const resolved = resolveKnownFile(`@${m[2]}`) || resolveKnownFile(m[2]);
+          const rawRef = m[2];
+          const resolved = rawRef.startsWith('@')
+            ? (resolveKnownFile(rawRef) || resolveKnownFile(rawRef.slice(1)))
+            : resolveKnownFile(rawRef);
           if (!resolved) continue;
           changed = true;
           const start = m.index + prefix.length;
