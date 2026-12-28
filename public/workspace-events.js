@@ -1885,7 +1885,7 @@ $('#plan-keep-refining')?.addEventListener('click',()=>{
   $('#composer-input')?.focus();
 });
 $('#composer-ultra').addEventListener('click',()=>toggleUltra(selectedData?.task || null));
-$('#composer-recovery-settings').addEventListener('click',()=>openSettings('recovery'));
+$('#composer-recovery-settings').addEventListener('click',()=>{ setComposerOptionsOpen(false); openSettings('recovery'); });
 $('#inspector-recovery-settings').addEventListener('click',()=>openSettings('recovery'));
 $('#composer-model').addEventListener('click', openModels);
 $('#composer-options-toggle')?.addEventListener('click', (event) => {
@@ -1893,10 +1893,28 @@ $('#composer-options-toggle')?.addEventListener('click', (event) => {
   const shell = $('#composer-shell');
   setComposerOptionsOpen(!shell?.classList.contains('composer-options-open'));
 });
+$('#co-pop-close')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setComposerOptionsOpen(false);
+  $('#composer-options-toggle')?.focus();
+});
+$('#co-proxy-permissions')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setComposerOptionsOpen(false);
+  $('#composer-permissions')?.click();
+});
+$('#co-proxy-project')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setComposerOptionsOpen(false);
+  $('#composer-project')?.click();
+});
+$('#composer-parameters')?.addEventListener('click', () => {
+  if ($('#composer-shell')?.classList.contains('composer-options-open')) setComposerOptionsOpen(false);
+});
 document.addEventListener('click', (event) => {
   const shell = $('#composer-shell');
   if (!shell?.classList.contains('composer-options-open')) return;
-  if (event.target.closest('#composer-shell, #effort-popover, #context-popover, #permissions-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
+  if (event.target.closest('#composer-options-popover, #composer-options-toggle, #effort-popover, #context-popover, #permissions-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
   setComposerOptionsOpen(false);
 });
 function closeUltraPopover(restoreFocus = false) {
