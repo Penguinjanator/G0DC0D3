@@ -483,6 +483,8 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
         `(subpath ${sbQuote(path.posix.join(dir, '.git', 'hooks'))})`,
         // Git also reads its config through these. Swapping the whole folder would replace the config too.
         `(literal ${sbQuote(path.posix.join(dir, '.git'))})`,
+        ...['commondir', 'config.worktree'].map(name => `(literal ${sbQuote(path.posix.join(dir, '.git', name))})`),
+        ...['modules', 'worktrees'].map(name => `(subpath ${sbQuote(path.posix.join(dir, '.git', name))})`),
         `(regex #${sbQuote(gitRedirectRegex)})`,
         `(regex #${sbQuote(gitConfigRegex)})`,
         `(regex #${sbQuote(gitHooksRegex)})`

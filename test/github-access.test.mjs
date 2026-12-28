@@ -90,6 +90,20 @@ test('githubAccess sandbox allows git status/branch ops while still blocking .gi
     assert.equal(okStatus.exitCode, 0, okStatus.stderr);
     assert.match(okStatus.stdout, /main/);
 
+    // Check effective sandbox enforcement on disk, not just the profile text.
+    const commit = await runCommand(task, { command: 'echo edited >> README.md && git add README.md && git -c commit.gpgsign=false commit -m edit' });
+    assert.equal(commit.exitCode, 0, commit.stderr);
+    assert.equal(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: dir, encoding: 'utf8' }).trim(), 'edit');
+    for (const [command, target] of [
+      ['mv .git .git2', '.git2'],
+      ['git worktree add --detach ./mac-test-worktree HEAD', '.git/worktrees'],
+      ['echo x > .git/commondir', '.git/commondir'],
+    ]) {
+      const result = await runCommand(task, { command });
+      assert.notEqual(result.exitCode, 0, target);
+      await assert.rejects(fs.lstat(path.join(dir, target)), { code: 'ENOENT' });
+    }
+
     const blockedConfig = await runCommand(task, { command: 'echo "# evil" >> .git/config' });
     assert.notEqual(blockedConfig.exitCode, 0, '.git/config must remain write-denied even with githubAccess');
 
