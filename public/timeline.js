@@ -609,7 +609,7 @@ function resultSummary(task, events, diff) {
   const exit = lastRun?.data.result?.exitCode;
   const changed = diff.length;
   const count = task.checks?.length || 0;
-  if (task.workspaceKind === 'conversation' && !task.sourcePath && !task.fixtureId && !count && !changed && !verified) return '';
+  if (!project && !task.fixtureId && !count && !verified) return '';
   const configured = count && task.checksContractVersion === (task.contractVersion || 1);
   const needsShell = configured && !task.execution?.enabled && task.checks.some(c => !VerificationUI.isFile(c.command));
   const locked = task.sourceBusy || isCrewBusy(task) || task.pendingMessages?.length || task.draining;

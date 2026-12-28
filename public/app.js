@@ -579,6 +579,13 @@ function needsOwnerReview(task) {
   return task.status === 'waiting_input' && task.blocker?.code === 'UNREGISTERED_ACCEPTANCE'
     && !task.pendingApproval && !task.pendingQuestion && !task.pendingMessages?.length && !task.deferredMessages?.length;
 }
+function hasManualReviewSurface(task) {
+  return Boolean(
+    (task.sourcePath && task.workspaceMode === 'copy')
+    || task.fixtureId
+    || task.checks?.length
+  );
+}
 function checksCurrent(task) {
   const hash = selectedData?.task?.id === task.id && selectedData.snapshotHash;
   return Boolean(hash && task.verification?.status === 'pass' && task.verification.snapshotHash === hash);
@@ -586,7 +593,7 @@ function checksCurrent(task) {
 function taskStatusLabel(task) {
   if (task.pendingApproval) return 'Approval needed';
   if (task.pendingQuestion) return 'Answer needed';
-  if (needsOwnerReview(task)) return 'Ready for review';
+  if (needsOwnerReview(task)) return hasManualReviewSurface(task) ? 'Ready for review' : 'Replied';
   if (task.completionKind === 'verified' && checksCurrent(task)) return 'Verified';
   if (task.status === 'waiting_input' && !task.outcome?.label) return 'Needs input';
   return task.outcome?.label || (task.completionKind === 'imported' ? 'Imported' : task.completionKind === 'answered' ? 'Replied' : task.status === 'recovering' ? 'Recovering' : humanize(task.status));
