@@ -531,7 +531,7 @@ async function restoreCheckpointAction(task, hash) {
   checkpointRestoreBusy = true;
   renderCheckpoints(task);
   try {
-    const response = await api(`/api/tasks/${encodeURIComponent(task.id)}/rewind`, { method: 'POST', body: JSON.stringify({ hash }) });
+    const response = await api(`/api/tasks/${encodeURIComponent(task.id)}/rewind`, { method: 'POST', body: JSON.stringify({ hash, ...(task.workspaceMode === 'live_rw' ? { confirmLive: true } : {}) }) });
     checkpointsCacheKey = '';
     if (selectedData && response.task && selectedData.task?.id === task.id) renderSelected({ ...selectedData, task: response.task }, true);
     toast(`Restored checkpoint ${response.rewind?.toHash || hash.slice(0, 7)}.`);
@@ -641,8 +641,8 @@ function renderTaskMetaStrip(task) {
   const idle = !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled' && !isCrewBusy(task) && !task.sourceBusy && !sourceActionBusy;
   const compactSvg = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 3v4.5m0 0L7.8 5.3M10 7.5l2.2-2.2M10 17v-4.5m0 0-2.2 2.2M10 12.5l2.2 2.2"/></svg>';
   const undoSvg = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 6 3 10l4 4"/><path d="M4 10h8a4 4 0 1 1 0 8H9"/></svg>';
-  const canUndo = checkpointsData.length > 1;
-  const undoTitle = canUndo ? 'Undo last git checkpoint (/undo)' : 'No earlier git checkpoint to undo yet.';
+  const canUndo = checkpointsData.length > 1 && task.workspaceMode !== 'live_rw';
+  const undoTitle = canUndo ? 'Undo last git checkpoint (/undo)' : task.workspaceMode === 'live_rw' ? 'Undo is off in a live folder, because it would remove your own commits.' : 'No earlier git checkpoint to undo yet.';
   const hasArtifact = Boolean(lastDetectedArtifact && lastDetectedArtifact.taskId === task.id);
   const isBrowserDock = hasArtifact && lastDetectedArtifact.source === 'agent-browser';
   const dockLabel = isBrowserDock ? 'Browser' : 'Preview';

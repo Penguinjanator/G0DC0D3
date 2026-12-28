@@ -4,6 +4,7 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 
 ## 0.5.0 (unreleased)
 
+- Fix data loss: `/undo` and **Rewind checkpoint** in a live folder removed your own last commit, unsaved edits and new files without asking. Undo is now off there, and restoring a chosen commit says what you lose.
 - Fix "read-only" GitHub commands that could write. `gh api -XDELETE` and similar spellings used your GitHub login without GitHub access turned on.
 - Refuse to delete a GitHub repository in every mode, including YOLO.
 - Stop a model that presses two local buttons in turn forever.

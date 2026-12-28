@@ -272,7 +272,7 @@ calls. Independent tool loops inside an external CLI remain under its control.
 
 ### Undo, rewind and fork
 
-- `/undo` restores the project files to the checkpoint before the last change. `/undo 3` goes back three.
+- `/undo` restores the project files to the checkpoint before the last change. `/undo 3` goes back three. It is off in a live folder, because it would remove your own commits and unsaved work.
 - `/rewind` in the app does the same for a project. In a chat, it opens your last message for editing.
 - `/fork` in the app starts a copy of the session, so you can try another approach and keep the first.
 
