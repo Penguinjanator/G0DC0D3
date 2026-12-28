@@ -47,6 +47,7 @@
   <script src="/app-tasks.js" defer></script>
   <script src="/services-hub.js" defer></script>
   <script src="/notifications-inbox.js" defer></script>
+  <script src="/ship-review.js" defer></script>
   <script src="/timeline.js" defer></script>
   <script src="/preview-tabs.js" defer></script>
   <script src="/workspace-docks.js" defer></script>
@@ -533,6 +534,23 @@
 
   <dialog id="about-dialog" class="modal" aria-labelledby="about-title"><div class="modal-header"><div><span class="eyebrow">BUILD NOTES</span><h2 id="about-title"><span class="wordmark" role="img" aria-label="GodMode">GODMODƎ</span></h2></div><button class="icon-button dialog-close" type="button" data-close="about-dialog" aria-label="Close build notes">×</button></div><div id="about-content"></div></dialog>
   <dialog id="confirm-dialog" class="modal confirm-modal" aria-labelledby="confirm-title" aria-describedby="confirm-message"><div class="modal-header"><h2 id="confirm-title">Confirm</h2><button class="icon-button dialog-close" type="button" data-close="confirm-dialog" aria-label="Cancel">×</button></div><p class="modal-intro" id="confirm-message"></p><div class="modal-footer"><button type="button" class="button button-secondary" id="confirm-cancel">Cancel</button><button type="button" class="button button-primary" id="confirm-accept">Confirm</button></div></dialog>
+  <dialog id="ship-dialog" class="modal source-review-modal" aria-labelledby="ship-heading">
+    <div class="modal-header"><div><span class="eyebrow">GITHUB</span><h2 id="ship-heading">Review pull request</h2></div>
+      <button type="button" class="icon-button" data-close="ship-dialog" aria-label="Close review">×</button></div>
+    <p id="ship-destination" class="source-destination"></p>
+    <p id="ship-info" role="status" class="modal-intro"></p>
+    <fieldset id="ship-fields" hidden>
+      <label>Branch<input id="ship-branch" autocomplete="off" maxlength="120"></label>
+      <label>Title<input id="ship-title" maxlength="200"></label>
+      <label>Description<textarea id="ship-body" rows="2" maxlength="10000"></textarea></label>
+      <div class="diff-grid"><label>Commit name<input id="ship-name"></label><label>Commit email<input id="ship-email"></label></div>
+      <p class="field-help">Only selected UTF-8 text files go to GitHub. The commit is unsigned. Git-only proxies and repositories requiring signed commits may block it.</p>
+      <div id="ship-files"></div>
+    </fieldset>
+    <div id="ship-error" role="alert" class="inline-error hidden"></div>
+    <div class="modal-footer"><button type="button" class="button button-secondary" data-close="ship-dialog">Cancel</button>
+      <button type="button" class="button button-primary" id="ship-confirm" disabled>Check selection</button></div>
+  </dialog>
   <dialog id="source-review-dialog" class="modal source-review-modal" aria-labelledby="source-review-title"><div class="modal-header"><div><span class="eyebrow">ORIGINAL PROJECT</span><h2 id="source-review-title">Review source changes</h2></div><button class="icon-button dialog-close" type="button" data-close="source-review-dialog" aria-label="Close source review">×</button></div><p class="source-destination" id="source-review-destination"></p><p class="modal-intro" id="source-review-note" role="status"></p><div id="source-selection" class="source-selection hidden" role="group" aria-label="Choose files to apply"><p id="source-selection-summary" role="status" aria-live="polite"></p><div class="source-selection-actions"><button type="button" class="button button-secondary" id="source-select-all">Select conflict-free</button><button type="button" class="button button-quiet" id="source-select-none">Clear selection</button></div></div><div id="source-review-files"></div><div class="inline-error hidden" id="source-review-error" role="alert"></div><div class="modal-footer"><button type="button" class="button button-secondary" data-close="source-review-dialog">Close review</button><button type="button" class="button button-primary" id="source-review-confirm" disabled>Apply reviewed files</button></div></dialog>
   <dialog id="crew-review-dialog" class="modal source-review-modal" aria-labelledby="crew-review-title"><div class="modal-header"><div><h2 id="crew-review-title">Review candidate</h2></div><button class="icon-button dialog-close" type="button" data-close="crew-review-dialog" aria-label="Close candidate review">×</button></div><p class="modal-intro" id="crew-review-note" role="status"></p><div id="crew-review-checks"></div><div id="crew-review-files"></div><div class="inline-error hidden" id="crew-review-error" role="alert"></div><div class="modal-footer"><button type="button" class="button button-secondary" data-close="crew-review-dialog">Close</button><button type="button" class="button button-primary" id="crew-review-confirm" disabled>Use verified copy</button></div></dialog>
   <div id="model-controls" class="models-stack" hidden>

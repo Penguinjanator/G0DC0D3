@@ -624,19 +624,22 @@ function resultSummary(task, events, diff) {
       ? 'out of date' : result.status === 'pass' ? 'passed' : result.status === 'fail' ? 'failed' : 'inconclusive';
     checks = `${count} ${count === 1 ? 'check' : 'checks'} saved · ${status}`;
   }
+  const shipButton = project && changed && !task.fixtureId
+    ? `<button type="button" class="button button-secondary" data-ship-review ${disabled}>Ship it</button>` : '';
   if (changed && project?.pending) {
     const finish = review ? `<button type="button" class="button button-quiet" data-action="accept" ${disabled}>Finish without applying</button>` : '';
     const status = verified ? 'Checks passed' : accepted ? 'Owner accepted' : checks;
     return `<section class="result-summary result-project" data-review-task="${escapeHTML(task.id)}" aria-label="Result">
       <strong>${project.note}</strong><small>${status}</small>
       <div class="coding-actions"><button type="button" class="button button-primary" data-tab="changes">Review ${changed} ${changed === 1 ? 'file' : 'files'}</button>
-      <button type="button" class="button button-quiet" data-review-checks>Checks</button>
+      ${shipButton}<button type="button" class="button button-quiet" data-review-checks>Checks</button>
       ${finish ? `<details><summary aria-label="More result actions">•••</summary>${finish}</details>` : ''}</div></section>`;
   }
   const decisions = [];
   const links = [];
   if (changed) links.push(`<button type="button" class="button button-quiet" data-tab="changes">Review changes · ${changed}</button>`);
   else if (project) links.push('<button type="button" class="button button-quiet" data-tab="changes">View receipt</button>');
+  if (shipButton) links.push(shipButton);
   if (Number.isInteger(exit)) links.push(`<button type="button" class="button button-quiet" data-tab="activity">${exit === 0 ? 'Last command passed' : 'Last command failed'}</button>`);
   if (review) {
     links.push(`<button type="button" class="button button-quiet" data-review-checks>${needsShell ? 'Review shell access' : count ? 'Edit checks' : 'Add check'}</button>`);
@@ -1181,6 +1184,8 @@ function renderTimeline(events, total, task) {
     messages.__liveRailHtml = resultSummary(task, conversationEvents.slice(activeTurnStartIdx), selectedData?.diff || []) + (messages.__liveRailHtml || '');
   }
 
+  if (task.shipReceipt) messages.__liveRailHtml = '<section class="ship-card" data-ship-receipt aria-label="GitHub pull request"></section>' + (messages.__liveRailHtml || '');
+
   // Incremental DOM reconciliation: keep #timeline-history, #timeline-live-rail, and #stream-slot
   // as persistent siblings so historical nodes & active streaming are never torn down on poll ticks.
   let convEl = panel.querySelector(':scope > .conversation');
@@ -1458,6 +1463,7 @@ function renderTimeline(events, total, task) {
     }
   }
 
+  window.ShipReview?.sync(task, liveRailEl.querySelector('[data-ship-receipt]'));
   const isStreamingThisTask = Boolean(ACTIVE.has(task.status) && streamTaskId === task.id && (streamText || streamThinking));
   if (!isStreamingThisTask) {
     const reasonEl = liveRailEl.querySelector('#live-rail-reasoning');

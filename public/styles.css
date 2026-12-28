@@ -2551,3 +2551,13 @@ body.is-loops-view .composer-dock {
   color: var(--text);
   word-break: break-word;
 }
+
+#ship-fields { min-width: 0; padding: 0; border: 0; }
+#ship-fields label { display: block; font-size: .875rem; margin-block: 10px; }
+#ship-fields input:not([type=checkbox]), #ship-fields textarea { display: block; width: 100%; margin-top: 4px; }
+#ship-fields .code-file-header { padding-inline: 12px; overflow-wrap: anywhere; }
+#ship-fields label.source-file-choice { display: flex; align-items: center; gap: 8px; }
+#ship-fields [type=checkbox] { width: auto; }
+#ship-destination, .ship-card { overflow-wrap: anywhere; }
+.ship-card { padding-block: 12px; }
+.ship-card p { margin-block: 5px; white-space: pre-wrap; }

@@ -19,7 +19,7 @@ async function setup(t) {
   git(mine, 'init', '-q', '-b', 'main');
   await mkdir(path.join(mine, 'app'));
   await writeFile(path.join(mine, 'app/a.js'), 'one\n'); await writeFile(path.join(mine, 'run.sh'), '#!/bin/sh\n'); await chmod(path.join(mine, 'run.sh'), 0o755); await writeFile(path.join(mine, 'old.txt'), 'old\n'); await writeFile(path.join(mine, 'other.txt'), 'other\n');
-  git(mine, 'add', '.'); git(mine, 'commit', '-qm', 'first'); git(mine, 'remote', 'add', 'origin', online); git(mine, 'push', '-q', 'origin', 'main');
+  git(mine, 'add', '.'); git(mine, 'update-index', '--chmod=+x', 'run.sh'); git(mine, 'commit', '-qm', 'first'); git(mine, 'remote', 'add', 'origin', online); git(mine, 'push', '-q', 'origin', 'main');
   await writeFile(path.join(mine, 'other.txt'), 'my unfinished edit\n');
   const send = (files, more = {}) => ship({ remote: pathToFileURL(online).href, base: 'main', branch: 'fix/one', title: 'Fix one', author, files, localOnly: false, ...more });
   const state = () => [git(mine, 'status', '--porcelain'), git(mine, 'for-each-ref'), git(mine, 'rev-parse', 'HEAD'), readFileSync(path.join(mine, '.git/config'), 'utf8'), readFileSync(path.join(mine, 'other.txt'), 'utf8')].join('\n');
@@ -104,4 +104,17 @@ test('Local only blocks the send, also when the setting is missing', async t => 
 test('only GitHub addresses are recognised', () => {
   for (const address of ['https://github.com/me/x.git', 'git@github.com:me/x.git', 'ssh://git@github.com/me/x', 'https://token@github.com/me/x/']) assert.equal(githubRepository(address), 'me/x', address);
   for (const address of ['https://github.com.evil.com/me/x', 'https://evil.com/github.com/me/x', 'file:///tmp/x', 'ext::sh -c x', 'https://github.com/me', 'https://github.com/me/..', '--upload-pack=x', '']) assert.equal(githubRepository(address), null, address);
+});
+
+test('a replacement secret still needs review and a follow-up cannot overwrite another commit', async t => {
+  const key = 'ghp_' + 'a1B2'.repeat(9);
+  assert.equal(secretsIn([{path:'config.txt',before:key,after:key.replaceAll('B','C')}]).length, 1);
+  const { send, online, git } = await setup(t);
+  const first = await send([edit]);
+  const update = { expected: first.commit };
+  const change = { ...edit, before: edit.after, after: 'three\n' };
+  const next = await send([change], { update });
+  assert.equal(next.parent, first.commit);
+  await assert.rejects(send([change], { update }), { code: 'SHIP_STALE' });
+  assert.equal(git(online, 'rev-parse', 'fix/one'), next.commit);
 });
