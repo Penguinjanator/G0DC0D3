@@ -175,7 +175,10 @@ export class RuntimeTurnsMixin {
       if (privateOnly || strictZdr) await this.catalog?.list();
     }
     const unknown = await this.broker.reconcileTask(id);
-    if (unknown.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
+    if (unknown.length) {
+      const remaining = await this._autoReconcileUnknownOperations(id, epoch, unknown, controller.signal);
+      if (remaining.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
+    }
     let lastTurnProvider = null;
     let stopHolds = 0;
     let failureHeld = false;
@@ -1011,8 +1014,10 @@ export class RuntimeTurnsMixin {
               if (!this._current(id, epoch, controller.signal)) break;
               failure = { code: typeof cause?.code === 'string' ? cause.code : 'TOOL_ERROR', message: cause?.message || 'Read batch failed.' };
               softBatchErrorsOnly = false;
-              if (this.getOperations(id).some(operation => operation.status === 'outcome_unknown')) {
-                return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: cause.message });
+              const batchUnknown = this.getOperations(id).filter(operation => operation.status === 'outcome_unknown');
+              if (batchUnknown.length) {
+                const remaining = await this._autoReconcileUnknownOperations(id, epoch, batchUnknown, controller.signal);
+                if (remaining.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: cause.message });
               }
               const recordedIds = new Set(this.getOperations(id).map(operation => operation.callId));
               for (const call of batch) {
@@ -1547,8 +1552,14 @@ export class RuntimeTurnsMixin {
               if (existingOp.status === 'failed' || existingOp.status === 'succeeded') saveLoop();
               this._emitStream(id, { type: 'tool.completed', name: call.name, callId: call.id, ok: false, errorCode: errCode });
             }
-            if (this.getOperations(id).some(operation => operation.status === 'outcome_unknown')) {
-              return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: cause.message });
+            const seqUnknown = this.getOperations(id).filter(operation => operation.status === 'outcome_unknown');
+            if (seqUnknown.length) {
+              const remaining = await this._autoReconcileUnknownOperations(id, epoch, seqUnknown, controller.signal);
+              if (remaining.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: cause.message });
+              failure = { code: errCode, message: cause.message };
+              softBatchErrorsOnly = false;
+              closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Skipped trailing call because an earlier call had an interrupted outcome (auto-reconciled by Overseer).');
+              break;
             }
             const targetPath = typeof call.args?.path === 'string' ? call.args.path : (typeof call.args?.from === 'string' ? call.args.from : null);
             if (['repo.write', 'repo.patch', 'repo.delete', 'repo.move'].includes(call.name) && targetPath) failedPaths.add(targetPath);

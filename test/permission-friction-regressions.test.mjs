@@ -325,3 +325,150 @@ test('Overseer requires owner confirmation for disabled SSH host verification', 
   assert.equal(result.decision, 'ask');
   assert.match(result.reason, /host verification/);
 });
+
+test('broker: detached background child in process.run returns structured failure instead of outcome_unknown and lets agent self-correct', { skip: process.platform !== 'darwin' }, async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-detached-broker-'));
+  const wsDir = path.join(dataDir, 'ws');
+  await fs.mkdir(wsDir, { recursive: true });
+  let turns = 0;
+  const provider = {
+    id: 'self-heal-detached',
+    kind: 'scripted',
+    async turn(context) {
+      turns++;
+      if (turns === 1) {
+        return {
+          type: 'tool',
+          calls: [{
+            id: 'call-orphan',
+            name: 'process.run',
+            args: {
+              command: `node -e "const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{detached:true,stdio:'ignore'});c.unref();console.log('spawned');setTimeout(()=>process.exit(0),450);"`,
+            },
+          }],
+          finish: 'continue',
+        };
+      }
+      return { type: 'message', text: 'Saw detached stop error and recovered cleanly.', finish: 'done' };
+    },
+  };
+  const runtime = new Runtime({
+    dataDir,
+    providers: new Map([[provider.id, provider]]),
+    startScheduler: false,
+  });
+  t.after(async () => {
+    await runtime.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+  const task = await runtime.createTask({
+    objective: 'Start server',
+    workspace: wsDir,
+    providerId: provider.id,
+    execution: { enabled: true, network: false, timeoutMs: 10000 },
+    permissionRules: [{ tool: 'process.run', action: 'allow' }],
+  });
+  const end = await runtime.run(task.id);
+  assert.notEqual(end.status, 'blocked');
+  assert.notEqual(end.blocker?.code, 'OUTCOME_UNKNOWN');
+  assert.equal(turns, 2, 'agent should receive the structured failure and self-correct on turn 2');
+  const op = runtime.getOperations(task.id).find(o => o.callId === 'call-orphan');
+  assert.equal(op?.status, 'failed');
+  assert.equal(op?.result?.ok, false);
+  assert.equal(op?.result?.error?.code, 'DETACHED_PROCESS_STOPPED');
+  assert.equal(op?.result?.detachedObserved, true);
+  assert.match(op?.result?.stdout || '', /spawned/);
+  assert.match(op?.result?.stderr || '', /process\.start/);
+  assert.equal(runtime.getOperations(task.id).some(o => o.status === 'outcome_unknown'), false);
+});
+
+test('runtime: Overseer auto-reconciles OUTCOME_UNKNOWN on resume and continues autonomously, while strict/uncertain still blocks', async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-auto-reconcile-'));
+  const ws1 = path.join(dataDir, 'ws1');
+  const ws2 = path.join(dataDir, 'ws2');
+  const ws3 = path.join(dataDir, 'ws3');
+  await Promise.all([ws1, ws2, ws3].map(d => fs.mkdir(d, { recursive: true })));
+  let verdictMode = 'failed';
+  let workerTurns = 0;
+  const mockOverseer = {
+    id: 'mock-overseer',
+    label: 'Mock Overseer',
+    kind: 'http',
+    available: true,
+    async turn() {
+      workerTurns++;
+      return { type: 'message', text: 'Recovered and completed cleanly.', finish: 'done' };
+    },
+    async draft() {
+      if (verdictMode === 'uncertain') {
+        return { text: JSON.stringify({ resolution: 'uncertain', reason: 'Partial side effects require human inspection.' }) };
+      }
+      return { text: JSON.stringify({ resolution: 'failed', reason: 'Process timed out cleanly before writing output.' }) };
+    },
+  };
+  const runtime = new Runtime({
+    dataDir,
+    providers: new Map([[mockOverseer.id, mockOverseer]]),
+    startScheduler: false,
+  });
+  t.after(async () => {
+    await runtime.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+  runtime.updateOverseer({ enabled: true, providerId: mockOverseer.id });
+
+  // 1. Auto-reconciles and finishes autonomously when Overseer is enabled & confident
+  const t1 = await runtime.createTask({ objective: 'Run checks', workspace: ws1, providerId: mockOverseer.id });
+  runtime.store.putOperation({
+    id: `${t1.id}:op-1`,
+    taskId: t1.id,
+    callId: 'op-1',
+    name: 'process.run',
+    args: { command: 'npm test' },
+    status: 'outcome_unknown',
+    executionResult: { exitCode: null, signal: 'SIGKILL', timedOut: true },
+  });
+  const end1 = await runtime.run(t1.id);
+  assert.notEqual(end1.status, 'blocked');
+  assert.notEqual(end1.blocker?.code, 'OUTCOME_UNKNOWN');
+  assert.equal(workerTurns, 1);
+  const op1 = runtime.getOperations(t1.id)[0];
+  assert.equal(op1.status, 'failed');
+  assert.equal(op1.result?.autoReconciled, true);
+  assert.equal(runtime.getEvents(t1.id).some(e => e.type === 'operations.reconciled' && e.data?.auto === true), true);
+
+  // 2. Blocks cleanly for owner review when Overseer returns 'uncertain'
+  verdictMode = 'uncertain';
+  const t2 = await runtime.createTask({ objective: 'Deploy prod', workspace: ws2, providerId: mockOverseer.id });
+  runtime.store.putOperation({
+    id: `${t2.id}:op-2`,
+    taskId: t2.id,
+    callId: 'op-2',
+    name: 'process.run',
+    args: { command: 'deploy.sh' },
+    status: 'outcome_unknown',
+  });
+  const end2 = await runtime.run(t2.id);
+  assert.equal(end2.status, 'blocked');
+  assert.equal(end2.blocker?.code, 'OUTCOME_UNKNOWN');
+
+  // 3. Respects strict/review permission preset and still blocks for manual owner review
+  verdictMode = 'failed';
+  const t3 = await runtime.createTask({
+    objective: 'Strict task',
+    workspace: ws3,
+    providerId: mockOverseer.id,
+    permissionRules: [{ tool: 'repo.write', action: 'ask' }],
+  });
+  runtime.store.putOperation({
+    id: `${t3.id}:op-3`,
+    taskId: t3.id,
+    callId: 'op-3',
+    name: 'process.run',
+    args: { command: 'npm test' },
+    status: 'outcome_unknown',
+  });
+  const end3 = await runtime.run(t3.id);
+  assert.equal(end3.status, 'blocked');
+  assert.equal(end3.blocker?.code, 'OUTCOME_UNKNOWN');
+});
