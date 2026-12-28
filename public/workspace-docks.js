@@ -2285,7 +2285,7 @@ function manageStream(task) {
             }
             streamThinking += delta.text;
             if (streamThinking.length > 131072) {
-              streamThinking = '…[earlier reasoning trimmed]…\n' + streamThinking.slice(-120000);
+              streamThinking = '…[earlier reasoning trimmed]…\n' + streamThinking.slice(-262144);
             }
             streamToolName = '';
             streamToolArgs = null;

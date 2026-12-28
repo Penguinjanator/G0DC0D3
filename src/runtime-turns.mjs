@@ -562,10 +562,10 @@ export class RuntimeTurnsMixin {
         }
         let superseded = Boolean(this.getTask(id).pendingMessages?.length);
         // Auto-keep-it-rolling: seamlessly continue truncated replies across ALL providers (Venice catalog + OpenAI/Anthropic/OpenRouter/Gemini/Nous/Ollama) with live streaming!
-        const baseContHops = Number.isInteger(task.policy.maxContinuations) ? task.policy.maxContinuations : 6;
+        const baseContHops = Number.isInteger(task.policy.maxContinuations) ? task.policy.maxContinuations : 16;
         const taskEffortNow = normalizeEffort(task.effort);
         const maxContHops = baseContHops > 0
-          ? Math.min(12, Math.max(baseContHops, taskEffortNow === 'max' ? 12 : taskEffortNow === 'high' ? 8 : baseContHops))
+          ? Math.min(50, Math.max(baseContHops, taskEffortNow === 'max' ? 24 : taskEffortNow === 'high' ? 16 : baseContHops))
           : 0;
         const continuationFn = typeof provider.continueChat === 'function'
           ? provider.continueChat.bind(provider)

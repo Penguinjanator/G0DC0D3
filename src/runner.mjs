@@ -22,7 +22,7 @@ import {
 
 const fault = (code, message) => Object.assign(new Error(message), { code });
 const sbQuote = value => JSON.stringify(value);
-export const RUNNER_LIMITS = Object.freeze({ maxTimeoutMs: 120000, maxCheckTimeoutMs: 300000, defaultTimeoutMs: 120000, maxOutputBytes: 65536, maxCommandChars: 16000 });
+export const RUNNER_LIMITS = Object.freeze({ maxTimeoutMs: 600000, maxCheckTimeoutMs: 900000, defaultTimeoutMs: 120000, maxOutputBytes: 262144, maxCommandChars: 65536 });
 export const shellQuote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
 // Use a deliberately narrow literal grammar for credentialed Windows gh.
 // Unsupported quoting/operators never run with GitHub credentials.
@@ -499,7 +499,7 @@ export function validateChecks(checks = []) {
   if (!Array.isArray(checks) || checks.length > 8) throw fault('INVALID_CHECKS', 'Configure at most eight checks.');
   const names = new Set();
   return checks.map(check => {
-    if (!check || typeof check !== 'object' || Array.isArray(check) || Object.keys(check).some(key => !['name', 'command', 'timeoutMs'].includes(key)) || typeof check.name !== 'string' || !check.name.trim() || check.name.length > 100 || typeof check.command !== 'string' || !check.command.trim() || check.command.length > RUNNER_LIMITS.maxCommandChars || check.command.includes('\0') || names.has(check.name)) throw fault('INVALID_CHECKS', 'Each check needs a unique name (1–100 characters) and a nonempty command (up to 16000 characters).');
+    if (!check || typeof check !== 'object' || Array.isArray(check) || Object.keys(check).some(key => !['name', 'command', 'timeoutMs'].includes(key)) || typeof check.name !== 'string' || !check.name.trim() || check.name.length > 100 || typeof check.command !== 'string' || !check.command.trim() || check.command.length > RUNNER_LIMITS.maxCommandChars || check.command.includes('\0') || names.has(check.name)) throw fault('INVALID_CHECKS', `Each check needs a unique name (1–100 characters) and a nonempty command (up to ${RUNNER_LIMITS.maxCommandChars} characters).`);
     if (check.timeoutMs !== undefined && (!Number.isInteger(check.timeoutMs) || check.timeoutMs < 100 || check.timeoutMs > RUNNER_LIMITS.maxCheckTimeoutMs)) {
       throw fault('INVALID_CHECKS', `Check timeoutMs must be an integer between 100 and ${RUNNER_LIMITS.maxCheckTimeoutMs} ms.`);
     }
@@ -950,7 +950,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
   const grant = validateExecution(task.execution, { maxTimeoutMs: effectiveMaxTimeoutMs });
   if (!grant.enabled) throw fault('EXECUTION_DENIED', 'The owner has not enabled command execution for this task.');
   if (!isSandboxSupportedPlatform()) throw fault('ISOLATION_UNAVAILABLE', 'Command execution requires macOS Seatbelt, Linux bubblewrap (bwrap), or Windows AppContainer; disabled on this platform.');
-  if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > RUNNER_LIMITS.maxCommandChars) throw fault('INVALID_TOOL', 'Command must be nonempty and at most 16000 characters.');
+  if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > RUNNER_LIMITS.maxCommandChars) throw fault('INVALID_TOOL', `Command must be nonempty and at most ${RUNNER_LIMITS.maxCommandChars} characters.`);
   if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > effectiveMaxTimeoutMs)) throw fault('INVALID_TOOL', 'Command timeout is outside the runner limits.');
   if (signal?.aborted) throw fault('EXECUTION_CANCELLED', 'Command cancelled before dispatch.');
   const networkPolicy = executionNetworkPolicy(grant, privacy);

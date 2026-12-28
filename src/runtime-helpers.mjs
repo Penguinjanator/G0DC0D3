@@ -68,13 +68,14 @@ export function validateMessage(message, messageId) {
   if (typeof message !== 'string' || !message.trim() || message.length > limit) throw fault('INVALID_MESSAGE', `Follow-up must contain 1–${limit} characters.`);
   if (messageId !== undefined && (typeof messageId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(messageId))) throw fault('INVALID_MESSAGE', 'Message ID must contain 1–100 letters, numbers, underscores or hyphens.');
 }
+export const MAX_SIDECARS_PER_TASK = 8;
 export function checkMessageLimit(followups) {
   const activeFollowups = (Array.isArray(followups) ? followups : []).filter(f => f?.source !== 'import');
   const hasAttachments = activeFollowups.some(f => typeof f?.message === 'string' && f.message.includes('<attached_file '));
-  const byteLimit = hasAttachments ? 12 * 1024 * 1024 : 8 * 1024 * 1024;
+  const byteLimit = hasAttachments ? 24 * 1024 * 1024 : 16 * 1024 * 1024;
   // Measure only the text follow-up payload; binary media attachments are validated separately by validateAttachments.
   const textOnly = activeFollowups.map(f => (f && typeof f === 'object' ? (({ attachments: _omit, ...rest }) => rest)(f) : f));
-  if (activeFollowups.length > 500 || Buffer.byteLength(JSON.stringify(textOnly)) > byteLimit) throw fault('MESSAGE_LIMIT', 'This task has reached its follow-up context limit. Start a new task for additional requirements.');
+  if (activeFollowups.length > 2000 || Buffer.byteLength(JSON.stringify(textOnly)) > byteLimit) throw fault('MESSAGE_LIMIT', 'This task has reached its follow-up context limit. Start a new task for additional requirements.');
 }
 export function withFollowups(task, followups) {
   const contractVersion = followups.at(-1).contractVersion;

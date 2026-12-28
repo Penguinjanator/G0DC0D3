@@ -36,7 +36,7 @@ import { decodeAnyText, encodeText } from './text-encoding.mjs';
 import { isPathWithin, pathsEqual } from './win-native.mjs';
 
 export const MAX_TEXT_FILE_BYTES = 1024 * 1024;
-export const MAX_EDITABLE_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_EDITABLE_FILE_BYTES = 16 * 1024 * 1024;
 const protectedComponents = new Set(['.git', '.g0dc0d3', '.claude', '.opencode']);
 const writeProtectedComponents = new Set([...protectedComponents, 'node_modules']);
 const excluded = new Set([...writeProtectedComponents, 'dist', 'build', 'target', 'coverage', '__pycache__', '.venv', 'venv', '.next', '.cache', '.pytest_cache']);
@@ -411,8 +411,8 @@ export async function scopedSearchPath(workspace, rawPath) {
 // Stat-keyed workspace file cache: skips redundant disk reads, UTF-8 decodes, and SHA-256 hashing
 // for unchanged files while preserving full realpath + lstat symlink/redirect security checks.
 const SNAPSHOT_FILE_CACHE = new Map();
-const MAX_SNAPSHOT_CACHE_ENTRIES = 8000;
-const MAX_SNAPSHOT_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_SNAPSHOT_CACHE_ENTRIES = 25000;
+const MAX_SNAPSHOT_CACHE_BYTES = 192 * 1024 * 1024;
 let snapshotCacheBytes = 0;
 
 export function clearSnapshotFileCache() {
@@ -442,7 +442,7 @@ function setSnapshotCacheEntry(key, entry) {
 }
 
 export async function snapshotWorkspace(workspace, limits = {}) {
-  const { maxFiles = 5000, maxFileBytes = 1024 * 1024, maxTotalBytes = 64 * 1024 * 1024, expectedRoot, strictSymlinks = false, strictLimits = false } = limits;
+  const { maxFiles = 25000, maxFileBytes = 1024 * 1024, maxTotalBytes = 256 * 1024 * 1024, expectedRoot, strictSymlinks = false, strictLimits = false } = limits;
   const root = await fs.realpath(workspace);
   if (expectedRoot && !pathsEqual(root, path.resolve(expectedRoot))) throw error('WORKSPACE_CHANGED', 'Canonical task workspace was replaced or redirected.');
   const searchPath = limits.searchPath || '';
@@ -624,7 +624,7 @@ const IMAGE_EXT_MIME = new Map([
   ['.webp', 'image/webp'],
   ['.gif', 'image/gif'],
 ]);
-const MAX_IMAGE_READ_BYTES = 3 * 1024 * 1024;
+const MAX_IMAGE_READ_BYTES = 12 * 1024 * 1024;
 
 function hasValidImageMagic(buf, mime) {
   if (!buf || buf.length < 8) return false;
@@ -897,7 +897,7 @@ export class Broker {
           mimeType: imgMime, imageAttached: canSee,
         };
       }
-      const MAX_READ_FILE_BYTES = 8 * 1024 * 1024;
+      const MAX_READ_FILE_BYTES = 16 * 1024 * 1024;
       const data = await readBoundedFile(inspected.target, MAX_READ_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat });
       const decodedFile = decodeAnyText(data);
       if (!decodedFile) throw error('READ_LIMIT', `This is a binary file, so its bytes cannot be shown as text. ${binaryAdvice(inspected.target)}`);
@@ -924,7 +924,7 @@ export class Broker {
         const endLine = Math.min(requestedEnd, totalLines);
         const startChar = lineStarts[startLine - 1];
         const endCharRaw = endLine < totalLines ? lineStarts[endLine] : text.length;
-        const maxChars = call.args.limit || 65536;
+        const maxChars = call.args.limit || 131072;
         const endChar = Math.min(endCharRaw, startChar + maxChars);
         let actualEndLine = endLine;
         if (endChar < endCharRaw) {
@@ -1308,7 +1308,7 @@ export class Broker {
       if (READ_ONLY_TOOLS.has(call.name)) {
         result = await this._runReadOnly(task, taskId, call, { signal, outbound });
       } else if (call.name === 'repo.write' || call.name === 'repo.patch') {
-        if (call.name === 'repo.write' && (typeof call.args.content !== 'string' || call.args.content.includes('\0') || Buffer.byteLength(call.args.content) > MAX_EDITABLE_FILE_BYTES)) throw error('INVALID_TOOL', 'Write content must be a UTF-8 text string without NUL bytes up to 8 MiB.');
+        if (call.name === 'repo.write' && (typeof call.args.content !== 'string' || call.args.content.includes('\0') || Buffer.byteLength(call.args.content) > MAX_EDITABLE_FILE_BYTES)) throw error('INVALID_TOOL', `Write content must be a UTF-8 text string without NUL bytes up to ${Math.round(MAX_EDITABLE_FILE_BYTES / (1024 * 1024))} MiB.`);
         const targetScope = await resolveTaskTargetRoot(task, call.args.path, { writing: true, dataDir: this.store?.dataDir });
         const inspected = await scopedPath(targetScope.root, targetScope.relPath, { writing: true, withStat: true });
         const target = inspected.target;
@@ -1323,7 +1323,7 @@ export class Broker {
           const text = decodedPrevious?.text ?? null;
           if (text === null) throw error('PATCH_TARGET_INVALID', 'Patch target must be an existing text file.');
           content = applyPatchText(text, call.args);
-          if (Buffer.byteLength(content) > MAX_EDITABLE_FILE_BYTES) throw error('WRITE_LIMIT', 'Patched file would exceed the 8 MiB text file limit.');
+          if (Buffer.byteLength(content) > MAX_EDITABLE_FILE_BYTES) throw error('WRITE_LIMIT', `Patched file would exceed the ${Math.round(MAX_EDITABLE_FILE_BYTES / (1024 * 1024))} MiB text file limit.`);
         }
         operation.preHash = preHash;
         // Keep the file's own encoding: other programs still expect it.
@@ -1488,7 +1488,7 @@ export class Broker {
         const callMcp = target => this.mcpPool.call(target, call.args.tool, call.args.arguments || {}, {
           ...(outbound || {}),
           taskId,
-          timeoutMs: call.args.timeoutMs || 15000,
+          timeoutMs: call.args.timeoutMs || 60000,
           signal,
           privacy: outbound?.privacy || null,
           task,
