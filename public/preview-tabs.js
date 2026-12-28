@@ -116,7 +116,10 @@ window.G0DPreviewTabs = (() => {
     strip.setAttribute('role', 'tablist');
     strip.setAttribute('aria-label', 'Build previews');
     strip.innerHTML = tabs.map((tab, i) => `<span class="preview-tab-item"><button type="button" class="preview-tab" id="preview-tab-${i}" role="tab" aria-selected="${tab.key === activeKey}" aria-controls="preview-tab-panel" tabindex="${tab.key === activeKey ? 0 : -1}" data-preview-tab="${escapeHTML(tab.key)}" title="${escapeHTML(tab.title)} · Switching reloads the preview">${escapeHTML(tab.title)}</button><button type="button" class="preview-tab-close" data-preview-tab-close="${escapeHTML(tab.key)}" aria-label="Close preview ${escapeHTML(tab.title)}">×</button></span>`).join('');
-    dock.querySelector('.artifact-toolbar')?.after(strip);
+    // Keep tab state local. A sibling :has() here makes unrelated typing recalculate styles.
+    const toolbar = dock.querySelector('.artifact-toolbar');
+    toolbar?.classList.toggle('has-tabs', !strip.hidden);
+    toolbar?.after(strip);
     const panel = dock.querySelector('.artifact-stage');
     panel?.setAttribute('id', 'preview-tab-panel');
     if (strip.hidden) {

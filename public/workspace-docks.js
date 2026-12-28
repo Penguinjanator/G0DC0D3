@@ -2155,8 +2155,12 @@ function updateLiveStreamSlot() {
             streamMdTrailTimer = setTimeout(() => { streamMdTrailTimer = null; scheduleStreamFlush(); }, mdThrottleMs + 10);
           }
         }
-        const rateEl = $('.stream-live-rate', slot);
-        if (rateEl && streamText) rateEl.textContent = formatStreamVelocity();
+        // Keep the text node stable between Markdown paints, even on fast token streams.
+        const rate = $('.stream-live-rate', slot)?.firstChild;
+        if (rate && streamText) {
+          const label = formatStreamVelocity();
+          if (rate.nodeValue !== label) rate.nodeValue = label;
+        }
       }
     }
   }

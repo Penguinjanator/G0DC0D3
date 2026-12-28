@@ -163,6 +163,45 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.equal(copiedTask.providerId, 'venice:choice-140');
   });
 
+  await t.test('typing reuses file suggestions, moves the selection and replaces only the token at the caret', async () => {
+    const result = await ev(`(() => {
+      const input = $('#composer-input'), popup = $('#autocomplete-popup');
+      const previous = selectedData, original = input.value;
+      const type = (text, end = text.length) => {
+        input.value = text;
+        input.setSelectionRange(end, end);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const key = key => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      let last = 0;
+      try {
+        selectedData = { ...previous, files: Array.from({ length: 500 }, (_, i) => ({
+          get path() { last = i; return 'src/file-' + i + '.js'; }, bytes: 32
+        })) };
+        type('Look @s');
+        const row = popup.firstElementChild;
+        type('Look @srcplease', 9);
+        const count = popup.childElementCount, inspected = last + 1;
+        key('ArrowDown');
+        const reused = row === popup.firstElementChild;
+        const active = input.getAttribute('aria-activedescendant');
+        key('Tab');
+        const accepted = input.value, caret = input.selectionStart;
+        type(accepted + ' more text');
+        const closed = popup.classList.contains('hidden') && !input.hasAttribute('aria-activedescendant');
+        type('/god');
+        const slash = popup.querySelector('[aria-selected="true"] .ac-name')?.textContent;
+        key('Escape');
+        return { count, inspected, reused, active, accepted, caret, closed, slash };
+      } finally {
+        selectedData = previous;
+        type(original);
+      }
+    })()`);
+    assert.deepEqual(result, { count: 12, inspected: 12, reused: true, active: 'ac-option-1',
+      accepted: 'Look @src/file-1.js please', caret: 'Look @src/file-1.js '.length, closed: true, slash: '/godmode' });
+  });
+
   await t.test('Venice catalog errors offer an immediate retry in the picker', async () => {
     offline = true;
     // Opening the picker during a manual refresh must not replace its result
@@ -407,6 +446,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     for(let i=0;i<100 && await ev('artifactDockState.key') !== 'second';i++) await new Promise(r=>setTimeout(r,25));
     assert.equal(await ev('artifactDockState.key'), 'second');
     assert.equal(await ev('document.querySelectorAll(".preview-tab").length'), 1);
+    assert.ok(await ev('!document.querySelector(".preview-tabs").offsetHeight && document.querySelector(".preview-name").offsetWidth > 0'));
     await ev(`(async () => { for(let i=0;i<10;i++) await openLivePreview({html:'<!doctype html><h1>Bounded preview '+i+'</h1>',title:'build-'+i+'.html',artifactKey:'bounded-'+i}); })()`);
     assert.equal(await ev('document.querySelectorAll(".preview-tab").length'), 8);
     assert.equal(await ev('document.querySelectorAll("#artifact-dock iframe").length'), 1);

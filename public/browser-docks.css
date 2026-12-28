@@ -2325,8 +2325,8 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
   font-size: .8125rem;
   font-weight: 550;
 }
-.preview-tabs[hidden], .preview-bar:has(+ .preview-tabs:not([hidden])) .preview-name { display: none; }
-.preview-bar:has(+ .preview-tabs:not([hidden])) > :first-child + * { margin-inline-end: auto; }
+.preview-tabs[hidden], .preview-bar.has-tabs .preview-name { display: none; }
+.preview-bar.has-tabs > :first-child + * { margin-inline-end: auto; }
 .preview-bar .artifact-mode-switch { flex: none; margin-right: 5px; border-color: var(--line-subtle); }
 .preview-bar .artifact-mode-btn { min-height: 24px; font-size: .75rem; font-weight: 500; padding: 2px 9px; }
 .preview-bar .artifact-mode-btn svg { display: none; }
