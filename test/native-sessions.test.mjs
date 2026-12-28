@@ -357,3 +357,11 @@ test('plan checks coalesce, isolate subscriptions, never prompt Claude and respe
   await rt.burnSession();
   assert.equal(apps.claudeUsage, null);
 });
+
+test('a plan handed to Godmode is only a draft', async () => {
+  const source = await fs.readFile(new URL('../public/conclave-apps.js', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('function handToGodmode('), source.indexOf("el('handoff').onclick"));
+  assert.match(body, /input\.value = draft/);
+  assert.match(body, /gives no permission/);
+  assert.doesNotMatch(body, /api\(|fetch\(|requestSubmit|\.submit\(|\.click\(/);
+});
