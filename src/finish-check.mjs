@@ -1,5 +1,5 @@
 const ADMITS = /\b(?:fail(?:s|ed|ing|ure)?|error(?:s|ed)?|broken|unable|not (?:able|pass(?:ing)?|fixed|work(?:ing)?|resolved|complete)|(?:could|can|did|does|do|is|was|has|have)(?: not|n['’]t)|cannot|exit(?:ed)? (?:code|with|status)|unresolved|blocked)\b/i;
-const EDITS = new Set(['repo.write', 'repo.patch', 'repo.move', 'repo.delete']);
+const EDITS = new Set(['repo.write', 'repo.patch', 'repo.move', 'repo.copy', 'repo.delete']);
 
 /**
  * What to tell a model that is about to finish without saying that its last

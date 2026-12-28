@@ -1034,7 +1034,10 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     }
     const isUserMessageEvent = event.type === 'user.message' || event.type === 'code.intent';
     if (evBytes > 36 * 1024 && !isParentOfIncludedTools && !isUserMessageEvent) continue;
-    if (approxBytes + evBytes + 1 > byteLimit - 2048) continue;
+    // Let an already included tool result use the estimate's reserve for its
+    // parent. Otherwise a new schema can strand the result and lose both.
+    // The exact manifest pass below still enforces the original byte limit.
+    if (approxBytes + evBytes + 1 > byteLimit - (isParentOfIncludedTools ? 0 : 2048)) continue;
     context.history.unshift(compacted);
     if (event.type === 'tool.completed') {
       const cid = extractToolCallId(event);

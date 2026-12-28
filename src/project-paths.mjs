@@ -23,7 +23,7 @@ export async function projectPath(task, raw) {
   return inside;
 }
 
-const FIELDS = { 'repo.read': ['path'], 'repo.write': ['path'], 'repo.patch': ['path'], 'repo.delete': ['path'], 'repo.move': ['from', 'to'], 'repo.list': ['path'], 'repo.search': ['path'], 'repo.glob': ['path'], 'repo.symbols': ['path'], 'process.run': ['cwd'] };
+const FIELDS = { 'repo.read': ['path'], 'repo.write': ['path'], 'repo.patch': ['path'], 'repo.delete': ['path'], 'repo.move': ['from', 'to'], 'repo.copy': ['from', 'to'], 'repo.list': ['path'], 'repo.search': ['path'], 'repo.glob': ['path'], 'repo.symbols': ['path'], 'process.run': ['cwd'] };
 
 export async function useProjectPaths(task, calls) {
   for (const call of Array.isArray(calls) ? calls : []) {

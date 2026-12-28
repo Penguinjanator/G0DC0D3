@@ -135,7 +135,7 @@ export async function discoverHooks(task, { allowProjectHooks = false } = {}) {
 
 export function matchHooks(hooksForEvent, toolName, args = {}) {
   if (!Array.isArray(hooksForEvent) || !hooksForEvent.length) return [];
-  const targets = toolName === 'repo.move'
+  const targets = (toolName === 'repo.move' || toolName === 'repo.copy')
     ? [String(args?.from || ''), String(args?.to || '')].filter(Boolean)
     : [toolTarget(toolName, args)];
   return hooksForEvent.filter(hook => {
@@ -214,7 +214,7 @@ export async function runLifecycleHooks(event, task, toolName = '', args = {}, {
     ...none, blocked: guard, ...(guard ? { reason: 'PreToolUse hook failed closed: OS sandbox is unavailable on this platform.' } : {}),
     results: [{ event, tool: toolName, error: 'ISOLATION_UNAVAILABLE' }],
   };
-  const target = !TOOL_EVENTS.has(event) ? '' : toolName === 'repo.move'
+  const target = !TOOL_EVENTS.has(event) ? '' : (toolName === 'repo.move' || toolName === 'repo.copy')
     ? `${String(args?.from || '')} -> ${String(args?.to || '')}`.trim()
     : toolTarget(toolName, args);
   const input = hookInput(event, task, toolName, args, extra);

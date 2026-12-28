@@ -111,6 +111,7 @@ function lastSeenVersions(history) {
   for (const event of Array.isArray(history) ? history : []) {
     if (event?.type !== 'tool.completed') continue;
     const { name, result } = event.data || {};
+    if (result?.ok && name === 'repo.copy') seen.set(result.to, result.sha256);
     if (result?.ok && name === 'repo.move') { seen.set(result.from, undefined); seen.set(result.to, result.sha256); }
     if (!result?.ok || typeof result.path !== 'string') continue;
     const path = result.path.replace(/^(?:\.\/)+/, '');

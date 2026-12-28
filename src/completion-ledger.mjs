@@ -114,8 +114,8 @@ export function computeCompletionLedger(task, events = [], operations = [], { sn
   for (const op of operations) {
     if (op.status !== 'succeeded' || op.result?.ok === false || op.result?.skipped) continue;
     if (['repo.delete', 'repo.move'].includes(op.name)) writtenPaths.delete(normalizePath(op.args?.from || op.args?.path));
-    if (['repo.write', 'repo.patch', 'repo.move'].includes(op.name)) {
-      const target = op.name === 'repo.move' ? op.args?.to : op.args?.path;
+    if (['repo.write', 'repo.patch', 'repo.move', 'repo.copy'].includes(op.name)) {
+      const target = ['repo.move', 'repo.copy'].includes(op.name) ? op.args?.to : op.args?.path;
       if (target) writtenPaths.add(normalizePath(target));
     } else if (!['task.todo', 'check.run', 'repo.delete'].includes(op.name)) observationCount++;
   }

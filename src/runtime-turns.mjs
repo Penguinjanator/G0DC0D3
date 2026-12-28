@@ -21,6 +21,7 @@ import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, permis
 import { replyOutcome } from './outcomes.mjs';
 import { gitAutoCommit, gitInit, hasGit } from './git.mjs';
 import { routineAction, accessStance, evaluatePermission, derivePatternRule, assessToolRisk, isTrustedReadOnlyWebFetchUrl, isSafeOfflineSandboxedCommand } from './permissions.mjs';
+import { transferPermission } from './file-transfer.mjs';
 import { commandPaths, opensWithoutOwner, probeExternalFolderGrant, resolveTaskArtifactsDir, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { discoverHooks, runLifecycleHooks } from './hooks.mjs';
 import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPACT_UTILIZATION_THRESHOLD, COMPACTION_KEEP_TAIL_EVENTS, COMPACTION_SUBSTANTIVE_EVENTS } from './compaction.mjs';
@@ -854,7 +855,7 @@ export class RuntimeTurnsMixin {
         const failedPaths = new Set();
         const observedHashes = new Map(snapshot.files.map(file => [file.path, file.sha256]));
         const streamArgsFor = call => call.name === 'repo.read' || call.name === 'repo.write' || call.name === 'repo.patch' || call.name === 'repo.delete' ? { path: call.args?.path }
-          : call.name === 'repo.move' ? { from: call.args?.from, to: call.args?.to }
+          : ['repo.move', 'repo.copy'].includes(call.name) ? { from: call.args?.from, to: call.args?.to }
             : call.name === 'repo.glob' ? { pattern: call.args?.pattern }
             : call.name === 'repo.symbols' ? { path: call.args?.path, query: call.args?.query }
               : call.name === 'process.run' ? { command: String(call.args?.command || '').slice(0, 200) }
@@ -881,15 +882,15 @@ export class RuntimeTurnsMixin {
             }
           }
           if (call.name === 'check.run' && result?.status === 'pass') turnCheckPassed = true;
-          if (['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'process.run'].includes(call.name) && result?.ok) writes = true;
+          if (['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy', 'process.run'].includes(call.name) && result?.ok) writes = true;
           if (call.name === 'artifact.render' && result?.ok) {
             const wrotePrimary = [result.pdfPath, result.previewPath].some(p => typeof p === 'string' && p && !p.startsWith('@artifacts/') && !p.startsWith('@extra/'));
             if (wrotePrimary) writes = true;
           }
           if (!result?.ok) return;
           if (call.name === 'repo.delete' && typeof result.path === 'string') observedHashes.delete(result.path);
-          else if (call.name === 'repo.move' && typeof result.from === 'string' && typeof result.to === 'string' && typeof result.sha256 === 'string') {
-            observedHashes.delete(result.from);
+          else if (['repo.move', 'repo.copy'].includes(call.name) && typeof result.from === 'string' && typeof result.to === 'string' && typeof result.sha256 === 'string') {
+            if (call.name === 'repo.move') observedHashes.delete(result.from);
             observedHashes.set(result.to, result.sha256);
           } else if (typeof result.path === 'string' && typeof result.sha256 === 'string') observedHashes.set(result.path, result.sha256);
         };
@@ -898,7 +899,7 @@ export class RuntimeTurnsMixin {
           'OVERWATCH_CRITICAL_BLOCK', 'WORKSPACE_CHANGED', 'WORKSPACE_IDENTITY_CHANGED',
           'EXTRA_DIR_UNAVAILABLE', 'EXTRA_DIR_REVOKED', 'OPERATION_ID_COLLISION',
           'EVALUATION_CANCELLED', 'EXECUTION_CANCELLED', 'TASK_CANCELLED', 'APPROVAL_REQUIRED',
-          'PATH_DENIED', 'SYMLINK_DENIED', 'CROSS_ROOT_MOVE_DENIED', 'WORKSPACE_READ_ONLY',
+          'PATH_DENIED', 'SYMLINK_DENIED', 'WORKSPACE_READ_ONLY',
           'EXECUTION_DENIED', 'PRIVACY_LOCAL_ONLY',
         ]);
         const closeRemainingBatchCalls = (fromIdx, code, reason) => {
@@ -1112,9 +1113,9 @@ export class RuntimeTurnsMixin {
             if (call.name === 'repo.glob' && typeof call.args?.pattern === 'string') {
               return [{ path: call.args.pattern, writing: false }];
             }
-            if (call.name === 'repo.move') {
+            if (['repo.move', 'repo.copy'].includes(call.name)) {
               const list = [];
-              if (typeof call.args?.from === 'string') list.push({ path: call.args.from, writing: true });
+              if (typeof call.args?.from === 'string') list.push({ path: call.args.from, writing: call.name === 'repo.move' });
               if (typeof call.args?.to === 'string') list.push({ path: call.args.to, writing: true });
               return list;
             }
@@ -1196,6 +1197,20 @@ export class RuntimeTurnsMixin {
             };
             return pauseForApproval(approval, `Sandboxed command execution requested: ${cmdPreview || call.name}`);
           }
+          let transferScope;
+          if (perm.action !== 'deny' && ['repo.copy', 'repo.move'].includes(call.name)) {
+            try {
+              const scope = this._approvalScope(permTask, call.name);
+              const policy = await transferPermission(permTask, call, this._dispatchPermissionRules(permTask), this.store.dataDir);
+              if (policy) {
+                Object.assign(perm, policy);
+                transferScope = scope;
+              }
+            } catch (error) {
+              perm.action = 'deny';
+              perm.reason = error.message;
+            }
+          }
           const approvedOnce = replay?.once && replay.call === call;
           const localPreview = this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback === true;
           let reviewedTarget = replay?.call === call ? replay.reviewedTarget : undefined;
@@ -1258,7 +1273,7 @@ export class RuntimeTurnsMixin {
                 const intent = ownerRequest(permTask);
                 const sandboxContext = permissionSandboxContext(permTask, call, outbound.privacy);
                 const pageAction = call.name === 'browser.act' || call.name === 'browser.eval';
-                const cacheable = !writes && !pageAction && !['mcp.call', 'workflow.run', 'task.schedule'].includes(call.name);
+                const cacheable = !transferScope && !writes && !pageAction && !['mcp.call', 'workflow.run', 'task.schedule'].includes(call.name);
                 const cacheKey = cacheable && sha256(stableJson([overseer.provider.id, call.name, call.args || {},
                   sandboxContext, snapshot.snapshotHash, permTask.contractVersion, intent]));
                 const cached = cacheKey && taskCache.get(cacheKey);
@@ -1385,11 +1400,12 @@ export class RuntimeTurnsMixin {
               argsHash: sha256(stableJson(call.args || {})),
               target: perm.target,
               rule: perm.rule,
-              reason: effectiveReason,
+              reason: transferScope ? perm.reason : effectiveReason,
+              ...(transferScope ? { transfer: true } : {}),
               ...(reviewedTarget ? { reviewedTarget } : {}),
-              suggestedPattern: connectionRequest ? null : derivePatternRule(call.name, call.args || {}),
+              suggestedPattern: connectionRequest || transferScope ? null : derivePatternRule(call.name, call.args || {}),
               ...connectionRequest,
-              risk: assessToolRisk(call.name, call.args || {}),
+              risk: transferScope && call.name === 'repo.move' ? { level: 'medium', tags: ['move', 'delete original'] } : assessToolRisk(call.name, call.args || {}),
               trailingCalls: response.calls.slice(idx).map(c => ({ id: c.id, name: c.name })),
               createdAt: new Date().toISOString()
             };
@@ -1398,7 +1414,7 @@ export class RuntimeTurnsMixin {
           let startedToolStream = false;
           try {
             const targetPath = typeof call.args?.path === 'string' ? call.args.path : (typeof call.args?.from === 'string' ? call.args.from : null);
-            const isMutatingFileTool = ['repo.write', 'repo.patch', 'repo.delete', 'repo.move'].includes(call.name);
+            const isMutatingFileTool = ['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy'].includes(call.name);
             if (isMutatingFileTool && targetPath && failedPaths.has(targetPath)) {
               const staleMsg = `Skipped ${call.name} on ${targetPath} because an earlier edit on the same file failed in this batch.`;
               this._recordInterceptedToolError(id, call, epoch, 'PREIMAGE_MISMATCH', staleMsg);
@@ -1489,9 +1505,11 @@ export class RuntimeTurnsMixin {
               const writeExpectedHash = call.name === 'repo.write'
                 ? (observedHashes.has(normWritePath) ? observedHashes.get(normWritePath) : (isExternalOrArtifactWrite ? undefined : null))
                 : undefined;
-              result = await this.broker.execute(id, call, { epoch, signal: controller.signal, expectedHash: writeExpectedHash, onOutput, readOnly: Boolean(finalAnswer), outbound: this.outboundOptions(),
+              result = await this.broker.execute(id, call, { epoch, signal: controller.signal, expectedHash: transferScope ? observedHashes.get(call.args.from) : writeExpectedHash, onOutput, readOnly: Boolean(finalAnswer), outbound: this.outboundOptions(),
                 reviewedTarget,
-                authorize: routine || replay || screenedCache ? current => {
+                transfer: Boolean(transferScope),
+                authorize: transferScope || routine || replay || screenedCache ? current => {
+                  if (transferScope && transferScope !== this._approvalScope(current, call.name)) return false;
                   if (screenedCache && this._autoPermissionCache?.get(id) !== screenedCache) return false;
                   if (this.getTransparencyConfig().tools?.[call.name]?.enabled === false) return false;
                   if (finalAnswer && evaluatePermission(this._dispatchPermissionRules(current), 'check.run', {}).action !== 'allow') return false;
@@ -1562,7 +1580,7 @@ export class RuntimeTurnsMixin {
               break;
             }
             const targetPath = typeof call.args?.path === 'string' ? call.args.path : (typeof call.args?.from === 'string' ? call.args.from : null);
-            if (['repo.write', 'repo.patch', 'repo.delete', 'repo.move'].includes(call.name) && targetPath) failedPaths.add(targetPath);
+            if (['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy'].includes(call.name) && targetPath) failedPaths.add(targetPath);
             if (response.calls.length > 1 && RECOVERABLE_BATCH_ERRORS.has(errCode)) {
               if (!failure) failure = { code: errCode, message: cause.message };
               continue;

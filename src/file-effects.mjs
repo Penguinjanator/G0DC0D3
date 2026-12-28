@@ -10,7 +10,7 @@ const worker = fileURLToPath(new URL('./file-effects-worker.mjs', import.meta.ur
 // this boundary. File permissions do not implicitly authorize process.run.
 /**
  * @param {{root: string, relPath: string, readOnly?: boolean}} scope
- * @param {{op: 'write'|'delete'|'move', data?: string, mode?: number, expectedHash?: string|null, to?: string}} effect
+ * @param {{op: 'write'|'create'|'delete'|'move', data?: string, mode?: number, expectedHash?: string|null, identity?: { dev: number, ino: number }, to?: string}} effect
  * @param {{signal?: AbortSignal}} [options]
  */
 export async function applyFileEffect(scope, effect, { signal } = {}) {

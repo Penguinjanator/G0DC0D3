@@ -10,7 +10,7 @@ const LOCAL_PLAIN_CHAT_BROWSER_TOOLS = new Set([
   'browser.open', 'browser.act', 'browser.snapshot', 'browser.screenshot', 'browser.eval', 'browser.close',
 ]);
 const CORE_PROJECT_TOOLS = new Set([
-  'repo.list', 'repo.glob', 'repo.search', 'repo.symbols', 'repo.read', 'repo.patch', 'repo.write', 'repo.delete', 'repo.move',
+  'repo.list', 'repo.glob', 'repo.search', 'repo.symbols', 'repo.read', 'repo.patch', 'repo.write', 'repo.delete', 'repo.move', 'repo.copy',
   'git.diff', 'git.log', 'process.run', 'check.run', 'task.todo', 'ui.open', 'artifact.render', 'memory.search', 'memory.recall_chats', 'memory.save',
   'web.search', 'web.fetch', 'mcp.list', 'mcp.call',
 ]);
@@ -28,6 +28,7 @@ export function selectProgressiveTools(rawTools, context, { tier = 'standard' } 
     && !task.sourcePath
     && (!Array.isArray(context.files) || context.files.length === 0);
   const intentText = [task.objective || '', ...(Array.isArray(task.followups) ? task.followups.map(f => f?.message || '') : [])].join('\n');
+  const transferRequested = /\b(?:copy|duplicate|move|rename|export|transfer)\b/i.test(intentText);
   const history = Array.isArray(context.history) ? context.history : [];
   const usedTools = new Set(history.map(e => e?.data?.name || e?.data?.tool).filter(Boolean));
   // Discovery can only reveal schemas already allowed on THIS turn. Never rebuild
@@ -45,6 +46,7 @@ export function selectProgressiveTools(rawTools, context, { tier = 'standard' } 
     if (usedTools.has(n) || n === 'ui.ask' || n === 'tools.discover') return true;
     if (n === 'task.history') return needHistory || discovered.has('workspace');
     if (isPlainLocalChat) {
+      if (transferRequested && (n === 'repo.copy' || n === 'repo.move')) return true;
       if (LOCAL_PLAIN_CHAT_CORE_TOOLS.has(n)) return true;
       if (n.startsWith('memory.')) return needMemory;
       if (n.startsWith('browser.')) return needBrowser && (discovered.has('browser') || LOCAL_PLAIN_CHAT_BROWSER_TOOLS.has(n));

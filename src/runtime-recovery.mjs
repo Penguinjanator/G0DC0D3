@@ -44,7 +44,7 @@ export class RuntimeRecoveryMixin {
     }
     const events = this.getEvents(id), notes = [];
     const names = this.getOperations(id).filter(op => op.status === 'succeeded').map(op => op.name);
-    if (names.some(name => ['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'process.run'].includes(name))) notes.push('verify-after-edit');
+    if (names.some(name => ['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy', 'process.run'].includes(name))) notes.push('verify-after-edit');
     if (events.some(event => event.type === 'model.switched')) notes.push('checkpoint-handoff');
     if (events.some(event => event.type === 'evaluation.completed' && event.data.status === 'fail')) notes.push('repair-from-evidence');
     if (names.includes('repo.read') || names.includes('repo.patch')) notes.push('retrieve-before-edit');

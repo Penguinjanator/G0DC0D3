@@ -500,7 +500,7 @@ export class RuntimeOverseerOpsMixin {
       if (op?.status !== 'succeeded') continue;
       const res = op.result || {};
       if (res.ok === false || res.skipped) continue;
-      if (['repo.write', 'repo.patch', 'repo.move', 'repo.delete'].includes(op.name)) {
+      if (['repo.write', 'repo.patch', 'repo.move', 'repo.copy', 'repo.delete'].includes(op.name)) {
         const p = res.path || res.to || op.args?.path || op.args?.to || null;
         if (p) modifiedSet.add(p);
       } else if (op.name === 'agent.adopt') {
@@ -514,7 +514,7 @@ export class RuntimeOverseerOpsMixin {
         const res = ev.data?.result || {};
         const ok = toolSucceeded(ev.data);
         const p = res.path || res.to || null;
-        if (ok && p && ['repo.write', 'repo.patch', 'repo.move', 'repo.delete'].includes(ev.data?.name)) {
+        if (ok && p && ['repo.write', 'repo.patch', 'repo.move', 'repo.copy', 'repo.delete'].includes(ev.data?.name)) {
           modifiedSet.add(p);
         }
         toolTrace.push({
