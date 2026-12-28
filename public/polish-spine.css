@@ -1585,6 +1585,110 @@ body.visualizer-open.sidebar-collapsed .visualizer-dock { grid-column: 2; }
   color: var(--text);
 }
 .hypertuner-empty { margin: 4px 0 0; }
+
+/* ── Compact HyperTuner controls inside Params modal ── */
+.params-hypertuner-bar {
+  margin: 6px 0 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--violet, #a78bfa) 28%, var(--line));
+  background: color-mix(in srgb, var(--violet, #a78bfa) 7%, var(--panel-soft, rgba(255, 255, 255, 0.03)));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.params-ht-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.params-ht-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.params-ht-title strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--violet, #c4b5fd);
+}
+.params-ht-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.params-ht-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.params-ht-modes {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg, rgba(0, 0, 0, 0.2));
+  gap: 2px;
+}
+.params-ht-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.params-ht-mode-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+.params-ht-mode-btn.is-active {
+  background: color-mix(in srgb, var(--violet, #a78bfa) 24%, transparent);
+  color: var(--violet, #ddd6fe);
+}
+.params-ht-full {
+  font-size: 11px;
+  padding: 3px 7px;
+}
+.params-ht-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.params-ht-pin-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.params-ht-pin {
+  min-width: 150px;
+}
+.params-ht-note {
+  font-size: 10.5px;
+  color: var(--text-tertiary, var(--text-secondary));
+  margin-left: auto;
+}
+:root[data-theme="light"] .params-hypertuner-bar {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+}
+:root[data-theme="light"] .params-ht-title strong { color: #5b21b6; }
+:root[data-theme="light"] .params-ht-modes { background: #ffffff; }
+:root[data-theme="light"] .params-ht-mode-btn.is-active {
+  background: #ede9fe;
+  color: #4c1d95;
+}
 /* Light theme overrides for Live Rail, Visualizer, HyperTuner */
 :root[data-theme="light"] .live-work-rail {
   background: var(--panel-soft);
