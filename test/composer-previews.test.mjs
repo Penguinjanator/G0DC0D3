@@ -202,6 +202,32 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       accepted: 'Look @src/file-1.js please', caret: 'Look @src/file-1.js '.length, closed: true, slash: '/godmode' });
   });
 
+  await t.test('long streams keep stable blocks and match fresh rendering through Markdown changes', async () => {
+    const result = await ev(`(() => {
+      const host = document.createElement('div');
+      const original = document.createElement('div');
+      const prefix = '### Summary\\n\\n' + 'A paragraph with **bold** text.\\n\\n'.repeat(260);
+      const check = text => {
+        updateStreamingMarkdown(host, text);
+        original.innerHTML = renderStreamTextMarkup(text);
+        return host.isEqualNode(original.querySelector('.stream-md-body'));
+      };
+      host.className = 'stream-md-body';
+      const initial = check(prefix + 'First | Second');
+      const heading = host.querySelector('.message-markdown > :first-child');
+      const table = check(prefix + 'First | Second\\n---|---\\n1 | 2');
+      const list = check(prefix + '- One\\n- Two\\n\\n<script>text</script>');
+      const shorter = check(prefix);
+      const reused = heading && heading === host.querySelector('.message-markdown > :first-child');
+      const reset = check('Other response\\n\\n' + prefix);
+      const fallback = check(prefix + '*'.repeat(2000)) && !!host.querySelector('.message-text');
+      const recovered = check(prefix) && check('Short reply.');
+      return { initial, table, list, shorter, reused, reset, fallback, recovered };
+    })()`);
+    assert.deepEqual(result, { initial: true, table: true, list: true, shorter: true,
+      reused: true, reset: true, fallback: true, recovered: true });
+  });
+
   await t.test('Venice catalog errors offer an immediate retry in the picker', async () => {
     offline = true;
     // Opening the picker during a manual refresh must not replace its result
@@ -314,6 +340,10 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     const result = await ev(`(async () => {
       clearComposerAttachments();
       const accepted = await addComposerFiles([new File(['x'.repeat(3*1024*1024)], 'large.txt', {type:'text/plain'})]);
+      const note = $('#composer-attachment-notice');
+      const noticeNode = note.firstChild;
+      updateAttachmentNotice();
+      const stableNotice = !!noticeNode && noticeNode === note.firstChild;
       const outgoing = composeOutgoingMessage('Review the attachment.');
       const meta = composerFileAttachments[0]?.meta;
       // A sparse file double verifies only a prefix is read without allocating a gigabyte on CI.
@@ -327,7 +357,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       const rest = await addComposerFiles(Array.from({length:31},(_,i)=>new File(['sample '+i], 'note-'+i+'.txt')));
       const combined = composeOutgoingMessage('Keep this request.');
       const parsed = splitAttachedFileBlocks(combined);
-      const result = {accepted,over,boundary,bytesRead,meta,length:outgoing.length,rest,
+      const result = {accepted,over,boundary,bytesRead,meta,length:outgoing.length,rest,stableNotice,
         excerpt:outgoing.includes('remaining file content not included'),
         count:parsed.files.length,last:parsed.files.at(-1).content,prose:parsed.prose,
         lengths:parsed.files.slice(0,2).map(f=>f.content.length),total:combined.length,
@@ -335,6 +365,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       clearComposerAttachments(); return result;
     })()`);
     assert.equal(result.accepted, 1); assert.equal(result.over, 0); assert.equal(result.boundary, 1);
+    assert.equal(result.stableNotice, true);
     assert.equal(result.bytesRead, 8000000);
     assert.match(result.meta, /3.0 MB.*excerpt/);
     assert.equal(result.excerpt, true);

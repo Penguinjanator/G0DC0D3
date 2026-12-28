@@ -1174,7 +1174,8 @@ function updateAttachmentNotice(issue = null) {
       note.append(cancel);
     }
   } else {
-    note.textContent = attachmentReads ? 'Preparing attachments…' : [mediaHint, hint].filter(Boolean).join(' ');
+    const text = attachmentReads ? 'Preparing attachments…' : [mediaHint, hint].filter(Boolean).join(' ');
+    if (note.textContent !== text) note.textContent = text;
   }
   note.classList.toggle('hidden', !note.textContent);
 }
