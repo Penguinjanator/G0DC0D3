@@ -220,12 +220,19 @@ async function globWorkspace(workspace, matcher, /** @type {{limit?: number, max
       if (!matcher(name)) continue;
       if (files.length >= limit) { truncated = true; break; }
       const filename = path.join(root, name);
-      if (!pathsEqual(await fs.realpath(filename), filename)) throw error('SNAPSHOT_CHANGED', 'A workspace file was redirected.');
-      const inspected = await fs.lstat(filename);
+      let inspected;
+      try {
+        if (!pathsEqual(await fs.realpath(filename), filename)) throw error('SNAPSHOT_CHANGED', 'A workspace file was redirected.');
+        inspected = await fs.lstat(filename);
+      } catch (err) {
+        if (err?.code === 'ENOENT') continue;
+        throw err;
+      }
       if (inspected.size > maxFileBytes) continue;
-      const data = await readBoundedFile(filename, maxFileBytes, 'READ_LIMIT', { expectedIdentity: inspected }).catch(err => (err?.code === 'READ_LIMIT' ? null : Promise.reject(err)));
-      if (!data) continue;
-      files.push({ path: name, sha256: sha256(data), bytes: data.length });
+      const stable = await readStableSnapshotFile(filename, inspected, maxFileBytes, 'READ_LIMIT', { allowVolatile: true })
+        .catch(err => (err?.code === 'READ_LIMIT' ? null : Promise.reject(err)));
+      if (!stable || !('content' in stable) || !stable.content) continue;
+      files.push({ path: name, sha256: sha256(stable.content), bytes: stable.content.length });
     }
   };
   await visit('');
@@ -261,6 +268,36 @@ export async function readBoundedFile(target, maxBytes = MAX_TEXT_FILE_BYTES, li
     if (after.size !== read || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw error('FILE_CHANGED_DURING_READ', 'File changed during capture; retry from a fresh snapshot.');
     return buffer.subarray(0, read);
   } finally { await handle.close(); }
+}
+
+async function readStableSnapshotFile(filename, initialStat, maxFileBytes, limitCode, { allowVolatile = false, maxAttempts = 3 } = {}) {
+  let currentStat = initialStat;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const content = await readBoundedFile(filename, maxFileBytes, limitCode, { expectedIdentity: currentStat });
+      return { content, stat: currentStat };
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { vanished: true };
+      if (err?.code !== 'FILE_CHANGED_DURING_READ') throw err;
+      if (attempt + 1 >= maxAttempts) {
+        if (!allowVolatile) throw err;
+        const latestStat = await fs.lstat(filename).catch(e => (e?.code === 'ENOENT' ? null : currentStat));
+        if (!latestStat) return { vanished: true };
+        return { volatile: true, stat: latestStat };
+      }
+      await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 15 : 35));
+      try {
+        const real = await fs.realpath(filename);
+        if (!pathsEqual(real, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
+        currentStat = await fs.lstat(filename);
+      } catch (statErr) {
+        if (statErr?.code === 'ENOENT') return { vanished: true };
+        throw statErr;
+      }
+      if (currentStat.size > maxFileBytes) throw error(limitCode, `File exceeds the ${maxFileBytes}-byte limit.`);
+    }
+  }
+  return { vanished: true };
 }
 
 export function bindVerification(result, before, after) {
@@ -509,7 +546,26 @@ export async function snapshotWorkspace(workspace, limits = {}) {
       }
       let content, realFileAfter;
       try {
-        content = await readBoundedFile(filename, maxFileBytes, 'SNAPSHOT_LIMIT', { expectedIdentity: inspected });
+        const stable = await readStableSnapshotFile(filename, inspected, maxFileBytes, 'SNAPSHOT_LIMIT', {
+          allowVolatile: !strictSymlinks && !strictLimits,
+        });
+        if (stable.vanished) {
+          if (strictSymlinks) throw error('FILE_CHANGED_DURING_READ', 'File vanished during capture; retry from a fresh snapshot.');
+          continue;
+        }
+        if (stable.volatile) {
+          const st = stable.stat || inspected;
+          files.push({
+            path: name,
+            content: null,
+            sha256: sha256(`volatile:${st.size}:${st.mtimeMs}`),
+            bytes: st.size,
+            volatile: true,
+          });
+          continue;
+        }
+        content = stable.content;
+        inspected = stable.stat || inspected;
         realFileAfter = await fs.realpath(filename);
       } catch (err) {
         if (!strictSymlinks && err?.code === 'ENOENT') continue;
