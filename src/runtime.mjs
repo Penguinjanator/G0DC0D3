@@ -18,7 +18,7 @@ import { Broker, sha256, taskTools, conversationWithoutChecks, bindVerification,
 import { BrowserPool } from './browser-env.mjs';
 import { diagnoseIncident, detectRefusal, rankCandidates, providerIdentity, candidateEligibility, requestProfile, providerTier, isLiberatedModel } from './routing.mjs';
 import { extractDeclineSignature } from './learning.mjs';
-import { HYPERTUNER_MODES, PROFILE_BY_ID, defaultHyperTunerState, normalizeHyperTunerState, normalizeModelKey, normalizeDomain, selectHyperTunerParams, recordHyperTunerOutcome, summarizeHyperTunerState } from './hypertuner.mjs';
+import { HYPERTUNER_MODES, PROFILE_BY_ID, defaultHyperTunerState, normalizeHyperTunerState, hyperTunerPinKey, selectHyperTunerParams, recordHyperTunerOutcome, summarizeHyperTunerState } from './hypertuner.mjs';
 import { buildVisualizerPayload, generateTaskVisualizer, readTaskVisualizerHtml, deleteTaskVisualizer } from './visualizer.mjs';
 import { looksAmbiguousEvasion, judgeAmbiguousReply, judgePermissionRisk, auditCompletion, coachTrajectory } from './overseer.mjs';
 import { runSpecialistSubagent } from './subagents.mjs';
@@ -643,13 +643,14 @@ export class Runtime {
       state.mode = mode;
     }
     if (pin && typeof pin === 'object' && pin.modelKey && pin.domain && PROFILE_BY_ID.has(pin.profileId)) {
-      const pKey = `${normalizeModelKey(pin.modelKey)}::${normalizeDomain(pin.domain)}`;
-      if (Object.keys(state.pins).length < 250 || Object.hasOwn(state.pins, pKey)) {
-        state.pins[pKey] = pin.profileId;
+      const pKey = hyperTunerPinKey(pin.modelKey, pin.domain);
+      if (Object.keys(state.pins).length >= 250 && !Object.hasOwn(state.pins, pKey)) {
+        throw fault('INVALID_HYPERTUNER', 'Remove a saved profile pin in Settings before adding another.');
       }
+      state.pins[pKey] = pin.profileId;
     }
     if (unpin && typeof unpin === 'object' && unpin.modelKey && unpin.domain) {
-      delete state.pins[`${normalizeModelKey(unpin.modelKey)}::${normalizeDomain(unpin.domain)}`];
+      delete state.pins[hyperTunerPinKey(unpin.modelKey, unpin.domain)];
     }
     this.store.setLocalState('hypertunerState', state);
     return summarizeHyperTunerState(state);

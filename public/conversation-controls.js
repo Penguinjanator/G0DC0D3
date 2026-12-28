@@ -138,7 +138,7 @@ document.body.insertAdjacentHTML('beforeend', `
           <select id="params-ht-pin" class="hypertuner-pin-select params-ht-pin" aria-label="Pin HyperTuner sampling profile for current model">
             <option value="">Auto (Learned)</option>
           </select>
-          <span class="params-ht-note">Manual sliders below always take priority.</span>
+          <span class="params-ht-note">Applies to this model across chats. Task pins and manual sliders take priority.</span>
         </div>
       </section>
       <div class="params-sampling-head">
@@ -539,8 +539,11 @@ let paramsHtTarget = null;
 function resolveParamsHtModel(task) {
   const pid = task?.providerId || (Array.isArray(task?.providers) && task.providers[0]) || (typeof newConversationProviders === 'function' ? newConversationProviders()[0] : '') || '';
   const provider = (state?.providers || []).find(p => p.id === pid);
-  const raw = String(provider?.model || pid || '').replace(/^venice-catalog:/, '').trim();
-  return raw ? raw.split('/').pop().toLowerCase() : '';
+  // Keep the full provider namespace, as in normalizeModelKey in src/hypertuner.mjs.
+  const raw = provider?.model || pid.replace(/^venice-catalog:/, '');
+  if (!raw) return '';
+  const key = String(raw).trim().toLowerCase().replace(/[^a-z0-9._:/-]/g, '').replace(/::+/g, ':').slice(0, 96);
+  return !key || /^(?:__proto__|constructor|prototype)$/.test(key) ? 'default' : key;
 }
 function renderParamsHyperTuner(data, task) {
   const bar = $('#params-hypertuner');
@@ -556,22 +559,18 @@ function renderParamsHyperTuner(data, task) {
   });
   const obs = Number(data.totalObservations || 0);
   const modelKey = resolveParamsHtModel(task);
-  const learned = Array.isArray(data.learned) ? data.learned : [];
-  const match = modelKey ? learned.find(r => String(r.modelKey || '').toLowerCase() === modelKey) : null;
-  const domain = match?.domain || 'general';
-  paramsHtTarget = modelKey ? { modelKey, domain } : null;
+  paramsHtTarget = modelKey ? { modelKey, domain: '*' } : null;
+  const curPin = data.pins?.[`${modelKey}::*`] || '';
   if (mode === 'off') {
     statusEl.textContent = 'Off · manual/default sampling';
   } else {
-    const modeLbl = mode === 'active' ? 'Active (Explore)' : 'Passive';
-    statusEl.textContent = match
-      ? `${modeLbl} · ${match.profileLabel || match.profileId || 'Auto'} (${match.winRatePct ?? 0}% · ${obs}n)`
-      : `${modeLbl} · ${obs} obs`;
+    const modeLbl = mode === 'active' ? 'Active' : 'Passive';
+    statusEl.textContent = `${modeLbl} · ${obs} observation${obs === 1 ? '' : 's'}`;
   }
   if (subEl && pinEl) {
     subEl.hidden = mode === 'off' || !modelKey;
     const profiles = Array.isArray(data.profiles) ? data.profiles : [];
-    const curPin = match?.pinnedProfile || '';
+    pinEl.dataset.saved = curPin;
     pinEl.replaceChildren();
     const autoOpt = document.createElement('option');
     autoOpt.value = '';
@@ -580,13 +579,15 @@ function renderParamsHyperTuner(data, task) {
     for (const p of profiles) {
       const opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = p.label ? `${p.label}${p.temperature !== undefined ? ` (T=${p.temperature})` : ''}` : p.id;
+      opt.textContent = p.label || p.id;
       pinEl.append(opt);
     }
     pinEl.value = curPin;
   }
 }
 async function loadParamsHyperTuner(task) {
+  paramsHtTarget = null;
+  $('#params-ht-sub').hidden = true;
   const statusEl = $('#params-ht-status');
   if (!statusEl) return;
   const seq = ++paramsHtReqSeq;
@@ -635,7 +636,10 @@ $('#params-ht-pin')?.addEventListener('change', async event => {
     renderParamsHyperTuner(updated, selectedId ? selectedData?.task : null);
     toast(val ? `Pinned HyperTuner profile: ${val}` : 'Restored HyperTuner Auto selection.');
   } catch (err) {
-    if (seq === paramsHtReqSeq) toast(err?.message || 'Could not update HyperTuner pin.');
+    if (seq === paramsHtReqSeq) {
+      sel.value = sel.dataset.saved || '';
+      toast(err?.message || 'Could not update HyperTuner pin.');
+    }
   } finally {
     sel.disabled = false;
   }

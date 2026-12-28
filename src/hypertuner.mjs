@@ -147,6 +147,11 @@ export function normalizeModelKey(provider) {
   return clean;
 }
 
+// '*' is the model-wide default. Task-specific pins in Settings take priority.
+export function hyperTunerPinKey(modelKey, domain) {
+  return `${normalizeModelKey(modelKey)}::${domain === '*' ? '*' : normalizeDomain(domain)}`;
+}
+
 export function normalizeDomain(domain) {
   const d = String(domain || 'general').trim().toLowerCase();
   if (/frontend|ui|design|css|visual|html/.test(d)) return 'ui';
@@ -432,7 +437,7 @@ export function selectHyperTunerParams(stateInput, {
 
   // 1. Respect explicit user pin for this (model × domain)
   const pinKey = `${modelKey}::${detectedDomain}`;
-  const pinnedId = state.pins[pinKey];
+  const pinnedId = state.pins[pinKey] ?? state.pins[`${modelKey}::*`];
   let chosen = null;
   let selectionMode = 'exploit';
 

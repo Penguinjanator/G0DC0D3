@@ -1239,19 +1239,21 @@ function renderHyperTunerCard(data) {
   const profileOpts = profilesList.map(p => `<option value="${escapeHTML(p.id)}">${escapeHTML(p.label)}</option>`).join('');
   listEl.innerHTML = `<div class="hypertuner-table">${displayRows.map(r => {
     const pinnedMeta = r.pinnedProfile ? profileById.get(r.pinnedProfile) : null;
-    const shownLabel = pinnedMeta ? `Pinned: ${pinnedMeta.label}` : r.bestLabel;
-    const shownTemp = pinnedMeta?.params?.temperature ?? r.bestParams?.temperature;
+    const inherited = r.domain !== '*' && profileById.get(pinsObj[`${r.modelKey}::*`]);
+    const domainLabel = r.domain === '*' ? 'All tasks' : r.domain;
+    const shownLabel = pinnedMeta ? `Pinned: ${pinnedMeta.label}` : inherited ? `Default: ${inherited.label}` : r.bestLabel;
+    const shownTemp = pinnedMeta?.params?.temperature ?? inherited?.params?.temperature ?? r.bestParams?.temperature;
     const tVal = shownTemp !== undefined ? `T=${shownTemp}` : 'default';
     return `<div class="hypertuner-row">
       <div class="hypertuner-row-main">
         <strong>${escapeHTML(r.modelKey)}</strong>
-        <span class="hypertuner-domain-pill">${escapeHTML(r.domain)} · ${escapeHTML(r.effort)}</span>
+        <span class="hypertuner-domain-pill">${escapeHTML(domainLabel)}${r.domain === '*' ? '' : ' · ' + escapeHTML(r.effort)}</span>
       </div>
       <div class="hypertuner-row-meta">
         <span class="hypertuner-profile-pill">${escapeHTML(shownLabel)} (${escapeHTML(tVal)})</span>
         <span class="hypertuner-stat">${escapeHTML(String(r.winRatePct))}% · ${escapeHTML(String(r.observations))}n</span>
-        <select class="hypertuner-pin-select" data-at-model="${escapeHTML(r.modelKey)}" data-at-domain="${escapeHTML(r.domain)}" title="Pin a fixed sampling archetype for this model &amp; domain" aria-label="Pin sampling profile for ${escapeHTML(r.modelKey)} ${escapeHTML(r.domain)}">
-          <option value="">Pin: Auto</option>${profileOpts}
+        <select class="hypertuner-pin-select" data-at-model="${escapeHTML(r.modelKey)}" data-at-domain="${escapeHTML(r.domain)}" title="Pin a fixed sampling archetype for this model &amp; domain" aria-label="Pin sampling profile for ${escapeHTML(r.modelKey)} ${escapeHTML(domainLabel)}">
+          <option value="">${inherited ? 'Model default' : 'Pin: Auto'}</option>${profileOpts}
         </select>
       </div>
     </div>`;
