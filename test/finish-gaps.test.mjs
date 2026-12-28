@@ -12,7 +12,7 @@ const write = (file, content = 'ok\n') => call('repo.write', { path: file, conte
 const list = (...items) => call('task.todo', { items: items.map(([text, status], index) => ({ id: String(index + 1), text, status })) });
 
 /** Runs one job with a scripted model. Each entry is one reply; the last one repeats. */
-async function job(t, objective, replies, { files = {}, followup } = {}) {
+async function job(t, objective, replies, { files = {}, followup, workspaceKind = undefined } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.homedir(), 'gaps-'))), workspace = path.join(root, 'p');
   await mkdir(workspace);
   for (const [name, text] of Object.entries(files)) await writeFile(path.join(workspace, name), text);
@@ -27,7 +27,7 @@ async function job(t, objective, replies, { files = {}, followup } = {}) {
   } };
   const runtime = new Runtime({ dataDir: path.join(root, 'data'), providers: new Map([['m', model]]) });
   t.after(async () => { await runtime.close(); await rm(root, { recursive: true, force: true }); });
-  const task = await runtime.createTask({ objective, workspace, workspaceMode: 'copy', providers: ['m'], permissionRules: [], acceptance: { mode: 'owner' } });
+  const task = await runtime.createTask({ objective, workspace, workspaceKind, workspaceMode: 'copy', providers: ['m'], permissionRules: [], acceptance: { mode: 'owner' } });
   await runtime.run(task.id);
   if (followup) { await runtime.addMessage(task.id, followup); await runtime.run(task.id); }
   const done = runtime.getTask(task.id);
@@ -118,4 +118,70 @@ test('requests, claims and promises are read narrowly', () => {
   for (const text of ['I removed old.js.', 'I did not create notes.md.', 'You can create config.json if you like.']) assert.deepEqual(claimedFiles(text), [], text);
   for (const text of ['Done. Let me know if you want more.', "I'll leave the config alone.", 'If you want, I will add tests.', 'Shall I continue?', 'Restart the server and it will pick this up.']) assert.equal(endsOnPromise(text), false, text);
   assert.equal(endsOnPromise('That works. Now let me check the tests.'), true);
+});
+
+test('a pre-existing deliverable must change, including on a new request in the same chat', async t => {
+  const saved = say('Saved report.csv.');
+  const stale = await job(t, 'Write report.csv.', [saved], { files: { 'report.csv': 'old' } });
+  assert.equal(stale.sentBack.length, 1);
+  assert.match(stale.task.finishWarning, /report\.csv.*unchanged/);
+  const updated = await job(t, 'Write report.csv.', [write('report.csv', 'new'), saved], { files: { 'report.csv': 'old' } });
+  assert.deepEqual(updated.sentBack, []);
+  const again = await job(t, 'Write report.csv.', [write('report.csv'), saved, saved], { followup: 'Write report.csv with the revised totals.' });
+  assert.equal(again.sentBack.length, 1);
+  const reference = await job(t, 'Where are the totals?', [say('The results are in report.csv.')], { files: { 'report.csv': 'old' } });
+  assert.deepEqual(reference.sentBack, []);
+  const oldSheet = await job(t, 'Create a spreadsheet.', [say('Done.')], { files: { 'old.csv': 'unused' } });
+  assert.equal(oldSheet.sentBack.length, 1);
+  const newSheet = await job(t, 'Create a spreadsheet.', [write('old.csv', 'new'), say('Done.')], { files: { 'old.csv': 'old' } });
+  assert.deepEqual(newSheet.sentBack, []);
+});
+
+test('an explicit output path cannot be satisfied by a namesake elsewhere', async t => {
+  const result = await job(t, 'Write final/report.csv.', [
+    write('report.csv'), say('Saved final/report.csv.'), write('final/report.csv'), say('Saved report.csv.'),
+  ]);
+  assert.equal(result.sentBack.length, 1);
+  assert.match(result.sentBack[0], /final\/report\.csv/);
+  assert.equal(result.task.finishWarning, null);
+  const artifact = await job(t, 'Save @artifacts/report.csv.', [write('report.csv'), say('Saved @artifacts/report.csv.')]);
+  assert.equal(artifact.sentBack.length, 1);
+  const delivered = await job(t, 'Write report.csv.', [write('@artifacts/report.csv'), say('Saved @artifacts/report.csv.')]);
+  assert.deepEqual(delivered.sentBack, []);
+});
+
+test('quoted names with spaces stay intact in requests, claims and files', async t => {
+  assert.deepEqual(askedFiles('Write "Weekly Report.pdf" and `Sales Data.csv`.'), ['Weekly Report.pdf', 'Sales Data.csv']);
+  assert.deepEqual(claimedFiles('Saved “final/Weekly Report.pdf”.'), ['final/Weekly Report.pdf']);
+  const result = await job(t, 'Write "Weekly Report.md".', [write('Weekly Report.md'), say('Saved "Weekly Report.md".')]);
+  assert.deepEqual(result.sentBack, []);
+});
+
+test('a blocker excuses only the file and step it describes', async t => {
+  const blocked = say('I could not create budget.csv because the input was missing.');
+  const honest = await job(t, 'Write budget.csv.', [list(['Write budget.csv', 'pending']), blocked]);
+  assert.deepEqual(honest.sentBack, []);
+  assert.equal(honest.steps, 'pending');
+  const partial = await job(t, 'Write budget.csv and create a PDF.', [list(['Write budget.csv', 'pending'], ['Create a PDF', 'pending']), blocked]);
+  assert.match(partial.sentBack[0], /PDF/);
+  assert.doesNotMatch(partial.sentBack[0], /budget\.csv/);
+  const unrelated = await job(t, 'Create a PDF.', [say('I could not access the logo. The report is ready.')]);
+  assert.equal(unrelated.sentBack.length, 1);
+  const explained = await job(t, 'Create a PDF.', [say('I could not produce the PDF because the inputs were missing.')]);
+  assert.deepEqual(explained.sentBack, []);
+});
+
+test('ordinary chat does not silently mark a missing delivery complete', async t => {
+  const result = await job(t, 'Write notes.md.', [say('Saved notes.md.')], { workspaceKind: 'conversation' });
+  assert.equal(result.sentBack.length, 1);
+  assert.match(result.task.finishWarning, /notes.md was not made/);
+  assert.equal(result.task.status, 'waiting_input');
+});
+
+test('even steady progress stops after three correction rounds', async t => {
+  const result = await job(t, 'Write a.md, b.md, c.md and d.md.', [
+    say('Done.'), write('a.md'), say('Done.'), write('b.md'), say('Done.'), write('c.md'), say('Done.'),
+  ]);
+  assert.equal(result.sentBack.length, 3);
+  assert.deepEqual(result.task.finishCheck.gaps.map(gap => gap.name), ['d.md']);
 });

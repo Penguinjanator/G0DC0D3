@@ -1,10 +1,12 @@
 /* What is still missing when a model says it is done. Hard facts only: its own open steps, files that do not exist
  * or cannot open, and work it announced but did not do. A guess here would teach models to work around the check. */
-import { promises as fs } from 'node:fs';
+import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 
 const EXT = 'docx?|xlsx?|pptx?|pdf|csv|tsv|md|txt|html?|json|ya?ml|toml|png|jpe?g|svg|gif|zip|py|[cm]?[jt]sx?|sh|sql|css|rb|go|rs|java|ipynb';
-const FILE = new RegExp(`(?<![\\w@/.~-])((?:@artifacts/|\\./)?(?:[\\w-][\\w.-]*/)*[\\w-][\\w.-]*\\.(?:${EXT}))(?![\\w-]|\\.\\w|/)`, 'gi');
+// Keep spaces inside quoted filenames. Bare prose only matches a single path token.
+const FILE = new RegExp(`(?:["'\x60“‘]([\\w@.-][^"'\x60“”‘’<>\\n]{0,250}\\.(?:${EXT}))["'\x60”’]|(?<![\\w@/.~-])((?:@artifacts/|\\./)?(?:[\\w-][\\w.-]*/)*[\\w-][\\w.-]*\\.(?:${EXT}))(?![\\w-]|\\.\\w|/))`, 'gi');
+const fileName = match => (match[1] || match[2]).replace(/^\.\//, '');
 const LIBRARY = /^(?:node|next|vue|nuxt|express|react|three|d3|chart|socket|ember|backbone|alpine|p5|discord|moment|day|plotly|leaflet)\.(?:js|io)$/i;
 const MAKE = /\b(?:write|create|make|generate|produce|build|draft|prepare|export|save|deliver|put|give me|send me|turn)\b/i;
 const NOT_MAKE = /\b(?:read|reads|open|from|using|use|see|like|check|fix|look at|don['’]?t|do not|never|not|without|instead of|delete|remove|rename|sure|if|when|where|called with|based on|e\.g\.|such as|example)\b/i;
@@ -26,7 +28,6 @@ const KINDS = [
 ].map(kind => ({ ...kind, re: new RegExp(`\\b(?:(?:write|create|make|generate|produce|draft|prepare|give me|send me)(?: me| us)? (?:it |this |that |everything )?(?:up )?(?:as |into )?(?:a|an|one)(?: [\\w-]+){0,2} |(?:as|into) (?:a|an)(?: [\\w-]+){0,2} )(?:${kind.ask})\\b(?! (?:export|parser|reader|viewer|library|button|upload|importer|generator|feature|support))`, 'i') }));
 
 const sentences = text => String(text || '').replace(/```[\s\S]*?```/g, ' ').split(/(?<=[.!?])\s+|\n+/).map(item => item.trim()).filter(Boolean);
-const clean = name => name.replace(/^\.\//, '');
 
 /** Files the user names as something to make. Quiet when a sentence could mean anything else. */
 export function askedFiles(text) {
@@ -36,8 +37,8 @@ export function askedFiles(text) {
       const before = sentence.slice(0, match.index);
       // Only the words since the last clause break, or since the previous file in a list, decide what happens to this one.
       const clause = before.split(/[;:]|,?\s+(?:then|but)\s+/).at(-1), verb = [...clause.matchAll(new RegExp(MAKE, 'gi'))].at(-1);
-      if (!verb || LIBRARY.test(match[1]) || NOT_MAKE.test(clause.slice(verb.index + verb[0].length)) || PROGRAM.test(clause.slice(0, verb.index)) || /\b(?:don['’]?t|do not|never|not)\s*$/i.test(clause.slice(0, verb.index))) continue;
-      found.set(clean(match[1]).toLowerCase(), clean(match[1]));
+      if (!verb || LIBRARY.test(fileName(match)) || NOT_MAKE.test(clause.slice(verb.index + verb[0].length)) || PROGRAM.test(clause.slice(0, verb.index)) || /\b(?:don['’]?t|do not|never|not)\s*$/i.test(clause.slice(0, verb.index))) continue;
+      found.set(fileName(match).toLowerCase(), fileName(match));
     }
   }
   return [...found.values()].slice(0, 12);
@@ -47,11 +48,12 @@ export function askedFiles(text) {
 export const askedKinds = text => KINDS.filter(kind => sentences(text).some(sentence => kind.re.test(sentence) && !/\b(?:don['’]?t|do not|not|never)\b/i.test(sentence)));
 
 /** Files the reply says are there. */
-export function claimedFiles(text) {
+export function claimedFiles(text, newOnly = false) {
   const found = new Map();
   for (const sentence of sentences(text)) {
+    if (newOnly && !/\b(?:saved|created|wrote|written|generated|exported|produced|built)\b/i.test(sentence)) continue;
     if (!CLAIM.test(sentence) || NOT_CLAIM.test(sentence.replace(FILE, ' '))) continue;
-    for (const match of sentence.matchAll(FILE)) if (!LIBRARY.test(match[1])) found.set(clean(match[1]).toLowerCase(), clean(match[1]));
+    for (const match of sentence.matchAll(FILE)) if (!LIBRARY.test(fileName(match))) found.set(fileName(match).toLowerCase(), fileName(match));
   }
   return [...found.values()].slice(0, 12);
 }
@@ -63,11 +65,11 @@ export function endsOnPromise(text) {
 }
 
 /** Why a finished file would not open, or null. */
-export async function brokenFile(full) {
+export async function brokenFile(full, checkFiller = false) {
   const ext = path.extname(full).toLowerCase();
   let handle;
   try {
-    handle = await fs.open(full, 'r');
+    handle = await fs.open(full, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
     const { size } = await handle.stat();
     if (!size) return 'is empty';
     const head = Buffer.alloc(8);
@@ -76,7 +78,12 @@ export async function brokenFile(full) {
     if (['.docx', '.xlsx', '.pptx', '.zip'].includes(ext) && !starts('PK')) return `is not a real ${ext} file, so it will not open`;
     if (ext === '.pdf' && !starts('%PDF')) return 'is not a real PDF, so it will not open';
     if (ext === '.png' && !starts('\x89PNG')) return 'is not a real PNG, so it will not open';
-    if (ext === '.json' && size <= 5 * 1024 * 1024) { try { JSON.parse((await fs.readFile(full, 'utf8')).replace(/^\uFEFF/, '')); } catch { return 'is not valid JSON'; } }
+    if (ext === '.json' && size <= 5 * 1024 * 1024) { try { JSON.parse((await handle.readFile('utf8')).replace(/^\uFEFF/, '')); } catch { return 'is not valid JSON'; } }
+    if (checkFiller && /\.(?:md|txt|html?|csv)$/i.test(full)) {
+      const sample = Buffer.alloc(Math.min(size, 400_000));
+      await handle.read(sample, 0, sample.length, 0);
+      if (FILLER.test(sample.toString('utf8'))) return 'still contains filler text';
+    }
     return null;
   } catch { return null; } finally { await handle?.close().catch(() => {}); }
 }
@@ -85,61 +92,94 @@ const SKIP = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', '.
 /** Every file below these folders, or null when there are too many to be sure one is absent. */
 export async function listFiles(roots, limit = 20_000) {
   const files = [], queue = roots.filter(Boolean).map(root => [root, root]);
-  while (queue.length) {
-    const [root, dir] = queue.shift();
+  for (const [root, dir] of queue) {
+    if (queue.length > limit || await fs.realpath(dir).catch(() => null) !== dir) return null;
     let entries;
-    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return null; }
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) { if (!SKIP.has(entry.name)) queue.push([root, full]); }
-      else if (entry.isFile()) files.push({ full, rel: path.relative(root, full).split(path.sep).join('/') });
+      else if (entry.isFile()) files.push({ full, root, rel: path.relative(root, full).split(path.sep).join('/') });
       if (files.length > limit) return null;
     }
   }
   return files;
 }
 
-const mentions = (reply, name) => String(reply || '').toLowerCase().includes(name.toLowerCase().split('/').at(-1));
+// Only excuse the deliverable named in the blocked clause, never the whole answer.
+function blockers(reply) {
+  const clauses = sentences(reply).flatMap(s => s.split(/;|,?\s+but\s+/i)).filter(s => EXCUSE.test(s));
+  const names = new Set(clauses.flatMap(s => [...s.matchAll(FILE)].map(m => fileName(m).toLowerCase())));
+  const blockedFile = name => names.has(name.toLowerCase());
+  const blockedKind = kind => clauses.some(s => new RegExp(`\\b(?:${kind.ask})\\b`, 'i').test(s));
+  const blockedStep = text => {
+    const files = [...text.matchAll(FILE)].map(fileName);
+    if (files.length) return files.every(blockedFile);
+    const kinds = askedKinds(text);
+    return kinds.length && kinds.every(blockedKind);
+  };
+  return { blockedFile, blockedKind, blockedStep };
+}
 
-/**
- * @param {{ request: string, reply: string, todos?: Array<{text?: string, status?: string}>, roots: string[], before?: Set<string> }} input
- * request: what the user asked since the last finished answer. before: files that were there at the start.
- * @returns {Promise<Array<{ kind: string, name: string, text: string }>>}
- */
-export async function finishGaps({ request, reply, todos = [], roots, before = new Set() }) {
+/** Use existing workspace hashes where available. Artifacts and follow-ups belong to this request only. */
+export async function finishGaps({ request, reply, todos = [], workspace, artifacts, initial, snapshot, since }) {
   const gaps = [], add = (kind, name, text) => { if (!gaps.some(gap => gap.name === name)) gaps.push({ kind, name, text }); };
-  const excused = name => sentences(reply).some(sentence => mentions(sentence, name) && EXCUSE.test(sentence));
+  const { blockedFile, blockedKind, blockedStep } = blockers(reply);
   const open = todos.filter(item => item?.status !== 'done');
   // Models often leave the step they just finished marked as running. One such step alone is not a gap.
-  if (open.length > 1 || open[0]?.status === 'pending') for (const item of open) add('step', String(item.text || '').slice(0, 120), `Step still open: ${String(item.text || '').slice(0, 120)}`);
+  if (open.length > 1 || open[0]?.status === 'pending') for (const item of open) {
+    const text = String(item.text || '').slice(0, 120);
+    if (!blockedStep(text)) add('step', text, `Step still open: ${text}`);
+  }
 
   const asked = askedFiles(request), claimed = claimedFiles(reply), kinds = askedKinds(request);
   if (asked.length || claimed.length || kinds.length) {
-    const files = await listFiles(roots);
+    // Never search unrelated folder grants for evidence of delivery.
+    const files = await listFiles([workspace, artifacts]);
     if (files) {
-      const find = name => {
-        const wanted = name.toLowerCase().replace(/^@artifacts\//, '');
-        return files.find(file => file.rel.toLowerCase() === wanted) || files.find(file => file.rel.toLowerCase().endsWith('/' + wanted)) || files.find(file => path.basename(file.rel).toLowerCase() === path.basename(wanted));
+      const before = new Map(initial?.files?.map(f => [f.path, f.sha256]));
+      const now = new Map(snapshot.files.map(f => [f.path, f.sha256]));
+      const changed = async file => {
+        if (file.root === workspace && initial && now.has(file.rel)) return before.get(file.rel) !== now.get(file.rel);
+        const stat = await fs.lstat(file.full).catch(() => null);
+        return stat?.isFile() && stat.mtimeMs >= since;
       };
+      // A shorter reference in the answer does not create a second deliverable.
+      const names = new Set([...asked, ...claimed.filter(name => name.includes('/') || !asked.some(file => file.endsWith('/' + name)))]);
+      const required = new Set([...asked, ...claimedFiles(reply, true)]);
       const delivered = new Set();
-      for (const name of new Set([...asked, ...claimed])) {
-        const file = find(name);
-        if (file) delivered.add(file);
-        else if (!excused(name)) add('missing', name, claimed.includes(name) ? `Your reply says ${name} is there, but no such file exists.` : `The user asked for ${name}, but no such file exists.`);
+      for (const name of names) {
+        if (blockedFile(name)) continue;
+        const artifact = name.startsWith('@artifacts/');
+        const wanted = name.replace(/^@artifacts\//, '');
+        // A bare name can be delivered in the chat's artifact folder. A path is exact.
+        const matches = files.filter(f => f.rel === wanted && (!name.includes('/') || f.root === (artifact ? artifacts : workspace)));
+        if (!matches.length) {
+          add('missing', name, claimed.includes(name) ? `Your reply says ${name} is there, but no such file exists.` : `The user asked for ${name}, but no such file exists.`);
+          continue;
+        }
+        let fresh = false;
+        for (const file of matches) {
+          if (!await changed(file)) continue;
+          delivered.add(file);
+          fresh = true;
+        }
+        if (!fresh && required.has(name)) add('unchanged', name, `${name} is unchanged since this request began.`);
       }
       for (const kind of kinds) {
-        const made = files.filter(file => kind.ext.test(file.rel) && !before.has(file.rel));
-        if (made.length) for (const file of made.slice(0, 4)) delivered.add(file);
-        else if (![...asked, ...claimed].some(name => kind.ext.test(name)) && !EXCUSE.test(reply)) add('missing', kind.label, `The user asked for ${kind.label}, but none was made.`);
-      }
-      for (const file of delivered) {
-        if (before.has(file.rel) && !claimed.some(name => find(name) === file)) continue;
-        const broken = excused(file.rel) ? null : await brokenFile(file.full);
-        if (broken) add('broken', file.rel, `${file.rel} ${broken}.`);
-        else if (/\.(?:md|txt|html?|csv)$/i.test(file.rel) && !before.has(file.rel) && !TEMPLATE.test(request) && !/\b(?:TODO|TBD|placeholder|blank|fill (?:it )?in|filled in)\b/i.test(reply)) {
-          const filler = (await fs.readFile(file.full, 'utf8').catch(() => '')).slice(0, 400_000).match(FILLER)?.[0];
-          if (filler) add('filler', file.rel, `${file.rel} still contains filler text: "${filler.slice(0, 80)}".`);
+        if (blockedKind(kind) || [...required].some(name => kind.ext.test(name))) continue;
+        let made = 0;
+        for (const file of files) {
+          if (!kind.ext.test(file.rel) || !await changed(file)) continue;
+          delivered.add(file);
+          if (++made === 4) break;
         }
+        if (!made) add('missing', kind.label, `The user asked for ${kind.label}, but none was made.`);
+      }
+      const checkFiller = !TEMPLATE.test(request) && !/\b(?:TODO|TBD|placeholder|blank|fill (?:it )?in|filled in)\b/i.test(reply);
+      for (const file of delivered) {
+        const broken = await brokenFile(file.full, checkFiller);
+        if (broken) add('broken', file.rel, `${file.rel} ${broken}.`);
       }
     }
   }

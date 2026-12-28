@@ -180,9 +180,9 @@ export class RuntimeTurnsMixin {
     let stopHolds = 0;
     let failureHeld = false;
     // What was already settled when this run began. A later pass of the same run must still see the whole request.
-    const settled = this.getTask(id)?.finishCheck || null;
+    const settled = task.finishCheck || null;
     // "Continue" after an unfinished answer picks the old request up again. Any other message stands on its own.
-    const resumes = Boolean(settled?.gaps?.length) && /^\W*(?:(?:ok|okay|yes|yeah|please|pls|now)\W+)*(?:continue|go on|go ahead|keep going|carry on|finish|resume|do (?:it|that|them|the rest))\b/i.test(this.getTask(id).followups?.[settled.followups]?.message || '');
+    const resumes = Boolean(settled?.gaps?.length) && /^\W*(?:(?:ok|okay|yes|yeah|please|pls|now)\W+)*(?:continue|go on|go ahead|keep going|carry on|finish|resume|do (?:it|that|them|the rest))\b/i.test(task.followups?.[settled.followups]?.message || '');
     const startsAt = settled ? (resumes ? settled.from : settled.followups) : -1;
     let gapRounds = 0, gapCount = Infinity;
     let unknownToolTurns = 0;
@@ -785,8 +785,9 @@ export class RuntimeTurnsMixin {
           request: [live.objective || '', ...messages].slice(startsAt + 1).join('\n'),
           reply: response.text,
           todos: resumes || (live.todoUpdates || 0) > (settled?.todoUpdates || 0) ? live.todos : [],
-          roots: [live.workspace, await resolveTaskArtifactsDir(live, this.store?.dataDir), ...(live.extraDirectories || []).map(item => item?.path)],
-          before: new Set((live.initialSnapshot?.files || []).map(file => file.path)),
+          workspace: live.workspace, artifacts: await resolveTaskArtifactsDir(live, this.store?.dataDir),
+          initial: startsAt < 0 ? live.initialSnapshot : null, snapshot,
+          since: Date.parse(live.followups?.[startsAt]?.createdAt || live.createdAt),
         }).catch(() => []);
         if (!this._current(id, epoch, controller.signal)) break;
         if (gaps.length && gapRounds < 3 && gaps.length < gapCount && live.calls < (live.policy?.maxCalls ?? Infinity)) {
@@ -2225,7 +2226,7 @@ export class RuntimeTurnsMixin {
       // Any artifact, execution or unresolved operation retains
       // the existing verification path, even if the worker calls it an answer.
       const pendingAnswer = this.getTask(id);
-      if (conversationWithoutChecks(pendingAnswer)) {
+      if (conversationWithoutChecks(pendingAnswer) && !pendingAnswer.finishCheck?.gaps?.length) {
         const answerSnapshot = await taskSnapshot(pendingAnswer.workspace);
         if (!this._current(id, epoch, controller.signal)) break;
         if (this.getTask(id).pendingMessages?.length) continue;
