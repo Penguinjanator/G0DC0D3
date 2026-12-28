@@ -48,7 +48,7 @@ export class ToolLoop {
     this.batchKey = calls.length > 1 && calls.some(c => COMMANDS.has(c.name))
       ? sha256(stableJson(calls.map(c => this.signature(c)))) : null;
     this.recent = new Map(recent.filter(r => r.turn > turn - WINDOW
-      && (!r.batchKey || r.batchKey === this.batchKey)).map(r => [r.sig, r]));
+      && (r.failedCommand || !r.batchKey || r.batchKey === this.batchKey)).map(r => [r.sig, r]));
     this.tripped = null;
   }
   signature(call) {
@@ -144,6 +144,15 @@ export class ToolLoop {
       const row = this.recent.get(this.signature(call));
       if (row?.callId === call.id) row.batchSkipped = true;
     }
+    const isFailedCommand = COMMANDS.has(call.name) && !isLivePoll(call) && !result?.skipped
+      && (result?.ok === false || (Number.isInteger(result?.exitCode) && result.exitCode !== 0));
+    if (isFailedCommand) {
+      const row = this.recent.get(this.signature(call));
+      if (row) {
+        row.failedCommand = true;
+        delete row.batchKey;
+      }
+    }
     if (!result?.ok || result.skipped) return;
     if (isTextRead(call)) {
       const row = this.recent.get(this.signature(call));
@@ -193,13 +202,16 @@ export class ToolLoop {
     const edited = (FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash))
       || (call.name === 'agent.adopt' && Boolean(result.appliedPaths?.length || result.deletedPaths?.length));
     const externalChanged = EXTERNAL_STATE_TOOLS.has(call.name) && !isLivePoll(call);
-    const command = COMMANDS.has(call.name) && !isLivePoll(call);
+    const command = COMMANDS.has(call.name) && !isLivePoll(call) && !isFailedCommand;
     if (!edited && !externalChanged && !command) return;
     for (const [key, row] of this.recent) {
       if (row.tool === 'check.run') {
         this.recent.delete(key);
         this.batch.delete(key);
       } else if (COMMANDS.has(row.tool) && key !== currentSig) {
+        if (row.failedCommand && !edited && !externalChanged) {
+          continue;
+        }
         if (command && row.turn === this.turn && this.batchKey) {
           this.recent.set(key, { ...row, batchKey: this.batchKey });
         } else {

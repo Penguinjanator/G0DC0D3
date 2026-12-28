@@ -985,3 +985,39 @@ test('localhost SPA interactive actions invalidate prior-turn form actions while
   r2.afterEffect(selectB('rb1'), { ok: true, url: remoteUrl });
   assert.equal(r2.take(launch('rl2'))?.code, 'REPEAT_DETECTED');
 });
+
+test('failing shell command repeated inside a changing multi-command batch trips the circuit breaker', () => {
+  const show = (id, n) => ({ id, name: 'process.run', args: { command: `python3 cli.py show > .tmp/next${n}.json` } });
+  const failExport = id => ({ id, name: 'process.run', args: { command: 'python3 cli.py export --dest launch/out.json' } });
+
+  // Turn 1: sibling command succeeds, export fails with exitCode 2
+  const b1 = [show('s1', 101), failExport('e1')];
+  const t1 = new ToolLoop(READ_ONLY_TOOLS, 1, [], b1);
+  assert.equal(t1.take(b1[0]), null);
+  t1.afterEffect(b1[0], { ok: true, exitCode: 0 });
+  assert.equal(t1.take(b1[1]), null);
+  t1.afterEffect(b1[1], { ok: true, exitCode: 2, stderr: 'destination already exists' });
+
+  // Turn 2: sibling command increments counter filename (next102.json), export repeats identically -> REPEAT_DETECTED
+  const b2 = [show('s2', 102), failExport('e2')];
+  const t2 = new ToolLoop(READ_ONLY_TOOLS, 2, [...t1.recent.values()], b2);
+  assert.equal(t2.take(b2[0]), null);
+  t2.afterEffect(b2[0], { ok: true, exitCode: 0 });
+  assert.equal(t2.take(b2[1])?.code, 'REPEAT_DETECTED');
+
+  // Turn 3: sibling increments again (next103.json), export repeats a 3rd time -> CIRCUIT_BREAKER_TRIGGERED
+  const b3 = [show('s3', 103), failExport('e3')];
+  const t3 = new ToolLoop(READ_ONLY_TOOLS, 3, [...t2.recent.values()], b3);
+  assert.equal(t3.take(b3[0]), null);
+  t3.afterEffect(b3[0], { ok: true, exitCode: 0 });
+  const tripped = t3.take(b3[1]);
+  assert.equal(tripped?.error?.code, 'CIRCUIT_BREAKER_TRIGGERED');
+  assert.ok(t3.tripped);
+
+  // Intervening file edit clears the failed command so a real fix can retry cleanly
+  const editCall = { id: 'w1', name: 'repo.delete', args: { path: 'launch/out.json' } };
+  const t4 = new ToolLoop(READ_ONLY_TOOLS, 4, [...t2.recent.values()], [editCall, failExport('e4')]);
+  assert.equal(t4.take(editCall), null);
+  t4.afterEffect(editCall, { ok: true, deleted: true });
+  assert.equal(t4.take(failExport('e4')), null);
+});
