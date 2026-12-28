@@ -27,6 +27,15 @@ test('read-only gh api GET and gh search are authenticated while mutating gh api
       assert.ok(await resolveAuthenticatedGh('gh api -X GET repos/lys10s/libertarium', opts));
       assert.ok(await resolveAuthenticatedGh('gh search repos libertarium', opts));
       assert.equal(await resolveAuthenticatedGh('gh api -X POST repos/lys10s/libertarium/issues', opts), null);
+      // Every spelling that writes must need GitHub access. The real gh sends DELETE, PATCH or POST for each of these.
+      for (const args of ['-XDELETE repos/a/b', '-X "DELETE" repos/a/b', "-X 'DELETE' repos/a/b", '"-X" DELETE repos/a/b', '-iXDELETE repos/a/b', '-X\\DELETE repos/a/b',
+        '--method "PATCH" repos/a/b', '--method=DELETE repos/a/b', '--meth"od" DELETE repos/a/b', '-ftitle=hi repos/a/b/issues', '-Ftitle=hi repos/a/b/issues', '"-f" title=hi repos/a/b/issues',
+        '"--input" body.json repos/a/b', '--input=body.json repos/a/b', '-X GET -XDELETE repos/a/b', '{-XDELETE,repos/a/b}', '[-]X* repos/a/b', '-H "X-HTTP-Method-Override: DELETE" repos/a/b',
+        'graphql', 'https://example.com/x', '--hostname example.com user', '--jq env.GH_TOKEN user', '--jq "env.GH_TOKEN" user', '--verbose user', 'user extra', '-X', '', 'repos/a/b -q *', 'repos/a/b -q {.x,-XDELETE}', 'repos/a/b --jq ?XDELETE', 'repos/a/b --cache [-]X*'])
+        assert.equal(await resolveAuthenticatedGh('gh api ' + args, opts), null, args);
+      for (const args of ['user', '/repos/a/b', '"repos/a/b/issues?per_page=5&state=open"', '--paginate repos/a/b/commits', "repos/a/b --jq '.name'", 'repos/a/b -q .name', 'repos/a/b/commits -q .[0].sha', 'repos/a/b -q "{a, b}"', '--method=GET repos/a/b', '-X get repos/a/b',
+        '-H "Accept: application/vnd.github+json" repos/a/b', 'repos/a/b/pulls --jq ".[].title" --cache 1h'])
+        if (!args.includes('&')) assert.ok(await resolveAuthenticatedGh('gh api ' + args, opts), args);
       assert.equal(await resolveAuthenticatedGh('gh api repos/lys10s/libertarium/issues -f title=hi', opts), null);
       assert.equal(await resolveAuthenticatedGh('gh api repos/lys10s/libertarium --input body.json', opts), null);
       assert.equal(await resolveAuthenticatedGh('gh auth status; gh api repos/a/b', opts), null);
@@ -89,4 +98,14 @@ test('githubAccess sandbox allows git status/branch ops while still blocking .gi
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('on a Mac, GitHub access never lets a command change where Git reads its settings', () => {
+  const profile = sandboxProfile({ workspace: '/w', scratch: '/s', homeDir: '/s/h', tmpDir: '/s/t', nodeFile: '/n/node', gitReadable: true, gitWritable: true });
+  const denied = profile.split('\n').filter(line => line.startsWith('(deny file-write*')).join('\n');
+  // Git runs programs named in its config, also when the user runs it later outside the sandbox.
+  const rules = [...denied.matchAll(/\(regex #"([^"]+)"\)/g)].map(match => new RegExp(match[1].replaceAll('\\\\', '\\')));
+  const blocked = file => denied.includes(`(literal "${file}")`) || [...denied.matchAll(/\(subpath "([^"]+)"\)/g)].some(match => file === match[1] || file.startsWith(match[1] + '/')) || rules.some(rule => rule.test(file));
+  for (const file of ['/w/.git', '/w/.GIT', '/w/.git/config', '/w/.git/hooks/pre-commit', '/w/.git/commondir', '/w/.git/CommonDir', '/w/.git/config.worktree', '/w/.git/modules/x/config', '/w/.git/worktrees/x/commondir']) assert.ok(blocked(file), file);
+  for (const file of ['/w/.git/index', '/w/.git/index.lock', '/w/.git/HEAD', '/w/.git/refs/heads/feature', '/w/.git/objects/ab/cd', '/w/.git/FETCH_HEAD', '/w/.gitignore', '/w/src/config']) assert.ok(!blocked(file), file);
 });

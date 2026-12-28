@@ -4,6 +4,12 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 
 ## 0.5.0 (unreleased)
 
+- Fix "read-only" GitHub commands that could write. `gh api -XDELETE` and similar spellings used your GitHub login without GitHub access turned on.
+- Refuse to delete a GitHub repository in every mode, including YOLO.
+- Stop a model that presses two local buttons in turn forever.
+- Limit pictures the model opens to 7 MB, which fits the Claude API after encoding.
+- Tell the model again that it cannot extend the command time limit in Settings.
+- Run a one-shot terminal request that starts with a path, such as `/orders returns 500`.
 - Choose files for an explicit `git.commit` with `paths`, leaving unrelated changes staged or untracked as they were.
 - Streamlined `godmode` CLI with remote MCP OAuth sessions, ACP editor support, and approved per-chat project API connections for both commands and background daemons.
 - Authentic Overseer Twin voice sampling, zero-lag composer input and search, and self-healing task continuity across long runs, text tool-call rescue, and live browser inspection.

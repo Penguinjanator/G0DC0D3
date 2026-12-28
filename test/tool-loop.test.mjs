@@ -985,3 +985,22 @@ test('localhost SPA interactive actions invalidate prior-turn form actions while
   r2.afterEffect(selectB('rb1'), { ok: true, url: remoteUrl });
   assert.equal(r2.take(launch('rl2'))?.code, 'REPEAT_DETECTED');
 });
+
+test('two localhost buttons pressed in turn forever still trip the loop breaker', () => {
+  const press = actions => {
+    let recent = [], ran = 0;
+    for (let turn = 1; turn <= 60; turn++) {
+      const call = { id: 'c' + turn, name: 'browser.act', args: actions[turn % actions.length] };
+      const loop = new ToolLoop(READ_ONLY_TOOLS, turn, recent, [call]);
+      if (!loop.take(call, () => ({ ok: true }))) { ran += 1; loop.afterEffect(call, { ok: true, url: 'http://localhost:3000/' }, 'h'); }
+      if (loop.tripped) return { turn, ran };
+      recent = [...loop.recent.values()];
+    }
+    return { turn: null, ran };
+  };
+  const two = press([{ action: 'click', ref: 'e1' }, { action: 'click', ref: 'e2' }]);
+  assert.ok(two.turn, 'the loop is stopped');
+  assert.ok(two.ran >= 8 && two.ran <= 20, 'real use, such as adding several items, still works: ' + two.ran);
+  assert.ok(press([{ action: 'click', ref: 'e1' }, { action: 'click', ref: 'e2' }, { action: 'type', ref: 'e3', text: 'a' }]).turn);
+  assert.equal(press([{ action: 'click', ref: 'e1' }]).ran, 1);
+});

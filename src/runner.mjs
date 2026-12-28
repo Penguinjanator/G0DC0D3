@@ -341,18 +341,53 @@ function sbRegexEscape(value) {
   return String(value).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 }
 
+const GH_API_SWITCHES = new Set(['--paginate', '--slurp', '-i', '--include', '--silent']);
+const GH_API_VALUES = new Set(['-q', '--jq', '--template', '--cache', '-p', '--preview']);
+
+/** Accept only options known to read. Anything else, however it is spelled, needs GitHub access:
+ * "-XDELETE", "-X 'DELETE'" and "-ftitle=x" all write, so a list of bad spellings can never be complete. */
+function isReadOnlyGhApi(command) {
+  if (command.includes('\\')) return false;
+  const words = command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g).slice(2);
+  // A word is one plain or one fully quoted value, optionally after "--option=".
+  const plain = word => word.match(/^(--[a-z-]+=)?(?:"([^"]*)"|'([^']*)'|([^"']*))$/);
+  let endpoint = null;
+  for (let index = 0; index < words.length; index += 1) {
+    const match = plain(words[index]);
+    if (!match) return false;
+    const inline = match[1]?.slice(0, -1), text = match[2] ?? match[3] ?? match[4];
+    if (!inline && GH_API_SWITCHES.has(text)) continue;
+    const option = inline || (text.startsWith('-') ? text : null);
+    if (!option) {
+      // The first character keeps the shell from expanding this word into an option.
+      if (endpoint !== null || !/^\/?[A-Za-z]/.test(text) || text.includes('://') || /^\/?graphql\b/i.test(text)) return false;
+      endpoint = text;
+      continue;
+    }
+    let value = text;
+    if (!inline) {
+      const next = words[++index] === undefined ? null : plain(words[index]);
+      if (!next || next[1]) return false;
+      value = next[2] ?? next[3] ?? next[4];
+    }
+    // The shell expands unquoted wildcards and braces later, and a file can be named "-XDELETE". Expansion keeps the first character.
+    const bare = (inline ? match : plain(words[index]))[4] || '';
+    if (/[*?[{~]/.test(bare) && !/^[./A-Za-z]/.test(bare)) return false;
+    if (['-X', '--method'].includes(option)) { if (!/^GET$/i.test(value)) return false; }
+    else if (['-H', '--header'].includes(option)) { if (!/^(?:accept|x-github-api-version)\s*:/i.test(value)) return false; }
+    // jq can print environment variables, which may hold the sign-in token.
+    else if (!GH_API_VALUES.has(option) || /\benv\b/i.test(value)) return false;
+  }
+  return endpoint !== null;
+}
+
 function isReadOnlyGhCommand(command) {
   if (typeof command !== 'string') return false;
   const trimmed = command.trim();
   if (/[;&|`$<>()\r\n]/.test(trimmed)) return false;
   if (/^gh\s+auth(?:\s|$)/.test(trimmed)) return /^gh\s+auth\s+status$/.test(trimmed);
   if (/(?:^|\s)(?:-t|--show-token)(?:=|\s|$)/.test(trimmed)) return false;
-  if (/^gh\s+api\b/.test(trimmed)) {
-    if (/(?:^|\s)(?:-f|-F|--field|--raw-field|--input)(?:=|\s|$)/.test(trimmed)) return false;
-    const methodMatch = trimmed.match(/(?:^|\s)(?:-X|--method)(?:=|\s+)([A-Za-z]+)/);
-    if (methodMatch && methodMatch[1].toUpperCase() !== 'GET') return false;
-    return true;
-  }
+  if (/^gh\s+api(?:\s|$)/.test(trimmed)) return isReadOnlyGhApi(trimmed);
   if (/^gh\s+search\s+(?:repos|issues|prs|commits|code)\b/.test(trimmed)) return true;
   return /^gh\s+(?:(?:repo|pr|issue|release|run|workflow)\s+(?:list|view|diff|checks|status)\b|status\b)/.test(trimmed);
 }
@@ -441,10 +476,14 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
     // update refs/objects while keeping .git/config and .git/hooks write-denied to prevent hook/config RCE.
     if (gitWritable && dir === workspace) {
       const gitConfigRegex = `^${esc}/\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG]$`;
+      const gitRedirectRegex = `^${esc}/\\.[gG][iI][tT](/([cC][oO][mM][mM][oO][nN][dD][iI][rR]|[cC][oO][nN][fF][iI][gG]\\.[wW][oO][rR][kK][tT][rR][eE][eE]|([mM][oO][dD][uU][lL][eE][sS]|[wW][oO][rR][kK][tT][rR][eE][eE][sS])(/.*)?))?$`;
       const gitHooksRegex = `^${esc}/\\.[gG][iI][tT]/[hH][oO][oO][kK][sS](/|$)`;
       denyWriteClauses.push(
         `(literal ${sbQuote(path.posix.join(dir, '.git', 'config'))})`,
         `(subpath ${sbQuote(path.posix.join(dir, '.git', 'hooks'))})`,
+        // Git also reads its config through these. Swapping the whole folder would replace the config too.
+        `(literal ${sbQuote(path.posix.join(dir, '.git'))})`,
+        `(regex #${sbQuote(gitRedirectRegex)})`,
         `(regex #${sbQuote(gitConfigRegex)})`,
         `(regex #${sbQuote(gitHooksRegex)})`
       );
