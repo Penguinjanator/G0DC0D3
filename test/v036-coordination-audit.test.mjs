@@ -425,13 +425,12 @@ test('Smoke: live progress, folded activity and task.todo liveFocus work end-to-
   const sid = 'aside-smoke';
   await pool.open(sid, { url: `${baseUrl}/`, viewport: { width: 1280, height: 800 } }, { privacy: { localOnly: false } });
   const taskButton = JSON.stringify(`#task-list [data-select-task="${task.id}"]`);
+  // A fresh workspace selects its only chat. Background refresh can stay busy
+  // during Windows startup, so wait for the actual view and avoid a second selection.
   await waitForBrowserState(pool, sid,
-    `Boolean(window.G0DApp && typeof RecoveryUI !== 'undefined' && !refreshing && document.querySelector(${taskButton}))`,
-    'progress task and recovery UI');
-  await pool.evaluate(sid, { expression: `document.querySelector(${taskButton}).click(); true;` });
-  await waitForBrowserState(pool, sid,
-    `Boolean(selectedData?.task?.id === ${JSON.stringify(task.id)} && document.querySelector('.message.message-assistant'))`,
-    'the completed task timeline');
+    `Boolean(window.G0DApp && typeof RecoveryUI !== 'undefined' && document.querySelector(${taskButton})
+      && selectedData?.task?.id === ${JSON.stringify(task.id)} && document.querySelector('.message.message-assistant'))`,
+    'the completed progress task, recovery UI and assistant timeline', 30000);
 
   const dom = JSON.parse((await pool.evaluate(sid, {
     expression: `JSON.stringify((() => {
