@@ -230,6 +230,13 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
 
     await click('[data-conclave-lens="stage"]', 250);
 
+    // Creating the backend fixture below can select a new task on the next poll,
+    // which correctly stops the demo. Finish the demo checks first.
+    // Verify Arena Race mode renders cleanly too
+    await pool.evaluate(sid, { expression: `window.G0DConclave.startDemo(5); true;` });
+    const arenaMode = (await pool.evaluate(sid, { expression: `window.G0DConclave.getState()?.mode` })).result;
+    assert.equal(arenaMode, 'arena');
+
     // Verify backend Chamber HITL endpoints (autonomy, margin-note, decide)
     const cTask = await app.runtime.createTask({
       title: 'Chamber Backend Test',
@@ -260,11 +267,6 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
       body: JSON.stringify({ decisionId: 'dec-1', choice: 'Option A', targetWorkerId: 'orchestrator' }),
     }).then(r => r.json());
     assert.equal(decRes.ok, true);
-
-    // Verify Arena Race mode renders cleanly too
-    await pool.evaluate(sid, { expression: `window.G0DConclave.startDemo(5); true;` });
-    const arenaMode = (await pool.evaluate(sid, { expression: `window.G0DConclave.getState()?.mode` })).result;
-    assert.equal(arenaMode, 'arena');
 
     const errors = JSON.parse((await pool.evaluate(sid, { expression: `window.__CONCLAVE_ERRORS || []` })).result);
     assert.deepEqual(errors, []);

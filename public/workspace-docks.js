@@ -1613,8 +1613,10 @@ function renderSelected(data, force = false, opts = {}) {
 }
 
 function findTrailingUnclosedFence(text) {
-  const lines = String(text).split(/\r\n?|\n/);
-  const breaks = [...String(text).matchAll(/\r\n?|\n/g)];
+  const source = String(text);
+  if (!source.includes('```') && !source.includes('~~~')) return null;
+  const lines = source.split(/\r\n?|\n/);
+  const breaks = [...source.matchAll(/\r\n?|\n/g)];
   let offset = 0;
   for (let i = 0; i < lines.length;) {
     const fence = messageFenceAt(lines, i);
@@ -1985,6 +1987,24 @@ function handOffToolProgress(taskId, callId) {
   history.append(aside);
 }
 
+function updateStreamingMarkdown(host, text) {
+  const html = formatMessageBody(text, true, { cache: false });
+  const template = document.createElement('template');
+  template.innerHTML = html + '<span class="stream-cursor" aria-hidden="true"></span>';
+  const current = host.firstElementChild;
+  const next = template.content.firstElementChild;
+  if (text.length < 8000 || !current?.classList.contains('message-markdown') ||
+      !next?.classList.contains('message-markdown') || !current.firstChild?.isEqualNode(next.firstChild)) {
+    host.replaceChildren(template.content);
+    return;
+  }
+  // Keep unchanged blocks mounted so a growing answer doesn't relayout every paragraph.
+  let i = 1;
+  while (current.childNodes[i]?.isEqualNode(next.childNodes.item(i))) i++;
+  while (current.childNodes.length > i) current.lastChild.remove();
+  while (next.childNodes[i]) current.append(next.childNodes[i]);
+}
+
 let streamMdLastRenderAt = 0;
 let streamMdTrailTimer = null;
 function updateLiveStreamSlot() {
@@ -2150,13 +2170,17 @@ function updateLiveStreamSlot() {
             clearTimeout(streamMdTrailTimer);
             streamMdTrailTimer = null;
             streamMdLastRenderAt = now;
-            existingMd.innerHTML = `${formatMessageBody(streamText, true, { cache: false })}<span class="stream-cursor" aria-hidden="true"></span>`;
+            updateStreamingMarkdown(existingMd, streamText);
           } else if (!streamMdTrailTimer) {
             streamMdTrailTimer = setTimeout(() => { streamMdTrailTimer = null; scheduleStreamFlush(); }, mdThrottleMs + 10);
           }
         }
-        const rateEl = $('.stream-live-rate', slot);
-        if (rateEl && streamText) rateEl.textContent = formatStreamVelocity();
+        // Keep the text node stable between Markdown paints, even on fast token streams.
+        const rate = $('.stream-live-rate', slot)?.firstChild;
+        if (rate && streamText) {
+          const label = formatStreamVelocity();
+          if (rate.nodeValue !== label) rate.nodeValue = label;
+        }
       }
     }
   }
