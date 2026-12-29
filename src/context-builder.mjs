@@ -607,7 +607,7 @@ export function retainFollowupsForContext(task, history = []) {
 }
 
 /** Byte-bounded observable context with dynamic model-window scaling and watermark folding. */
-export function buildContext({ task, history, files, snapshotHash, learning, memories = [], unifiedContext = null, transparency = null, provider = null, byteLimit = resolveContextByteLimit(provider, task), totalHistoryCount = history.length, hasEnabledMcpServers = true, permissionRules = task.permissionRules, allowChatRecall = true, projectConnections = [] }) {
+export function buildContext({ task, history, files, snapshotHash, learning, memories = [], unifiedContext = null, transparency = null, provider = null, byteLimit = resolveContextByteLimit(provider, task), totalHistoryCount = history.length, hasEnabledMcpServers = true, permissionRules = task.permissionRules, allowChatRecall = true, projectConnections = [], conclaveOrchestrator = null }) {
   history = activeHistory(task, history);
   const compactedBeforeSeq = Number.isInteger(task?.workingSummary?.compactedBeforeSeq) && task.workingSummary.compactedBeforeSeq > 0
     ? task.workingSummary.compactedBeforeSeq
@@ -695,6 +695,13 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     });
   }
   projected.persona = normalizePersona(task.persona);
+  if (conclaveOrchestrator?.enabled && conclaveOrchestrator.manifest) {
+    projected.conclaveOrchestrator = {
+      enabled: true,
+      doctrine: conclaveOrchestrator.doctrine || '',
+      manifest: conclaveOrchestrator.manifest || '',
+    };
+  }
   projected.initialSnapshotHash = task.initialSnapshot?.snapshotHash;
   projected.verificationSummary = task.verification ? { status: task.verification.status, snapshotHash: task.verification.snapshotHash } : null;
   // Include periodic probe progress so the model knows which probes pass/fail mid-task.

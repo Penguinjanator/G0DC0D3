@@ -1246,6 +1246,8 @@ export class RuntimeOverseerOpsMixin {
       // Revoke the old policy before awaiting anything. Existing requests keep
       // this signal through retries; new requests capture the new policy.
       this.broker.projectConnections?.revoke();
+      this._conclavePlanUsage = null;
+      this._conclavePlanUsageAt = 0;
       this._privacyController.abort();
       this._privacyController = new AbortController();
       const reason = 'Paused because privacy restrictions changed. Resume to use the new policy.';
