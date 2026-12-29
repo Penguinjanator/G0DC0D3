@@ -540,6 +540,7 @@ export class RuntimeTurnsMixin {
               const expired = () => this._status(id, epoch, 'blocked', {code:'CONNECTION_LOST', message:'Connection unavailable. Resume to retry with the same model.'});
               if (!wait || task.policy.autoContinue === false) return expired();
               offlineAttempts++;
+              if (offlineAttempts === 1) this._emitStream(id, {type:'connection.wait',providerId:task.providerId});
               this.store.appendEvent(id, 'provider.retry', {attempt:offlineAttempts, providerId:task.providerId, code:'CONNECTION_LOST'});
               this.store.appendEvent(id, 'routing.retry_scheduled', {providerId:task.providerId, reason:'Waiting for the connection', retryAfterMs:wait});
               const signal = policySignal ? AbortSignal.any([controller.signal, policySignal]) : controller.signal;

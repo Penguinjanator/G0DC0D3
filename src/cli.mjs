@@ -608,6 +608,8 @@ async function runChat(runtime, providers, pipedInput = '') {
             process.stdout.write(cyan(`  ⌁ ${delta.name}${target ? ' ' + target : ''}\n`));
           } else if (delta.type === 'command.chunk' && delta.text) {
             process.stdout.write(dim(delta.text));
+          } else if (delta.type === 'connection.wait') {
+            process.stderr.write(yellow('  Waiting for the connection to ' + task.providerId + '. Check that the model server is running. Retrying for up to 30 minutes.\n'));
           } else if (delta.type === 'hook.blocked') {
             process.stdout.write(yellow(`  [hook blocked] ${delta.reason || delta.tool}\n`));
           }
