@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, unlinkSync, fsyncSync, linkSync, realpathSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { isHistoryEventActive } from './conversation-controls.mjs';
 import { protectLocalDataPath } from './private-storage.mjs';
 import { INTERNAL_REASONING_FIELDS } from './prompts.mjs';
@@ -16,6 +16,11 @@ const json = value => JSON.stringify(value);
 // slicing so a snippet cannot expose private reasoning or match only its text.
 const portableEventJsonSql = `json_remove(data, ${INTERNAL_REASONING_FIELDS.flatMap(key => [`'$.data.${key}'`, `'$.data.response.${key}'`]).join(', ')})`;
 const parse = row => row ? JSON.parse(row.data) : undefined;
+const SNAPSHOT_CACHE_BYTES = 256 * 1024 * 1024;
+const deepFreeze = value => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.freeze(value); for (const item of Object.values(value)) deepFreeze(item); }
+  return value;
+};
 const safeParse = row => {
   if (!row) return undefined;
   try { return JSON.parse(row.data); } catch { return undefined; }
@@ -40,9 +45,13 @@ export class Store {
       this.db = new DatabaseSync(join(this.dataDir, 'state.sqlite'));
       this._stmts = new Map();
       this._opsCache = new Map();
+      this._snapshotCache = new Map();
       this.mutationVersion = 0;
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL, event_seq INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS snapshot_contents(hash TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS snapshot_refs(task_id TEXT, hash TEXT, PRIMARY KEY(task_id,hash)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS snapshot_owners ON snapshot_refs(hash);
       CREATE TABLE IF NOT EXISTS task_snapshots(task_id TEXT PRIMARY KEY, initial_snapshot TEXT, import_manifest TEXT);
       CREATE TABLE IF NOT EXISTS workspace_turns(task_id TEXT, position INTEGER, data TEXT NOT NULL, PRIMARY KEY(task_id,position));
       CREATE TABLE IF NOT EXISTS workspace_imports(batch TEXT, kind TEXT, ref TEXT, source TEXT, info TEXT NOT NULL, PRIMARY KEY(batch,kind,ref));
@@ -259,6 +268,7 @@ export class Store {
       } catch {}
       // Nested writes and reads can cache uncommitted rows, even inside a savepoint.
       this._opsCache.clear();
+      this._snapshotCache.clear();
       throw error;
     } finally {
       this._txDepth = depth;
@@ -277,10 +287,47 @@ export class Store {
     const { initialSnapshot, importManifest, ...slim } = task;
     return { slim, initialSnapshot, importManifest };
   }
+  _releaseContents(id) {
+    const refs = this._stmt('SELECT hash FROM snapshot_refs WHERE task_id=?').all(id);
+    this._stmt('DELETE FROM snapshot_refs WHERE task_id=?').run(id);
+    const remove = this._stmt('DELETE FROM snapshot_contents WHERE hash=? AND NOT EXISTS (SELECT 1 FROM snapshot_refs WHERE hash=?)');
+    for (const {hash} of refs) remove.run(hash, hash);
+  }
+  _packSnapshot(id, snapshot) {
+    this._releaseContents(id);
+    if (!Array.isArray(snapshot?.files)) return snapshot;
+    const save = this._stmt('INSERT OR IGNORE INTO snapshot_contents VALUES(?,?)');
+    const link = this._stmt('INSERT OR IGNORE INTO snapshot_refs VALUES(?,?)');
+    const files = snapshot.files.map(file => {
+      if (typeof file?.content !== 'string' || !file.content) return file;
+      const {content, ...metadata} = file;
+      const body = json(content);
+      const hash = createHash('sha256').update(body).digest('hex');
+      save.run(hash, body);
+      link.run(id, hash);
+      return {...metadata, contentRef: hash};
+    });
+    return {...snapshot, files};
+  }
+  _unpackSnapshot(id, snapshot) {
+    if (!Array.isArray(snapshot?.files)) return snapshot;
+    const lookup = this._stmt('SELECT body FROM snapshot_refs JOIN snapshot_contents USING(hash) WHERE task_id=? AND hash=?');
+    for (const file of snapshot.files) {
+      if (!file?.contentRef) continue;
+      const row = lookup.get(id, file.contentRef);
+      if (!row || createHash('sha256').update(row.body).digest('hex') !== file.contentRef)
+        throw new Error('Starting file unavailable. Re-import before applying changes.');
+      file.content = JSON.parse(row.body);
+      delete file.contentRef;
+    }
+    return snapshot;
+  }
   _persistTaskSnapshots(taskId, initialSnapshot, importManifest) {
     if (initialSnapshot === undefined && importManifest === undefined) return;
+    this._snapshotCache.delete(taskId);
     const prev = this._stmt('SELECT initial_snapshot, import_manifest FROM task_snapshots WHERE task_id=?').get(taskId);
-    const nextInit = initialSnapshot !== undefined ? (initialSnapshot === null ? null : json(initialSnapshot)) : (prev?.initial_snapshot ?? null);
+    const packed = initialSnapshot === undefined ? undefined : this._packSnapshot(taskId, initialSnapshot);
+    const nextInit = initialSnapshot !== undefined ? (packed === null ? null : json(packed)) : (prev?.initial_snapshot ?? null);
     const nextManifest = importManifest !== undefined ? (importManifest === null ? null : json(importManifest)) : (prev?.import_manifest ?? null);
     this._stmt('INSERT INTO task_snapshots(task_id, initial_snapshot, import_manifest) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET initial_snapshot=excluded.initial_snapshot, import_manifest=excluded.import_manifest')
       .run(taskId, nextInit, nextManifest);
@@ -307,7 +354,7 @@ export class Store {
     }
     if (includeSnapshots) {
       if (task.initialSnapshot === undefined && row.initial_snapshot != null) {
-        task.initialSnapshot = this._parseSnapshot(row.initial_snapshot, 'initial_snapshot');
+        task.initialSnapshot = this._unpackSnapshot(task.id, this._parseSnapshot(row.initial_snapshot, 'initial_snapshot'));
       }
       if (task.importManifest === undefined && row.import_manifest != null) {
         task.importManifest = this._parseSnapshot(row.import_manifest, 'import_manifest');
@@ -320,12 +367,41 @@ export class Store {
     return this._hydrateTaskRow(row, { includeSnapshots: false });
   }
   _loadTaskSnapshotField(taskId, column) {
-    const row = this._stmt(`SELECT ${column} AS val FROM task_snapshots WHERE task_id=?`).get(taskId);
-    return this._parseSnapshot(row?.val, column);
+    return this._taskSnapshots(taskId)[column === 'initial_snapshot' ? 'initialSnapshot' : 'importManifest'];
+  }
+  // The starting copy holds every project file and rarely changes, but one step reads its task dozens of times.
+  // Keep the parsed copy and share it. It is frozen, so no caller can change what another one sees.
+  _taskSnapshots(id) {
+    // Sizes come from the row header, so this check does not load the files.
+    const saved = this._stmt('SELECT octet_length(initial_snapshot) AS a, octet_length(import_manifest) AS b FROM task_snapshots WHERE task_id=?').get(id);
+    const key = `${saved?.a}:${saved?.b}`;
+    let entry = this._snapshotCache.get(id);
+    if (entry?.key !== key) {
+      const row = saved && this._stmt('SELECT initial_snapshot, import_manifest FROM task_snapshots WHERE task_id=?').get(id);
+      entry = {
+        key, size: (saved?.a || 0) + (saved?.b || 0),
+        initialSnapshot: deepFreeze(this._unpackSnapshot(id, this._parseSnapshot(row?.initial_snapshot, 'initial_snapshot'))),
+        importManifest: deepFreeze(this._parseSnapshot(row?.import_manifest, 'import_manifest')),
+      };
+      for (const file of entry.initialSnapshot?.files || []) entry.size += 2 * (file.content?.length || 0);
+    }
+    this._snapshotCache.delete(id);
+    this._snapshotCache.set(id, entry);
+    let total = 0;
+    for (const value of this._snapshotCache.values()) total += value.size;
+    for (const [cached, value] of this._snapshotCache) {
+      if (cached === id || this._snapshotCache.size <= 8 && total <= SNAPSHOT_CACHE_BYTES) break;
+      this._snapshotCache.delete(cached); total -= value.size;
+    }
+    return entry;
   }
   getTask(id) {
-    const row = this._stmt('SELECT t.data, t.event_seq, s.initial_snapshot, s.import_manifest FROM tasks t LEFT JOIN task_snapshots s ON s.task_id=t.id WHERE t.id=?').get(id);
-    return this._hydrateTaskRow(row, { includeSnapshots: true });
+    const task = this._getTaskSlim(id);
+    if (!task) return undefined;
+    const saved = this._taskSnapshots(id);
+    if (task.initialSnapshot === undefined && saved.initialSnapshot !== undefined) task.initialSnapshot = saved.initialSnapshot;
+    if (task.importManifest === undefined && saved.importManifest !== undefined) task.importManifest = saved.importManifest;
+    return task;
   }
   requireTask(id) { const task = this.getTask(id); if (!task) throw Object.assign(new Error('Task not found'), { code: 'TASK_NOT_FOUND' }); return task; }
   listTasks() {
@@ -1121,6 +1197,8 @@ export class Store {
     this._stmt('DELETE FROM crews WHERE parent_id=?').run(taskId);
     this._stmt('DELETE FROM operations WHERE task_id=?').run(taskId);
     this._stmt('DELETE FROM events WHERE task_id=?').run(taskId);
+    this._snapshotCache.delete(taskId);
+    this._releaseContents(taskId);
     this._stmt('DELETE FROM task_snapshots WHERE task_id=?').run(taskId);
     this._stmt('DELETE FROM tasks WHERE id=?').run(taskId);
   }
@@ -1193,5 +1271,5 @@ export class Store {
       return run;
     });
   }
-  close() { if (!this.closed) { clearImmediate(this._chatBackfill); this._chatBackfill = null; try { this._opsCache?.clear(); this._stmts?.clear(); this.db.close(); } finally { this.closed = true; this._releaseOwnership(); } } }
+  close() { if (!this.closed) { clearImmediate(this._chatBackfill); this._chatBackfill = null; try { this._opsCache?.clear(); this._snapshotCache?.clear(); this._stmts?.clear(); this.db.close(); } finally { this.closed = true; this._releaseOwnership(); } } }
 }

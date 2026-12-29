@@ -4,6 +4,7 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 
 ## 0.5.0 (unreleased)
 
+- Large projects run much faster. The app no longer re-reads the whole starting copy dozens of times in every step.
 - Count a file saved to an approved folder outside the project, such as the Desktop, as delivered.
 - Finish what was asked. Before a job ends, the app checks for open steps, files that are missing, unchanged, empty or clearly malformed, filler text and announced work that was not done. It sends the job back with the exact gap, at most three times, and then says what is still missing.
 - Stop marking unfinished steps as done.

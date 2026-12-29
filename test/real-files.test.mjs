@@ -86,7 +86,9 @@ test('SQLite files and sidecars stay out of project copies and apply selections'
 test('large files of other kinds never push source files out of a project copy', async t => {
   const media = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`a${i}.bin`, Buffer.alloc(7 * 1024 * 1024, 0)]));
   const project = await folder(t, { ...media, 'z.js': 'x'.repeat(900 * 1024) });
-  const preview = await previewWorkspace(project);
+  const full = await previewWorkspace(project);
+  assert.equal(full.files.length, 6);
+  const preview = await previewWorkspace(project, {maxBytes:32*1024*1024});
   assert.ok(preview.files.some(file => file.path === 'z.js'));
   assert.ok(preview.totalBytes <= 32 * 1024 * 1024);
   assert.ok(preview.omitted.some(item => item.reason === 'copy size limit'));
@@ -130,4 +132,14 @@ test('a model learns that the project uses Git although commands cannot open .gi
   const sent = await requests(t, project, [['process__run', { command: 'git status' }], ['git__diff', {}]]);
   if (!/exitCode\\+":0/.test(sent[1])) assert.match(sent[1], /this project does use Git/);
   assert.match(sent[2], /\?\? new\.js/);
+});
+
+test('copy selection favors tracked source across folders without trusting the Git index for secrets', async t => {
+  const root = await folder(t, {'early/a.js':'a','early/b.js':'b','late/z.js':'z','.env':'synthetic','untracked.js':'text'});
+  const git = (...args) => promisify(execFile)('git',args,{cwd:root});
+  await git('init','-q');
+  await git('add','early','late','.env');
+  const preview = await previewWorkspace(root,{maxFiles:2});
+  assert.deepEqual(preview.files.map(f=>f.path),['early/a.js','late/z.js']);
+  assert.ok(preview.omitted.some(f=>f.path==='.env' && f.reason!=='copy size limit'));
 });

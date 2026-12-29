@@ -30,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import { sha256, stableJson } from './stable-json.mjs';
 import { deduped } from './tool-loop.mjs';
 export { sha256, stableJson } from './stable-json.mjs';
-import { promises as fs, constants } from 'node:fs';
+import { promises as fs, constants, realpathSync, lstatSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { decodeAnyText, encodeText } from './text-encoding.mjs';
 import { isPathWithin, pathsEqual } from './win-native.mjs';
@@ -451,30 +451,40 @@ export async function snapshotWorkspace(workspace, limits = {}) {
   let totalBytes = 0;
   let oversizedCount = 0;
   let truncatedFileCount = 0;
+  // Avoid thousands of thread-pool round trips on a large warm tree.
+  // Keep the same redirect and identity checks, yielding between short slices.
+  let deadline = 0;
+  let warm = false;
+  const yieldSlice = async () => {
+    await new Promise(resolve => setImmediate(() => resolve(undefined)));
+    deadline = performance.now() + 4;
+  };
   const visit = async relative => {
+    if (warm && performance.now() >= deadline) await yieldSlice();
     const directory = path.join(root, relative);
     let realDir;
-    try { realDir = await fs.realpath(directory); }
+    try { realDir = warm ? realpathSync.native(directory) : await fs.realpath(directory); }
     catch (err) {
       if (!strictSymlinks && relative && err?.code === 'ENOENT') return;
       throw err;
     }
     if (!pathsEqual(realDir, directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory was redirected.');
     let rawSnapEntries;
-    try { rawSnapEntries = await fs.readdir(directory, { withFileTypes: true }); }
+    try { rawSnapEntries = warm ? readdirSync(directory, { withFileTypes: true }) : await fs.readdir(directory, { withFileTypes: true }); }
     catch (err) {
       if (!strictSymlinks && ['EACCES', 'EPERM', 'ENOENT'].includes(err?.code)) return;
       throw err;
     }
     const entries = rawSnapEntries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
     let realDirAfter;
-    try { realDirAfter = await fs.realpath(directory); }
+    try { realDirAfter = warm ? realpathSync.native(directory) : await fs.realpath(directory); }
     catch (err) {
       if (!strictSymlinks && relative && err?.code === 'ENOENT') return;
       throw err;
     }
     if (!pathsEqual(realDirAfter, directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory changed during enumeration.');
     for (const entry of entries) {
+      if (warm && performance.now() >= deadline) await yieldSlice();
       const lowerName = entry.name.toLowerCase();
       const name = relative ? relative + '/' + entry.name : entry.name;
       // Only enter dependency trees explicitly named by a validated search path.
@@ -499,11 +509,15 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         continue;
       }
       const filename = path.join(root, name);
-      let realFile, inspected;
+      let inspected;
       try {
-        realFile = await fs.realpath(filename);
-        if (!pathsEqual(realFile, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
-        inspected = await fs.lstat(filename);
+        if (!warm && !strictSymlinks && !strictLimits && !searchPath && files.length >= 128 && SNAPSHOT_FILE_CACHE.has(filename)) {
+          warm = true;
+          await yieldSlice();
+        }
+        const real = warm ? realpathSync.native(filename) : await fs.realpath(filename);
+        if (!pathsEqual(real, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
+        inspected = warm ? lstatSync(filename) : await fs.lstat(filename);
       } catch (err) {
         if (!strictSymlinks && err?.code === 'ENOENT') continue;
         throw err;

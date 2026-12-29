@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { decodeAnyText } from './text-encoding.mjs';
 import { readBoundedFile } from './broker.mjs';
 import { getFixture } from '../fixtures/index.mjs';
-import { gitInit } from './git.mjs';
+import { gitInit, trackedProjectFiles } from './git.mjs';
 import { isPathWithin, pathsEqual } from './win-native.mjs';
 import {
   WORKSPACE_MODES,
@@ -188,7 +188,7 @@ export function detectProjectChecks(files = []) {
 const FORBIDDEN_SYSTEM_SUBTREES = ['/etc', '/private/etc', '/System', '/Library', '/usr', '/bin', '/sbin', '/dev', '/proc', '/sys', '/boot', '/var/db', '/private/var/db', '/var/root', '/private/var/root', '/var/log', '/private/var/log'];
 const FORBIDDEN_EXACT_DIRS = new Set(['/var', '/private/var']);
 
-export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
+export async function previewWorkspace(sourcePath,{includeContent=false,maxBytes=256*1024*1024,maxFiles=25000}={}) {
   if(typeof sourcePath!=='string'||!path.isAbsolute(sourcePath))throw new Error('Choose an absolute project directory');
   const resolvedInput = path.resolve(sourcePath);
   if (isProtectedDirectoryPath(resolvedInput)) {
@@ -203,7 +203,7 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
   if (isProtectedDirectoryPath(root)) {
     throw Object.assign(new Error('System directories and protected credential/metadata directories cannot be attached as a project workspace.'), { code: 'PROTECTED_DIRECTORY', boundaryCategory: 'workspace_scope' });
   }
-  const files=[],omitted=[],checkCandidates=[],others=[];let totalBytes=0,entries=0;
+  const files=[],omitted=[],checkCandidates=[],others=[],sources=[];let totalBytes=0,entries=0;
   async function verifyPath(full,expected) {
     const resolved=await fs.realpath(full);
     if(!pathsEqual(resolved,full) || !isPathWithin(resolved,root))throw new Error('Project path changed or traverses a symlink during import');
@@ -233,17 +233,17 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
       if(before.nlink!==1){omit('hard link');continue;}
       const source=safeDotFiles.has(lowerName)||sourceExtensions.has(path.extname(name).toLowerCase())||specialNames.has(name);
       // Pictures, documents, logs and the like wait, so that they never take the room source files need.
-      if(source)await take(rel,full,before,omit,1024*1024);else others.push([rel,full,before,omit,MAX_COPY_BINARY]);
+      if(source)sources.push([rel,full,before,omit,1024*1024]);else others.push([rel,full,before,omit,MAX_COPY_BINARY]);
     }
   }
   async function take(rel,full,before,omit,limit) {
       if(before.size>limit){omit(`file exceeds ${limit/1024/1024} MiB`);return;}
-      if(files.length>=2500||totalBytes+before.size>32*1024*1024){omit('copy size limit');return;}
+      if(files.length>=maxFiles||totalBytes+before.size>maxBytes){omit('copy size limit');return;}
       await verifyPath(full,before);
       const bytes=await readBoundedFile(full,limit,'READ_LIMIT',{expectedIdentity:before});
       const after=await verifyPath(full,before);
       if(before.mtimeMs!==after.mtimeMs||before.size!==after.size)throw new Error('Project file changed during import');
-      if(bytes.length>limit||totalBytes+bytes.length>32*1024*1024){omit('copy size limit');return;}
+      if(bytes.length>limit||totalBytes+bytes.length>maxBytes){omit('copy size limit');return;}
       if(bytes.subarray(0,SQLITE_HEADER.length).equals(SQLITE_HEADER)){omit('SQLite database');return;}
       const decoded=decodeAnyText(bytes);
       if(decoded&&PRIVATE_KEY.test(decoded.text)){omit('private key');return;}
@@ -255,7 +255,19 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
       files.push(file);totalBytes+=bytes.length;
   }
   await walk(root);
-  for(const item of others.sort((a,b)=>a[2].size-b[2].size))await take(...item);
+  const tracked = await trackedProjectFiles(root);
+  // Round-robin within each depth so a single directory cannot dominate the copy.
+  for (const group of [sources, others]) {
+    const counts = new Map();
+    const rank = group.map(item => {
+      const name = item[0], folder = path.posix.dirname(name);
+      const round = counts.get(folder) || 0;
+      counts.set(folder, round + 1);
+      return { item, depth: name.split('/').length, tracked: Number(tracked.has(name)), round };
+    });
+    rank.sort((a,b) => b.tracked - a.tracked || a.depth - b.depth || a.round - b.round || a.item[2].size - b.item[2].size);
+    for (const {item} of rank) await take(...item);
+  }
   files.sort((a,b)=>a.path<b.path?-1:1);
   await verifyPath(root,stat);
   const gitUndoCopy = await detectGitUndoInfo(root, 'copy');
@@ -274,7 +286,7 @@ export async function previewWorkspace(sourcePath,{includeContent=false}={}) {
       live_rw:gitUndoLiveRw.undoBehavior,
     },
     files,omitted,totalBytes,snapshotHash,suggestedChecks,
-    copyPolicy:'Project files & safe config dotfiles (.gitignore, .github, .env.example, lint/format configs); up to 2,500 files / 32 MiB, source files first / 1 MiB per source file, 8 MiB for others; secrets, databases, .git, dependencies, and linked paths excluded'
+    copyPolicy:'Project files & safe config dotfiles (.gitignore, .github, .env.example, lint/format configs); up to 25,000 files / 256 MiB, source files first / 1 MiB per source file, 8 MiB for others; secrets, databases, .git, dependencies, and linked paths excluded'
   };
 }
 

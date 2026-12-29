@@ -118,6 +118,13 @@ async function hasHead(workspace) {
   } catch { return false; }
 }
 
+// Ranking hint only. Never use Git output as authority to open a path.
+export async function trackedProjectFiles(root) {
+  if (!await hasGit(root)) return new Set();
+  try { return new Set((await run(['ls-files','-z','--cached'], { cwd: root })).split('\0')); }
+  catch { return new Set(); }
+}
+
 export async function gitInit(workspace) {
   await run(['init', '-b', 'main'], { cwd: workspace });
   await run(['add', '-A'], { cwd: workspace });

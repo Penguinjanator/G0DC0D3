@@ -743,8 +743,11 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
       copiedFileCount: imported.files?.length || 0,
       copiedBytes: imported.totalBytes,
       omittedCount: imported.omitted?.length || 0,
-      omittedExamples: (imported.omitted || []).slice(0, 12).map(({ path, reason }) => ({ path: String(path).slice(0, 400), reason: String(reason).slice(0, 200) })),
-      omittedListTruncated: (imported.omitted?.length || 0) > 12,
+      omittedByFolder: Object.entries((imported.omitted || []).reduce((counts, item) => {
+        const folder = item.path.includes('/') ? item.path.split('/')[0].slice(0,80) + '/' : './';
+        counts[folder] = (counts[folder] || 0) + 1;
+        return counts;
+      }, Object.create(null))).sort((a,b) => b[1]-a[1]).slice(0,20),
       note: 'Excluded original files are unknown and unavailable through the copied-workspace tools. The owner can inspect the full import manifest saved on the task.'
     };
   }

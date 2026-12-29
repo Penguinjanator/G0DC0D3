@@ -1641,7 +1641,11 @@ export class RuntimeTurnsMixin {
         else if (deniedInTurn) continue;
         else if (this.getTask(id).pendingMessages?.length) continue;
         else {
-          const after = await taskSnapshot(this.getTask(id).workspace);
+          // Read-only progress in a managed copy needs no second scan. The
+          // next turn, writes and verification still take fresh snapshots.
+          const readOnly = task.workspaceMode === 'copy' && !writes && !finalAnswer &&
+            response.calls.length > 0 && response.calls.every(call => call.name === 'repo.read');
+          const after = readOnly ? snapshot : await taskSnapshot(this.getTask(id).workspace);
           if (!this._current(id, epoch, controller.signal)) break;
           if (writes) observedWorkspace = after.snapshotHash;
           if (finalAnswer) {
