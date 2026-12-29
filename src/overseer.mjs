@@ -664,6 +664,7 @@ export async function judgeInterruptedOperation({ provider, backupProviders = []
     '- "failed": choose when the command timed out, was killed by signal, exited non-zero, errored, or did not produce clear completion evidence (for example, a test suite killed mid-run after a detached child or timeout).',
     '- "succeeded": choose ONLY when exitCode is 0 or stdout/stderr clearly prove the operation completed its intended effect cleanly without partial/corrupt side effects.',
     '- "uncertain": choose when side effects may be partial/destructive and require manual owner verification.',
+    '- When resultRecorded is false, the app stopped before it saved any result. Missing output is then NOT evidence of failure: the command may have finished. Choose "uncertain" unless repeating it would clearly be harmless.',
     'Return ONLY compact JSON:',
     '{"resolution":"failed"|"succeeded"|"uncertain","reason":"brief concrete explanation <=180 chars"}'
   ].join('\n'), customInstructions);
@@ -673,6 +674,7 @@ export async function judgeInterruptedOperation({ provider, backupProviders = []
     operation: {
       name: operation?.name || '',
       status: operation?.status || '',
+      resultRecorded: Boolean(operation?.executionResult),
       args: clipMiddle(JSON.stringify(operation?.args || {}), 600),
       exitCode: execRes.exitCode ?? null,
       signal: execRes.signal ?? null,
@@ -704,6 +706,10 @@ export async function judgeInterruptedOperation({ provider, backupProviders = []
       resolution: 'uncertain',
       reason: res.error || 'Overseer unavailable; please choose Mark failed or Mark succeeded manually.',
     };
+  }
+  // A model's opinion cannot override a saved clean exit, even on manual review.
+  if (execRes.exitCode === 0 && res.json.resolution === 'failed') {
+    return { ok: false, resolution: 'uncertain', reason: 'The command exited successfully. Check its effects before marking it failed.' };
   }
   const resolution = ['failed', 'succeeded', 'uncertain'].includes(res.json.resolution) ? res.json.resolution : 'uncertain';
   return {
