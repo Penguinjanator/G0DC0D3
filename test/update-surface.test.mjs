@@ -46,10 +46,10 @@ test('Updater shows actionable states, preserves verification and recovers from 
     await openSettings('general');
     await pollUpdateStatus();
   })()`);
-  const show = extra => evaluate(`(() => {
-    // Serve the displayed state to scheduled polls, including the startup refresh.
+  const show = extra => evaluate(`(async () => {
+    // Use the real poll sequence so an older startup response cannot repaint the previous fixture.
     window.fixture = {...readyFixture, ...${JSON.stringify(extra)}};
-    renderUpdateStatus(fixture);
+    await pollUpdateStatus();
     return document.getElementById('settings-update-result').innerText;
   })()`);
   const ready = await show({});
@@ -62,7 +62,6 @@ test('Updater shows actionable states, preserves verification and recovers from 
   assert.match(await show({ state: 'available' }), /no SHA-256 checksum/);
   assert.equal(await evaluate("document.querySelector('#settings-download-update-btn').offsetWidth"), 0);
   assert.match(await show({ localOnly: true }), /Updates paused/);
-  await evaluate('pollUpdateStatus()'); // A background refresh can run between these assertions.
   assert.equal(await evaluate("document.querySelector('#settings-check-updates').disabled"), true);
   assert.match(await show({state: 'downloading', progress: {totalBytes: 123, percent: 120}}), /100%/);
   await show({state: 'downloading'});
@@ -93,8 +92,6 @@ test('Updater shows actionable states, preserves verification and recovers from 
   assert.match(manual, /Finish installing.*Finder/);
   assert.match(manual, /Quit G0DM0D3.*Applications.*Replace/);
   await show({ manualMacInstall: false, canAutoInstall: true });
-  // Supersede any in-flight Finder status before exercising the desktop-only install.
-  await evaluate('pollUpdateStatus()');
   assert.match(await installText(), /Open the desktop app/);
   // The startup refresh must not erase the action the owner needs to take.
   await evaluate('pollUpdateStatus()');
