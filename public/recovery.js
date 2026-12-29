@@ -9,6 +9,7 @@ const RecoveryUI = (() => {
     'repo.patch': 'Editing file',
     'repo.delete': 'Deleting file',
     'repo.move': 'Moving file',
+    'repo.copy': 'Copying file',
     'repo.glob': 'Listing files',
     'repo.search': 'Searching codebase',
     'repo.symbols': 'Inspecting symbols',

@@ -7,7 +7,7 @@ const VOLATILE_OBS_KEYS = new Set([
 ]);
 
 const BOOKKEEPING_TOOLS = new Set(['task.todo']);
-const ARTIFACT_WRITE_TOOLS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'git.commit']);
+const ARTIFACT_WRITE_TOOLS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy', 'git.commit']);
 const MAX_OBSERVATION_HASHES = 160;
 
 /** Strip volatile timing/id metadata so identical observations hash identically. */

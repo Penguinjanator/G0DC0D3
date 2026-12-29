@@ -388,7 +388,7 @@ export function maskToolObservation(event) {
     const sha = typeof res?.sha256 === 'string' ? res.sha256.slice(0, 8) : '';
     const lineSpan = Number.isInteger(res?.startLine) && Number.isInteger(res?.endLine) ? `L${res.startLine}-${res.endLine}` : '';
     detail = [lineSpan, sha ? `sha:${sha}` : '', rawChars ? `${rawChars}c` : ''].filter(Boolean).join(' · ');
-  } else if (name === 'repo.move') {
+  } else if (name === 'repo.move' || name === 'repo.copy') {
     target = `${args.from || res?.from || ''} -> ${args.to || res?.to || ''}`.trim();
   } else if (name === 'repo.search') {
     target = String(args.query || '').slice(0, 80);

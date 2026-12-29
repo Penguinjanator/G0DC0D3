@@ -1535,15 +1535,21 @@ try {
         dlg.close();
         return { open: true, fits, overflowX, w: Math.round(dr.width), h: Math.round(dr.height) };
       })())` })).result);
-      await pool.closeSession(compactDlgSid).catch(() => {});
       assert.notEqual(dlg860.sidebar, false, 'Settings must be reachable in the compact sidebar');
       assert.equal(dlg860.open, true, 'Settings dialog must open at 860×680');
       assert.equal(dlg860.fits, true, `Settings dialog clipped at 860×680 (${dlg860.w}×${dlg860.h})`);
       assert.ok(dlg860.overflowX <= 4, `Settings dialog overflowed horizontally at 860×680 (${dlg860.overflowX}px)`);
       // Native 200% zoom on a 1280×800 window has a 640×400 CSS viewport.
       // A modal can fit while its navigation leaves only one line of usable content.
-      const zoomSid = 'smoke-settings-zoom';
-      await openWorkspace(zoomSid, 640, 400);
+      // Zoom the loaded window. Starting a second cold browser here can stall
+      // on Windows and does not exercise the live change in viewport size.
+      const zoomSid = compactDlgSid;
+      await pool.sessions.get(zoomSid).send('Emulation.setDeviceMetricsOverride', {
+        width: 640, height: 400, deviceScaleFactor: 1, mobile: false,
+      });
+      const zoomSize = await pool.evaluate(zoomSid, { expression:
+        'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(innerWidth + "x" + innerHeight))))' });
+      assert.equal(zoomSize.result, '640x400', 'Settings must be tested at 200% equivalent zoom');
       for (const pane of ['models', 'memory', 'privacy', 'autonomy']) {
         await pool.evaluate(zoomSid, { expression: `window.openSettings(${JSON.stringify(pane)}, { subtab: 'connections' })` });
         const layout = JSON.parse((await pool.evaluate(zoomSid, { expression: `JSON.stringify((() => {

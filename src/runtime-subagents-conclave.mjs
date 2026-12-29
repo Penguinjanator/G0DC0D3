@@ -11,6 +11,19 @@ import { createSubagentSession, driveSubagentSession, adoptSubagentWorktree, cle
 import { loadBenchmarkMatrix, matchBenchmarkEntry } from './ultra-router.mjs';
 import { estimateWorkerTelemetry } from './conclave-roster.mjs';
 import { castConclavePersonas, normalizeConclaveRunInput, runConclaveSession } from './conclave-engine.mjs';
+import {
+  DEFAULT_CONCLAVE_QUOTA_POLICY,
+  buildConclaveQuotaSnapshot,
+  harnessIdForProvider,
+  normalizeConclaveQuotaPolicy,
+  parseRateLimitCooldown,
+} from './conclave-quotas.mjs';
+import {
+  CONCLAVE_PLAYBOOKS,
+  buildConclaveHarnessManifest,
+  buildConclaveOrchestratorDoctrine,
+  summarizeConclaveConvergence,
+} from './conclave-orchestrator.mjs';
 import { active, fault, withFollowups } from './runtime-helpers.mjs';
 
 export class RuntimeSubagentsConclaveMixin {
@@ -370,6 +383,11 @@ export class RuntimeSubagentsConclaveMixin {
         role,
         prompt: call.args?.prompt || '',
         modelHint: call.args?.model,
+        harnessHint: call.args?.harness || null,
+        dialect: call.args?.dialect || 'auto',
+        files: call.args?.files || [],
+        constraints: call.args?.constraints || [],
+        deliverable: call.args?.deliverable || '',
         mode,
         workerId,
       });
@@ -417,11 +435,20 @@ export class RuntimeSubagentsConclaveMixin {
     if (!activeMap) { activeMap = new Map(); this.activeSubagents.set(id, activeMap); }
     const initialState = {
       workerId, callId: call.id, kind: 'subagent', role: session.role, mode, prompt: promptPreview,
-      status: 'thinking', providerId: session.providerId, modelLabel: session.modelLabel, tool: '', target: '',
+      status: 'thinking', providerId: session.providerId, modelLabel: session.modelLabel,
+      ...(session.harnessId ? { harnessId: session.harnessId } : {}),
+      ...(session.dialect ? { dialect: session.dialect } : {}),
+      ...(session.quotaRouting ? { quotaRouting: session.quotaRouting } : {}),
+      tool: '', target: '',
       files: [], tools: [], streamTail: '', calls: 0, startedAt, durationMs: 0, background,
     };
     activeMap.set(workerId, initialState);
-    this.store.appendEvent(id, 'subagent.started', { workerId, callId: call.id, role: session.role, mode, background, prompt: promptPreview, startedAt });
+    this.store.appendEvent(id, 'subagent.started', {
+      workerId, callId: call.id, role: session.role, mode, background, prompt: promptPreview, startedAt,
+      ...(session.harnessId ? { harnessId: session.harnessId } : {}),
+      ...(session.dialect ? { dialect: session.dialect } : {}),
+      ...(session.quotaRouting ? { quotaRouting: session.quotaRouting } : {}),
+    });
     this._emitStream(id, { type: 'subagent.started', worker: initialState });
 
     const runDriver = (driveSignal) => {
@@ -956,6 +983,9 @@ export class RuntimeSubagentsConclaveMixin {
           round: d.round || 1, roundLabel: d.roundLabel || '',
           prompt: d.prompt || '',
           status: 'thinking', providerId: null, modelLabel: null,
+          ...(d.harnessId ? { harnessId: d.harnessId } : {}),
+          ...(d.dialect ? { dialect: d.dialect } : {}),
+          ...(d.quotaRouting ? { quotaRouting: d.quotaRouting } : {}),
           tool: '', target: '', files: [], tools: [], streamTail: '',
           summary: '', calls: 0, startedAt: d.startedAt || ev.time, endedAt: null, durationMs: 0
         });
@@ -979,6 +1009,9 @@ export class RuntimeSubagentsConclaveMixin {
           status: d.ok ? 'completed' : 'failed',
           providerId: d.providerId || prev.providerId,
           modelLabel: d.modelLabel || providerLabel(d.providerId) || prev.modelLabel,
+          ...((d.harnessId || prev.harnessId) ? { harnessId: d.harnessId || prev.harnessId } : {}),
+          ...((d.dialect || prev.dialect) ? { dialect: d.dialect || prev.dialect } : {}),
+          ...((d.quotaRouting || prev.quotaRouting) ? { quotaRouting: d.quotaRouting || prev.quotaRouting } : {}),
           files: Array.isArray(d.files) ? d.files : (prev.files || []),
           tools: Array.isArray(d.tools) ? d.tools : (prev.tools || []),
           calls: d.calls || prev.calls || 1,
@@ -1552,6 +1585,8 @@ export class RuntimeSubagentsConclaveMixin {
       failovers: failovers.slice(-8),
       fileConflicts,
       pendingApproval: task.pendingApproval || null,
+      convergence: summarizeConclaveConvergence(workers),
+      quotas: this.getConclaveQuotasSync(),
       stats: {
         totalWorkers: mode === 'arena'
           ? (arenaContenders.length + (arena?.judge ? 1 : 0))
@@ -1565,6 +1600,77 @@ export class RuntimeSubagentsConclaveMixin {
         totalTokens,
         totalCostUsd: Number(totalCostUsd.toFixed(5))
       }
+    };
+  }
+  getConclaveQuotaPolicy() {
+    const raw = this.store?.getLocalState?.('conclaveQuotaPolicy', DEFAULT_CONCLAVE_QUOTA_POLICY);
+    return normalizeConclaveQuotaPolicy(raw || DEFAULT_CONCLAVE_QUOTA_POLICY);
+  }
+  updateConclaveQuotaPolicy(patch = {}) {
+    const current = this.getConclaveQuotaPolicy();
+    const merged = normalizeConclaveQuotaPolicy({
+      ...current,
+      ...(patch && typeof patch === 'object' ? patch : {}),
+      harnessFloors: {
+        ...(current.harnessFloors || {}),
+        ...(patch?.harnessFloors && typeof patch.harnessFloors === 'object' ? patch.harnessFloors : {}),
+      },
+    });
+    this.store?.setLocalState?.('conclaveQuotaPolicy', merged);
+    return merged;
+  }
+  recordConclavePlanUsage(usage = {}) {
+    if (!usage || typeof usage !== 'object') return;
+    this._conclavePlanUsage = { ...(this._conclavePlanUsage || {}), ...usage };
+    this._conclavePlanUsageAt = Date.now();
+  }
+  recordHarnessCooldown(providerOrId, errorOrMessage) {
+    const cooldown = parseRateLimitCooldown(errorOrMessage);
+    if (!cooldown) return null;
+    const provider = typeof providerOrId === 'string'
+      ? (this.providers?.get?.(providerOrId) || { id: providerOrId })
+      : providerOrId;
+    const hid = harnessIdForProvider(provider);
+    if (!hid) return null;
+    if (!this._harnessCooldowns) this._harnessCooldowns = new Map();
+    this._harnessCooldowns.set(hid, cooldown);
+    return { harnessId: hid, ...cooldown };
+  }
+  getConclaveQuotasSync() {
+    const policy = this.getConclaveQuotaPolicy();
+    const providers = typeof this._privacyFilteredProviders === 'function'
+      ? [...this._privacyFilteredProviders().values()]
+      : [...(this.providers?.values?.() || [])];
+    // Expire cached native plan usage after 15 minutes or privacy tightening
+    const ttlFresh = Boolean(this._conclavePlanUsageAt && (Date.now() - this._conclavePlanUsageAt) < 900_000);
+    const usageByKind = ttlFresh ? (this._conclavePlanUsage || {}) : {};
+    return {
+      ...buildConclaveQuotaSnapshot({
+        providers,
+        usageByKind,
+        cooldowns: this._harnessCooldowns || new Map(),
+        policy,
+        refreshedAt: ttlFresh ? this._conclavePlanUsageAt : null,
+      }),
+      playbooks: CONCLAVE_PLAYBOOKS,
+    };
+  }
+  async getConclaveQuotas({ refresh = false } = {}) {
+    if (refresh && typeof this.nativeSessions?.planUsage === 'function') {
+      const usage = await this.nativeSessions.planUsage().catch(() => ({}));
+      this.recordConclavePlanUsage(usage);
+    }
+    return this.getConclaveQuotasSync();
+  }
+  getConclaveOrchestratorContext() {
+    const snapshot = this.getConclaveQuotasSync();
+    const manifest = buildConclaveHarnessManifest(snapshot);
+    if (!manifest) return { enabled: false, doctrine: '', manifest: '', snapshot };
+    return {
+      enabled: true,
+      doctrine: buildConclaveOrchestratorDoctrine(),
+      manifest,
+      snapshot,
     };
   }
 }

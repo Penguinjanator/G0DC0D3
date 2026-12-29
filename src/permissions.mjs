@@ -102,6 +102,7 @@ export const TOOL_RISK_CLASS = Object.freeze({
   'repo.write': 'workspace_mutation',
   'repo.patch': 'workspace_mutation',
   'repo.move': 'workspace_mutation',
+  'repo.copy': 'workspace_mutation',
   'repo.delete': 'workspace_mutation',
   'git.commit': 'workspace_mutation',
   'artifact.render': 'workspace_mutation',
@@ -374,7 +375,7 @@ export function assessToolRisk(toolName, args = {}) {
   if (toolName === 'repo.delete') return { level: 'high', tags: ['delete'] };
   if (toolName === 'git.commit') return { level: 'medium', tags: ['git'] };
   if (['browser.open', 'browser.act', 'browser.eval'].includes(toolName)) return { level: 'medium', tags: ['browser'] };
-  if (['repo.write', 'repo.patch', 'repo.move'].includes(toolName)) return { level: 'low', tags: ['edit'] };
+  if (['repo.write', 'repo.patch', 'repo.move', 'repo.copy'].includes(toolName)) return { level: 'low', tags: ['edit'] };
   return { level: 'low', tags: ['read'] };
 }
 
@@ -438,7 +439,7 @@ export function toolTarget(toolName, args = {}) {
   if (!args || typeof args !== 'object') return '';
   if (toolName === 'process.run' || toolName === 'process.start') return String(args.command || '');
   if (toolName === 'mcp.call') return `${args.server || ''}:${args.tool || ''}`;
-  if (toolName === 'repo.move') return String(args.from || args.to || '');
+  if (toolName === 'repo.move' || toolName === 'repo.copy') return String(args.from || args.to || '');
   if (toolName.startsWith('repo.')) {
     if (typeof args.path === 'string') return args.path;
     if (typeof args.from === 'string') return args.from;
@@ -721,7 +722,7 @@ function matchPermission(rules, toolName, args) {
     if (!globMatch(rule.tool, toolName)) continue;
     if (rule.argsHash !== undefined && rule.argsHash !== sha256(stableJson(args || {}))) continue;
     if (rule.pattern !== undefined && rule.pattern !== '') {
-      const targets = toolName === 'repo.move' ? [String(args.from || ''), String(args.to || '')] : [target];
+      const targets = (toolName === 'repo.move' || toolName === 'repo.copy') ? [String(args.from || ''), String(args.to || '')] : [target];
       const isShellTool = toolName === 'process.run' || toolName === 'process.start';
       const isWildcardShellAllow = isShellTool && rule.action === 'allow' && /[*?]/.test(rule.pattern);
       const caseInsensitive = isShellTool && rule.action === 'deny';
