@@ -772,6 +772,16 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     shellTool.parameters = { ...shellTool.parameters, properties };
   }
   const effectiveTransparency = !task.fixtureId ? transparency : null;
+  // On small windows avoid paying for a second copy of the action schema.
+  // Individual actions remain available, including explicit uploads.
+  if (byteLimit < 40 * 1024) {
+    const act = rawAdvertisedTools.find(t => t.name === 'browser.act');
+    if (act) {
+      const { steps, action, ...rest } = act.parameters.properties;
+      act.parameters = { ...act.parameters, properties: { ...rest, action: { ...action, enum: action.enum.filter(a => a !== 'batch') } } };
+      act.description = 'Interact with one browser target by ref, selector, role and name, or coordinates.';
+    }
+  }
   const advertisedTools = applyToolOverrides(rawAdvertisedTools, effectiveTransparency);
   // Prioritize @path/to/file references from objective & owner follow-ups so they
   // are never dropped in favor of opportunistic files on large repos.
