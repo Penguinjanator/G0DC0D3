@@ -697,7 +697,7 @@ export function redactCredentialOutput(text, credentials, { truncated = false } 
 let cachedPsBinary;
 // All processes inherit the OS sandbox. A separate process group is killed even
 // after the shell exits, so ordinary background children cannot outlive a call.
-/** @param {string} executable @param {string[]} args @param {{cwd?: string, env?: Record<string, string>, timeoutMs?: number, signal?: AbortSignal, input?: string, maxOutputBytes?: number, onOutput?: Function, sampleDescendants?: boolean, cancelOnStdinEof?: boolean, redactSecrets?: string[]}} [options] */
+/** @param {string} executable @param {string[]} args @param {{terminal?: {input?: (line:string|null)=>void}, cwd?: string, env?: Record<string, string>, timeoutMs?: number, signal?: AbortSignal, input?: string, maxOutputBytes?: number, onOutput?: Function, sampleDescendants?: boolean, cancelOnStdinEof?: boolean, redactSecrets?: string[]}} [options] */
 async function spawnBounded(executable, args, { terminal = null, cwd, env, timeoutMs, signal, input, maxOutputBytes = RUNNER_LIMITS.maxOutputBytes, onOutput, sampleDescendants = true, cancelOnStdinEof = false, redactSecrets = [] } = {}) {
   if (cachedPsBinary === undefined) cachedPsBinary = process.platform === 'win32' ? null : await resolvePsBinary();
   const psBin = sampleDescendants ? cachedPsBinary : null;
