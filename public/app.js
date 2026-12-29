@@ -1769,7 +1769,7 @@ function renderApprovalBanner(task, loading = false) {
   const isCommandGrant = approval.kind === 'command_grant';
   const isConnection = approval.kind === 'project_connection';
   const isSessionGrant = isFolderGrant || isCommandGrant || isConnection;
-  setText('#approval-title', isConnection ? 'Use a saved API connection?' : isFolderGrant ? 'Folder access requested' : isCommandGrant ? 'Command execution requested' : 'Approval required');
+  setText('#approval-title', approval.transfer ? (approval.tool === 'repo.move' ? 'Move this file?' : 'Copy this file?') : isConnection ? 'Use a saved API connection?' : isFolderGrant ? 'Folder access requested' : isCommandGrant ? 'Command execution requested' : 'Approval required');
   setText('#approval-tool', approval.tool || 'tool');
   const riskLevel = approval.risk?.level || '';
   banner.dataset.risk = riskLevel || 'low';

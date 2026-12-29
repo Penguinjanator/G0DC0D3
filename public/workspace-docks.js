@@ -2467,7 +2467,7 @@ function manageStream(task) {
             window.G0DVisualizer?.scheduleTelemetryPush(task.id);
             const phaseEl = $('.activity-phase-text') || $('.activity-label');
             if (phaseEl) phaseEl.textContent = 'Thinking';
-            if (delta.ok && ['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'git.commit', 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'workflow.run'].includes(delta.name)) {
+            if (delta.ok && ['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy', 'git.commit', 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'workflow.run'].includes(delta.name)) {
               setTimeout(refresh, 350);
             }
           } else if (delta.type === 'permission.screening') {

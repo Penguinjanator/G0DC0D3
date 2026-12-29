@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 const denied = new Set(['.git', '.g0dc0d3', '.claude', '.opencode', 'node_modules']);
-const MAX_BYTES = 8 * 1024 * 1024; // Same limit as MAX_EDITABLE_FILE_BYTES in broker.mjs.
+const MAX_BYTES = 16 * 1024 * 1024; // Same limit as MAX_EDITABLE_FILE_BYTES in broker.mjs.
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
 async function target(root, relative) {
   if (typeof relative !== 'string' || !relative || /[\\\0]/.test(relative) || path.isAbsolute(relative)) fail('PATH_DENIED', 'Invalid relative file path.');
@@ -28,7 +28,7 @@ async function verifyHash(filename, expected) {
     try {
       const st = await handle.stat();
       if (!st.isFile()) fail('PREIMAGE_MISMATCH', 'File changed since preparation.');
-      if (st.size > MAX_BYTES) fail('WRITE_LIMIT', 'Files over 8 MiB cannot be edited. Use a command instead.');
+      if (st.size > MAX_BYTES) fail('WRITE_LIMIT', 'Files over 16 MiB cannot be edited. Use a command instead.');
       hash = createHash('sha256').update(await handle.readFile()).digest('hex');
     } finally { await handle.close(); }
   }
@@ -45,7 +45,7 @@ try {
     chunks.push(chunk);
   }
   const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (!['write', 'delete', 'move'].includes(input.op)) fail('INVALID_TOOL', 'Unsupported file effect.');
+  if (!['write', 'create', 'delete', 'move'].includes(input.op)) fail('INVALID_TOOL', 'Unsupported file effect.');
   let root;
   try {
     root = await fs.realpath(input.root);
@@ -66,7 +66,7 @@ try {
   if (!samePath(root, input.root) || !samePath(root, process.cwd())) fail('WORKSPACE_CHANGED', 'File root changed.');
   const filename = await target(root, input.path);
   await verifyHash(filename, input.expectedHash);
-  if (input.op === 'write') {
+  if (input.op === 'write' || input.op === 'create') {
     await fs.mkdir(path.dirname(filename), { recursive: true });
     temporary = path.join(path.dirname(filename), `.g0d-write-${randomUUID()}`);
     const mode = Number.isInteger(input.mode) ? input.mode & 0o777 : 0o644;
@@ -80,9 +80,30 @@ try {
     await target(root, input.path);
     await verifyHash(filename, input.expectedHash);
     attempted = true;
-    await fs.rename(temporary, filename);
-    temporary = null;
+    if (input.op === 'create') {
+      // Publish the synced bytes exclusively. rename() could replace a file that
+      // appeared after verification. Both paths are inside this one sandbox.
+      try { await fs.link(temporary, filename); }
+      catch (cause) {
+        if (cause.code === 'EEXIST') {
+          attempted = false;
+          fail('PATH_EXISTS', 'Destination file already exists.');
+        }
+        if (['ENOTSUP', 'EPERM', 'EACCES', 'ENOSYS'].includes(cause.code)) {
+          attempted = false;
+          fail('TRANSFER_UNSUPPORTED', 'Cannot safely create this copy on the destination filesystem. The original was kept.');
+        }
+        throw cause;
+      }
+    } else {
+      await fs.rename(temporary, filename);
+      temporary = null;
+    }
   } else if (input.op === 'delete') {
+    if (input.identity) {
+      const st = await fs.lstat(filename);
+      if (st.dev !== input.identity.dev || st.ino !== input.identity.ino) fail('PREIMAGE_MISMATCH', 'The original was replaced. Check both files.');
+    }
     attempted = true;
     await fs.unlink(filename);
   } else {

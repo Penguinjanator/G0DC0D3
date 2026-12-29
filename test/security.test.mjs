@@ -123,8 +123,8 @@ test('every registered tool returns valid evidence on a disposable Git project',
     const memory = new MemoryStore(store, store.dataDir);
     const broker = new Broker({ store, evaluator: evaluateTask, memory });
     const covered = new Set();
-    async function call(name, args = {}) {
-      const result = await broker.execute(task.id, { name, args, id: randomUUID() }, { epoch: task.epoch });
+    async function call(name, args = {}, options = {}) {
+      const result = await broker.execute(task.id, { name, args, id: randomUUID() }, { epoch: task.epoch, ...options });
       validateTool(name, result, { result: true });
       covered.add(name);
       return result;
@@ -138,6 +138,10 @@ test('every registered tool returns valid evidence on a disposable Git project',
     assert.deepEqual((await call('repo.glob', { pattern: '*.txt' })).files.map(x => x.path).sort(), ['label.txt', 'note.txt']);
     assert.equal((await call('repo.symbols', {})).ok, true);
     const note = await call('repo.read', { path: 'note.txt' });
+    const duplicate = await call('repo.copy', { from: 'note.txt', to: 'copy.txt', expectedHash: note.sha256 },
+      { transfer: true, authorize: current => current.id === task.id });
+    assert.equal(duplicate.sha256, note.sha256);
+    assert.equal((await call('repo.delete', { path: 'copy.txt', expectedHash: note.sha256 })).ok, true);
     assert.equal((await call('repo.move', { from: 'note.txt', to: 'review.txt', expectedHash: note.sha256 })).ok, true);
     assert.equal((await call('repo.delete', { path: 'review.txt', expectedHash: note.sha256 })).ok, true);
 

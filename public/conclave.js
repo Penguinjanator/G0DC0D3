@@ -2128,7 +2128,8 @@
         const allow = apprStrip.querySelector('.conclave-approval-btns button:first-child');
         allow.dataset.conclaveApprove = connection ? 'allow_connection' : 'once';
         allow.textContent = connection ? 'Allow for this chat' : 'Allow once';
-        setT('conclave-approval-reason', connection ? appr.reason : appr.target || appr.reason || 'Confirmation required');
+        setT('conclave-approval-reason', appr.transfer ? appr.target + ' · ' + appr.reason
+          : connection ? appr.reason : appr.target || appr.reason || 'Confirmation required');
       }
     }
 

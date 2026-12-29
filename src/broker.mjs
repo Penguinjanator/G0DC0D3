@@ -50,7 +50,8 @@ const activeStates = new Set(['running', 'recovering', 'verifying']);
 export const READ_ONLY_TOOLS = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'git.diff', 'git.log', 'tools.discover', 'task.history', 'memory.search', 'memory.recall_chats', 'web.fetch', 'web.search', 'browser.snapshot', 'browser.screenshot', 'process.logs', 'mcp.list']);
 export const PLAN_MODE_TOOLS = new Set([...READ_ONLY_TOOLS, 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'ui.open', 'artifact.render', 'ui.ask', 'workflow.run', 'autopilot.stop', 'agent.spawn', 'agent.message', 'agent.wait', 'browser.open', 'browser.close']);
 const challengerTools = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'task.history']);
-const mutatingFileOps = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
+const transferIdentity = (...scopes) => sha256(stableJson(scopes.map(s => [s.root, s.relPath, s.grant?.id ?? null])));
+const mutatingFileOps = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy']);
 const execTools = new Set(['process.run', 'process.start', 'process.logs', 'process.stop']);
 const daemonTools = new Set(['process.start', 'process.logs', 'process.stop']);
 export const conversationWithoutChecks = task => task?.workspaceKind === 'conversation' && !task.fixtureId && !task.sourcePath && !task.checks?.length;
@@ -774,7 +775,7 @@ export function applyPatchText(text, args = {}) {
 /**
  * @typedef {{epoch?: number, signal?: AbortSignal, expectedHash?: string, readOnly?: boolean,
  *   onOutput?: Function, outbound?: import('./web-fetch.mjs').WebOptions & { getPrivacy?: Function },
- *   authorize?: (task: object) => boolean, reviewedTarget?: object }} ExecutionOptions
+ *   transfer?: boolean, authorize?: (task: object) => boolean, reviewedTarget?: object }} ExecutionOptions
  */
 export class Broker {
   /** @type {ReturnType<typeof import('./project-connections.mjs').createProjectConnections>} */
@@ -1266,7 +1267,7 @@ export class Broker {
     }
     return entries.map(entry => entry.aliasOf ? entry.aliasOf.entry.result : entry.result);
   }
-  async _execute(taskId, call, /** @type {ExecutionOptions} */ { epoch, signal, expectedHash, onOutput, outbound, authorize, reviewedTarget, readOnly = false } = {}) {
+  async _execute(taskId, call, /** @type {ExecutionOptions} */ { epoch, signal, expectedHash, onOutput, outbound, transfer = false, authorize, reviewedTarget, readOnly = false } = {}) {
     const task = this.assertCurrent(taskId, epoch, signal);
     if (!call || typeof call.id !== 'string' || !call.id || call.id.length > 240 || !TOOLS.some(tool => tool.name === call.name) || !call.args || typeof call.args !== 'object' || Array.isArray(call.args)) throw error('INVALID_TOOL', 'Invalid tool call identity, name, or arguments.');
     if (authorize && !authorize(task)) throw error('PERMISSION_DENIED', 'Access changed before dispatch.');
@@ -1376,19 +1377,24 @@ export class Broker {
         operation.effectObserved = true;
         if (this.faultInjector) await this.faultInjector('after_effect', { taskId, operation });
         result = { ok: true, path: call.args.path, deleted: true, sha256: preHash };
-      } else if (call.name === 'repo.move') {
+      } else if (call.name === 'repo.move' || call.name === 'repo.copy') {
+        const moving = call.name === 'repo.move';
         const cleanFrom = String(call.args.from || '').replace(/^(?:\.\/)+/, '');
         const cleanTo = String(call.args.to || '').replace(/^(?:\.\/)+/, '');
         if (cleanFrom === cleanTo) throw error('INVALID_TOOL', 'Source and destination paths must differ.');
-        const fromScope = await resolveTaskTargetRoot(task, call.args.from, { writing: true, dataDir: this.store?.dataDir });
+        const fromScope = await resolveTaskTargetRoot(task, call.args.from, { writing: moving, dataDir: this.store?.dataDir });
         const toScope = await resolveTaskTargetRoot(task, call.args.to, { writing: true, dataDir: this.store?.dataDir });
-        if (fromScope.root !== toScope.root) {
-          throw Object.assign(new Error('Cannot move files across different workspace roots.'), { code: 'CROSS_ROOT_MOVE_DENIED', boundaryCategory: 'workspace_scope' });
-        }
-        const src = await scopedPath(fromScope.root, fromScope.relPath, { writing: true, withStat: true });
+        const copying = !moving || fromScope.root !== toScope.root;
+        const assertTransfer = () => {
+          const current = this.assertCurrent(taskId, epoch, signal);
+          if (copying && (!transfer || !authorize?.(current))) throw error('PERMISSION_DENIED', 'File access changed. Review the transfer again.');
+        };
+        assertTransfer();
+        if (copying) operation.transfer = transferIdentity(fromScope, toScope);
+        const src = await scopedPath(fromScope.root, fromScope.relPath, { writing: moving, withStat: true });
         const dst = await scopedPath(toScope.root, toScope.relPath, { writing: true, withStat: true });
         const isCaseOnlyRename = Boolean(
-          dst.stat && src.stat
+          !copying && dst.stat && src.stat
           && dst.stat.dev === src.stat.dev
           && dst.stat.ino === src.stat.ino
           && cleanFrom.toLowerCase() === cleanTo.toLowerCase()
@@ -1405,9 +1411,13 @@ export class Broker {
         this.store.putOperation(operation);
         this.assertCurrent(taskId, epoch, signal);
         const latestTask = this.store.requireTask(taskId);
-        const recheckFrom = await resolveTaskTargetRoot(latestTask, call.args.from, { writing: true, dataDir: this.store?.dataDir });
+        const recheckFrom = await resolveTaskTargetRoot(latestTask, call.args.from, { writing: moving, dataDir: this.store?.dataDir });
         const recheckTo = await resolveTaskTargetRoot(latestTask, call.args.to, { writing: true, dataDir: this.store?.dataDir });
-        const srcBefore = await scopedPath(recheckFrom.root, recheckFrom.relPath, { writing: true, withStat: true });
+        if (fromScope.root !== recheckFrom.root || toScope.root !== recheckTo.root ||
+            (copying && operation.transfer !== transferIdentity(recheckFrom, recheckTo))) {
+          throw error('WORKSPACE_CHANGED', 'A folder changed during preparation.');
+        }
+        const srcBefore = await scopedPath(recheckFrom.root, recheckFrom.relPath, { writing: moving, withStat: true });
         const dstBefore = await scopedPath(recheckTo.root, recheckTo.relPath, { writing: true, withStat: true });
         const sameInodeBefore = Boolean(
           isCaseOnlyRename
@@ -1417,12 +1427,35 @@ export class Broker {
         );
         if (dstBefore.stat && !sameInodeBefore) throw error('PATH_EXISTS', 'Destination file appeared during move preparation.');
         const srcData = await readBoundedFile(srcBefore.target, MAX_EDITABLE_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: srcBefore.stat });
-        if (sha256(srcData) !== preHash) throw error('PREIMAGE_MISMATCH', 'Source file changed during move preparation.');
-        this.assertCurrent(taskId, epoch, signal);
+        if (src.stat?.dev !== srcBefore.stat?.dev || src.stat?.ino !== srcBefore.stat?.ino || sha256(srcData) !== preHash) throw error('PREIMAGE_MISMATCH', 'Source file changed during move preparation.');
+        assertTransfer();
         if (this.store.requireTask(taskId).verification) this.store.updateTask(taskId, current => { current.verification = null; return current; });
         operation.status = 'dispatching';
         this.store.putOperation(operation);
-        await applyFileEffect(recheckFrom, { op: 'move', to: recheckTo.relPath, expectedHash: preHash }, { signal });
+        if (!copying) {
+          await applyFileEffect(recheckFrom, { op: 'move', to: recheckTo.relPath, expectedHash: preHash }, { signal });
+        } else {
+          // Two one-root workers. Never give a worker both folders, or delete on recovery.
+          await applyFileEffect(recheckTo, { op: 'create', data: srcData.toString('base64'),
+            mode: srcBefore.stat.mode & 0o777, expectedHash: null }, { signal });
+          operation.effectObserved = true;
+          this.store.putOperation(operation);
+          if (this.faultInjector) await this.faultInjector('after_copy', { taskId, operation });
+          assertTransfer();
+          const current = this.store.requireTask(taskId);
+          const source = await resolveTaskTargetRoot(current, call.args.from, { writing: moving, dataDir: this.store.dataDir });
+          const destination = await resolveTaskTargetRoot(current, call.args.to, { writing: true, dataDir: this.store.dataDir });
+          if (transferIdentity(source, destination) !== operation.transfer) throw error('WORKSPACE_CHANGED', 'Folder access changed. Check both files.');
+          const saved = await scopedPath(destination.root, destination.relPath, { writing: true, withStat: true });
+          const bytes = await readBoundedFile(saved.target, MAX_EDITABLE_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: saved.stat });
+          if (sha256(bytes) !== preHash) throw error('PREIMAGE_MISMATCH', 'Could not verify the copy. The original was kept.');
+          assertTransfer();
+          if (moving) {
+            // The source worker checks both identity and bytes immediately before removal.
+            await applyFileEffect(source, { op: 'delete', expectedHash: preHash,
+              identity: { dev: srcBefore.stat.dev, ino: srcBefore.stat.ino } }, { signal });
+          }
+        }
         operation.effectObserved = true;
         if (this.faultInjector) await this.faultInjector('after_effect', { taskId, operation });
         result = { ok: true, from: call.args.from, to: call.args.to, sha256: preHash, bytes: previous.length };
@@ -1865,7 +1898,7 @@ export class Broker {
       this.store.putOperation(operation, 'tool.completed', { operationId: id, name: operation.name, result });
       return result;
     } catch (cause) {
-      const preDispatchFailure = ['EXECUTION_DENIED', 'ISOLATION_UNAVAILABLE', 'INVALID_EXECUTION', 'INVALID_TOOL', 'PATH_DENIED', 'PATH_IS_FOLDER', 'ENOENT', 'ENOTDIR', 'SYMLINK_DENIED', 'GH_BINARY_UNAVAILABLE', 'GH_ARGUMENTS_UNSUPPORTED', 'WORKSPACE_CHANGED', 'WORKSPACE_READ_ONLY', 'WORKSPACE_IDENTITY_CHANGED', 'EXTRA_DIR_REVOKED', 'EXTRA_DIR_UNAVAILABLE', 'PROTECTED_DIRECTORY', 'CROSS_ROOT_MOVE_DENIED', 'EXECUTION_CANCELLED', 'MCP_NOT_FOUND', 'MCP_INVALID_COMMAND', 'LOCAL_ONLY_BLOCKED', 'MCP_SPAWN_ERROR', 'MCP_INIT_ERROR', 'MCP_WRITE_ERROR', 'MCP_TOOL_ERROR', 'MCP_SANDBOX_ERROR', 'MCP_CANCELLED'].includes(cause.code);
+      const preDispatchFailure = ['EXECUTION_DENIED', 'ISOLATION_UNAVAILABLE', 'INVALID_EXECUTION', 'INVALID_TOOL', 'PATH_DENIED', 'PATH_IS_FOLDER', 'ENOENT', 'ENOTDIR', 'SYMLINK_DENIED', 'GH_BINARY_UNAVAILABLE', 'GH_ARGUMENTS_UNSUPPORTED', 'WORKSPACE_CHANGED', 'WORKSPACE_READ_ONLY', 'WORKSPACE_IDENTITY_CHANGED', 'EXTRA_DIR_REVOKED', 'EXTRA_DIR_UNAVAILABLE', 'PROTECTED_DIRECTORY', 'EXECUTION_CANCELLED', 'MCP_NOT_FOUND', 'MCP_INVALID_COMMAND', 'LOCAL_ONLY_BLOCKED', 'MCP_SPAWN_ERROR', 'MCP_INIT_ERROR', 'MCP_WRITE_ERROR', 'MCP_TOOL_ERROR', 'MCP_SANDBOX_ERROR', 'MCP_CANCELLED'].includes(cause.code);
       const uncertain = operation.effectObserved || operation.status === 'dispatching' && !preDispatchFailure && !cause.noEffect || (call.name === 'process.run' || operation.customCommands) && operation.status === 'effect_recorded';
       const boundaryCategory = classifyBoundaryError(cause);
       const isToolTimeout = !signal?.aborted && (
@@ -1918,6 +1951,31 @@ export class Broker {
           operation.result = { ok: false, error: { code: 'INTERRUPTED_BEFORE_EFFECT', message: 'Expected delete did not occur; a new explicit attempt may be scheduled.' }, reconciled: true };
         } else operation.status = 'outcome_unknown';
       } catch { operation.status = 'outcome_unknown'; }
+    } else if (operation.transfer && operation.postHash) {
+      // Only observe. A crash between publication and deletion must never trigger a late delete.
+      operation.status = 'outcome_unknown';
+      operation.result = { ok: false, error: { code: 'OUTCOME_UNKNOWN', message: 'The transfer stopped. Check both files before continuing. Do not repeat it automatically.' } };
+      try {
+        const task = this.store.requireTask(operation.taskId);
+        const moving = operation.name === 'repo.move';
+        const { from, to } = operation.args;
+        const source = await resolveTaskTargetRoot(task, from, { writing: moving, dataDir: this.store.dataDir });
+        const destination = await resolveTaskTargetRoot(task, to, { writing: true, dataDir: this.store.dataDir });
+        if (transferIdentity(source, destination) !== operation.transfer) throw error('WORKSPACE_CHANGED', 'Folder changed.');
+        const digest = async (scope, writing) => {
+          const file = await scopedPath(scope.root, scope.relPath, { writing, withStat: true });
+          return file.stat ? sha256(await readBoundedFile(file.target, MAX_EDITABLE_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: file.stat })) : null;
+        };
+        const dst = await digest(destination, true);
+        const src = await digest(source, moving);
+        if (dst === operation.postHash && (!moving || src === null)) {
+          operation.status = 'succeeded';
+          operation.result = { ok: true, from, to, sha256: dst, bytes: operation.bytes, reconciled: true };
+        } else if (dst === null && src === operation.preHash && !operation.effectObserved) {
+          operation.status = 'failed';
+          operation.result = { ok: false, error: { code: 'INTERRUPTED_BEFORE_EFFECT', message: 'No copy was found. The original is unchanged.' }, reconciled: true };
+        }
+      } catch { /* Keep the operation unresolved if either grant or file cannot be checked. */ }
     } else if (operation.name === 'repo.move' && operation.preHash && operation.postHash) {
       const task = this.store.requireTask(operation.taskId);
       try {

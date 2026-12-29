@@ -5,6 +5,7 @@ export { renderWindowsTaskXml } from './win-native.mjs';
 export const READ_ONLY_SCHEDULE_RULES = Object.freeze([
   Object.freeze({ tool: 'repo.write', action: 'deny', reason: 'Read-only scheduled job: file writes denied' }),
   Object.freeze({ tool: 'repo.patch', action: 'deny', reason: 'Read-only scheduled job: file patches denied' }),
+  Object.freeze({ tool: 'repo.copy', action: 'deny', reason: 'Read-only scheduled job: file copies denied' }),
   Object.freeze({ tool: 'repo.move', action: 'deny', reason: 'Read-only scheduled job: file moves denied' }),
   Object.freeze({ tool: 'repo.delete', action: 'deny', reason: 'Read-only scheduled job: file deletions denied' }),
   Object.freeze({ tool: 'git.commit', action: 'deny', reason: 'Read-only scheduled job: git commits denied' }),

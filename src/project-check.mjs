@@ -12,7 +12,7 @@ export function suggestedProjectCheck(task, snapshot, rules, operations, epoch, 
   const request = [task.objective, ...(task.followups || []).map(f => f.message)].join('\n');
   if (/\b(?:skip|avoid|without|do not|don['’]t|never|no)\b[^.\n]{0,60}\b(?:commands?|shell|checks?|tests?|testing|run|execute)\b/i.test(request)) return null;
   const edit = operations.findLastIndex(op => op.epoch === epoch && op.status === 'succeeded' &&
-    ['repo.write', 'repo.patch', 'repo.move', 'repo.delete'].includes(op.name));
+    ['repo.write', 'repo.patch', 'repo.move', 'repo.copy', 'repo.delete'].includes(op.name));
   if (edit < 0 || operations.some(op => !['succeeded','failed'].includes(op.status))) return null;
   const check = detectProjectChecks(snapshot.files).find(c => c.name !== 'Build');
   if (!check) return null;

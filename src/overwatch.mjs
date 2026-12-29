@@ -1697,7 +1697,7 @@ export async function runTaskOverwatchScan({
   const trackTool = (toolName, args, result, ok, sourcePrefix) => {
     if (!toolName) return;
     if (toolName === 'process.run' || toolName === 'process.start') toolCounts.shellRuns += 1;
-    else if (toolName === 'repo.write' || toolName === 'repo.patch' || toolName === 'repo.move') toolCounts.fileWrites += 1;
+    else if (toolName === 'repo.write' || toolName === 'repo.patch' || toolName === 'repo.move' || toolName === 'repo.copy') toolCounts.fileWrites += 1;
     else if (toolName === 'repo.delete') toolCounts.fileDeletes += 1;
     else if (toolName === 'web.fetch' || toolName === 'web.search') toolCounts.webCalls += 1;
     else if (toolName.startsWith('browser.')) toolCounts.browserCalls += 1;
