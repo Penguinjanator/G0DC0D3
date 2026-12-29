@@ -1204,7 +1204,39 @@ function fuzzyScore(query, text) {
   return total;
 }
 
+let messageMatches = [], searchTimer, searchGeneration = 0;
+function findMessages(query) {
+  clearTimeout(searchTimer);
+  const version = ++searchGeneration;
+  messageMatches = [];
+  if (query.trim().length < 2) return;
+  searchTimer = setTimeout(async () => {
+    try {
+      const data = await api('/api/search-messages', {method:'POST',body:JSON.stringify({query})});
+      if (version !== searchGeneration || !$('#command-palette-dialog').open) return;
+      messageMatches = data.hits;
+      renderCommands();
+    } catch { /* Local title and command matches remain available. */ }
+  }, 180);
+}
+async function openSearchHit({id,seq}) {
+  await selectTask(id);
+  if (selectedId !== id) return;
+  const target = document.querySelector('[data-fork-from-seq="' + seq + '"],[data-message="history-user-' + seq + '"]');
+  if (target) {
+    autoFollowPinned = false;
+    (target.closest('article') || target).scrollIntoView({block:'center'});
+    return;
+  }
+  // Older messages may be outside the rendered window. Recheck visibility on the server.
+  const data = await api('/api/search-messages',{method:'POST',body:JSON.stringify({id,seq})});
+  if (selectedId === id && data.text) {
+    $('#message-match pre').textContent = data.text;
+    $('#message-match').showModal();
+  }
+}
 function openCommands() {
+  findMessages('');
   commandReturnFocus = document.activeElement;
   dismissDrawers();
   const input = $('#palette-input');
@@ -1332,7 +1364,14 @@ function renderCommands() {
     commandItems = [...tasks.slice(0, 6), ...actions.slice(0, 18), ...skills.slice(0, 6)].slice(0, 30);
   }
   commandIndex = Math.max(0, Math.min(commandIndex, commandItems.length - 1));
-  const kindLabelMap = { action: 'ACTION', skill: 'SKILL', task: 'TASK' };
+  if (query) {
+    const hits = messageMatches.flatMap(hit => {
+      const chat = state.tasks.find(t => t.id === hit.id && t.contextMode !== 'clean');
+      return chat ? [{kind:'message',title:chat.title || 'Conversation',detail:hit.excerpt,run:()=>openSearchHit(hit)}] : [];
+    });
+    commandItems.splice(Math.min(commandItems.length, 4), 0, ...hits);
+  }
+  const kindLabelMap = { message:'MESSAGE', action: 'ACTION', skill: 'SKILL', task: 'TASK' };
   $('#command-results').innerHTML = commandItems.length
     ? commandItems.map((item, index) => `<button type="button" role="option" id="command-option-${index}" class="command-result ${index === commandIndex ? 'active' : ''}" data-command-index="${index}" aria-selected="${index === commandIndex}" tabindex="-1"><span class="palette-kind palette-kind-${escapeHTML(item.kind || 'action')}">${escapeHTML(kindLabelMap[item.kind] || 'ACTION')}</span><span class="palette-title">${escapeHTML(item.title)}</span><small>${escapeHTML(item.detail)}</small></button>`).join('')
     : '<p class="command-empty">No matching actions, skills, or conversations.</p>';

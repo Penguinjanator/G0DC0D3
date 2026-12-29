@@ -473,6 +473,14 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         return send(res,401,{error:'Invalid local session'});
       }
       if(url.pathname.startsWith('/api/') && !session.accepts(req))return send(res,401,{error:'Open the private launch link printed by this runtime, or use the native app.',code:'SESSION_REQUIRED'});
+      const ownerWindow = () => session.enabled && origin && !req.headers.authorization &&
+        session.accepts({ headers: { cookie: req.headers.cookie } });
+      if (req.method === 'POST' && url.pathname === '/api/search-messages') {
+        if (!ownerWindow()) return send(res,403,{error:'Open search in the Godmode window.'});
+        const body = await readBody(req,4096);
+        if (body.id && Number.isInteger(body.seq)) return send(res,200,{text:runtime.store.messageText(body.id,body.seq)});
+        return send(res,200,{hits:runtime.store.searchMessages(body.query)});
+      }
       const handoff = url.pathname.match(/^\/api\/conversations\/([^/]+)\/(repository|build-intent)$/);
       if (handoff && req.method === 'POST') {
         const [, id, action] = handoff, body = await readBody(req, action === 'repository' ? 4 * 1024 * 1024 : messageBytes);

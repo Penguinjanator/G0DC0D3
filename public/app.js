@@ -1786,7 +1786,10 @@ function renderApprovalBanner(task, loading = false) {
       : isCommandGrant
         ? 'Enable sandboxed commands for session'
         : 'Allow once';
-    onceBtn.textContent = isConnection ? 'Allow for this chat' : label;
+    const shortcuts = !isSessionGrant && ['low','medium'].includes(riskLevel);
+    banner.dataset.shortcuts = String(shortcuts);
+    onceBtn.textContent = isConnection ? 'Allow for this chat' : label + (shortcuts ? ' · Alt Y' : '');
+    $('#approval-deny').textContent = shortcuts ? 'Deny · Alt N' : 'Deny';
     onceBtn.dataset.approvalDecision = isConnection ? 'allow_connection' : 'once';
   }
   if (moreBtn) {
@@ -3357,3 +3360,12 @@ function wireHomeDashboard() {
   renderHomeDashboard();
 }
 
+
+$('#approval-banner')?.addEventListener('keydown', event => {
+  if (event.currentTarget.dataset.shortcuts !== 'true' || !event.isTrusted || !event.altKey || event.metaKey ||
+      event.shiftKey || event.ctrlKey || event.repeat || event.isComposing ||
+      !event.target.matches('#approval-once,#approval-deny') || !['KeyY','KeyN'].includes(event.code)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  $(event.code === 'KeyY' ? '#approval-once' : '#approval-deny').click();
+});
