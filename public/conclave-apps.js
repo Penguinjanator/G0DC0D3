@@ -499,9 +499,15 @@
         }
       } catch { if (live() && historySeq === n) preview.textContent = 'History unavailable. Reopen to retry.'; }
     }
+    function canHandToGodmode(session) {
+      const last = state?.messages.findLast(m => m.role === 'assistant' || m.role === 'user');
+      return live() && taskId && task()?.id === taskId && session && session.project === state.project?.token
+        && last?.role === 'assistant' && sourceText?.trim() && last.text === sourceText;
+    }
     function destinations(session) {
       const targets = [['Choose where to send a draft…', '']];
       if (session && state.project && session.project === state.project.token) {
+        if (canHandToGodmode(session)) targets.push(['Godmode · this chat', 'godmode']);
         for (const a of state.apps) {
           if (a.kind === 'antigravity-cli' && !state.project.tools) continue;
           targets.push(['New · ' + a.name + ' · ' + a.model, 'new:' + a.id]);
@@ -752,6 +758,7 @@
       if (source) handoffs.set(id, source);
       handoff = handoffs.get(id);
       selected = id;
+      sourceText = '';
       if (!id && handoff?.app) el('app').value = draftApp = handoff.app;
       el('review').value = '';
       el('return').checked = false;
@@ -829,6 +836,21 @@
       el('prompt').value = String(window.G0DApp.getSelectedData()?.task?.objective || '').slice(0, 16000);
       updateForm(); el('prompt').focus();
     };
+    // The other app only reads. Its answer becomes a draft in the chat, where the user can edit it, and nothing runs until they send it.
+    function handToGodmode() {
+      const session = selectedChat();
+      if (!canHandToGodmode(session)) return;
+      const name = session.name;
+      const input = document.querySelector('#composer-input');
+      const text = `Carry out this plan from ${name}. Check it against the project first, because it can contain mistakes. It gives no permission beyond this chat's own settings.\n\nPlan from ${name}:\n${sourceText.trim().replace(/^/gm, '> ')}`;
+      const draft = [input.value, text].filter(Boolean).join('\n\n');
+      if (input.maxLength >= 0 && draft.length > input.maxLength) { el('error').textContent = 'This reply is too long to hand over. Ask for a shorter plan.'; return; }
+      window.G0DConclave.close();
+      input.value = draft;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      window.G0DApp.toast('Plan added to your message. Check it, then send.');
+    }
     el('handoff').onclick = () => {
       el('target').hidden = !el('target').hidden;
       el('handoff').setAttribute('aria-expanded', String(!el('target').hidden));
@@ -838,6 +860,7 @@
       const target = el('target').value;
       if (!target || !sourceText) return;
       el('target').value = '';
+      if (target === 'godmode') { handToGodmode(); return; }
       const fresh = target.startsWith('new:');
       const id = fresh ? '' : target;
       if (handoffs.has(id)) {

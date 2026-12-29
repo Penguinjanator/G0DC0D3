@@ -357,3 +357,57 @@ test('plan checks coalesce, isolate subscriptions, never prompt Claude and respe
   await rt.burnSession();
   assert.equal(apps.claudeUsage, null);
 });
+
+test('a plan handed to Godmode is only a draft', { timeout: 45000 }, async t => {
+  const { BrowserPool, findChromiumBinary } = await import('../src/browser-env.mjs');
+  if (!await findChromiumBinary()) return t.skip('Chromium unavailable');
+  const { createApp } = await import('../src/server.mjs');
+  const { createSetup, SETUP_VERSION } = await import('../src/setup.mjs');
+  const { waitFor } = await import('./helpers/wait-for.mjs');
+  const home = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'godmode-plan-')));
+  const pool = new BrowserPool({ forceHeadless: true }), sid = 'handoff';
+  const app = await createApp({ dataDir: path.join(home, 'state'), providers: await fakeApps(home),
+    auth: false, startScheduler: false, cliDiscovery: { home, environment: { PATH: '' } }, importHomeDir: home, overwatchHomeDir: home });
+  t.after(async () => { await pool.closeAll(); await app.close(); await fs.rm(home, { recursive: true, force: true, maxRetries: 5 }); });
+  createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
+  const workspace = path.join(home, 'project');
+  await fs.mkdir(workspace);
+  const { id } = await app.runtime.createTask({ workspace, providers: ['codex-cli'], objective: 'Test draft' });
+  const apps = app.runtime.nativeSessions;
+  const { project } = await apps.view(id);
+  const row = await apps.action(id, { project: project.token, confirmed: true, action: 'start', providerId: 'codex-cli', prompt: 'Check the fixture plan' });
+  await apps.running.get(row.id)?.promise;
+  await pool.open(sid, { url: await app.listen(0), viewport: { width: 1400, height: 900 } });
+  const read = async expression => JSON.parse((await pool.evaluate(sid, { expression: `JSON.stringify((${expression}) ?? null)` })).result);
+  const ready = expr => waitFor(() => read(expr), expr, 12000);
+  await ready(`window.G0DApp?.getSelectedId() === "${id}" && !refreshing && !!window.G0DConclave`);
+  await read(`(() => {
+    const input = $('#composer-input');
+    input.value = 'My draft  ';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    window.submissions = 0;
+    $('#composer-form').addEventListener('submit', e => { e.preventDefault(); window.submissions++; }, true);
+    G0DConclave.open({ lens: 'apps' });
+  })()`);
+  await ready("!!$('#na-chats button[data-id]')");
+  await read("$('#na-chats button[data-id]').click()");
+  await ready("!!$('#na-target option[value=godmode]')");
+  const delegate = `(() => {
+    const target = $('#na-target');
+    target.value = 'godmode';
+    target.dispatchEvent(new Event('change'));
+    return $('#composer-input').value;
+  })()`;
+  await read("$('#na-handoff').click()");
+  const limit = await read("$('#composer-input').maxLength");
+  await read("$('#composer-input').maxLength = 15");
+  assert.equal(await read(delegate), 'My draft  ');
+  assert.match(await read("$('#na-error').textContent"), /too long/);
+  await read(`$('#composer-input').maxLength = ${limit}`);
+  const draft = await read(delegate);
+  assert.ok(draft.startsWith('My draft  \n\n'));
+  assert.match(draft, /gives no permission/);
+  assert.match(draft, /^> .*Check the fixture plan/m);
+  assert.equal(await read('window.submissions'), 0);
+  assert.equal(app.runtime.getTask(id).followups?.length || 0, 0);
+});
