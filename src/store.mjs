@@ -16,6 +16,11 @@ const json = value => JSON.stringify(value);
 // slicing so a snippet cannot expose private reasoning or match only its text.
 const portableEventJsonSql = `json_remove(data, ${INTERNAL_REASONING_FIELDS.flatMap(key => [`'$.data.${key}'`, `'$.data.response.${key}'`]).join(', ')})`;
 const parse = row => row ? JSON.parse(row.data) : undefined;
+const SNAPSHOT_CACHE_BYTES = 256 * 1024 * 1024;
+const deepFreeze = value => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.freeze(value); for (const item of Object.values(value)) deepFreeze(item); }
+  return value;
+};
 const safeParse = row => {
   if (!row) return undefined;
   try { return JSON.parse(row.data); } catch { return undefined; }
@@ -40,6 +45,7 @@ export class Store {
       this.db = new DatabaseSync(join(this.dataDir, 'state.sqlite'));
       this._stmts = new Map();
       this._opsCache = new Map();
+      this._snapshotCache = new Map();
       this.mutationVersion = 0;
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL, event_seq INTEGER NOT NULL DEFAULT 0);
@@ -259,6 +265,7 @@ export class Store {
       } catch {}
       // Nested writes and reads can cache uncommitted rows, even inside a savepoint.
       this._opsCache.clear();
+      this._snapshotCache.clear();
       throw error;
     } finally {
       this._txDepth = depth;
@@ -279,6 +286,7 @@ export class Store {
   }
   _persistTaskSnapshots(taskId, initialSnapshot, importManifest) {
     if (initialSnapshot === undefined && importManifest === undefined) return;
+    this._snapshotCache.delete(taskId);
     const prev = this._stmt('SELECT initial_snapshot, import_manifest FROM task_snapshots WHERE task_id=?').get(taskId);
     const nextInit = initialSnapshot !== undefined ? (initialSnapshot === null ? null : json(initialSnapshot)) : (prev?.initial_snapshot ?? null);
     const nextManifest = importManifest !== undefined ? (importManifest === null ? null : json(importManifest)) : (prev?.import_manifest ?? null);
@@ -320,12 +328,40 @@ export class Store {
     return this._hydrateTaskRow(row, { includeSnapshots: false });
   }
   _loadTaskSnapshotField(taskId, column) {
-    const row = this._stmt(`SELECT ${column} AS val FROM task_snapshots WHERE task_id=?`).get(taskId);
-    return this._parseSnapshot(row?.val, column);
+    return this._taskSnapshots(taskId)[column === 'initial_snapshot' ? 'initialSnapshot' : 'importManifest'];
+  }
+  // The starting copy holds every project file and rarely changes, but one step reads its task dozens of times.
+  // Keep the parsed copy and share it. It is frozen, so no caller can change what another one sees.
+  _taskSnapshots(id) {
+    // Sizes come from the row header, so this check does not load the files.
+    const saved = this._stmt('SELECT octet_length(initial_snapshot) AS a, octet_length(import_manifest) AS b FROM task_snapshots WHERE task_id=?').get(id);
+    const key = `${saved?.a}:${saved?.b}`;
+    let entry = this._snapshotCache.get(id);
+    if (entry?.key !== key) {
+      const row = saved && this._stmt('SELECT initial_snapshot, import_manifest FROM task_snapshots WHERE task_id=?').get(id);
+      entry = {
+        key, size: (saved?.a || 0) + (saved?.b || 0),
+        initialSnapshot: deepFreeze(this._parseSnapshot(row?.initial_snapshot, 'initial_snapshot')),
+        importManifest: deepFreeze(this._parseSnapshot(row?.import_manifest, 'import_manifest')),
+      };
+    }
+    this._snapshotCache.delete(id);
+    this._snapshotCache.set(id, entry);
+    let total = 0;
+    for (const value of this._snapshotCache.values()) total += value.size;
+    for (const [cached, value] of this._snapshotCache) {
+      if (cached === id || this._snapshotCache.size <= 8 && total <= SNAPSHOT_CACHE_BYTES) break;
+      this._snapshotCache.delete(cached); total -= value.size;
+    }
+    return entry;
   }
   getTask(id) {
-    const row = this._stmt('SELECT t.data, t.event_seq, s.initial_snapshot, s.import_manifest FROM tasks t LEFT JOIN task_snapshots s ON s.task_id=t.id WHERE t.id=?').get(id);
-    return this._hydrateTaskRow(row, { includeSnapshots: true });
+    const task = this._getTaskSlim(id);
+    if (!task) return undefined;
+    const saved = this._taskSnapshots(id);
+    if (task.initialSnapshot === undefined && saved.initialSnapshot !== undefined) task.initialSnapshot = saved.initialSnapshot;
+    if (task.importManifest === undefined && saved.importManifest !== undefined) task.importManifest = saved.importManifest;
+    return task;
   }
   requireTask(id) { const task = this.getTask(id); if (!task) throw Object.assign(new Error('Task not found'), { code: 'TASK_NOT_FOUND' }); return task; }
   listTasks() {
@@ -1121,6 +1157,7 @@ export class Store {
     this._stmt('DELETE FROM crews WHERE parent_id=?').run(taskId);
     this._stmt('DELETE FROM operations WHERE task_id=?').run(taskId);
     this._stmt('DELETE FROM events WHERE task_id=?').run(taskId);
+    this._snapshotCache.delete(taskId);
     this._stmt('DELETE FROM task_snapshots WHERE task_id=?').run(taskId);
     this._stmt('DELETE FROM tasks WHERE id=?').run(taskId);
   }
@@ -1193,5 +1230,5 @@ export class Store {
       return run;
     });
   }
-  close() { if (!this.closed) { clearImmediate(this._chatBackfill); this._chatBackfill = null; try { this._opsCache?.clear(); this._stmts?.clear(); this.db.close(); } finally { this.closed = true; this._releaseOwnership(); } } }
+  close() { if (!this.closed) { clearImmediate(this._chatBackfill); this._chatBackfill = null; try { this._opsCache?.clear(); this._snapshotCache?.clear(); this._stmts?.clear(); this.db.close(); } finally { this.closed = true; this._releaseOwnership(); } } }
 }
