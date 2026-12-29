@@ -15,20 +15,20 @@ const isLivePoll = call => LIVE_POLLS.has(call.name) || isStatusCommand(call) ||
   typeof call.args?.expression === 'string' &&
   /^(?:window|document|globalThis)(?:\??\.[$\w]+)+;?$/.test(call.args.expression.trim()))
   || (call.name === 'browser.act' && (call.args?.action === 'scroll' || (call.args?.action === 'press' && !call.args?.submit)));
-// Strictly pure read-only DOM/style/geometry probes still trip the breaker on an
-// unchanged page, but automatically clear after an interactive browser.act/open/reload.
-// Never classify mutators (click, submit, assignment, fetch, dispatchEvent, etc.) as reads.
-const EVAL_MUTATOR_RE = /(?:[^=!<>]=(?![=>])|\+\+|--|\b(?:delete|fetch|XMLHttpRequest|WebSocket|sendBeacon|eval|Function|postMessage|new)\b|\.(?:click|submit|focus|blur|dispatchEvent|remove|append|prepend|appendChild|removeChild|replaceWith|replaceChildren|insertBefore|insertAdjacentHTML|setAttribute|removeAttribute|write|writeln|open|assign|replace|reload|pushState|replaceState|setItem|removeItem|clear)\s*\(|\.(?:classList)\.(?:add|remove|toggle|replace)\s*\(|\bdocument\.cookie\b|\[\s*""\s*\])/;
-const EVAL_READ_START_RE = /^(?:(?:window|document)\.(?:querySelector|querySelectorAll|getElementById|getElementsByClassName|getElementsByTagName|body|documentElement|title|activeElement|readyState|getComputedStyle|innerWidth|innerHeight|scrollX|scrollY)|getComputedStyle\s*\(|JSON\.stringify\s*\(|(?:\[\s*\.\.\.\s*document\.querySelectorAll\s*\())/;
+// Only reset known inspection shapes after an interaction. An expression
+// starting with a selector can still submit a form or call arbitrary code.
 const isTextRead = call => {
   if (call.name !== 'browser.eval' || typeof call.args?.expression !== 'string') return false;
   const expr = call.args.expression.trim();
-  if (!expr || expr.length > 4000 || expr.includes('`')) return false;
-  if (!EVAL_READ_START_RE.test(expr)) return false;
-  const stripped = expr.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '""');
-  return !EVAL_MUTATOR_RE.test(stripped);
+  if (!expr || expr.length > 4000) return false;
+  const probe = expr.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '""').replace(/\s+/g, '').replace(/;$/, '');
+  const read = probe.startsWith('JSON.stringify(') && probe.endsWith(')') ? probe.slice(15, -1) : probe;
+  if (/^\[\.\.\.document\.querySelectorAll\(""\)\]\.map\((\w+)=>\1\.(?:textContent|innerText)(?:\.trim\(\))?\)$/.test(read)) return true;
+  const node = read.replace(/document\.(?:(?:querySelector(?:All)?|getElementById|getElementsBy(?:ClassName|TagName))\(""\)|body|documentElement|activeElement)/, 'document.body');
+  return /^(?:window\.)?getComputedStyle\(document\.body\)\.\w+$/.test(node)
+    || /^document\.body\??\.(?:getBoundingClientRect\(\)(?:\.\w+)?|length|value|checked|disabled|(?:textContent|innerText)(?:\.trim\(\)|\.slice\(\d+,\d+\))?)$/.test(node);
 };
-const PREVIEW_ACTIONS = new Set(['click', 'type', 'select', 'drag', 'upload', 'batch']);
+const PREVIEW_ACTIONS = new Set(['click', 'type', 'select', 'drag']);
 const previewPage = url => typeof url === 'string' && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//i.test(url)
   ? sha256(url) : null;
 // How often one localhost button may be pressed again after others were used in between.

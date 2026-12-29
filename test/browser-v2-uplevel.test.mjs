@@ -49,6 +49,9 @@ test('Browser v2 ToolLoop: pure DOM inspection evals reset after browser.act whi
 
   // Mutating evals MUST stay strictly guarded even after an interactive click
   const mutators = [
+    'document.querySelector("form").requestSubmit()',
+    'JSON.stringify(document.body.runAction())',
+    'document.body.innerText; sendMessage()',
     `document.querySelector("#send").click()`,
     `document.querySelector("#out").textContent = "hacked"`,
     `document.querySelector("#send")["click"]()`,
@@ -245,6 +248,13 @@ test('Browser v2 Chromium E2E: snapshot maxElements/query/role, sanitized networ
     err => err.code === 'BROWSER_ELEMENT_NOT_FOUND' && /Batch stopped at step 2\/2/.test(err.message) && err.actionDispatched === true,
   );
 
+  // A malformed later step must not leave earlier clicks behind.
+  const launches = (await pool.evaluate(sid, {expression:'window.__launched'}, policy)).result;
+  await assert.rejects(pool.act(sid, {action:'batch', steps:[
+    {action:'click',role:'button',name:'Launch Rocket'}, {action:'batch',steps:[]},
+  ]},policy), {code:'INVALID_TOOL'});
+  assert.equal((await pool.evaluate(sid, {expression:'window.__launched'}, policy)).result, launches);
+
   // Nested batch is rejected
   await assert.rejects(
     pool.act(sid, { action: 'batch', steps: [{ action: 'batch', steps: [{ action: 'wait', waitMs: 100 }] }] }, policy),
@@ -371,5 +381,21 @@ test('Browser v2 Upload through Broker: workspace-scoped upload works and host/s
     }, { epoch: 1, outbound });
     assert.equal(res.ok, false, `Expected ${label} upload (${badPath}) to be rejected`);
     assert.ok(['PATH_DENIED', 'SYMLINK_DENIED', 'PATH_IS_FOLDER'].includes(res.error?.code), `Unexpected error code for ${label}: ${res.error?.code}`);
+  }
+});
+
+test('another localhost click never rearms an upload or a batch with a submission', () => {
+  for (const args of [{action:'upload', paths:['a.txt']}, {action:'batch',steps:[{action:'press',key:'Enter'}]}]) {
+    const call = {id:'first',name:'browser.act',args};
+    const click = {id:'click',name:'browser.act',args:{action:'click',selector:'#other'}};
+    const result = {ok:true,url:'http://localhost:3000/'};
+    const first = new ToolLoop(READ_ONLY_TOOLS,1);
+    first.take(call);
+    first.afterEffect(call,result);
+    const second = new ToolLoop(READ_ONLY_TOOLS,2,[...first.recent.values()]);
+    second.take(click);
+    second.afterEffect(click,result);
+    const third = new ToolLoop(READ_ONLY_TOOLS,3,[...second.recent.values()]);
+    assert.equal(third.take({...call,id:'duplicate'})?.code,'REPEAT_DETECTED');
   }
 });

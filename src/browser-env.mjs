@@ -1398,12 +1398,11 @@ export class CdpSession {
       if (!steps.length || steps.length > 12) throw fault('INVALID_TOOL', 'browser.act batch requires 1 to 12 steps.');
       if (steps.some(s => String(s?.action).toLowerCase() === 'upload'))
         throw fault('INVALID_TOOL', 'Upload files separately so the owner can review the destination.');
+      const invalid = steps.findIndex(step => !step?.action || String(step.action).toLowerCase() === 'batch');
+      if (invalid !== -1) throw fault('INVALID_TOOL', `Invalid nested batch at step ${invalid + 1}.`);
       let done = 0;
       for (let i = 0; i < steps.length; i++) {
         const step = steps[i];
-        if (!step || String(step.action || '').toLowerCase() === 'batch') {
-          throw fault('INVALID_TOOL', `Invalid nested batch at step ${i + 1}.`);
-        }
         const stepFiles = uploadFiles instanceof Map ? uploadFiles.get(i) : null;
         try {
           const out = await this._dispatchSingleStep(step, assertActive, { uploadFiles: stepFiles });
