@@ -643,6 +643,7 @@ export class RuntimeTurnsMixin {
             }
             if (contRes?.type === 'error' && (contRes.code === 'VENICE_RATE_LIMIT' || contRes.code === 'rate_limit' || contRes.retryable)
               && this._current(id, epoch, controller.signal)) {
+              this.recordHarnessCooldown?.(provider, contRes);
               const waitMs = Number.isFinite(contRes.retryAfterMs) && contRes.retryAfterMs > 0
                 ? Math.min(contRes.retryAfterMs, 15000)
                 : 2000;

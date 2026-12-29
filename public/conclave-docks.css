@@ -2915,3 +2915,546 @@ body.conclave-open.sidebar-collapsed .conclave-dock {
   font-size: .74rem;
   padding: 5px 12px;
 }
+
+/* ========== CONCLAVE v2: WEEKLY FUEL BAR, QUOTA DRAWER, PLAYBOOKS & CONVERGENCE ========== */
+.conclave-fuel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-soft);
+  flex-shrink: 0;
+}
+
+.cfuel-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cfuel-empty {
+  font-size: .72rem;
+  color: var(--muted);
+}
+
+.cfuel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  min-height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: .7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s;
+}
+
+.cfuel-chip:hover {
+  border-color: var(--violet);
+  background: var(--panel-raised);
+}
+
+.cfuel-chip.is-ahead {
+  border-color: color-mix(in srgb, var(--signal) 52%, var(--line));
+}
+
+.cfuel-chip.is-conserve {
+  border-color: color-mix(in srgb, var(--amber) 55%, var(--line));
+}
+
+.cfuel-chip.is-reserved,
+.cfuel-chip.is-cooldown {
+  border-color: color-mix(in srgb, var(--red) 55%, var(--line));
+}
+
+.cfuel-name {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cfuel-pct {
+  font-family: var(--mono);
+  font-size: .66rem;
+  color: var(--text-secondary);
+}
+
+.cfuel-chip.is-ahead .cfuel-pct { color: var(--signal); }
+.cfuel-chip.is-conserve .cfuel-pct { color: var(--amber); }
+.cfuel-chip.is-reserved .cfuel-pct,
+.cfuel-chip.is-cooldown .cfuel-pct { color: var(--red); }
+
+.cfuel-meter {
+  width: 32px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: none;
+  background: color-mix(in srgb, var(--line) 85%, transparent);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.cfuel-meter::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 999px;
+}
+
+.cfuel-meter::-webkit-progress-value {
+  background: var(--violet);
+  border-radius: 999px;
+}
+
+.cfuel-chip.is-ahead .cfuel-meter::-webkit-progress-value,
+.cquota-row.is-ahead .cfuel-meter::-webkit-progress-value { background: var(--signal); }
+.cfuel-chip.is-conserve .cfuel-meter::-webkit-progress-value,
+.cquota-row.is-conserve .cfuel-meter::-webkit-progress-value { background: var(--amber); }
+.cfuel-chip.is-reserved .cfuel-meter::-webkit-progress-value,
+.cfuel-chip.is-cooldown .cfuel-meter::-webkit-progress-value,
+.cquota-row.is-reserved .cfuel-meter::-webkit-progress-value,
+.cquota-row.is-cooldown .cfuel-meter::-webkit-progress-value { background: var(--red); }
+
+.cfuel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cfuel-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  min-height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-secondary);
+  font-size: .69rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .14s, color .14s, background-color .14s;
+}
+
+.cfuel-ctrl-btn:hover:not(:disabled),
+.cfuel-ctrl-btn.active {
+  border-color: var(--violet);
+  color: var(--text);
+  background: var(--panel-raised);
+}
+
+.cfuel-orch-btn.is-on {
+  border-color: color-mix(in srgb, var(--signal) 52%, var(--line));
+  color: var(--text);
+}
+
+.cfuel-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.cfuel-orch-btn.is-on .cfuel-dot {
+  background: var(--signal);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--signal) 55%, transparent);
+}
+
+.cfuel-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-secondary);
+  font-size: .76rem;
+  cursor: pointer;
+}
+
+.cfuel-icon-btn:hover:not(:disabled) {
+  border-color: var(--violet);
+  color: var(--text);
+}
+
+.conclave-quota-drawer {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: min(440px, 52vh);
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.cquota-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cquota-head strong {
+  display: block;
+  font-size: .8rem;
+  color: var(--text);
+}
+
+.cquota-head small {
+  font-size: .7rem;
+  color: var(--muted);
+}
+
+.cquota-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.cquota-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s;
+}
+
+.cquota-mode-card strong {
+  font-size: .74rem;
+}
+
+.cquota-mode-card span {
+  font-size: .67rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.cquota-mode-card.active {
+  border-color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 12%, var(--panel));
+}
+
+.cquota-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  font-size: .72rem;
+  color: var(--text-secondary);
+}
+
+.cquota-slider-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+}
+
+.cquota-slider-label strong {
+  font-family: var(--mono);
+  color: var(--text);
+  min-width: 30px;
+}
+
+.cquota-slider-label input[type="range"] {
+  flex: 1 1 80px;
+  accent-color: var(--violet);
+}
+
+.cquota-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.cquota-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cquota-row {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cquota-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: .74rem;
+}
+
+.cquota-badge {
+  font-family: var(--mono);
+  font-size: .62rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text-secondary);
+}
+
+.cquota-badge.is-ahead { color: var(--signal); border-color: color-mix(in srgb, var(--signal) 48%, var(--line)); }
+.cquota-badge.is-conserve { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 48%, var(--line)); }
+.cquota-badge.is-reserved,
+.cquota-badge.is-cooldown { color: var(--red); border-color: color-mix(in srgb, var(--red) 48%, var(--line)); }
+
+.cquota-pace {
+  font-family: var(--mono);
+  font-size: .64rem;
+  color: var(--muted);
+}
+
+.cquota-pace.is-good { color: var(--signal); }
+.cquota-pace.is-hot { color: var(--amber); }
+
+.cquota-dialect {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: .64rem;
+  color: var(--muted);
+}
+
+.cquota-floor-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 8px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line);
+  font-size: .64rem;
+  color: var(--muted);
+}
+
+.cquota-floor-select {
+  width: auto;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 22px 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: .64rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.conclave-card-badges {
+  flex-wrap: wrap;
+}
+
+.conclave-card-badges .conclave-role-chip {
+  white-space: nowrap;
+}
+
+.conclave-dialect-chip {
+  font-family: var(--mono);
+  font-size: .62rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.cquota-win {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: .7rem;
+  color: var(--text-secondary);
+}
+
+.cquota-win .cfuel-meter {
+  flex: 1 1 80px;
+  height: 6px;
+}
+
+.cquota-win strong {
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+.cquota-win small,
+.cquota-win-note,
+.cquota-empty {
+  font-size: .69rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+.conclave-plays-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cplays-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.cplays-label {
+  font-family: var(--mono);
+  font-size: .63rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  min-width: 42px;
+}
+
+.cplay-chip,
+.cmention-chip {
+  padding: 3px 8px;
+  min-height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  color: var(--text-secondary);
+  font-size: .7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color .14s, color .14s, background-color .14s;
+}
+
+.cplay-chip:hover,
+.cmention-chip:hover {
+  border-color: var(--violet);
+  color: var(--text);
+  background: var(--panel-raised);
+}
+
+.cmention-chip {
+  font-family: var(--mono);
+  font-size: .68rem;
+}
+
+.conclave-convergence-bar {
+  margin: 8px 14px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cconv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cconv-pill {
+  font-family: var(--mono);
+  font-size: .66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+.cconv-pill.is-consensus { color: var(--signal); border-color: color-mix(in srgb, var(--signal) 48%, var(--line)); }
+.cconv-pill.is-split { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 48%, var(--line)); }
+.cconv-pill.is-divergent { color: var(--violet); border-color: color-mix(in srgb, var(--violet) 48%, var(--line)); }
+
+.cconv-arb-btn {
+  font-size: .7rem;
+  min-height: 24px;
+  padding: 2px 8px;
+}
+
+.cconv-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cconv-topic {
+  font-family: var(--mono);
+  font-size: .65rem;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  color: var(--text-secondary);
+}
+
+.cconv-positions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cconv-pos {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: .72rem;
+  line-height: 1.35;
+}
+
+.cconv-who {
+  font-family: var(--mono);
+  font-size: .66rem;
+  font-weight: 600;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.cconv-line {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .cquota-mode-grid {
+    grid-template-columns: 1fr;
+  }
+}

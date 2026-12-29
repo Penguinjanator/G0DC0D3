@@ -63,6 +63,7 @@ export class NativeSessions {
     if (this.claudeUsage?.cli !== cli || this.claudeUsage.policySignal !== policySignal)
       this.claudeUsage = { cli, policySignal, windows: new Map() };
     this.claudeUsage.windows.set(limit.group + limit.period, { ...limit, checkedAt: Date.now() });
+    this.runtime?.recordConclavePlanUsage?.({ claude: [...this.claudeUsage.windows.values()] });
   }
 
   async planUsage() {

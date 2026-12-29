@@ -573,6 +573,9 @@ function buildRealWorldInstructions(context = {}) {
     `- Commands: ${execLine}`,
     ...(Array.isArray(task.projectConnections) && task.projectConnections.length
       ? [`- Saved project API connections: ${task.projectConnections.map(c => `${c.connection} (${c.label}) — ${c.usage}`).join(' | ')}`]
+      : []),
+    ...(task.conclaveOrchestrator?.enabled && task.conclaveOrchestrator?.manifest && tools.includes('agent.spawn')
+      ? [task.conclaveOrchestrator.manifest]
       : [])
   ];
   const transparency = context.transparency || null;
@@ -592,7 +595,10 @@ function buildRealWorldInstructions(context = {}) {
   // In native multi-turn replay mode, volatile file counts, project guidance, and persistent memories are
   // delivered in the volatile tail / taskContextData so `system` stays 100% byte-identical across turns!
   const runtimeHeader = isPlainConversation ? '[CONVERSATION AGENT RUNTIME]' : '[CODING AGENT RUNTIME]';
-  const staticPrefix = `${runtimeHeader}\n${PROMPT_VERSION}${contractBody ? `\n\n${contractBody}` : ''}${effortBlock}${toolPlaybook}`;
+  const orchestratorDoctrine = task.conclaveOrchestrator?.enabled && task.conclaveOrchestrator?.doctrine && tools.includes('agent.spawn')
+    ? `\n\n${task.conclaveOrchestrator.doctrine}`
+    : '';
+  const staticPrefix = `${runtimeHeader}\n${PROMPT_VERSION}${contractBody ? `\n\n${contractBody}` : ''}${effortBlock}${toolPlaybook}${orchestratorDoctrine}`;
   // Repository guidance is untrusted reference data in every provider layout.
   const dynamicTail = `\n\nEnvironment:\n${envLines.join('\n')}`;
   return { staticPrefix, dynamicTail };

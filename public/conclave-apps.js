@@ -167,6 +167,7 @@
       try {
         const { usage } = await api('/api/conclave/plan-usage', { method: 'POST', body: '{}', signal: view.listeners.signal });
         if (!live() || request !== usageRequest) return;
+        window.G0DConclave?.syncQuotas?.();
         el('checked').textContent = 'Checked ' + time(Date.now());
         el('limits').replaceChildren(...harnesses.map(h => renderPlan(h, usage)));
         const expires = Object.values(usage).flat().map(w => Math.min(w.checkedAt + 900000, w.resetsAt || Infinity));
