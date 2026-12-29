@@ -1,3 +1,4 @@
+import { connectionDelay } from './connection-wait.mjs';
 /* Extracted Runtime turn-execution loop: RuntimeTurnsMixin */
 import { ownerRequest, projectEvidence } from './permission-review.mjs';
 import { suggestedProjectCheck } from './project-check.mjs';
@@ -501,12 +502,14 @@ export class RuntimeTurnsMixin {
           }
         };
         const turnTimeoutMs = effectiveTurnTimeoutMs(task, provider);
-        const turnDeadline = Date.now() + turnTimeoutMs;
+        let turnDeadline = Date.now() + turnTimeoutMs;
+        let disconnectedAt, offlineAttempts = 0;
+        const policySignal = this.outboundOptions().policySignal;
         const turnStartedAt = performance.now();
         let turnError;
         let turnPreemptedBySteer = false;
         const started = performance.now();
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < 3 + offlineAttempts; attempt++) {
           turnError = null;
           if (attempt > 0) {
             task = this.store.updateTask(id, current => {
@@ -529,6 +532,29 @@ export class RuntimeTurnsMixin {
             }
             turnError = cause;
             if (!this._current(id, epoch, controller.signal)) break;
+            const now = Date.now();
+            const wait = provider.kind === 'http' || provider.kind === 'catalog' || provider.directChat
+              ? connectionDelay(cause, now - (disconnectedAt ?? now), offlineAttempts) : null;
+            if (wait !== null) {
+              disconnectedAt ??= now;
+              const expired = () => this._status(id, epoch, 'blocked', {code:'CONNECTION_LOST', message:'Connection unavailable. Resume to retry with the same model.'});
+              if (!wait || task.policy.autoContinue === false) return expired();
+              offlineAttempts++;
+              if (offlineAttempts === 1) this._emitStream(id, {type:'connection.wait',providerId:task.providerId});
+              this.store.appendEvent(id, 'provider.retry', {attempt:offlineAttempts, providerId:task.providerId, code:'CONNECTION_LOST'});
+              this.store.appendEvent(id, 'routing.retry_scheduled', {providerId:task.providerId, reason:'Waiting for the connection', retryAfterMs:wait});
+              const signal = policySignal ? AbortSignal.any([controller.signal, policySignal]) : controller.signal;
+              await delay(wait, undefined, {signal}).catch(() => {});
+              if (!this._current(id, epoch, controller.signal)) break;
+              if (signal.aborted || Date.now() - disconnectedAt >= 1800000) return expired();
+              const current = this.getTask(id);
+              if (current.pendingMessages?.length) { turnPreemptedBySteer = true; break; }
+              if (current.providerId !== provider.id || current.contractVersion !== task.contractVersion ||
+                  !checkProviderPrivacyAllowed(provider, this.getPrivacy().settings).allowed)
+                return this._status(id, epoch, 'blocked', {code:'CONNECTION_CHANGED', message:'Review the connection and resume.'});
+              turnDeadline = Date.now() + turnTimeoutMs;
+              continue;
+            }
             if (cause.code === 'PROVIDER_TIMEOUT') break;
             const errCode = cause.code || cause.cause?.code || '';
             const errMsg = String(cause.message || cause.cause?.message || '');
@@ -538,7 +564,7 @@ export class RuntimeTurnsMixin {
               || (cause.name === 'TypeError' && /fetch failed|terminated/i.test(errMsg));
             const leftMs = turnDeadline - Date.now();
             // Do not burn the rest of the turn budget retrying a timeout under an identical or nearly exhausted cutoff.
-            if (provider.directChat || !isTransient || attempt >= 2 || leftMs <= 15 || (isTimeout && leftMs < Math.min(30000, Math.round(turnTimeoutMs * 0.25)))) break;
+            if (provider.directChat || !isTransient || attempt - offlineAttempts >= 2 || leftMs <= 15 || (isTimeout && leftMs < Math.min(30000, Math.round(turnTimeoutMs * 0.25)))) break;
             const backoffMs = Math.min(1000 * (attempt + 1), Math.max(1, leftMs - 10));
             this.store.appendEvent(id, 'provider.retry', { attempt: attempt + 1, code: cause.code || cause.name, providerId: task.providerId });
             await delay(backoffMs, undefined, { signal: controller.signal }).catch(() => {});

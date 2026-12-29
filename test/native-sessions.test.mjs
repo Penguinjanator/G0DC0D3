@@ -358,7 +358,7 @@ test('plan checks coalesce, isolate subscriptions, never prompt Claude and respe
   assert.equal(apps.claudeUsage, null);
 });
 
-test('a plan handed to Godmode is only a draft', { timeout: 45000 }, async t => {
+test('a plan handed to Godmode is only a draft', { timeout: process.platform === 'win32' ? 90000 : 45000 }, async t => {
   const { BrowserPool, findChromiumBinary } = await import('../src/browser-env.mjs');
   if (!await findChromiumBinary()) return t.skip('Chromium unavailable');
   const { createApp } = await import('../src/server.mjs');
@@ -379,8 +379,9 @@ test('a plan handed to Godmode is only a draft', { timeout: 45000 }, async t => 
   await apps.running.get(row.id)?.promise;
   await pool.open(sid, { url: await app.listen(0), viewport: { width: 1400, height: 900 } });
   const read = async expression => JSON.parse((await pool.evaluate(sid, { expression: `JSON.stringify((${expression}) ?? null)` })).result);
-  const ready = expr => waitFor(() => read(expr), expr, 12000);
-  await ready(`window.G0DApp?.getSelectedId() === "${id}" && !refreshing && !!window.G0DConclave`);
+  const ready = expr => waitFor(() => read(expr), expr, process.platform === 'win32' ? 30000 : 12000);
+  await ready(`document.readyState === 'complete' && window.G0DApp?.getSelectedId() === "${id}" &&
+    selectedData?.task?.id === "${id}" && !refreshing && !!window.G0DConclave && !!window.G0DNativeApps`);
   await read(`(() => {
     const input = $('#composer-input');
     input.value = 'My draft  ';
@@ -389,8 +390,9 @@ test('a plan handed to Godmode is only a draft', { timeout: 45000 }, async t => 
     $('#composer-form').addEventListener('submit', e => { e.preventDefault(); window.submissions++; }, true);
     G0DConclave.open({ lens: 'apps' });
   })()`);
-  await ready("!!$('#na-chats button[data-id]')");
-  await read("$('#na-chats button[data-id]').click()");
+  const chat = `$('#na-chats button[data-id="${row.id}"]')`;
+  await ready(`!!${chat}`);
+  await read(`${chat}.click()`);
   await ready("!!$('#na-target option[value=godmode]')");
   const delegate = `(() => {
     const target = $('#na-target');

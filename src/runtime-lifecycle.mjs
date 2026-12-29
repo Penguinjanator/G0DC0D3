@@ -585,7 +585,7 @@ export class RuntimeLifecycleMixin {
     try {
       this._abortTaskSidecars(id);
       await Promise.all([...new Set(this.providers.values())].map(p => p?.dropTaskSession?.(id).catch(() => {})));
-      const rewind = await gitRewind(task.workspace, hasHash ? { hash: opts.hash.trim() } : (opts.steps === undefined ? 1 : opts.steps));
+      const rewind = await gitRewind(task.workspace, hasHash ? { hash: opts.hash.trim(), live: task.workspaceMode === 'live_rw' } : (opts.steps === undefined ? 1 : opts.steps));
       const snapshot = await taskSnapshot(task.workspace);
       const updated = this.store.updateTask(id, current => {
         current.epoch += 1;

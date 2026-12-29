@@ -7,17 +7,18 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { Runtime } from '../src/runtime.mjs';
 
-async function setup(t, workspaceMode) {
+async function setup(t, workspaceMode, eol = '\n') {
   const root = await realpath(await mkdtemp(path.join(os.homedir(), 'undo-'))), project = path.join(root, 'project');
   await mkdir(project);
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Me', '-c', 'user.email=me@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: project, encoding: 'utf8' }).trim();
   git('init', '-q');
-  await writeFile(path.join(project, 'a.txt'), 'one\n');
+  git('config', 'core.autocrlf', String(eol === '\r\n'));
+  await writeFile(path.join(project, 'a.txt'), 'one' + eol);
   git('add', '.'); git('commit', '-qm', 'first');
-  await writeFile(path.join(project, 'a.txt'), 'two\n');
+  await writeFile(path.join(project, 'a.txt'), 'two' + eol);
   git('commit', '-qam', 'my work');
-  await writeFile(path.join(project, 'a.txt'), 'two\nunsaved\n');
-  await writeFile(path.join(project, 'notes.txt'), 'new\n');
+  await writeFile(path.join(project, 'a.txt'), 'two' + eol + 'unsaved' + eol);
+  await writeFile(path.join(project, 'notes.txt'), 'new' + eol);
   const model = { id: 'm', label: 'm', kind: 'live', available: true, async turn() { return { type: 'message', text: 'ok', finish: 'done' }; } };
   const runtime = new Runtime({ dataDir: path.join(root, 'data'), providers: new Map([['m', model]]) });
   t.after(async () => { await runtime.close(); await rm(root, { recursive: true, force: true }); });
@@ -43,4 +44,29 @@ test('undo still works in a project copy', async t => {
   const { runtime, task, git } = await setup(t, 'copy');
   await runtime.rewindTask(task.id, 1);
   assert.equal(git('log', '-1', '--format=%s'), 'first');
+});
+
+for (const eol of ['\n','\r\n']) {
+  test('live Restore preserves HEAD, index, working tree and new files with ' + (eol === '\n' ? 'LF' : 'CRLF'), async t => {
+    const {runtime,task,project,git} = await setup(t,'live_rw',eol);
+    git('add','a.txt');
+    await writeFile(path.join(project,'a.txt'),'extra' + eol);
+    const head = git('rev-parse','HEAD');
+    const {rewind:{backup}} = await runtime.rewindTask(task.id,{hash:git('rev-parse','HEAD~1'),confirmLive:true});
+    git('switch',backup.branch);
+    git('stash','apply','--index',backup.stash);
+    assert.equal(git('rev-parse','HEAD'),head);
+    assert.equal(git('show',':a.txt'),'two\nunsaved');
+    assert.equal(readFileSync(path.join(project,'a.txt'),'utf8'),'extra' + eol);
+    assert.equal(readFileSync(path.join(project,'notes.txt'),'utf8'),'new' + eol);
+  });
+}
+
+test('failed backup leaves live HEAD and files alone', async t => {
+  const {runtime,task,project,git} = await setup(t,'live_rw');
+  git('branch','godmode');
+  const head = git('rev-parse','HEAD');
+  await assert.rejects(runtime.rewindTask(task.id,{hash:git('rev-parse','HEAD~1'),confirmLive:true}));
+  assert.equal(git('rev-parse','HEAD'),head);
+  assert.equal(readFileSync(path.join(project,'notes.txt'),'utf8'),'new\n');
 });

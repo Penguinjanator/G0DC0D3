@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { falseCommandPath, nullDevicePath, pathsEqual, requireGitBinary } from './win-native.mjs';
 
 const NULL_DEV = nullDevicePath();
@@ -239,6 +240,35 @@ export async function gitTurnDiff(workspace, hash) {
   return { hash, patch };
 }
 
+async function restoreLive(workspace, target) {
+  const git = async (...args) => (await run(args, {cwd:workspace,timeout:30000})).trim();
+  if (await git('rev-parse','--show-prefix')) throw new Error('Restore from the repository root.');
+  // Never put ignored secrets in Git or overwrite them with an older tracked file.
+  const ignored = await run(['ls-files','--others','--ignored','--exclude-standard','-z'], {cwd:workspace});
+  if (ignored) {
+    const names = new Set((await run(['ls-tree','-rtz','--name-only',target], {cwd:workspace})).split('\0').map(n=>n.toLowerCase()));
+    if (ignored.split('\0').some(n => n && names.has(n.toLowerCase()))) throw new Error('An ignored file would be overwritten. Move it before restoring.');
+  }
+  const branch = 'godmode/restore-' + randomUUID();
+  const head = await git('rev-parse','HEAD');
+  await git('branch',branch,head);
+  let stash;
+  try {
+    if (await git('status','--porcelain','--untracked-files=all')) {
+      await git('stash','push','--include-untracked','-m',branch);
+      stash = await git('rev-parse','--verify','refs/stash');
+      if (!(await git('log','-1','--format=%s',stash)).endsWith(branch) ||
+          await git('rev-parse',stash+'^1') !== head) throw new Error('Backup could not be verified.');
+    }
+    if (await git('rev-parse','HEAD') !== head || await git('status','--porcelain','--untracked-files=all'))
+      throw new Error('The worktree changed during backup.');
+    await git('reset','--keep',target);
+  } catch (err) {
+    throw new Error('Restore stopped. Check branch ' + branch + ' and git stash list. ' + err.message);
+  }
+  return {branch, stash, recover: 'git switch ' + branch + (stash ? ' && git stash apply --index ' + stash : '')};
+}
+
 export async function gitRewind(workspace, stepsOrOptions = 1) {
   const opts = typeof stepsOrOptions === 'object' && stepsOrOptions !== null ? stepsOrOptions : { steps: stepsOrOptions };
   const hasHash = opts.hash !== undefined && opts.hash !== null;
@@ -267,11 +297,12 @@ export async function gitRewind(workspace, stepsOrOptions = 1) {
       }
     }
     const fromHash = (await run(['rev-parse', '--short', 'HEAD'], { cwd: workspace, timeout: 5000 })).trim();
-    await run(['reset', '--hard', target.hash], { cwd: workspace, timeout: 10000 });
-    await run(['clean', '-fd'], { cwd: workspace, timeout: 10000 });
+    const backup = opts.live ? await restoreLive(workspace, target.hash) : null;
+    if (!backup) await run(['reset', '--hard', target.hash], { cwd: workspace, timeout: 10000 });
+    if (!backup) await run(['clean', '-fd'], { cwd: workspace, timeout: 10000 });
     const toHash = (await run(['rev-parse', '--short', 'HEAD'], { cwd: workspace, timeout: 5000 })).trim();
     const summary = (await run(['log', '-1', '--pretty=%s'], { cwd: workspace, timeout: 5000 })).trim();
-    return { ok: true, steps: target.idx, fromHash, toHash, hash: target.hash, summary, remainingCommits: commits.length - target.idx };
+    return { ok: true, ...(backup ? {backup} : {}), steps: target.idx, fromHash, toHash, hash: target.hash, summary, remainingCommits: commits.length - target.idx };
   }
   const steps = opts.steps === undefined ? 1 : opts.steps;
   if (!Number.isInteger(steps) || steps < 1 || steps > 50) {
