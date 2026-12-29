@@ -44,3 +44,26 @@ test('undo still works in a project copy', async t => {
   await runtime.rewindTask(task.id, 1);
   assert.equal(git('log', '-1', '--format=%s'), 'first');
 });
+
+test('live Restore preserves the original branch tip, staged, unstaged and new work', async t => {
+  const {runtime,task,project,git} = await setup(t,'live_rw');
+  git('add','a.txt');
+  await writeFile(path.join(project,'a.txt'),'extra\n');
+  const head = git('rev-parse','HEAD');
+  const {rewind:{backup}} = await runtime.rewindTask(task.id,{hash:git('rev-parse','HEAD~1'),confirmLive:true});
+  git('switch',backup.branch);
+  git('stash','apply','--index',backup.stash);
+  assert.equal(git('rev-parse','HEAD'),head);
+  assert.equal(git('show',':a.txt'),'two\nunsaved');
+  assert.equal(readFileSync(path.join(project,'a.txt'),'utf8'),'extra\n');
+  assert.equal(readFileSync(path.join(project,'notes.txt'),'utf8'),'new\n');
+});
+
+test('failed backup leaves live HEAD and files alone', async t => {
+  const {runtime,task,project,git} = await setup(t,'live_rw');
+  git('branch','godmode');
+  const head = git('rev-parse','HEAD');
+  await assert.rejects(runtime.rewindTask(task.id,{hash:git('rev-parse','HEAD~1'),confirmLive:true}));
+  assert.equal(git('rev-parse','HEAD'),head);
+  assert.equal(readFileSync(path.join(project,'notes.txt'),'utf8'),'new\n');
+});

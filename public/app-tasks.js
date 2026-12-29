@@ -534,7 +534,8 @@ async function restoreCheckpointAction(task, hash) {
     const response = await api(`/api/tasks/${encodeURIComponent(task.id)}/rewind`, { method: 'POST', body: JSON.stringify({ hash, ...(task.workspaceMode === 'live_rw' ? { confirmLive: true } : {}) }) });
     checkpointsCacheKey = '';
     if (selectedData && response.task && selectedData.task?.id === task.id) renderSelected({ ...selectedData, task: response.task }, true);
-    toast(`Restored checkpoint ${response.rewind?.toHash || hash.slice(0, 7)}.`);
+    if (response.rewind?.backup) await confirmModal({title:'Checkpoint restored', message:'Your previous work is backed up. Recover it from the project folder with ' + response.rewind.backup.recover, confirmLabel:'Done'});
+    else toast(`Restored checkpoint ${response.rewind?.toHash || hash.slice(0, 7)}.`);
     await refresh();
     return true;
   } catch (error) {
