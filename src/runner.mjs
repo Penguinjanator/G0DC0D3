@@ -819,8 +819,8 @@ async function spawnBounded(executable, args, { terminal = null, cwd, env, timeo
     let streamedBytes = 0;
     const receive = (buf, streamName) => bytes => {
       buf.push(bytes);
-      if (typeof onOutput === 'function' && !redactSecrets.length && streamedBytes < maxOutputBytes) {
-        const remaining = maxOutputBytes - streamedBytes;
+      if (typeof onOutput === 'function' && !redactSecrets.length && (terminal || streamedBytes < maxOutputBytes)) {
+        const remaining = terminal ? maxOutputBytes : maxOutputBytes - streamedBytes;
         const capped = bytes.length > remaining ? trimIncompleteTrailingUtf8(bytes.subarray(0, remaining)) : bytes;
         streamedBytes += bytes.length > remaining ? remaining : capped.length;
         const decoded = streamDecoders[streamName].write(capped);
