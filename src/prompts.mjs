@@ -505,6 +505,7 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   if (readOnly) add('This is a read-only workspace. You cannot change its files.');
   else if (has('repo.patch', 'repo.write')) add(`Editing: ${[set.has('repo.patch') && 'use repo.patch to change part of a file, copying oldText exactly from your latest read', set.has('repo.write') && 'use repo.write for a new file or a full rewrite', has('repo.delete', 'repo.move') && `${list('repo.delete', 'repo.move')} do what they say`].filter(Boolean).join('; ')}. Leave out expectedHash: the harness fills it in.`);
   if (has('repo.read', 'repo.write')) add(`Files outside the project: ${list('repo.read', 'repo.write')} accept ~/ and absolute paths. ${fullAccess ? 'Full access is on: most folders open when you name a full path in a call. Settings folders still ask.' : 'The harness asks the user for access.'} System and credential folders stay blocked.`);
+  if (set.has('repo.copy')) add('Use repo.copy to export an existing file unchanged. Keep the original unless the user asked to move it.');
   if (set.has('repo.write')) add('Reports, pictures and scratch files that are not part of the project: save them under @artifacts/.');
   if (set.has('repo.write') || execEnabled) add('Hand over files the user can open. If they name a format, use exactly that one, and never put plain text in a .docx, .xlsx or .pdf. Otherwise choose: something to read or send, a PDF or Word file; numbers, a spreadsheet with working formulas; something to present, slides; something to click through, one web page; a short answer, only your message. Open the finished file before you say it is ready, and give its path.');
   if (set.has('ui.open')) add('ui.open({ target: "file"|"viewer"|"link", path|url }) shows the user a file, a live preview or a web page.');
@@ -573,6 +574,9 @@ function buildRealWorldInstructions(context = {}) {
     `- Commands: ${execLine}`,
     ...(Array.isArray(task.projectConnections) && task.projectConnections.length
       ? [`- Saved project API connections: ${task.projectConnections.map(c => `${c.connection} (${c.label}) — ${c.usage}`).join(' | ')}`]
+      : []),
+    ...(task.conclaveOrchestrator?.enabled && task.conclaveOrchestrator?.manifest && tools.includes('agent.spawn')
+      ? [task.conclaveOrchestrator.manifest]
       : [])
   ];
   const transparency = context.transparency || null;
@@ -592,7 +596,10 @@ function buildRealWorldInstructions(context = {}) {
   // In native multi-turn replay mode, volatile file counts, project guidance, and persistent memories are
   // delivered in the volatile tail / taskContextData so `system` stays 100% byte-identical across turns!
   const runtimeHeader = isPlainConversation ? '[CONVERSATION AGENT RUNTIME]' : '[CODING AGENT RUNTIME]';
-  const staticPrefix = `${runtimeHeader}\n${PROMPT_VERSION}${contractBody ? `\n\n${contractBody}` : ''}${effortBlock}${toolPlaybook}`;
+  const orchestratorDoctrine = task.conclaveOrchestrator?.enabled && task.conclaveOrchestrator?.doctrine && tools.includes('agent.spawn')
+    ? `\n\n${task.conclaveOrchestrator.doctrine}`
+    : '';
+  const staticPrefix = `${runtimeHeader}\n${PROMPT_VERSION}${contractBody ? `\n\n${contractBody}` : ''}${effortBlock}${toolPlaybook}${orchestratorDoctrine}`;
   // Repository guidance is untrusted reference data in every provider layout.
   const dynamicTail = `\n\nEnvironment:\n${envLines.join('\n')}`;
   return { staticPrefix, dynamicTail };

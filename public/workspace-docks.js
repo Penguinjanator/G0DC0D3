@@ -1430,7 +1430,9 @@ function renderSelected(data, force = false, opts = {}) {
     const enteredRecovery = task.status === 'recovering' && previous.status !== 'recovering';
     const bumpedRecovery = Number(task.recoveries || 0) > Number(previous.recoveries || 0);
     if (enteredRecovery || bumpedRecovery) triggerGodmodeSurge();
-    if (!previous.pendingApproval && task.pendingApproval && task.status !== 'cancelled') {
+    if (!previous.pendingQuestion && task.pendingQuestion && task.status !== 'cancelled') {
+      window.G0DAlerts?.notifyEvent('approval', { title: 'Question to answer', taskId: task.id, dedupeKey: 'question:' + task.id + ':' + task.version });
+    } else if (!previous.pendingApproval && task.pendingApproval && task.status !== 'cancelled') {
       const tool = task.pendingApproval?.tool ? ` (${task.pendingApproval.tool})` : '';
       window.G0DAlerts?.notifyEvent('approval', {
         title: `Approval required${tool}`,
@@ -1440,7 +1442,7 @@ function renderSelected(data, force = false, opts = {}) {
       });
     } else if (ACTIVE.has(previous.status) && (task.status === 'completed' || needsOwnerReview(task))) {
       window.G0DAlerts?.notifyEvent('completed', {
-        title: needsOwnerReview(task) && hasManualReviewSurface(task) ? 'Ready for review' : 'Task finished',
+        title: task.outcome?.label === 'Not finished' ? 'Not finished' : needsOwnerReview(task) && hasManualReviewSurface(task) ? 'Ready for review' : 'Task finished',
         body: task.title || 'Conversation',
         taskId: task.id,
         dedupeKey: `completed:${task.id}:${task.version ?? ''}`,
@@ -1613,8 +1615,10 @@ function renderSelected(data, force = false, opts = {}) {
 }
 
 function findTrailingUnclosedFence(text) {
-  const lines = String(text).split(/\r\n?|\n/);
-  const breaks = [...String(text).matchAll(/\r\n?|\n/g)];
+  const source = String(text);
+  if (!source.includes('```') && !source.includes('~~~')) return null;
+  const lines = source.split(/\r\n?|\n/);
+  const breaks = [...source.matchAll(/\r\n?|\n/g)];
   let offset = 0;
   for (let i = 0; i < lines.length;) {
     const fence = messageFenceAt(lines, i);
@@ -1985,6 +1989,24 @@ function handOffToolProgress(taskId, callId) {
   history.append(aside);
 }
 
+function updateStreamingMarkdown(host, text) {
+  const html = formatMessageBody(text, true, { cache: false });
+  const template = document.createElement('template');
+  template.innerHTML = html + '<span class="stream-cursor" aria-hidden="true"></span>';
+  const current = host.firstElementChild;
+  const next = template.content.firstElementChild;
+  if (text.length < 8000 || !current?.classList.contains('message-markdown') ||
+      !next?.classList.contains('message-markdown') || !current.firstChild?.isEqualNode(next.firstChild)) {
+    host.replaceChildren(template.content);
+    return;
+  }
+  // Keep unchanged blocks mounted so a growing answer doesn't relayout every paragraph.
+  let i = 1;
+  while (current.childNodes[i]?.isEqualNode(next.childNodes.item(i))) i++;
+  while (current.childNodes.length > i) current.lastChild.remove();
+  while (next.childNodes[i]) current.append(next.childNodes[i]);
+}
+
 let streamMdLastRenderAt = 0;
 let streamMdTrailTimer = null;
 function updateLiveStreamSlot() {
@@ -2150,13 +2172,17 @@ function updateLiveStreamSlot() {
             clearTimeout(streamMdTrailTimer);
             streamMdTrailTimer = null;
             streamMdLastRenderAt = now;
-            existingMd.innerHTML = `${formatMessageBody(streamText, true, { cache: false })}<span class="stream-cursor" aria-hidden="true"></span>`;
+            updateStreamingMarkdown(existingMd, streamText);
           } else if (!streamMdTrailTimer) {
             streamMdTrailTimer = setTimeout(() => { streamMdTrailTimer = null; scheduleStreamFlush(); }, mdThrottleMs + 10);
           }
         }
-        const rateEl = $('.stream-live-rate', slot);
-        if (rateEl && streamText) rateEl.textContent = formatStreamVelocity();
+        // Keep the text node stable between Markdown paints, even on fast token streams.
+        const rate = $('.stream-live-rate', slot)?.firstChild;
+        if (rate && streamText) {
+          const label = formatStreamVelocity();
+          if (rate.nodeValue !== label) rate.nodeValue = label;
+        }
       }
     }
   }
@@ -2441,7 +2467,7 @@ function manageStream(task) {
             window.G0DVisualizer?.scheduleTelemetryPush(task.id);
             const phaseEl = $('.activity-phase-text') || $('.activity-label');
             if (phaseEl) phaseEl.textContent = 'Thinking';
-            if (delta.ok && ['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'git.commit', 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'workflow.run'].includes(delta.name)) {
+            if (delta.ok && ['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy', 'git.commit', 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'workflow.run'].includes(delta.name)) {
               setTimeout(refresh, 350);
             }
           } else if (delta.type === 'permission.screening') {

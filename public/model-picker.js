@@ -86,22 +86,25 @@
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
   }
 
-  function getCompletions(text, cursorPos) {
+  function getCompletions(text, hasMention) {
     acTokenRange = null;
-    const beforeCursor = text.slice(0, cursorPos);
-    const atMatch = beforeCursor.match(/(?:^|\s)(@([^\s]*))$/);
-    if (atMatch) {
-      const token = atMatch[1];
-      const query = atMatch[2].toLowerCase();
-      const files = Array.isArray(selectedData?.files) ? selectedData.files : [];
-      if (files.length) {
-        acTokenRange = { start: cursorPos - token.length, end: cursorPos };
-        return files
-          .filter(f => !query || f.path.toLowerCase().includes(query))
-          .slice(0, 12)
-          .map(f => ({ value: `@${f.path} `, label: f.path, hint: formatFileBytes(f.bytes), kind: '@' }));
+    // Only the token at the caret can be a file mention. Earlier @s are ordinary prose.
+    if (hasMention) {
+      const cursorPos = input.selectionStart ?? text.length;
+      let start = cursorPos;
+      while (start > 0 && !/\s/.test(text[start - 1])) start--;
+      if (start < cursorPos && text[start] === '@') {
+        acTokenRange = { start, end: cursorPos };
+        const query = text.slice(start + 1, cursorPos).toLowerCase();
+        const matches = [];
+        const files = Array.isArray(selectedData?.files) ? selectedData.files : [];
+        for (const file of files) {
+          if (query && !file.path.toLowerCase().includes(query)) continue;
+          matches.push({ value: `@${file.path} `, label: file.path, hint: formatFileBytes(file.bytes), kind: '@' });
+          if (matches.length === 12) break;
+        }
+        return matches;
       }
-      return [];
     }
     const trimmed = text.trimStart();
     if (/^![A-Z0-9_+-]*$/i.test(trimmed)) return promptLibrary.filter(c=>c.tag.startsWith(trimmed.toUpperCase())).slice(0,12).map(c=>({value:c.tag+' ',label:c.tag,hint:c.prompt,kind:'!'}));
@@ -122,7 +125,6 @@
   }
 
   function renderPopup() {
-    if (!acItems.length) { hidePopup(); return; }
     popup.innerHTML = acItems.map((item, i) => {
       const isFile = item.kind === '@';
       const isSkill = item.kind === 'skill';
@@ -155,10 +157,11 @@
     composerAutocompleteState.visible = true;
     input.setAttribute('aria-expanded', 'true');
     input.setAttribute('aria-activedescendant','ac-option-'+acIndex);
-    popup.children[acIndex]?.scrollIntoView({block:'nearest'});
+    popup.scrollTop = 0;
   }
 
   function hidePopup() {
+    if (!acVisible) return;
     popup.classList.add('hidden');
     popup.setAttribute('aria-hidden', 'true');
     acVisible = false;
@@ -223,7 +226,10 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       acIndex = (activeIdx + (event.key === 'ArrowDown' ? 1 : -1) + acItems.length) % acItems.length;
-      renderPopup();
+      popup.children[activeIdx]?.setAttribute('aria-selected', 'false');
+      popup.children[acIndex]?.setAttribute('aria-selected', 'true');
+      input.setAttribute('aria-activedescendant', 'ac-option-' + acIndex);
+      popup.children[acIndex]?.scrollIntoView({ block: 'nearest' });
       return true;
     }
     if (event.key === 'Escape') {
@@ -242,12 +248,15 @@
   function updateCompletions() {
     if (suppressNextInput) { suppressNextInput = false; return; }
     const text = input.value;
-    if (!text.trim()) { if (acVisible) hidePopup(); return; }
-    // Zero-cost fast path: skip scanning commands/skills/files on ordinary prose keystrokes.
-    if (!acVisible && !text.includes('@') && !/^\s*[!/]/.test(text)) return;
-    const cursorPos = typeof input.selectionStart === 'number' ? input.selectionStart : text.length;
-    acItems = getCompletions(text, cursorPos);
-    acIndex = acItems.length ? 0 : -1;
+    const hasMention = text.includes('@');
+    if (!hasMention && !/^\s*[!/]/.test(text)) { hidePopup(); return; }
+    const next = getCompletions(text, hasMention);
+    if (!next.length) { hidePopup(); return; }
+    // The token range can change even when the visible suggestions stay identical.
+    if (acVisible && acIndex === 0 && next.length === acItems.length && next.every((item, i) =>
+      item.value === acItems[i].value && item.hint === acItems[i].hint && item.kind === acItems[i].kind && item.scope === acItems[i].scope)) return;
+    acItems = next;
+    acIndex = 0;
     renderPopup();
   }
 

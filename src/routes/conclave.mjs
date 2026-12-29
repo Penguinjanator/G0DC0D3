@@ -3,6 +3,7 @@ import { nativeApps, nativeAvailable } from '../native-session-cli.mjs';
 import { classifyProviderZdr } from '../privacy.mjs';
 import { createConversationTask } from '../workspaces.mjs';
 import { CONCLAVE_WORKFLOWS, resolveConclaveWorkflow } from '../conclave-workflows.mjs';
+import { CONCLAVE_PLAYBOOKS } from '../conclave-orchestrator.mjs';
 
 const VALID_CONCLAVE_MODES = new Set(['parallel', 'critique', 'debate', 'race']);
 const MAX_CONCLAVE_MISSION_CHARS = 16000;
@@ -18,7 +19,29 @@ function decodeSlugParam(raw) {
 export async function handleConclaveRoutes({ req, res, url, readBody, send, runtime, dataDir, loadSelected, publicTask, cliDiscovery, cliConnections }) {
   if (req.method === 'POST' && url.pathname === '/api/conclave/plan-usage') {
     await readBody(req, 1024);
-    send(res, 200, { usage: await runtime.nativeSessions.planUsage() });
+    const usage = await runtime.nativeSessions.planUsage();
+    runtime.recordConclavePlanUsage?.(usage);
+    send(res, 200, { usage });
+    return true;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/conclave/quotas') {
+    const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
+    send(res, 200, await runtime.getConclaveQuotas({ refresh }));
+    return true;
+  }
+  if (req.method === 'PATCH' && url.pathname === '/api/conclave/quotas') {
+    const body = await readBody(req, 8192);
+    runtime.updateConclaveQuotaPolicy(body);
+    send(res, 200, await runtime.getConclaveQuotas({ refresh: false }));
+    return true;
+  }
+  if (req.method === 'POST' && url.pathname === '/api/conclave/quotas/refresh') {
+    await readBody(req, 1024);
+    send(res, 200, await runtime.getConclaveQuotas({ refresh: true }));
+    return true;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/conclave/playbooks') {
+    send(res, 200, { playbooks: CONCLAVE_PLAYBOOKS });
     return true;
   }
   if (req.method === 'GET' && url.pathname === '/api/conclave/harnesses') {

@@ -24,8 +24,8 @@ const MODES = [
   { id: 'edit', name: 'Edit freely', description: 'Edits files without asking. Still asks before commands and deletions' },
   { id: 'plan', name: 'Plan', description: 'Reads and plans. Changes nothing' },
 ];
-const KINDS = { 'repo.write': 'edit', 'repo.patch': 'edit', 'repo.delete': 'delete', 'repo.move': 'move', 'repo.search': 'search', 'repo.glob': 'search', 'repo.symbols': 'search', 'memory.search': 'search', 'web.search': 'search', 'web.fetch': 'fetch', 'browser.open': 'fetch', 'process.run': 'execute', 'process.start': 'execute', 'git.commit': 'execute', 'repo.read': 'read', 'repo.list': 'read', 'git.diff': 'read', 'git.log': 'read', 'task.history': 'read' };
-const VERBS = { 'repo.read': 'Read', 'repo.write': 'Write', 'repo.patch': 'Edit', 'repo.delete': 'Delete', 'repo.move': 'Move', 'repo.search': 'Search for', 'repo.glob': 'Find', 'repo.symbols': 'Look up', 'web.search': 'Search the web for', 'web.fetch': 'Open', 'browser.open': 'Open' };
+const KINDS = { 'repo.write': 'edit', 'repo.patch': 'edit', 'repo.delete': 'delete', 'repo.move': 'move', 'repo.copy': 'edit', 'repo.search': 'search', 'repo.glob': 'search', 'repo.symbols': 'search', 'memory.search': 'search', 'web.search': 'search', 'web.fetch': 'fetch', 'browser.open': 'fetch', 'process.run': 'execute', 'process.start': 'execute', 'git.commit': 'execute', 'repo.read': 'read', 'repo.list': 'read', 'git.diff': 'read', 'git.log': 'read', 'task.history': 'read' };
+const VERBS = { 'repo.read': 'Read', 'repo.write': 'Write', 'repo.patch': 'Edit', 'repo.delete': 'Delete', 'repo.move': 'Move', 'repo.copy': 'Copy', 'repo.search': 'Search for', 'repo.glob': 'Find', 'repo.symbols': 'Look up', 'web.search': 'Search the web for', 'web.fetch': 'Open', 'browser.open': 'Open' };
 
 const rpcError = (code, message) => Object.assign(new Error(message), { rpcCode: code });
 const invalid = message => rpcError(-32602, message);

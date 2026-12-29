@@ -163,6 +163,71 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.equal(copiedTask.providerId, 'venice:choice-140');
   });
 
+  await t.test('typing reuses file suggestions, moves the selection and replaces only the token at the caret', async () => {
+    const result = await ev(`(() => {
+      const input = $('#composer-input'), popup = $('#autocomplete-popup');
+      const previous = selectedData, original = input.value;
+      const type = (text, end = text.length) => {
+        input.value = text;
+        input.setSelectionRange(end, end);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const key = key => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      let last = 0;
+      try {
+        selectedData = { ...previous, files: Array.from({ length: 500 }, (_, i) => ({
+          get path() { last = i; return 'src/file-' + i + '.js'; }, bytes: 32
+        })) };
+        type('Look @s');
+        const row = popup.firstElementChild;
+        type('Look @srcplease', 9);
+        const count = popup.childElementCount, inspected = last + 1;
+        key('ArrowDown');
+        const reused = row === popup.firstElementChild;
+        const active = input.getAttribute('aria-activedescendant');
+        key('Tab');
+        const accepted = input.value, caret = input.selectionStart;
+        type(accepted + ' more text');
+        const closed = popup.classList.contains('hidden') && !input.hasAttribute('aria-activedescendant');
+        type('/god');
+        const slash = popup.querySelector('[aria-selected="true"] .ac-name')?.textContent;
+        key('Escape');
+        return { count, inspected, reused, active, accepted, caret, closed, slash };
+      } finally {
+        selectedData = previous;
+        type(original);
+      }
+    })()`);
+    assert.deepEqual(result, { count: 12, inspected: 12, reused: true, active: 'ac-option-1',
+      accepted: 'Look @src/file-1.js please', caret: 'Look @src/file-1.js '.length, closed: true, slash: '/godmode' });
+  });
+
+  await t.test('long streams keep stable blocks and match fresh rendering through Markdown changes', async () => {
+    const result = await ev(`(() => {
+      const host = document.createElement('div');
+      const original = document.createElement('div');
+      const prefix = '### Summary\\n\\n' + 'A paragraph with **bold** text.\\n\\n'.repeat(260);
+      const check = text => {
+        updateStreamingMarkdown(host, text);
+        original.innerHTML = renderStreamTextMarkup(text);
+        return host.isEqualNode(original.querySelector('.stream-md-body'));
+      };
+      host.className = 'stream-md-body';
+      const initial = check(prefix + 'First | Second');
+      const heading = host.querySelector('.message-markdown > :first-child');
+      const table = check(prefix + 'First | Second\\n---|---\\n1 | 2');
+      const list = check(prefix + '- One\\n- Two\\n\\n<script>text</script>');
+      const shorter = check(prefix);
+      const reused = heading && heading === host.querySelector('.message-markdown > :first-child');
+      const reset = check('Other response\\n\\n' + prefix);
+      const fallback = check(prefix + '*'.repeat(2000)) && !!host.querySelector('.message-text');
+      const recovered = check(prefix) && check('Short reply.');
+      return { initial, table, list, shorter, reused, reset, fallback, recovered };
+    })()`);
+    assert.deepEqual(result, { initial: true, table: true, list: true, shorter: true,
+      reused: true, reset: true, fallback: true, recovered: true });
+  });
+
   await t.test('Venice catalog errors offer an immediate retry in the picker', async () => {
     offline = true;
     // Opening the picker during a manual refresh must not replace its result
@@ -275,6 +340,10 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     const result = await ev(`(async () => {
       clearComposerAttachments();
       const accepted = await addComposerFiles([new File(['x'.repeat(3*1024*1024)], 'large.txt', {type:'text/plain'})]);
+      const note = $('#composer-attachment-notice');
+      const noticeNode = note.firstChild;
+      updateAttachmentNotice();
+      const stableNotice = !!noticeNode && noticeNode === note.firstChild;
       const outgoing = composeOutgoingMessage('Review the attachment.');
       const meta = composerFileAttachments[0]?.meta;
       // A sparse file double verifies only a prefix is read without allocating a gigabyte on CI.
@@ -288,7 +357,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       const rest = await addComposerFiles(Array.from({length:31},(_,i)=>new File(['sample '+i], 'note-'+i+'.txt')));
       const combined = composeOutgoingMessage('Keep this request.');
       const parsed = splitAttachedFileBlocks(combined);
-      const result = {accepted,over,boundary,bytesRead,meta,length:outgoing.length,rest,
+      const result = {accepted,over,boundary,bytesRead,meta,length:outgoing.length,rest,stableNotice,
         excerpt:outgoing.includes('remaining file content not included'),
         count:parsed.files.length,last:parsed.files.at(-1).content,prose:parsed.prose,
         lengths:parsed.files.slice(0,2).map(f=>f.content.length),total:combined.length,
@@ -296,6 +365,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       clearComposerAttachments(); return result;
     })()`);
     assert.equal(result.accepted, 1); assert.equal(result.over, 0); assert.equal(result.boundary, 1);
+    assert.equal(result.stableNotice, true);
     assert.equal(result.bytesRead, 8000000);
     assert.match(result.meta, /3.0 MB.*excerpt/);
     assert.equal(result.excerpt, true);
@@ -407,6 +477,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     for(let i=0;i<100 && await ev('artifactDockState.key') !== 'second';i++) await new Promise(r=>setTimeout(r,25));
     assert.equal(await ev('artifactDockState.key'), 'second');
     assert.equal(await ev('document.querySelectorAll(".preview-tab").length'), 1);
+    assert.ok(await ev('!document.querySelector(".preview-tabs").offsetHeight && document.querySelector(".preview-name").offsetWidth > 0'));
     await ev(`(async () => { for(let i=0;i<10;i++) await openLivePreview({html:'<!doctype html><h1>Bounded preview '+i+'</h1>',title:'build-'+i+'.html',artifactKey:'bounded-'+i}); })()`);
     assert.equal(await ev('document.querySelectorAll(".preview-tab").length'), 8);
     assert.equal(await ev('document.querySelectorAll("#artifact-dock iframe").length'), 1);

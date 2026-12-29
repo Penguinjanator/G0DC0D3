@@ -4,8 +4,10 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 
 ## 0.5.0 (unreleased)
 
+- Count a file saved to an approved folder outside the project, such as the Desktop, as delivered.
 - Finish what was asked. Before a job ends, the app checks for open steps, files that are missing, unchanged, empty or clearly malformed, filler text and announced work that was not done. It sends the job back with the exact gap, at most three times, and then says what is still missing.
 - Stop marking unfinished steps as done.
+- Hand a plan from Codex, Claude Code or Antigravity to Godmode. In **Conclave → Harnesses**, choose **Delegate**, then **Godmode · this chat**. The plan becomes a draft in the chat, and nothing runs until you send it.
 - Fix data loss: `/undo` and **Rewind checkpoint** in a live folder removed your own last commit, unsaved edits and new files without asking. Undo is now off there, and restoring a chosen commit says what you lose.
 - Fix "read-only" GitHub commands that could write. `gh api -XDELETE` and similar spellings used your GitHub login without GitHub access turned on.
 - Refuse to delete a GitHub repository in every mode, including YOLO.

@@ -607,7 +607,7 @@ export function retainFollowupsForContext(task, history = []) {
 }
 
 /** Byte-bounded observable context with dynamic model-window scaling and watermark folding. */
-export function buildContext({ task, history, files, snapshotHash, learning, memories = [], unifiedContext = null, transparency = null, provider = null, byteLimit = resolveContextByteLimit(provider, task), totalHistoryCount = history.length, hasEnabledMcpServers = true, permissionRules = task.permissionRules, allowChatRecall = true, projectConnections = [] }) {
+export function buildContext({ task, history, files, snapshotHash, learning, memories = [], unifiedContext = null, transparency = null, provider = null, byteLimit = resolveContextByteLimit(provider, task), totalHistoryCount = history.length, hasEnabledMcpServers = true, permissionRules = task.permissionRules, allowChatRecall = true, projectConnections = [], conclaveOrchestrator = null }) {
   history = activeHistory(task, history);
   const compactedBeforeSeq = Number.isInteger(task?.workingSummary?.compactedBeforeSeq) && task.workingSummary.compactedBeforeSeq > 0
     ? task.workingSummary.compactedBeforeSeq
@@ -695,6 +695,13 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     });
   }
   projected.persona = normalizePersona(task.persona);
+  if (conclaveOrchestrator?.enabled && conclaveOrchestrator.manifest) {
+    projected.conclaveOrchestrator = {
+      enabled: true,
+      doctrine: conclaveOrchestrator.doctrine || '',
+      manifest: conclaveOrchestrator.manifest || '',
+    };
+  }
   projected.initialSnapshotHash = task.initialSnapshot?.snapshotHash;
   projected.verificationSummary = task.verification ? { status: task.verification.status, snapshotHash: task.verification.snapshotHash } : null;
   // Include periodic probe progress so the model knows which probes pass/fail mid-task.
@@ -1034,7 +1041,10 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     }
     const isUserMessageEvent = event.type === 'user.message' || event.type === 'code.intent';
     if (evBytes > 36 * 1024 && !isParentOfIncludedTools && !isUserMessageEvent) continue;
-    if (approxBytes + evBytes + 1 > byteLimit - 2048) continue;
+    // Let an already included tool result use the estimate's reserve for its
+    // parent. Otherwise a new schema can strand the result and lose both.
+    // The exact manifest pass below still enforces the original byte limit.
+    if (approxBytes + evBytes + 1 > byteLimit - (isParentOfIncludedTools ? 0 : 2048)) continue;
     context.history.unshift(compacted);
     if (event.type === 'tool.completed') {
       const cid = extractToolCallId(event);

@@ -9,6 +9,8 @@ import { runLifecycleHooks } from './hooks.mjs';
 import { chargeTask, spendBlocker } from './spend.mjs';
 import { judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, scoreOverseerSuitability } from './overseer.mjs';
 import { buildStarterRoster, runExternalHarnessSubagent } from './conclave-roster.mjs';
+import { harnessIdForProvider, normalizeHarnessId, rankHarnessesByQuota } from './conclave-quotas.mjs';
+import { compileHarnessBrief } from './conclave-orchestrator.mjs';
 import { TOOLS, validateTool } from './tool-schema.mjs';
 import { MAX_TEXT_FILE_BYTES, scopedPath, snapshotWorkspace, sha256, readBoundedFile, applyPatchText } from './broker.mjs';
 import { runCommand } from './runner.mjs';
@@ -185,7 +187,7 @@ export async function discoverSubagents(task, runtime = null) {
   return agents;
 }
 
-function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy) {
+function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy, { harnessHint = null, role = null } = {}) {
   // Workflow slots provide their own parent route. A model-generated hint
   // can reorder that route, but cannot authorize another connected model.
   const fallbackAllowed = parentTask.policy?.autoSwitch !== false
@@ -193,21 +195,74 @@ function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy) 
     && Number(parentTask.policy?.maxAttempts ?? 1) > 0;
   const allowed = new Set([parentTask.providerId, ...(parentTask.providers || [])].filter(Boolean));
   const hint = String(modelHint || spec?.model || '').trim();
+  const normalizedHarness = normalizeHarnessId(harnessHint);
   // An owner-saved roster assignment is scoped to that role. Neither a
   // generated hint nor a project persona may substitute another destination.
   const pinned = spec?.source === 'conclave_roster' && spec.model;
   const ids = new Set([pinned || (allowed.has(hint) ? hint : parentTask.providerId)]);
   if (!pinned && fallbackAllowed) for (const id of allowed) ids.add(id);
+
+  // When Conclave Lead Orchestrator mode is explicitly enabled on an owner chat,
+  // allow `harness` targeting across the user's connected, privacy-allowed harnesses.
+  const quotaSnapshot = typeof runtime?.getConclaveQuotasSync === 'function' ? runtime.getConclaveQuotasSync() : null;
+  const canOrchestrateHarnesses = Boolean(
+    normalizedHarness
+    && !pinned
+    && fallbackAllowed
+    && !parentTask.fixtureId
+    && !parentTask.crewMember
+    && quotaSnapshot?.policy?.orchestratorEnabled
+  );
+  if (canOrchestrateHarnesses) {
+    const filtered = typeof runtime._privacyFilteredProviders === 'function'
+      ? [...runtime._privacyFilteredProviders().values()]
+      : [...(runtime.providers?.values?.() || [])];
+    for (const p of filtered) {
+      if (!p || p.available === false || p.closed || p.kind === 'scripted') continue;
+      if (harnessIdForProvider(p)) ids.add(p.id);
+    }
+  }
+
   const ordered = [];
   for (const id of ids) {
     if (!id) continue;
     const model = runtime.selectedProvider(id, parentTask.workspaceKind) || runtime.providers.get(id) || runtime.catalog?.get?.(id);
     if (model?.id === id && model.available !== false && !model.closed && checkProviderPrivacyAllowed(model, privacy).allowed) ordered.push(model);
   }
-  if (spec?.name === 'uncensored' && !allowed.has(hint)) {
+
+  let quotaRouting = null;
+  if (normalizedHarness && !pinned && ordered.length) {
+    const ranked = rankHarnessesByQuota(quotaSnapshot?.harnesses || [], {
+      policy: quotaSnapshot?.policy,
+      role: role || spec?.name || 'explore',
+      explicitHarness: normalizedHarness,
+    });
+    const rankIndex = new Map(ranked.map((h, i) => [h.id, { idx: i, eligible: h.eligible, badge: h.badge }]));
+    ordered.sort((a, b) => {
+      const ha = harnessIdForProvider(a);
+      const hb = harnessIdForProvider(b);
+      if (normalizedHarness !== 'auto') {
+        const aExact = ha === normalizedHarness ? 1 : 0;
+        const bExact = hb === normalizedHarness ? 1 : 0;
+        if (aExact !== bExact) return bExact - aExact;
+      }
+      const ra = ha ? rankIndex.get(ha) : null;
+      const rb = hb ? rankIndex.get(hb) : null;
+      const aElig = ra ? Number(ra.eligible) : 0;
+      const bElig = rb ? Number(rb.eligible) : 0;
+      if (aElig !== bElig) return bElig - aElig;
+      const aIdx = ra ? ra.idx : 999;
+      const bIdx = rb ? rb.idx : 999;
+      if (aIdx !== bIdx) return aIdx - bIdx;
+      return 0;
+    });
+    const winnerHarness = harnessIdForProvider(ordered[0]);
+    const winnerMeta = winnerHarness ? rankIndex.get(winnerHarness) : null;
+    quotaRouting = `${quotaSnapshot?.policy?.mode || 'even_burn'}:${normalizedHarness}->${winnerHarness || ordered[0].id}${winnerMeta?.badge ? `[${winnerMeta.badge}]` : ''}`;
+  } else if (spec?.name === 'uncensored' && !allowed.has(hint)) {
     ordered.sort((a, b) => scoreOverseerSuitability(b).score - scoreOverseerSuitability(a).score);
   }
-  return ordered;
+  return { ordered, quotaRouting };
 }
 
 function safeDirSegment(raw, fallback = 'item') {
@@ -667,6 +722,11 @@ export async function createSubagentSession({
   role = 'explore',
   prompt,
   modelHint,
+  harnessHint = null,
+  dialect = 'auto',
+  files = [],
+  constraints = [],
+  deliverable = '',
   mode = 'read_only',
   workerId = null,
   builtinOnly = false,
@@ -692,14 +752,39 @@ export async function createSubagentSession({
     baselineSnapshot = wt.baselineSnapshot;
   }
 
-  const providerChain = selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy);
+  const { ordered: providerChain, quotaRouting } = selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy, { harnessHint, role: spec.name });
+  const selectedHarnessId = harnessIdForProvider(providerChain[0]) || normalizeHarnessId(harnessHint);
+  const preferDialect = runtime?.getConclaveQuotaPolicy?.()?.preferNativeDialect !== false;
+  const shouldCompileBrief = Boolean(
+    (harnessHint && preferDialect)
+    || (dialect && dialect !== 'auto')
+    || (Array.isArray(files) && files.length)
+    || (Array.isArray(constraints) && constraints.length)
+    || deliverable
+  );
+  const compiled = shouldCompileBrief
+    ? compileHarnessBrief({
+      harnessId: selectedHarnessId,
+      role: spec.name,
+      mode: normalizedMode,
+      prompt: clipMiddle(prompt, 8000),
+      files,
+      constraints,
+      deliverable,
+      dialect: preferDialect ? dialect : 'direct',
+    })
+    : { dialect: 'direct', prompt: clipMiddle(prompt, 8000) };
+
   return {
     workerId: wId,
     parentTaskId: parentTask.id,
     role: spec.name,
     spec,
     mode: normalizedMode,
-    initialPrompt: clipMiddle(prompt, 8000),
+    harnessId: selectedHarnessId && selectedHarnessId !== 'auto' ? selectedHarnessId : null,
+    dialect: compiled.dialect,
+    quotaRouting,
+    initialPrompt: clipMiddle(compiled.prompt, 10000),
     attachments: Array.isArray(attachments) ? attachments : [],
     worktreeDir,
     baselineSnapshot,
@@ -1128,6 +1213,7 @@ export async function driveSubagentSession(session, {
       const isRefusal = res?.type === 'message' && (res.finish === 'refusal' || Boolean(detectRefusal(res)));
       const isProvError = Boolean(turnErr) || res?.type === 'error';
       if (!isRefusal && !isProvError) break;
+      if (isProvError) runtime.recordHarnessCooldown?.(prov, turnErr || res);
       lastRefused = isRefusal;
       // Rotate to next eligible provider if one exists
       if (session.providerIdx + 1 < session.providerChain.length) {
@@ -1416,6 +1502,9 @@ export async function driveSubagentSession(session, {
     status: 'completed',
     providerId: session.providerId,
     modelLabel: session.modelLabel,
+    ...(session.harnessId ? { harnessId: session.harnessId } : {}),
+    ...(session.dialect ? { dialect: session.dialect } : {}),
+    ...(session.quotaRouting ? { quotaRouting: session.quotaRouting } : {}),
     calls: session.totalCalls,
     startedAt: session.startedAt,
     endedAt,

@@ -62,6 +62,11 @@
   let chamberDemoAutonomy = 'balanced';
   let chamberPruneMode = false; // Physarum high-signal pruning toggle
   let chamberSocraticMode = 'parallel'; // 'parallel' (Diverge) | 'debate' (Challenge) | 'critique' (Converge)
+  let quotaData = null;
+  let quotaDrawerOpen = false;
+  let quotaRefreshing = false;
+  let quotaBusy = false;
+  let quotaReqSeq = 0;
   const raceStateKey = (taskId, raceId) => `${taskId || ''}:${raceId || ''}`;
   const SIGILS = ['◈', '{}', '◇', '⌖', 'λ', 'Ω', 'Δ', '◎'];
   const EMOJI_SIGIL_MAP = { '⚡': 'Δ', '⛨': '⌖', '⚔': '◈', '⚒': '⌘', '☀': '◎', '⚖': '◇', '⚠': '!' };
@@ -188,6 +193,8 @@
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-ranks" aria-controls="conclave-view-ranks" tabindex="-1" data-conclave-lens="ranks">Ranks</button>
         </div>
       </div>
+      <div class="conclave-fuel-bar" id="conclave-fuel-bar" aria-label="Weekly harness fuel and orchestration controls"></div>
+      <section class="conclave-quota-drawer hidden" id="conclave-quota-drawer" aria-label="Weekly subscription pacing and harness orchestration settings"></section>
       <div class="conclave-telemetry-bar" id="conclave-telemetry-bar">
         <span class="conclave-mode-pill" id="conclave-mode-pill">Standby</span>
         <div class="conclave-stat"><span class="conclave-stat-label">Active</span><strong id="conclave-stat-active">0</strong></div>
@@ -224,6 +231,7 @@
                 <button type="button" class="button button-quiet clp-auto-btn" id="conclave-auto-pick" title="Match saved Roster specialists to your mission">Match Roster</button>
               </div>
             </div>
+            <div class="conclave-plays-bar" id="conclave-plays-bar" aria-label="Cross-harness playbooks and mentions"></div>
             <textarea id="conclave-mission-input" class="clp-mission-input" rows="3" maxlength="4000" placeholder="What should your team tackle? (e.g. Audit our auth flow and write a refactor plan…)" aria-label="Conclave mission goal"></textarea>
             <div id="conclave-workflow-picker"></div>
             <div class="clp-cast-room hidden" id="conclave-cast-room" aria-live="polite"></div>
@@ -254,6 +262,7 @@
           </div>
           <div class="conclave-diff-actions hidden" id="conclave-diff-actions"></div>
           <div class="conclave-round-banner hidden" id="conclave-round-banner" aria-live="polite"></div>
+          <div class="conclave-convergence-bar hidden" id="conclave-convergence-bar" aria-label="Multi-harness consensus and splits"></div>
           <div class="conclave-live-ticker hidden" id="conclave-live-ticker" aria-label="Workers: inspect and steer"></div>
           <div class="conclave-legend" id="conclave-legend">
             <span><i class="p-dot p-dot-violet"></i>Streaming</span>
@@ -438,6 +447,12 @@
         }
         return;
       }
+      if (e.target.id === 'conclave-reserve-floor') {
+        const val = Number(e.target.value);
+        const out = document.getElementById('conclave-reserve-floor-val');
+        if (out && Number.isFinite(val)) out.textContent = `${val}%`;
+        return;
+      }
       if (e.target.id === 'chamber-nudge-input') {
         const scope = chamberDraftScope();
         if (e.target.value) chamberNudgeDrafts.set(scope, e.target.value);
@@ -458,9 +473,75 @@
       }
     });
 
+    dock.addEventListener('change', (e) => {
+      if (e.target.id === 'conclave-reserve-floor') {
+        const val = Math.max(0, Math.min(80, Math.round(Number(e.target.value) || 0)));
+        void updateQuotaPolicy({ reserveFloorPct: val });
+        return;
+      }
+      if (e.target.id === 'conclave-dialect-toggle') {
+        void updateQuotaPolicy({ preferNativeDialect: Boolean(e.target.checked) });
+        return;
+      }
+      const floorInput = e.target.closest?.('[data-conclave-harness-floor]');
+      if (floorInput) {
+        const hid = floorInput.dataset.conclaveHarnessFloor;
+        const raw = String(floorInput.value ?? '').trim();
+        if (hid) {
+          if (raw === '') {
+            void updateQuotaPolicy({ harnessFloors: { [hid]: null } });
+          } else {
+            const val = Math.max(0, Math.min(80, Math.round(Number(raw) || 0)));
+            void updateQuotaPolicy({ harnessFloors: { [hid]: val } });
+          }
+        }
+        return;
+      }
+    });
+
     dock.addEventListener('click', (e) => {
       const lensBtn = e.target.closest('[data-conclave-lens]');
       if (lensBtn) { setLens(lensBtn.dataset.conclaveLens); return; }
+      if (e.target.closest('#conclave-pacing-btn') || e.target.closest('[data-conclave-quota-chip]')) {
+        quotaDrawerOpen = !quotaDrawerOpen;
+        renderFuelBar();
+        renderQuotaDrawer();
+        return;
+      }
+      if (e.target.closest('#conclave-quota-close')) {
+        quotaDrawerOpen = false;
+        renderFuelBar();
+        renderQuotaDrawer();
+        return;
+      }
+      if (e.target.closest('#conclave-quota-refresh')) {
+        void loadQuotas(true);
+        return;
+      }
+      if (e.target.closest('#conclave-orchestrator-toggle')) {
+        const cur = quotaData?.policy?.orchestratorEnabled !== false;
+        void updateQuotaPolicy({ orchestratorEnabled: !cur });
+        return;
+      }
+      const paceChoice = e.target.closest('[data-conclave-pacing-mode]');
+      if (paceChoice) {
+        void updateQuotaPolicy({ mode: paceChoice.dataset.conclavePacingMode });
+        return;
+      }
+      const playBtn = e.target.closest('[data-conclave-playbook]');
+      if (playBtn) {
+        applyPlaybook(playBtn.dataset.conclavePlaybook);
+        return;
+      }
+      const mentionBtn = e.target.closest('[data-conclave-mention]');
+      if (mentionBtn) {
+        insertHarnessMention(mentionBtn.dataset.conclaveMention);
+        return;
+      }
+      if (e.target.closest('#conclave-arbitrate-btn')) {
+        stageArbitrationBrief();
+        return;
+      }
       if (e.target.closest('#conclave-close')) { close(); return; }
       if (e.target.closest('#conclave-expand')) { toggleExpand(); return; }
       if (e.target.closest('#pi-close')) { selectWorker(null); return; }
@@ -969,6 +1050,9 @@
       if (activeLens === 'stage') drawStage();
       if (activeLens === 'timeline') drawTimeline();
     });
+    window.addEventListener('godmode:privacy-change', () => {
+      if (isOpenState) void loadQuotas(false);
+    });
 
     window.G0DConclaveWorkflows?.mount(document.getElementById('conclave-workflow-picker'));
     renderLaunchpadControls();
@@ -1342,6 +1426,7 @@
     dock.classList.remove('hidden');
     document.body.classList.add('conclave-open');
     if (options.lens) setLens(options.lens);
+    void loadQuotas(false);
     if (options.demo) startDemo(options.demoTick ?? 1);
     else if (currentTaskId && !demoMode) {
       const taskId = currentTaskId;
@@ -2128,7 +2213,8 @@
         const allow = apprStrip.querySelector('.conclave-approval-btns button:first-child');
         allow.dataset.conclaveApprove = connection ? 'allow_connection' : 'once';
         allow.textContent = connection ? 'Allow for this chat' : 'Allow once';
-        setT('conclave-approval-reason', connection ? appr.reason : appr.target || appr.reason || 'Confirmation required');
+        setT('conclave-approval-reason', appr.transfer ? appr.target + ' · ' + appr.reason
+          : connection ? appr.reason : appr.target || appr.reason || 'Confirmation required');
       }
     }
 
@@ -2149,6 +2235,11 @@
         else renderStandbyFormations();
       }
     }
+    if (data?.quotas && !quotaRefreshing) quotaData = data.quotas;
+    renderFuelBar();
+    renderQuotaDrawer();
+    renderPlaysBar();
+    renderConvergenceBar();
 
     const roundBanner = document.getElementById('conclave-round-banner');
     if (roundBanner) {
@@ -2810,6 +2901,7 @@
         <header class="conclave-card-head">
           <div class="conclave-card-badges">
             <span class="conclave-role-chip">${esc(w.displayName || w.role)}</span>
+            ${w.dialect ? `<span class="conclave-dialect-chip" title="Compiled native prompt dialect">${esc(w.dialect)}</span>` : ''}
             ${w.isMvp ? '<span class="conclave-mvp-badge">★ MVP</span>' : ''}
           </div>
           <span class="conclave-status-pill tone-${st.tone}">${esc(w.tool && st.active ? w.tool : st.label)}</span>
@@ -2887,7 +2979,13 @@
       const nextCls = `conclave-status-pill tone-${st.tone}`;
       if (stEl.className !== nextCls) stEl.className = nextCls;
     }
-    setT('pi-meta', `${worker.kind === 'crew' ? 'Coding Crew' : worker.viaHarness ? 'External CLI Harness' : 'Specialist Subagent'} · ${worker.calls || 0} ${worker.calls === 1 ? 'call' : 'calls'} · ${fmtMs(worker.durationMs)}${worker.approxTokens ? ` · ${fmtTokens(worker.approxTokens)} (${fmtCost(worker.estimatedCostUsd)})` : ''}${worker.isMvp ? ' · ★ MVP' : ''}${worker.tools?.length ? ` · Tools: ${[...new Set(worker.tools)].join(', ')}` : ''}`);
+    const dialectParts = [];
+    if (worker.harnessId) dialectParts.push(worker.harnessId);
+    if (worker.dialect) dialectParts.push(`${worker.dialect} dialect`);
+    if (typeof worker.quotaRouting === 'string' && worker.quotaRouting) dialectParts.push(worker.quotaRouting);
+    else if (worker.quotaRouting?.mode) dialectParts.push(worker.quotaRouting.mode.replace('_', ' '));
+    const dialectBits = dialectParts.length ? ` · ${dialectParts.join(' · ')}` : '';
+    setT('pi-meta', `${worker.kind === 'crew' ? 'Coding Crew' : worker.viaHarness ? 'External CLI Harness' : 'Specialist Subagent'}${dialectBits} · ${worker.calls || 0} ${worker.calls === 1 ? 'call' : 'calls'} · ${fmtMs(worker.durationMs)}${worker.approxTokens ? ` · ${fmtTokens(worker.approxTokens)} (${fmtCost(worker.estimatedCostUsd)})` : ''}${worker.isMvp ? ' · ★ MVP' : ''}${worker.tools?.length ? ` · Tools: ${[...new Set(worker.tools)].join(', ')}` : ''}`);
     const filesEl = document.getElementById('pi-files');
     if (filesEl) {
       const files = worker.files || [];
@@ -3703,8 +3801,422 @@
     }
   }
 
+  const PACING_META = {
+    even_burn: { label: 'Even Burn', desc: 'Prefer subscriptions ahead of weekly pace; protect scarce caps.' },
+    best_first: { label: 'Best First', desc: 'Always pick highest-affinity harness; avoid active cooldowns.' },
+    reserve_guard: { label: 'Reserve Guard', desc: 'Hard-protect harnesses at or below floor for manual @mentions.' },
+  };
+
+  function fmtQuotaReset(ts) {
+    if (!Number.isFinite(ts) || ts <= Date.now()) return '';
+    const mins = Math.round((ts - Date.now()) / 60000);
+    if (mins < 90) return `resets in ${mins}m`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 36) return `resets in ${hrs}h`;
+    return `resets ${new Date(ts).toLocaleDateString([], { weekday: 'short', hour: 'numeric' })}`;
+  }
+
+  async function loadQuotas(refresh = false) {
+    const seq = ++quotaReqSeq;
+    if (refresh) {
+      quotaRefreshing = true;
+      renderFuelBar();
+      renderQuotaDrawer();
+    }
+    try {
+      const url = refresh ? '/api/conclave/quotas/refresh' : '/api/conclave/quotas';
+      const res = await fetch(url, refresh
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-g0d-request': '1' }, body: '{}' }
+        : { headers: { 'x-g0d-request': '1' } });
+      if (!res.ok) throw new Error('Could not load harness quotas');
+      const next = await res.json();
+      if (seq !== quotaReqSeq) return quotaData;
+      quotaData = next;
+      renderFuelBar();
+      renderQuotaDrawer();
+      renderPlaysBar();
+      return next;
+    } catch {
+      if (refresh) window.toast?.('Could not refresh live plan limits.');
+      return quotaData;
+    } finally {
+      if (seq === quotaReqSeq && refresh) {
+        quotaRefreshing = false;
+        renderFuelBar();
+        renderQuotaDrawer();
+      }
+    }
+  }
+
+  async function updateQuotaPolicy(patch = {}) {
+    if (quotaBusy) return quotaData;
+    quotaBusy = true;
+    renderFuelBar();
+    renderQuotaDrawer();
+    try {
+      const res = await fetch('/api/conclave/quotas', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-g0d-request': '1' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error('Could not save quota pacing policy');
+      quotaData = await res.json();
+      const modeLabel = PACING_META[quotaData.policy?.mode]?.label || 'Even Burn';
+      if (patch.orchestratorEnabled !== undefined) {
+        window.toast?.(`Lead multi-harness orchestration ${quotaData.policy.orchestratorEnabled ? 'enabled' : 'disabled'}.`);
+      } else if (patch.mode) {
+        window.toast?.(`Weekly quota pacing: ${modeLabel}`);
+      }
+      renderFuelBar();
+      renderQuotaDrawer();
+      renderPlaysBar();
+      return quotaData;
+    } catch (err) {
+      window.toast?.(err?.message || 'Failed to update quota policy');
+      return quotaData;
+    } finally {
+      quotaBusy = false;
+      renderFuelBar();
+      renderQuotaDrawer();
+    }
+  }
+
+  function domEl(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'className') node.className = v;
+      else if (k === 'textContent') node.textContent = String(v);
+      else if (k === 'checked' || k === 'disabled' || k === 'selected') node[k] = Boolean(v);
+      else if (k === 'value') node.value = String(v);
+      else if (k.startsWith('data-')) node.setAttribute(k, String(v));
+      else node.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const child of children) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(typeof child === 'string' ? document.createTextNode(child) : child);
+    }
+    return node;
+  }
+
+  function renderFuelBar() {
+    const bar = document.getElementById('conclave-fuel-bar');
+    if (!bar) return;
+    const snap = quotaData;
+    const policy = snap?.policy || { mode: 'even_burn', reserveFloorPct: 20, orchestratorEnabled: true };
+    const connected = (snap?.harnesses || []).filter(h => h.connected);
+    const modeLabel = PACING_META[policy.mode]?.label || 'Even Burn';
+    const orchOn = policy.orchestratorEnabled !== false;
+
+    const chipsWrap = domEl('div', { className: 'cfuel-chips', role: 'group', 'aria-label': 'Connected harness fuel' });
+    if (connected.length) {
+      for (const h of connected.slice(0, 6)) {
+        const pct = h.weeklyRemainingPct !== null ? h.weeklyRemainingPct : h.fiveHourRemainingPct;
+        const pctLabel = h.status === 'cooldown' ? '429'
+          : pct !== null ? `${pct}%`
+          : h.billing === 'local' ? 'Free'
+          : h.billing === 'metered' ? 'API'
+          : 'Ready';
+        const resetNote = h.weeklyResetsAt ? ` · ${fmtQuotaReset(h.weeklyResetsAt)}` : (h.cooldownUntil ? ` · ${fmtQuotaReset(h.cooldownUntil)}` : '');
+        const tip = `${h.label} (${h.badge})${pct !== null ? ` · ${pct}% left` : ''}${resetNote} — ${h.strengths}`;
+        const chip = domEl('button', {
+          type: 'button',
+          className: `cfuel-chip is-${h.status}`,
+          'data-conclave-quota-chip': h.id,
+          title: tip,
+          'aria-expanded': quotaDrawerOpen ? 'true' : 'false',
+        }, [
+          domEl('span', { className: 'cfuel-name', textContent: h.shortLabel }),
+          pct !== null ? domEl('progress', { className: 'cfuel-meter', max: '100', value: String(pct), 'aria-hidden': 'true' }) : null,
+          domEl('span', { className: 'cfuel-pct', textContent: pctLabel }),
+        ]);
+        chipsWrap.append(chip);
+      }
+    } else {
+      chipsWrap.append(domEl('span', { className: 'cfuel-empty', textContent: 'Connect harnesses in Settings → Models to track weekly fuel' }));
+    }
+
+    const actionsWrap = domEl('div', { className: 'cfuel-actions' }, [
+      domEl('button', {
+        type: 'button',
+        className: `cfuel-ctrl-btn${quotaDrawerOpen ? ' active' : ''}`,
+        id: 'conclave-pacing-btn',
+        'aria-expanded': quotaDrawerOpen ? 'true' : 'false',
+        'aria-controls': 'conclave-quota-drawer',
+        title: 'Configure weekly subscription pacing and reserve floors',
+        textContent: `${modeLabel}${policy.mode !== 'best_first' ? ` · ${policy.reserveFloorPct}%` : ''}`,
+      }),
+      domEl('button', {
+        type: 'button',
+        className: `cfuel-ctrl-btn cfuel-orch-btn${orchOn ? ' is-on' : ''}`,
+        id: 'conclave-orchestrator-toggle',
+        role: 'switch',
+        'aria-checked': orchOn ? 'true' : 'false',
+        title: 'Let the Lead agent invoke connected harnesses as tools via agent.spawn with weekly fuel awareness',
+        disabled: quotaBusy,
+      }, [
+        domEl('span', { className: 'cfuel-dot', 'aria-hidden': 'true' }),
+        domEl('span', { textContent: 'Lead Tools' }),
+      ]),
+      domEl('button', {
+        type: 'button',
+        className: 'cfuel-icon-btn',
+        id: 'conclave-quota-refresh',
+        title: 'Refresh live weekly and 5h plan limits from connected CLIs',
+        'aria-label': 'Refresh live plan limits',
+        disabled: quotaRefreshing,
+        textContent: quotaRefreshing ? '…' : '↻',
+      }),
+    ]);
+
+    bar.replaceChildren(chipsWrap, actionsWrap);
+  }
+
+  function renderQuotaDrawer() {
+    const drawer = document.getElementById('conclave-quota-drawer');
+    if (!drawer) return;
+    drawer.classList.toggle('hidden', !quotaDrawerOpen);
+    if (!quotaDrawerOpen) return;
+    const snap = quotaData || { policy: { mode: 'even_burn', reserveFloorPct: 20, orchestratorEnabled: true, preferNativeDialect: true, harnessFloors: {} }, harnesses: [] };
+    const policy = snap.policy || {};
+    const connected = (snap.harnesses || []).filter(h => h.connected);
+    const refreshedText = snap.refreshedAt
+      ? `Checked ${new Date(snap.refreshedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+      : 'Click Refresh to pull live CLI limits';
+
+    const head = domEl('div', { className: 'cquota-head' }, [
+      domEl('div', {}, [
+        domEl('strong', { textContent: 'Weekly Subscription Pacing & Cross-Harness Routing' }),
+        domEl('small', { textContent: refreshedText }),
+      ]),
+      domEl('button', { type: 'button', className: 'icon-button', id: 'conclave-quota-close', 'aria-label': 'Close quota pacing drawer', textContent: '×' }),
+    ]);
+
+    const modeGrid = domEl('div', { className: 'cquota-mode-grid', role: 'group', 'aria-label': 'Quota pacing policy' },
+      Object.entries(PACING_META).map(([id, m]) => domEl('button', {
+        type: 'button',
+        className: `cquota-mode-card${policy.mode === id ? ' active' : ''}`,
+        'data-conclave-pacing-mode': id,
+        'aria-pressed': policy.mode === id ? 'true' : 'false',
+        disabled: quotaBusy,
+      }, [
+        domEl('strong', { textContent: m.label }),
+        domEl('span', { textContent: m.desc }),
+      ]))
+    );
+
+    const floorPct = policy.reserveFloorPct ?? 20;
+    const controlsRow = domEl('div', { className: 'cquota-controls-row' }, [
+      domEl('label', { className: 'cquota-slider-label', for: 'conclave-reserve-floor' }, [
+        domEl('span', { textContent: 'Reserve floor (auto-save for manual @mentions)' }),
+        domEl('strong', { id: 'conclave-reserve-floor-val', textContent: `${floorPct}%` }),
+        domEl('input', { type: 'range', id: 'conclave-reserve-floor', min: '0', max: '60', step: '5', value: String(floorPct), disabled: quotaBusy }),
+      ]),
+      domEl('label', { className: 'cquota-check-label', for: 'conclave-dialect-toggle' }, [
+        domEl('input', { type: 'checkbox', id: 'conclave-dialect-toggle', checked: policy.preferNativeDialect !== false, disabled: quotaBusy }),
+        domEl('span', { textContent: 'Native prompt dialects (XML for Claude, Checklist for Codex, Synthesis for AGY)' }),
+      ]),
+    ]);
+
+    const list = domEl('div', { className: 'cquota-list' });
+    if (connected.length) {
+      for (const h of connected) {
+        const customFloor = policy.harnessFloors && Object.hasOwn(policy.harnessFloors, h.id) ? policy.harnessFloors[h.id] : null;
+        let floorCtrl = null;
+        if (h.billing === 'subscription') {
+          const sel = domEl('select', {
+            className: 'cquota-floor-select',
+            'data-conclave-harness-floor': h.id,
+            'aria-label': `${h.label} reserve floor`,
+            disabled: quotaBusy,
+          }, [
+            domEl('option', { value: '', selected: customFloor === null, textContent: `Global (${floorPct}%)` }),
+            ...[0, 10, 20, 30, 40, 50].map(v => domEl('option', { value: String(v), selected: customFloor === v, textContent: `${v}%` })),
+          ]);
+          floorCtrl = domEl('label', { className: 'cquota-floor-wrap', title: 'Per-harness reserve floor override' }, [
+            domEl('span', { textContent: 'Floor' }),
+            sel,
+          ]);
+        }
+
+        const rowHead = domEl('div', { className: 'cquota-row-head' }, [
+          domEl('strong', { textContent: h.label }),
+          domEl('span', { className: `cquota-badge is-${h.status}`, textContent: h.badge }),
+          typeof h.paceDeltaPct === 'number'
+            ? domEl('span', { className: `cquota-pace ${h.paceDeltaPct >= 0 ? 'is-good' : 'is-hot'}`, textContent: `${h.paceDeltaPct >= 0 ? '+' : ''}${h.paceDeltaPct}% vs pace` })
+            : null,
+          domEl('span', { className: 'cquota-dialect', textContent: `Dialect: ${h.dialect}` }),
+          floorCtrl,
+        ]);
+
+        const rowChildren = [rowHead];
+        if ((h.windows || []).length) {
+          for (const w of h.windows) {
+            const label = [w.group, w.period].filter(Boolean).join(' ');
+            const r = fmtQuotaReset(w.resetsAt);
+            rowChildren.push(domEl('div', { className: 'cquota-win' }, [
+              domEl('span', { textContent: label }),
+              domEl('progress', { className: 'cfuel-meter', max: '100', value: String(w.remaining) }),
+              domEl('strong', { textContent: `${w.remaining}%` }),
+              r ? domEl('small', { textContent: r }) : null,
+            ]));
+          }
+        } else {
+          const note = h.status === 'cooldown'
+            ? `Cooldown active (${fmtQuotaReset(h.cooldownUntil)})`
+            : h.billing === 'local'
+              ? 'Local open-weight · unlimited'
+              : h.billing === 'metered'
+                ? 'Metered API · pay-as-you-go'
+                : 'Connected · click Refresh to query live plan windows';
+          rowChildren.push(domEl('div', { className: 'cquota-win-note', textContent: note }));
+        }
+        list.append(domEl('div', { className: `cquota-row is-${h.status}` }, rowChildren));
+      }
+    } else {
+      list.append(domEl('p', { className: 'cquota-empty', textContent: 'No external harnesses connected yet. Connect Claude Code, Codex, Antigravity, or Venice in Settings → Models.' }));
+    }
+
+    drawer.replaceChildren(head, modeGrid, controlsRow, list);
+  }
+
+  function renderPlaysBar() {
+    const bar = document.getElementById('conclave-plays-bar');
+    if (!bar) return;
+    const playbooks = quotaData?.playbooks || [
+      { id: 'scout_closer', label: 'Scout → Closer', shortDesc: 'Abundant harness scouts; frontier harness delivers final fix', mode: 'critique' },
+      { id: 'build_audit', label: 'Build → Audit', shortDesc: 'One harness builds in worktree; another family audits', mode: 'critique' },
+      { id: 'blind_vote', label: '3-Way Blind Vote', shortDesc: '3 distinct families evaluate blindly', mode: 'parallel' },
+      { id: 'parallel_sprint', label: 'Parallel Sprint', shortDesc: 'Disjoint worktree slices across connected harnesses', mode: 'parallel' },
+    ];
+    const connected = (quotaData?.harnesses || []).filter(h => h.connected);
+    const mentions = [
+      { mention: '@auto', label: '@auto', title: 'Quota-aware automatic harness selection' },
+      ...connected.slice(0, 5).map(h => ({ mention: h.mention, label: h.mention, title: `Direct ${h.label} (${h.badge})` })),
+    ];
+
+    const playsRow = domEl('div', { className: 'cplays-row', role: 'group', 'aria-label': 'Cross-harness playbooks' }, [
+      domEl('span', { className: 'cplays-label', textContent: 'Plays' }),
+      ...playbooks.map(p => domEl('button', {
+        type: 'button',
+        className: 'cplay-chip',
+        'data-conclave-playbook': p.id,
+        title: p.shortDesc,
+        textContent: p.label,
+      })),
+    ]);
+    const mentionsRow = domEl('div', { className: 'cplays-row cplays-mentions', role: 'group', 'aria-label': 'Direct connected harnesses' }, [
+      domEl('span', { className: 'cplays-label', textContent: 'Direct' }),
+      ...mentions.map(m => domEl('button', {
+        type: 'button',
+        className: 'cmention-chip',
+        'data-conclave-mention': m.mention,
+        title: m.title,
+        textContent: m.label,
+      })),
+    ]);
+    bar.replaceChildren(playsRow, mentionsRow);
+  }
+
+  function applyPlaybook(playbookId) {
+    const playbooks = quotaData?.playbooks || [];
+    const play = playbooks.find(p => p.id === playbookId);
+    const fallbacks = {
+      scout_closer: { mode: 'critique', template: 'Use @auto (abundant harness) to scout relevant files and root cause first, then delegate the decisive fix and verification to our strongest frontier harness.' },
+      build_audit: { mode: 'critique', template: 'Have one harness family implement the changes in an isolated worktree, then have a different harness family run an adversarial code and edge-case audit before adopting.' },
+      blind_vote: { mode: 'parallel', template: 'Run 3 independent read-only evaluations across distinct model families without sharing drafts, then surface consensus vs splits and pick the winner.' },
+      parallel_sprint: { mode: 'parallel', template: 'Partition this task into disjoint file slices, delegate each slice to a separate connected harness in worktree mode concurrently, verify tests, and adopt clean diffs.' },
+    };
+    const chosen = play || fallbacks[playbookId];
+    if (!chosen) return;
+    launchMode = chosen.mode || 'critique';
+    launchManualMode = true;
+    const input = document.getElementById('conclave-mission-input');
+    if (input) {
+      const cur = input.value.trim();
+      input.value = cur ? `${cur}\n\n[Playbook: ${play?.label || playbookId}] ${chosen.template}` : chosen.template;
+      launchMission = input.value;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+    renderLaunchpadControls(play?.label || 'Cross-harness play');
+  }
+
+  function insertHarnessMention(mention) {
+    const input = document.getElementById('conclave-mission-input');
+    if (!input || !mention) return;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? input.value.length;
+    const prefix = start > 0 && !/\s$/.test(input.value.slice(0, start)) ? ' ' : '';
+    const insert = `${prefix}${mention} `;
+    input.value = input.value.slice(0, start) + insert + input.value.slice(end);
+    launchMission = input.value;
+    const caret = start + insert.length;
+    input.focus();
+    input.setSelectionRange(caret, caret);
+  }
+
+  function renderConvergenceBar() {
+    const bar = document.getElementById('conclave-convergence-bar');
+    if (!bar) return;
+    const conv = data?.convergence;
+    const show = Boolean(conv && conv.workerCount >= 2 && !forceShowLaunchpad && (data?.mode || 'standby') !== 'standby');
+    bar.classList.toggle('hidden', !show);
+    if (!show) return;
+    const alignMeta = conv.alignment === 'strong_consensus'
+      ? { cls: 'is-consensus', label: 'Strong Consensus' }
+      : conv.alignment === 'partial_split'
+        ? { cls: 'is-split', label: 'Partial Split' }
+        : { cls: 'is-divergent', label: 'Divergent Views' };
+
+    const head = domEl('div', { className: 'cconv-head' }, [
+      domEl('span', { className: `cconv-pill ${alignMeta.cls}`, textContent: `${alignMeta.label} · ${conv.workerCount} workers` }),
+      domEl('button', {
+        type: 'button',
+        className: 'button button-quiet cconv-arb-btn',
+        id: 'conclave-arbitrate-btn',
+        title: 'Stage a cross-harness arbitration prompt into chat',
+        textContent: 'Arbitrate split →',
+      }),
+    ]);
+    const topics = (conv.sharedTerms || []).length
+      ? domEl('div', { className: 'cconv-topics' }, conv.sharedTerms.map(t => domEl('span', { className: 'cconv-topic', textContent: t })))
+      : null;
+    const positions = domEl('div', { className: 'cconv-positions' },
+      (conv.positions || []).slice(0, 4).map(p => domEl('div', { className: 'cconv-pos' }, [
+        domEl('span', { className: 'cconv-who', textContent: `${p.role} · ${shortModel(p.modelLabel)}` }),
+        domEl('span', { className: 'cconv-line', textContent: p.headline }),
+      ]))
+    );
+    bar.replaceChildren(...[head, topics, positions].filter(Boolean));
+  }
+
+  function stageArbitrationBrief() {
+    const conv = data?.convergence;
+    if (!conv) return;
+    const lines = [
+      `Arbitrate the ${conv.alignment.replace('_', ' ')} across our ${conv.workerCount} Conclave workers using a distinct connected harness via agent.spawn(harness="auto", role="reviewer"):`,
+      ...(conv.positions || []).map(p => `- ${p.role} (${shortModel(p.modelLabel)}): ${p.headline}`),
+      'Verify the actual files/evidence, resolve contradictions explicitly, and recommend the winning action.',
+    ];
+    const composer = document.getElementById('composer-input');
+    if (composer) {
+      composer.value = lines.join('\n');
+      composer.dispatchEvent(new Event('input', { bubbles: true }));
+      composer.focus();
+      window.toast?.('Cross-harness arbitration brief staged in chat.');
+    }
+  }
+
   function handleEscape() {
     if (!isOpenState) return false;
+    if (quotaDrawerOpen) {
+      quotaDrawerOpen = false;
+      renderFuelBar();
+      renderQuotaDrawer();
+      document.getElementById('conclave-pacing-btn')?.focus();
+      return true;
+    }
     if (chamberOpenNoteSec) {
       const prevSec = chamberOpenNoteSec;
       chamberOpenNoteSec = null;
@@ -3751,6 +4263,10 @@
     loadSnapshot,
     loadRoster,
     loadLeaderboard,
+    loadQuotas,
+    syncQuotas: () => loadQuotas(false),
+    updateQuotaPolicy,
+    getQuotas: () => quotaData,
     crownContender,
     openBuilder,
     startDemo,

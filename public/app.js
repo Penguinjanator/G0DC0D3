@@ -1665,7 +1665,18 @@ function formatWaitDuration(isoOrMs) {
 function renderGlobalApprovalBar() {
   const bar = $('#global-approval-bar');
   if (!bar) return;
-  const waiting = (state.tasks || []).filter(t => t && t.pendingApproval && t.status !== 'cancelled');
+  const waiting = [];
+  for (const task of state.tasks || []) {
+    if (!task || task.status === 'cancelled' || task.crewMember) continue;
+    const reason = task.pendingApproval ? 'Approval · ' + (task.pendingApproval?.tool || task.pendingApprovalTool || 'tool call')
+      : task.pendingQuestion ? 'Question to answer'
+      : task.interrupted || task.blocker?.code === 'OUTCOME_UNKNOWN' ? 'Check interrupted step'
+      : task.outcome?.label === 'Not finished' ? 'Not finished' : '';
+    if (!reason) continue;
+    const time = Date.parse(task.waitingSince || task.pendingApproval?.requestedAt || task.pendingQuestion?.createdAt || task.updatedAt || '');
+    waiting.push({ task, reason, time });
+  }
+  waiting.sort((a, b) => (a.time || Infinity) - (b.time || Infinity));
   setText('#approval-inbox-count', String(waiting.length));
   if (!waiting.length) {
     bar.classList.add('hidden');
@@ -1675,11 +1686,9 @@ function renderGlobalApprovalBar() {
     return;
   }
   const list = $('#approval-inbox-list');
-  const html = waiting.map(t => {
-    const tool = t.pendingApproval?.tool || t.pendingApprovalTool || 'tool call';
-    const ts = Date.parse(t.pendingApproval?.requestedAt || t.updatedAt || '');
-    const requested = Number.isFinite(ts) ? new Date(ts).toLocaleString() : '';
-    return `<button type="button" class="approval-inbox-item" data-jump-approval-task="${escapeHTML(t.id)}"><strong>${escapeHTML(t.title || 'Conversation')}</strong><span>${escapeHTML(tool)}</span>${requested ? `<small>${escapeHTML(requested)}</small>` : ''}</button>`;
+  const html = waiting.map(({ task: t, reason, time }) => {
+    const requested = Number.isFinite(time) ? new Date(time).toLocaleString() : '';
+    return `<button type="button" class="approval-inbox-item" data-jump-approval-task="${escapeHTML(t.id)}"><strong>${escapeHTML(t.title || 'Conversation')}</strong><span>${escapeHTML(reason)}</span>${requested ? `<small>${escapeHTML(requested)}</small>` : ''}</button>`;
   }).join('');
   // Keep the disclosure and focused row intact during ordinary state refreshes.
   if (list.dataset.html !== html) { list.innerHTML = html; list.dataset.html = html; }
@@ -1760,7 +1769,7 @@ function renderApprovalBanner(task, loading = false) {
   const isCommandGrant = approval.kind === 'command_grant';
   const isConnection = approval.kind === 'project_connection';
   const isSessionGrant = isFolderGrant || isCommandGrant || isConnection;
-  setText('#approval-title', isConnection ? 'Use a saved API connection?' : isFolderGrant ? 'Folder access requested' : isCommandGrant ? 'Command execution requested' : 'Approval required');
+  setText('#approval-title', approval.transfer ? (approval.tool === 'repo.move' ? 'Move this file?' : 'Copy this file?') : isConnection ? 'Use a saved API connection?' : isFolderGrant ? 'Folder access requested' : isCommandGrant ? 'Command execution requested' : 'Approval required');
   setText('#approval-tool', approval.tool || 'tool');
   const riskLevel = approval.risk?.level || '';
   banner.dataset.risk = riskLevel || 'low';
