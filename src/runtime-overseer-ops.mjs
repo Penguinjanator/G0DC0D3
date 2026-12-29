@@ -1320,6 +1320,7 @@ export class RuntimeOverseerOpsMixin {
     this.resetLearning();
     this.resetHyperTuner();
     this._vizTokens.clear();
+    this.store.setLocalState('projectRunCommands', {});
     this.store.setLocalState('conclave_agent_xp', {});
     this.store.setLocalState('overwatchHistory', []);
     this.store.setLocalState('overwatchAlerts', []);

@@ -251,3 +251,18 @@ test('date filters use local calendar days, Monday weeks, and real month boundar
   assert.equal(parseTemporalFilter('this week', now).afterMs, ms(3, 9));
   assert.equal(parseTemporalFilter('this month', now).afterMs, ms(3, 1));
 });
+
+test('owner search excludes private reasoning, Clean chats and removed messages even after selecting a result', async t => {
+  const {store} = fixture(t);
+  chat(store,'a'); chat(store,'b',{contextMode:'clean'});
+  store.appendEvent('a','model.response',{response:{text:'visible brass telescope', thinking:'hidden moonlight'}});
+  reply(store,'b','another brass telescope');
+  await finishIndex(store);
+  const hits = store.searchMessages('brass tel');
+  assert.equal(hits.length,1);
+  assert.equal(store.searchMessages('moonlight').length,0);
+  assert.equal(store.messageText('a',hits[0].seq),'visible brass telescope');
+  store.updateTask('a',task=>({...task,historyExclusions:[[hits[0].seq,hits[0].seq]]}));
+  assert.equal(store.searchMessages('brass').length,0);
+  assert.equal(store.messageText('a',hits[0].seq),null);
+});

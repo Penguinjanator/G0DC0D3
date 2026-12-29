@@ -1,6 +1,6 @@
 import { isArtifactCheck, parseArtifactCheck } from './artifact-checks.mjs';
 import { spawn } from 'node:child_process';
-import { constants as fsConstants, promises as fs } from 'node:fs';
+import { constants as fsConstants, promises as fs, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
@@ -697,8 +697,25 @@ export function redactCredentialOutput(text, credentials, { truncated = false } 
 let cachedPsBinary;
 // All processes inherit the OS sandbox. A separate process group is killed even
 // after the shell exits, so ordinary background children cannot outlive a call.
-/** @param {string} executable @param {string[]} args @param {{cwd?: string, env?: Record<string, string>, timeoutMs?: number, signal?: AbortSignal, input?: string, maxOutputBytes?: number, onOutput?: Function, sampleDescendants?: boolean, cancelOnStdinEof?: boolean, redactSecrets?: string[]}} [options] */
-async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, input, maxOutputBytes = RUNNER_LIMITS.maxOutputBytes, onOutput, sampleDescendants = true, cancelOnStdinEof = false, redactSecrets = [] } = {}) {
+// Bubblewrap starts a new session inside its PID namespace. Interrupt that
+// session rather than the outer supervisor (which would end the whole shell).
+function interruptOwnerShell(pid) {
+  if (process.platform !== 'linux') return process.kill(-pid, 'SIGINT');
+  let parent = pid;
+  for (let depth = 0; depth < 4; depth++) {
+    const child = Number(readFileSync(`/proc/${parent}/task/${parent}/children`, 'utf8').trim());
+    if (!Number.isSafeInteger(child) || child <= 1) break;
+    const stat = readFileSync(`/proc/${child}/stat`, 'utf8');
+    const [, ppid, group, session] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    if (Number(ppid) !== parent) break;
+    if (Number(session) === child && Number(group) === child) return process.kill(-child, 'SIGINT');
+    parent = child;
+  }
+  throw fault('TERMINAL_BUSY', 'Shell is starting. Try again.');
+}
+
+/** @param {string} executable @param {string[]} args @param {{terminal?: {input?: (line:string|null)=>void}, cwd?: string, env?: Record<string, string>, timeoutMs?: number, signal?: AbortSignal, input?: string, maxOutputBytes?: number, onOutput?: Function, sampleDescendants?: boolean, cancelOnStdinEof?: boolean, redactSecrets?: string[]}} [options] */
+async function spawnBounded(executable, args, { terminal = null, cwd, env, timeoutMs, signal, input, maxOutputBytes = RUNNER_LIMITS.maxOutputBytes, onOutput, sampleDescendants = true, cancelOnStdinEof = false, redactSecrets = [] } = {}) {
   if (cachedPsBinary === undefined) cachedPsBinary = process.platform === 'win32' ? null : await resolvePsBinary();
   const psBin = sampleDescendants ? cachedPsBinary : null;
   return new Promise((resolve, reject) => {
@@ -762,7 +779,7 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
       }, process.platform === 'win32' && cancelOnStdinEof ? 1800 : 1000);
     };
     const abort = () => { cancelled = true; stop(); };
-    const stdinSpec = (input !== undefined || cancelOnStdinEof) ? 'pipe' : 'ignore';
+    const stdinSpec = (terminal || input !== undefined || cancelOnStdinEof) ? 'pipe' : 'ignore';
     try { child = spawn(executable, args, { cwd, env, detached: process.platform !== 'win32', windowsHide: true, stdio: [stdinSpec, 'pipe', 'pipe'] }); }
     catch (cause) { finish(cause); return; }
     // Best-effort lineage sampling catches observed setsid descendants on macOS
@@ -819,8 +836,8 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
     let streamedBytes = 0;
     const receive = (buf, streamName) => bytes => {
       buf.push(bytes);
-      if (typeof onOutput === 'function' && !redactSecrets.length && streamedBytes < maxOutputBytes) {
-        const remaining = maxOutputBytes - streamedBytes;
+      if (typeof onOutput === 'function' && !redactSecrets.length && (terminal || streamedBytes < maxOutputBytes)) {
+        const remaining = terminal ? maxOutputBytes : maxOutputBytes - streamedBytes;
         const capped = bytes.length > remaining ? trimIncompleteTrailingUtf8(bytes.subarray(0, remaining)) : bytes;
         streamedBytes += bytes.length > remaining ? remaining : capped.length;
         const decoded = streamDecoders[streamName].write(capped);
@@ -829,7 +846,17 @@ async function spawnBounded(executable, args, { cwd, env, timeoutMs, signal, inp
     };
     child.stdout.on('data', receive(stdoutBuf, 'stdout')); child.stderr.on('data', receive(stderrBuf, 'stderr'));
     child.on('error', cause => finish(cause));
-    if (input !== undefined) {
+    if (terminal) {
+      child.stdin.on('error', () => {});
+      // No PTY: keep foreground commands in the shell group for Ctrl+C.
+      child.stdin.write('set +m\n');
+      terminal.input = line => {
+        if (settled || signal?.aborted || !child.stdin.writable || child.stdin.writableNeedDrain)
+          throw fault('TERMINAL_BUSY', 'Wait for the current input to finish.');
+        if (line === null) interruptOwnerShell(child.pid);
+        else child.stdin.write(line + '\n');
+      };
+    } else if (input !== undefined) {
       child.stdin.on('error', cause => { if (cause.code !== 'EPIPE') finish(cause); });
       child.stdin.end(input);
     } else if (cancelOnStdinEof && child.stdin) {
@@ -1008,6 +1035,18 @@ async function gitHistoryReadable(root) {
     const config = await fs.readFile(path.join(dir, 'config'), 'utf8');
     return !/:\/\/[^/\s]*@|extraheader|\bpassword\b|\btoken\b/i.test(config);
   } catch { return false; }
+}
+
+// dash reads ahead on pipes and can consume the next answer to a prompt.
+export const ownerShellCommand = process.platform === 'linux' && existsSync('/bin/bash')
+  ? 'exec /bin/bash --noprofile --norc -i' : 'exec /bin/sh -i';
+
+// The owner holds the existing foreground sandbox and its timeout for this
+// session. No credentials, detached daemon, model tool or new policy grant.
+export function runOwnerShell(task, options, terminal) {
+  if (!['darwin','linux'].includes(process.platform)) throw fault('ISOLATION_UNAVAILABLE','Interactive shell requires macOS or Linux.');
+  return withTaskProcess(task, {command:ownerShellCommand}, {...options, authenticateGh:false},
+    (exe, args, runOptions) => spawnBounded(exe, args, {...runOptions, terminal}));
 }
 
 export async function runCommand(task, args = {}, options = {}) {

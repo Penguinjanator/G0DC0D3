@@ -933,7 +933,7 @@ $('#conclave-toggle-btn')?.addEventListener('click', toggleConclave);
 $('#conclave-sidebar-btn')?.addEventListener('click', toggleConclave);
 $('#browser-toggle-btn')?.addEventListener('click', () => window.G0DBrowserLive?.toggle());
 $('#command-palette-dialog')?.addEventListener('close', () => { if (commandReturnFocus?.isConnected && !commandReturnFocus.closest('[inert]')) commandReturnFocus.focus({ preventScroll: true }); });
-$('#palette-input')?.addEventListener('input', () => { commandIndex = 0; renderCommands(); });
+$('#palette-input')?.addEventListener('input', () => { findMessages($('#palette-input').value); commandIndex = 0; renderCommands(); });
 $('#palette-input')?.addEventListener('keydown', event => {
   if (event.isComposing) return;
   if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {

@@ -446,6 +446,21 @@ export class Store {
       return this.getTask(task.id);
     });
   }
+  searchMessages(query) {
+    const words = String(query || '').slice(0,160).match(/[\p{L}\p{N}_]+/gu)?.slice(0,8);
+    if (!this.hasChatFts || !words?.length) return [];
+    this._ensureChatFtsBackfilled();
+    const match = words.map(word => '"' + word + '"*').join(' AND ');
+    return this._stmt(`SELECT e.task_id AS id,e.seq, snippet(chat_turns_fts,4,'','','…',18) AS excerpt
+      FROM chat_turns_fts JOIN chat_recall_events e ON e.id=chat_turns_fts.rowid
+      WHERE chat_turns_fts MATCH ? ORDER BY rank LIMIT 8`).all(match);
+  }
+  messageText(id, seq) {
+    const row = this._stmt('SELECT type,data FROM chat_recall_events WHERE task_id=? AND seq=?').get(id,seq);
+    if (!row) return null;
+    const event = JSON.parse(row.data);
+    return row.type === 'model.response' ? event.data?.response?.text : event.data?.message;
+  }
   _writeChatRecallRow(row) {
     const ev = JSON.parse(row.data);
     const text = row.type === 'model.response' ? ev.data?.response?.text : ev.data?.message;

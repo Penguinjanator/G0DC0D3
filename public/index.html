@@ -342,6 +342,14 @@
             <div id="agent-output"></div>
             <form id="owner-command" hidden>
               <small id="terminal-boundary"></small>
+              <div class="coding-actions" id="shell-tools">
+                <button type="button" class="button button-quiet" id="live-shell">Start shell</button>
+                <button type="button" class="button button-quiet" id="interrupt-shell" hidden>Interrupt</button>
+                <button type="button" class="button button-quiet" id="share-shell">Send to chat</button>
+                <select id="run-slot" aria-label="Project command"><option>Test</option><option>Start</option><option>Build</option></select>
+                <button type="button" class="button button-quiet" id="load-command">Load</button>
+                <button type="button" class="button button-quiet" id="save-command">Save</button>
+              </div>
               <pre id="terminal-output" role="log"></pre>
               <div class="coding-actions">
                 <input id="terminal-command" placeholder="Run in workspace…" aria-label="Shell command" maxlength="16000" autocomplete="off" required>
@@ -870,7 +878,7 @@
     <p id="chapter-empty" class="command-empty hidden" role="status">No matching chapters.</p>
   </dialog>
   <dialog id="command-palette-dialog" class="modal command-modal palette-modal" data-legacy-id="command-dialog" aria-label="Command palette">
-    <div class="command-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="palette-input" type="search" placeholder="Search anything…" aria-label="Search actions, skills, or conversations" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" autocomplete="off"><button type="button" class="icon-button" data-close="command-palette-dialog" aria-label="Close command palette">×</button></div>
+    <div class="command-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="palette-input" type="search" placeholder="Commands and messages · Clean chats excluded" aria-label="Search actions, skills, or conversations" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" autocomplete="off"><button type="button" class="icon-button" data-close="command-palette-dialog" aria-label="Close command palette">×</button></div>
     <div id="command-results" role="listbox" aria-label="Command palette results"></div><div class="command-footer"><span>↑ ↓ navigate</span><span>↵ open / run</span><span>esc close</span></div>
   </dialog>
   <dialog id="shortcuts-dialog" class="modal shortcuts-modal" aria-labelledby="shortcuts-title">
@@ -920,5 +928,11 @@
       <iframe class="artifact-iframe" allow="autoplay" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>
     </div>
   </template>
+  <dialog class="modal" id="message-match" aria-label="Matching message"><form method="dialog"><button class="button button-quiet">Close</button></form><pre></pre></dialog>
+  <dialog class="modal" id="copy-editor" aria-labelledby="edit-path">
+    <h2 id="edit-path"></h2>
+    <textarea rows="18" spellcheck="false" aria-label="File contents"></textarea>
+    <div class="modal-footer"><button type="button" class="button button-quiet">Cancel</button><button type="button" class="button button-primary">Save to copy</button></div>
+  </dialog>
 </body>
 </html>

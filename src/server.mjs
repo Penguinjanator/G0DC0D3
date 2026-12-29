@@ -495,6 +495,14 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         const task = worktrees.buildIntent(id, body.message, body.messageId);
         return send(res, 200, { task: publicTask(task, runtime) });
       }
+      const ownerWindow = () => session.enabled && origin && !req.headers.authorization &&
+        session.accepts({ headers: { cookie: req.headers.cookie } });
+      if (req.method === 'POST' && url.pathname === '/api/search-messages') {
+        if (!ownerWindow()) return send(res,403,{error:'Open search in the Godmode window.'});
+        const body = await readBody(req,4096);
+        if (body.id && Number.isInteger(body.seq)) return send(res,200,{text:runtime.store.messageText(body.id,body.seq)});
+        return send(res,200,{hits:runtime.store.searchMessages(body.query)});
+      }
       if(url.pathname === '/api/worktrees') {
         if(req.method==='GET') {
           const discovered = await catalog.list();
@@ -1403,6 +1411,25 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST' && action==='terminal'){
           const body = await readBody(req);
+          if ((body.op !== undefined || body.sessionId != null) && !ownerWindow())
+            return send(res,403,{error:'Open the shell in the Godmode window.'});
+          if (body.op === 'commands' || body.op === 'save') {
+            const task = runtime.getTask(id);
+            if (!task.sourcePath || task.workspaceMode !== 'copy') return send(res,409,{error:'Open a project copy.'});
+            const key = createHash('sha256').update(task.sourcePath).digest('hex');
+            const projects = runtime.store.getLocalState('projectRunCommands',{});
+            const commands = projects[key] || {};
+            if (body.op === 'save') {
+              if (!['Test','Start','Build'].includes(body.name) || typeof body.command !== 'string' ||
+                  /[\x00-\x1f]/.test(body.command) || body.command.length > 2000)
+                return send(res,400,{error:'Choose one short command.'});
+              if (body.command.trim()) commands[body.name] = body.command.trim();
+              else delete commands[body.name];
+              runtime.store.setLocalState('projectRunCommands',{...projects,[key]:commands});
+            }
+            return send(res,200,{commands});
+          }
+          if (body.op) return send(res,200,runtime.ownerTerminalInput(id,body));
           const client = new AbortController();
           res.once('close', () => client.abort());
           return send(res,200,await runtime.runOwnerCommand(id,body,client.signal));
@@ -1413,7 +1440,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res,200,result);
         }
         if(req.method==='POST'&&action==='hunk') {
-          const body=await readBody(req, 1280 * 1024);
+          const body=await readBody(req, 6 * 1024 * 1024 + 4096);
+          const editing = body.edit === true;
+          if (editing && !ownerWindow()) return send(res,403,{error:'Edit from the Godmode window.'});
           const filePath=body.path, content=body.content;
           if(typeof filePath!=='string'||typeof content!=='string')
             throw Object.assign(new Error('Provide path (string) and content (string).'),{status:400});
@@ -1432,7 +1461,13 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             if(liveTask.epoch!==task.epoch||['running','recovering','verifying','cancelled'].includes(liveTask.status)||runtime.runs.has(id))
               throw Object.assign(new Error('Task changed while preparing hunk edit.'),{status:409});
             const diff=fileDiff(requireInitialFiles(liveTask),snapshot.files);
-            if(!diff.find(d=>d.path===filePath))throw Object.assign(new Error('File not in diff.'),{status:404});
+            if (editing) {
+              const file = snapshot.files.find(f => f.path === filePath);
+              if (liveTask.workspaceMode !== 'copy' || liveTask.crewMember || liveTask.planMode || liveTask.pendingApproval ||
+                  liveTask.epoch !== body.epoch || !file || typeof file.content !== 'string' || file.encoding ||
+                  file.sha256 !== body.expectedHash || file.bytes > 1024 * 1024)
+                throw Object.assign(new Error('Open an unchanged text file in an idle project copy.'),{status:409});
+            } else if(!diff.find(d=>d.path===filePath))throw Object.assign(new Error('File not in diff.'),{status:404});
             await resolveTaskTargetRoot(liveTask, filePath, { writing: true });
             const wsFile=await scopedPath(liveTask.workspace,filePath,{writing:true});
             let fileMode = 0o600;
@@ -1452,6 +1487,12 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
               } finally { await handle.close(); }
               await resolveTaskTargetRoot(liveTask, filePath, { writing: true });
               const verifiedWsFile = await scopedPath(liveTask.workspace, filePath, { writing: true });
+              if (editing) {
+                const bytes = await readBoundedFile(verifiedWsFile, MAX_TEXT_FILE_BYTES, 'READ_LIMIT');
+                if (bytes.includes(0) || createHash('sha256').update(bytes).digest('hex') !== body.expectedHash ||
+                    runtime.getTask(id).epoch !== body.epoch || runtime.runs.has(id))
+                  throw Object.assign(new Error('File changed. Reopen it before saving.'),{status:409});
+              }
               await fs.rename(tmpFile, verifiedWsFile);
               renamed = true;
             } finally {

@@ -1109,7 +1109,7 @@ function renderFilePreview() {
     const ext = file.path.includes('.') ? file.path.split('.').pop().toLowerCase() : '';
     const sliceLines = lines.slice(start, start + pageSize);
     const hlLines = highlightSlice(sliceLines, ext);
-    $('#file-preview').innerHTML = `<header class="file-preview-header"><code title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code>${livePreviewBtn}<button type="button" class="button button-quiet" data-editor-line="${targetLine || 1}">${codingPane.editorLabel()}</button><button type="button" class="button button-quiet" data-mention-file="${escapeHTML(file.path)}" title="Mention @${escapeHTML(file.path)} in chat">@ Mention</button><button type="button" class="button button-quiet" data-copy-file>Copy file</button><button type="button" class="button button-quiet" data-split-view title="Open another file in split view">Split</button></header><div class="file-code" tabindex="0" role="region" aria-label="File contents"><pre>${sliceLines.map((line, i) => { const ln = start + i + 1; return `<span class="code-line${targetLine === ln ? ' is-target-line' : ''}" data-file-line="${ln}"><span class="line-number" aria-hidden="true">${ln}</span><span class="line-content">${hlLines[i] || ' '}</span></span>`; }).join('')}</pre></div><footer class="file-preview-footer"><span>${lines.length > pageSize ? `Lines ${start + 1}–${Math.min(start + pageSize, lines.length)} of ${lines.length}` : `${lines.length} lines`} · Read only</span>${lines.length > pageSize ? `<div><button type="button" class="button button-quiet" data-file-page="-1" ${page === 0 ? 'disabled' : ''}>Previous</button><button type="button" class="button button-quiet" data-file-page="1" ${start + pageSize >= lines.length ? 'disabled' : ''}>Next</button></div>` : ''}</footer>`;
+    $('#file-preview').innerHTML = `<header class="file-preview-header"><code title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code>${selectedData?.task?.workspaceMode === 'copy' && !selectedData.task.planMode && selectedData.files.some(f=>f.path===file.path) ? `<button type="button" class="button button-quiet" data-copy-edit="${escapeHTML(file.path)}">Edit</button>` : ''}${livePreviewBtn}<button type="button" class="button button-quiet" data-editor-line="${targetLine || 1}">${codingPane.editorLabel()}</button><button type="button" class="button button-quiet" data-mention-file="${escapeHTML(file.path)}" title="Mention @${escapeHTML(file.path)} in chat">@ Mention</button><button type="button" class="button button-quiet" data-copy-file>Copy file</button><button type="button" class="button button-quiet" data-split-view title="Open another file in split view">Split</button></header><div class="file-code" tabindex="0" role="region" aria-label="File contents"><pre>${sliceLines.map((line, i) => { const ln = start + i + 1; return `<span class="code-line${targetLine === ln ? ' is-target-line' : ''}" data-file-line="${ln}"><span class="line-number" aria-hidden="true">${ln}</span><span class="line-content">${hlLines[i] || ' '}</span></span>`; }).join('')}</pre></div><footer class="file-preview-footer"><span>${lines.length > pageSize ? `Lines ${start + 1}–${Math.min(start + pageSize, lines.length)} of ${lines.length}` : `${lines.length} lines`} · Read only</span>${lines.length > pageSize ? `<div><button type="button" class="button button-quiet" data-file-page="-1" ${page === 0 ? 'disabled' : ''}>Previous</button><button type="button" class="button button-quiet" data-file-page="1" ${start + pageSize >= lines.length ? 'disabled' : ''}>Next</button></div>` : ''}</footer>`;
     if (typeof file.content === 'string' && richDocument(file.path) && !/\.html?$/i.test(file.path)) {
       const sourceMode = sourceViewFiles.has(key) || Boolean(targetLine);
       const toggle = document.createElement('button');
@@ -1204,7 +1204,39 @@ function fuzzyScore(query, text) {
   return total;
 }
 
+let messageMatches = [], searchTimer, searchGeneration = 0;
+function findMessages(query) {
+  clearTimeout(searchTimer);
+  const version = ++searchGeneration;
+  messageMatches = [];
+  if (query.trim().length < 2) return;
+  searchTimer = setTimeout(async () => {
+    try {
+      const data = await api('/api/search-messages', {method:'POST',body:JSON.stringify({query})});
+      if (version !== searchGeneration || !$('#command-palette-dialog').open) return;
+      messageMatches = data.hits;
+      renderCommands();
+    } catch { /* Local title and command matches remain available. */ }
+  }, 180);
+}
+async function openSearchHit({id,seq}) {
+  await selectTask(id);
+  if (selectedId !== id) return;
+  const target = document.querySelector('[data-fork-from-seq="' + seq + '"],[data-message="history-user-' + seq + '"]');
+  if (target) {
+    autoFollowPinned = false;
+    (target.closest('article') || target).scrollIntoView({block:'center'});
+    return;
+  }
+  // Older messages may be outside the rendered window. Recheck visibility on the server.
+  const data = await api('/api/search-messages',{method:'POST',body:JSON.stringify({id,seq})});
+  if (selectedId === id && data.text) {
+    $('#message-match pre').textContent = data.text;
+    $('#message-match').showModal();
+  }
+}
 function openCommands() {
+  findMessages('');
   commandReturnFocus = document.activeElement;
   dismissDrawers();
   const input = $('#palette-input');
@@ -1332,7 +1364,14 @@ function renderCommands() {
     commandItems = [...tasks.slice(0, 6), ...actions.slice(0, 18), ...skills.slice(0, 6)].slice(0, 30);
   }
   commandIndex = Math.max(0, Math.min(commandIndex, commandItems.length - 1));
-  const kindLabelMap = { action: 'ACTION', skill: 'SKILL', task: 'TASK' };
+  if (query) {
+    const hits = messageMatches.flatMap(hit => {
+      const chat = state.tasks.find(t => t.id === hit.id && t.contextMode !== 'clean');
+      return chat ? [{kind:'message',title:chat.title || 'Conversation',detail:hit.excerpt,run:()=>openSearchHit(hit)}] : [];
+    });
+    commandItems.splice(Math.min(commandItems.length, 4), 0, ...hits);
+  }
+  const kindLabelMap = { message:'MESSAGE', action: 'ACTION', skill: 'SKILL', task: 'TASK' };
   $('#command-results').innerHTML = commandItems.length
     ? commandItems.map((item, index) => `<button type="button" role="option" id="command-option-${index}" class="command-result ${index === commandIndex ? 'active' : ''}" data-command-index="${index}" aria-selected="${index === commandIndex}" tabindex="-1"><span class="palette-kind palette-kind-${escapeHTML(item.kind || 'action')}">${escapeHTML(kindLabelMap[item.kind] || 'ACTION')}</span><span class="palette-title">${escapeHTML(item.title)}</span><small>${escapeHTML(item.detail)}</small></button>`).join('')
     : '<p class="command-empty">No matching actions, skills, or conversations.</p>';

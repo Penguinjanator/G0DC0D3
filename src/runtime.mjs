@@ -31,7 +31,7 @@ import { MemoryStore } from './memory.mjs';
 import { distillTaskToSkill, extractEpisodicMemories } from './brain.mjs';
 import { saveUserSkill } from './skills.mjs';
 import { accessStance, HARD_DENY_SHELL_RULES, validatePermissionRules, evaluatePermission, derivePatternRule, assessToolRisk, DEFAULT_SAFE_PRESET } from './permissions.mjs';
-import { isSandboxSupportedPlatform, runCommand } from './runner.mjs';
+import { isSandboxSupportedPlatform, runCommand, runOwnerShell, ownerShellCommand } from './runner.mjs';
 import {
   WORKSPACE_MODES,
   DIR_ACCESS_LEVELS,
@@ -875,6 +875,7 @@ export class Runtime {
     if (this.closed) return Promise.reject(fault('RUNTIME_CLOSED', 'Runtime is closed.'));
     try { this.crew.assertIdle(id); } catch (cause) { return Promise.reject(cause); }
     if (this.sourceChanges.busy(id)) return Promise.reject(fault('SOURCE_BUSY', 'Source changes are still settling.'));
+    if (this.runs.get(id)?.terminal) return Promise.reject(fault('RUN_DRAINING','Close the interactive shell before starting the agent.'));
     if (this.runs.has(id)) return this.runs.get(id).promise;
     if (this.broker.locks.has(id)) return Promise.reject(fault('RUN_DRAINING', 'Workspace work is still settling.'));
     const task = this.getTask(id);
@@ -1186,8 +1187,30 @@ export class Runtime {
   }
   // An explicit owner action. The runner enforces the same filesystem and
   // network grants as agent commands. Never feed shell output into chat.
-  async runOwnerCommand(id, { command, expectedEpoch, expectedSnapshotHash }, disconnected) {
+  ownerTerminalInput(id, {sessionId, op, line}) {
+    const run = this.runs.get(id);
+    const terminal = run?.terminal;
+    if (!terminal || terminal.id !== sessionId || run.controller.signal.aborted)
+      throw fault('TERMINAL_CLOSED', 'Shell closed.');
+    if (op === 'poll') return {ready:!!terminal.input, output:terminal.output};
+    if (!terminal.input) throw fault('TERMINAL_BUSY', 'Starting shell.');
+    if (op === 'interrupt') terminal.input(null);
+    else {
+      if (op !== 'input' || typeof line !== 'string' || line.length > 16000 || /[\r\n\0]/.test(line))
+        throw fault('INVALID_TOOL','Enter one line at a time.');
+      const current = this.getTask(id);
+      this._assertOwnerShell(current, ownerShellCommand);
+      if (line.trim()) this._assertOwnerShell(current, line);
+      terminal.input(line);
+    }
+    return {ok:true};
+  }
+  async runOwnerCommand(id, { command, expectedEpoch, expectedSnapshotHash, sessionId = null }, disconnected) {
     const task = this._assertOwnerSettingsIdle(id);
+    if (sessionId !== null && (task.workspaceMode !== 'copy' || typeof sessionId !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionId)))
+      throw fault('CHECKS_DENIED','Open a project copy first.');
+    const terminal = sessionId === null ? null : {id:sessionId,output:'',input:null};
+    if (terminal) command = ownerShellCommand;
     if (typeof command !== 'string' || !command.trim() || task.pendingApproval || task.pendingQuestion ||
         task.autopilot?.active || task.crewMember || task.pendingMessages?.length || task.deferredMessages?.length ||
         task.epoch !== expectedEpoch || !expectedSnapshotHash ||
@@ -1196,7 +1219,7 @@ export class Runtime {
     const { privacy, policySignal } = this.outboundOptions();
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, policySignal, disconnected].filter(Boolean));
-    const entry = { controller, promise: null };
+    const entry = { controller, promise: null, terminal };
     this.runs.set(id, entry);
     entry.promise = this.snapshotTask(id).then(async before => {
       if (signal.aborted || this.closed || task.version !== this.getTask(id).version || before.snapshotHash !== expectedSnapshotHash)
@@ -1204,6 +1227,12 @@ export class Runtime {
       this._assertOwnerShell(task, command);
       this.store.updateTask(id, current => { current.verification = null; return current; }, 'owner.command.started', {});
       try {
+        if (terminal) {
+          const result = await runOwnerShell(task, {privacy,signal,onOutput:(_stream,text) => {
+            terminal.output = (terminal.output + text).slice(-64000);
+          }}, terminal);
+          return {exitCode:result.exitCode, timedOut:result.timedOut, truncated:result.truncated, output:terminal.output};
+        }
         const {stdout, stderr, exitCode, timedOut, cancelled, truncated} = await runCommand(task, {command}, {
           privacy, signal, authenticateGh:false,
         });
