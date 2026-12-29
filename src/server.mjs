@@ -1406,7 +1406,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res,200,result);
         }
         if(req.method==='POST'&&action==='hunk') {
-          const body=await readBody(req, 1280 * 1024);
+          const body=await readBody(req, 6 * 1024 * 1024 + 4096);
+          const editing = body.edit === true;
+          if (editing && !ownerWindow()) return send(res,403,{error:'Edit from the Godmode window.'});
           const filePath=body.path, content=body.content;
           if(typeof filePath!=='string'||typeof content!=='string')
             throw Object.assign(new Error('Provide path (string) and content (string).'),{status:400});
@@ -1425,7 +1427,13 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             if(liveTask.epoch!==task.epoch||['running','recovering','verifying','cancelled'].includes(liveTask.status)||runtime.runs.has(id))
               throw Object.assign(new Error('Task changed while preparing hunk edit.'),{status:409});
             const diff=fileDiff(requireInitialFiles(liveTask),snapshot.files);
-            if(!diff.find(d=>d.path===filePath))throw Object.assign(new Error('File not in diff.'),{status:404});
+            if (editing) {
+              const file = snapshot.files.find(f => f.path === filePath);
+              if (liveTask.workspaceMode !== 'copy' || liveTask.crewMember || liveTask.planMode || liveTask.pendingApproval ||
+                  liveTask.epoch !== body.epoch || !file || typeof file.content !== 'string' || file.encoding ||
+                  file.sha256 !== body.expectedHash || file.bytes > 1024 * 1024)
+                throw Object.assign(new Error('Open an unchanged text file in an idle project copy.'),{status:409});
+            } else if(!diff.find(d=>d.path===filePath))throw Object.assign(new Error('File not in diff.'),{status:404});
             await resolveTaskTargetRoot(liveTask, filePath, { writing: true });
             const wsFile=await scopedPath(liveTask.workspace,filePath,{writing:true});
             let fileMode = 0o600;
@@ -1445,6 +1453,12 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
               } finally { await handle.close(); }
               await resolveTaskTargetRoot(liveTask, filePath, { writing: true });
               const verifiedWsFile = await scopedPath(liveTask.workspace, filePath, { writing: true });
+              if (editing) {
+                const bytes = await readBoundedFile(verifiedWsFile, MAX_TEXT_FILE_BYTES, 'READ_LIMIT');
+                if (bytes.includes(0) || createHash('sha256').update(bytes).digest('hex') !== body.expectedHash ||
+                    runtime.getTask(id).epoch !== body.epoch || runtime.runs.has(id))
+                  throw Object.assign(new Error('File changed. Reopen it before saving.'),{status:409});
+              }
               await fs.rename(tmpFile, verifiedWsFile);
               renamed = true;
             } finally {

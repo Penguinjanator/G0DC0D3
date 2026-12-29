@@ -235,3 +235,47 @@ window.codingPane = (() => {
   });
   return { sync, reset, forget, attach, pending, sent, history, editorLabel };
 })();
+
+(() => {
+  const dialog = $('#copy-editor'), input = dialog.querySelector('textarea');
+  let file, saving = false;
+  const dirty = () => dialog.open && input.value !== file.original;
+  window.addEventListener('beforeunload', event => {
+    if (dirty()) { event.preventDefault(); event.returnValue = true; }
+  });
+  dialog.oncancel = event => {
+    event.preventDefault();
+    dialog.querySelector('.button-quiet').click();
+  };
+  dialog.querySelector('.button-quiet').onclick = async () => {
+    if (!saving && (!dirty() || await confirmModal({title:'Discard unsaved changes?',message:file.path,confirmLabel:'Discard',danger:true}))) dialog.close();
+  };
+  dialog.onclose = () => { input.value = ''; file = null; };
+  document.addEventListener('click', async event => {
+    const path = event.target.closest('[data-copy-edit]')?.dataset.copyEdit;
+    if (!path || !selectedData || !event.isTrusted) return;
+    const {id,epoch} = selectedData.task;
+    try {
+      const data = await api('/api/tasks/' + encodeURIComponent(id) + '/file?path=' + encodeURIComponent(path));
+      if (id !== selectedId || dialog.open) return;
+      if (typeof data.content !== 'string' || data.bytes > 1048576) return toast('Choose a UTF-8 text file up to 1 MiB.');
+      input.value = data.content;
+      file = {id,path,epoch,expectedHash:data.sha256,original:input.value,crlf:data.content.includes('\r\n')};
+      $('#edit-path').textContent = path;
+      dialog.showModal();
+    } catch (err) { toast(err.message); }
+  });
+  dialog.querySelector('.button-primary').onclick = async () => {
+    if (saving || !file || file.id !== selectedId) return;
+    if (!dirty()) return dialog.close();
+    const {path,epoch,expectedHash,crlf,id} = file;
+    const content = crlf ? input.value.replaceAll('\n','\r\n') : input.value;
+    saving = input.disabled = true;
+    try {
+      await api('/api/tasks/' + encodeURIComponent(id) + '/hunk', {method:'POST',body:JSON.stringify({edit:true,path,epoch,expectedHash,content})});
+      dialog.close();
+      await refresh();
+    } catch (err) { toast(err.message); }
+    finally { saving = input.disabled = false; }
+  };
+})();
