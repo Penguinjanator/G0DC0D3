@@ -1768,8 +1768,9 @@ function renderApprovalBanner(task, loading = false) {
   const isFolderGrant = approval.kind === 'folder_grant';
   const isCommandGrant = approval.kind === 'command_grant';
   const isConnection = approval.kind === 'project_connection';
-  const isSessionGrant = isFolderGrant || isCommandGrant || isConnection;
-  setText('#approval-title', approval.transfer ? (approval.tool === 'repo.move' ? 'Move this file?' : 'Copy this file?') : isConnection ? 'Use a saved API connection?' : isFolderGrant ? 'Folder access requested' : isCommandGrant ? 'Command execution requested' : 'Approval required');
+  const isHelper = approval.kind === 'helper_access';
+  const isSessionGrant = isFolderGrant || isCommandGrant || isConnection || isHelper;
+  setText('#approval-title', approval.transfer ? (approval.tool === 'repo.move' ? 'Move this file?' : 'Copy this file?') : isHelper ? 'Send work to another AI?' : isConnection ? 'Use a saved API connection?' : isFolderGrant ? 'Folder access requested' : isCommandGrant ? 'Command execution requested' : 'Approval required');
   setText('#approval-tool', approval.tool || 'tool');
   const riskLevel = approval.risk?.level || '';
   banner.dataset.risk = riskLevel || 'low';
@@ -1788,7 +1789,7 @@ function renderApprovalBanner(task, loading = false) {
         : 'Allow once';
     const shortcuts = !isSessionGrant && ['low','medium'].includes(riskLevel);
     banner.dataset.shortcuts = String(shortcuts);
-    onceBtn.textContent = isConnection ? 'Allow for this chat' : label + (shortcuts ? ' · Alt Y' : '');
+    onceBtn.textContent = isConnection || isHelper ? 'Allow for this chat' : label + (shortcuts ? ' · Alt Y' : '');
     $('#approval-deny').textContent = shortcuts ? 'Deny · Alt N' : 'Deny';
     onceBtn.dataset.approvalDecision = isConnection ? 'allow_connection' : 'once';
   }
@@ -1860,6 +1861,7 @@ async function resolveApprovalAction(task, decision) {
   if (!['once', 'always', 'always_pattern', 'deny', 'allow_connection'].includes(decision)) return false;
   const isFolderGrant = task.pendingApproval.kind === 'folder_grant';
   const isCommandGrant = task.pendingApproval.kind === 'command_grant';
+  const isHelper = task.pendingApproval.kind === 'helper_access';
   const requestedAccess = task.pendingApproval.requestedAccess;
   approvalBusy = true;
   renderApprovalBanner(task, false);
@@ -1896,7 +1898,7 @@ async function resolveApprovalAction(task, decision) {
             always_pattern: 'Allowed matching pattern for this chat — resuming.',
             deny: 'Tool call denied — resuming with feedback.',
           };
-    toast(decision === 'allow_connection' ? 'Project access granted. Revoke it in Privacy.' : labels[decision] || 'Approval recorded.');
+    toast(isHelper ? (decision === 'deny' ? 'This chat stays on its own models.' : 'Allowed for this chat.') : decision === 'allow_connection' ? 'Project access granted. Revoke it in Privacy.' : labels[decision] || 'Approval recorded.');
     await refresh();
     return true;
   } catch (error) {

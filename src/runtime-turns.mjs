@@ -1,3 +1,4 @@
+import { helperAccessRequest } from './subagents.mjs';
 import { connectionDelay } from './connection-wait.mjs';
 /* Extracted Runtime turn-execution loop: RuntimeTurnsMixin */
 import { ownerRequest, projectEvidence } from './permission-review.mjs';
@@ -1091,7 +1092,7 @@ export class RuntimeTurnsMixin {
           if (canSpawnBatch) {
             const spawnBatch = response.calls.slice(idx, spawnEnd);
             for (const c of spawnBatch) {
-              if (evaluatePermission(effectiveRules, c.name, c.args).action !== 'allow') { canSpawnBatch = false; break; }
+              if (evaluatePermission(effectiveRules, c.name, c.args).action !== 'allow' || helperAccessRequest(this, liveTask, c.args)) { canSpawnBatch = false; break; }
             }
             if (canSpawnBatch) {
               try {
@@ -1430,7 +1431,9 @@ export class RuntimeTurnsMixin {
             ? this.broker.projectConnections?.request(permTask, call.args.connection, this.getPrivacy().settings) : null;
           // A duplicate cannot execute. Avoid prompting for it, and withhold
           // the cached output when a fresh call would require permission.
-          const needsConsent = (effectiveAction === 'ask' && !approvedOnce) || connectionRequest;
+          // Sending work to another company is the owner's choice in every mode, once per chat.
+          const helperRequest = call.name === 'agent.spawn' && effectiveAction !== 'deny' ? helperAccessRequest(this, permTask, call.args) : null;
+          const needsConsent = (effectiveAction === 'ask' && !approvedOnce) || connectionRequest || helperRequest;
           const skipped = loop.take(call, needsConsent ? undefined : first => {
             const op = this.store.getOperation(`${id}:${first}`);
             if (op?.name === call.name && op.argsHash === sha256(stableJson(call.args || {}))) return op.result;
@@ -1458,13 +1461,14 @@ export class RuntimeTurnsMixin {
               reason: transferScope ? perm.reason : effectiveReason,
               ...(transferScope ? { transfer: true } : {}),
               ...(reviewedTarget ? { reviewedTarget } : {}),
-              suggestedPattern: connectionRequest || transferScope || (call.name === 'browser.act' && call.args?.action === 'upload') ? null : derivePatternRule(call.name, call.args || {}),
+              suggestedPattern: connectionRequest || helperRequest || transferScope || (call.name === 'browser.act' && call.args?.action === 'upload') ? null : derivePatternRule(call.name, call.args || {}),
               ...connectionRequest,
-              risk: transferScope && call.name === 'repo.move' ? { level: 'medium', tags: ['move', 'delete original'] } : assessToolRisk(call.name, call.args || {}),
+              ...helperRequest,
+              risk: helperRequest ? { level: 'medium', tags: ['shares project files'] } : transferScope && call.name === 'repo.move' ? { level: 'medium', tags: ['move', 'delete original'] } : assessToolRisk(call.name, call.args || {}),
               trailingCalls: response.calls.slice(idx).map(c => ({ id: c.id, name: c.name })),
               createdAt: new Date().toISOString()
             };
-            return pauseForApproval(approval, `Approval required for ${call.name}${perm.target ? `: ${perm.target.slice(0, 120)}` : ''}`);
+            return pauseForApproval(approval, helperRequest?.reason || `Approval required for ${call.name}${perm.target ? `: ${perm.target.slice(0, 120)}` : ''}`);
           }
           let startedToolStream = false;
           try {

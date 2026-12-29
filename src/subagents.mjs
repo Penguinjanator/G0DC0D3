@@ -9,7 +9,7 @@ import { runLifecycleHooks } from './hooks.mjs';
 import { chargeTask, spendBlocker } from './spend.mjs';
 import { judgePermissionRisk, permissionSandboxContext, collectRecentOwnerApprovals, scoreOverseerSuitability } from './overseer.mjs';
 import { buildStarterRoster, runExternalHarnessSubagent } from './conclave-roster.mjs';
-import { harnessIdForProvider, normalizeHarnessId, rankHarnessesByQuota } from './conclave-quotas.mjs';
+import { HARNESS_CATALOG, harnessIdForProvider, normalizeHarnessId, rankHarnessesByQuota } from './conclave-quotas.mjs';
 import { compileHarnessBrief } from './conclave-orchestrator.mjs';
 import { TOOLS, validateTool } from './tool-schema.mjs';
 import { MAX_TEXT_FILE_BYTES, scopedPath, snapshotWorkspace, sha256, readBoundedFile, applyPatchText } from './broker.mjs';
@@ -187,6 +187,46 @@ export async function discoverSubagents(task, runtime = null) {
   return agents;
 }
 
+/** Connected apps and services a helper could be sent to when the lead names a harness. */
+function connectedHarnesses(runtime, parentTask) {
+  const policy = parentTask.policy || {};
+  if (parentTask.fixtureId || parentTask.crewMember || policy.autoSwitch === false
+    || !['adaptive', 'switch_model', 'hybrid'].includes(policy.mode) || !(Number(policy.maxAttempts ?? 1) > 0)
+    || !runtime?.getConclaveQuotasSync?.()?.policy?.orchestratorEnabled) return [];
+  return [...(runtime._privacyFilteredProviders?.() || runtime.providers || new Map()).values()]
+    .filter(p => p && p.available !== false && !p.closed && p.kind !== 'scripted')
+    .map(provider => ({ provider, harness: harnessIdForProvider(provider),
+      local: checkProviderPrivacyAllowed(provider, { ...DEFAULT_PRIVACY_SETTINGS, localOnly: true }).allowed }))
+    .filter(item => item.harness);
+}
+
+// The chat's own providers and models on this computer need no further answer.
+// Anything else receives this chat's work only after the owner allows it here.
+const sharedHarnesses = (runtime, task) => new Set([
+  ...[task.providerId, ...(task.providers || [])].map(id => harnessIdForProvider(runtime.providers?.get?.(id))).filter(Boolean),
+  ...(task.helperAccess?.allowed || []),
+]);
+
+/** The other companies this call would send work to for the first time in this chat, or null. */
+export function helperAccessRequest(runtime, task, args = {}) {
+  const wanted = normalizeHarnessId(args.harness);
+  // Nobody is there to answer in an unattended run. The helper then stays on the chat's own models.
+  if (!wanted || task.autopilot?.active || task.scheduleId || task.autopilotGoalId || task.dreamCycle) return null;
+  // "auto" asks once per chat. A harness asked for by name may be asked about again after a new request.
+  const access = task.helperAccess;
+  if (wanted === 'auto' ? access : access?.declined === (task.contractVersion || 1)) return null;
+  const shared = sharedHarnesses(runtime, task);
+  const names = new Map();
+  for (const { provider, harness, local } of connectedHarnesses(runtime, task)) {
+    if (local || shared.has(harness) || (wanted !== 'auto' && harness !== wanted)) continue;
+    names.set(harness, HARNESS_CATALOG.find(h => h.id === harness)?.label || provider.label || harness);
+  }
+  if (!names.size) return null;
+  const list = [...names.values()].join(', ');
+  return { kind: 'helper_access', harnesses: [...names.keys()], target: list,
+    reason: `Let helpers in this chat use ${list}? They can read this project, so its files may be sent there, and the work counts against those plans. If you allow it, that lasts for this chat.` };
+}
+
 function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy, { harnessHint = null, role = null } = {}) {
   // Workflow slots provide their own parent route. A model-generated hint
   // can reorder that route, but cannot authorize another connected model.
@@ -203,23 +243,12 @@ function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy, 
   if (!pinned && fallbackAllowed) for (const id of allowed) ids.add(id);
 
   // When Conclave Lead Orchestrator mode is explicitly enabled on an owner chat,
-  // allow `harness` targeting across the user's connected, privacy-allowed harnesses.
+  // allow `harness` targeting across connected, privacy-allowed harnesses the owner has shared this chat with.
   const quotaSnapshot = typeof runtime?.getConclaveQuotasSync === 'function' ? runtime.getConclaveQuotasSync() : null;
-  const canOrchestrateHarnesses = Boolean(
-    normalizedHarness
-    && !pinned
-    && fallbackAllowed
-    && !parentTask.fixtureId
-    && !parentTask.crewMember
-    && quotaSnapshot?.policy?.orchestratorEnabled
-  );
-  if (canOrchestrateHarnesses) {
-    const filtered = typeof runtime._privacyFilteredProviders === 'function'
-      ? [...runtime._privacyFilteredProviders().values()]
-      : [...(runtime.providers?.values?.() || [])];
-    for (const p of filtered) {
-      if (!p || p.available === false || p.closed || p.kind === 'scripted') continue;
-      if (harnessIdForProvider(p)) ids.add(p.id);
+  if (normalizedHarness && !pinned) {
+    const shared = sharedHarnesses(runtime, parentTask);
+    for (const { provider, harness, local } of connectedHarnesses(runtime, parentTask)) {
+      if (local || shared.has(harness)) ids.add(provider.id);
     }
   }
 

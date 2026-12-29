@@ -2212,9 +2212,10 @@
         const connection = appr.kind === 'project_connection';
         const allow = apprStrip.querySelector('.conclave-approval-btns button:first-child');
         allow.dataset.conclaveApprove = connection ? 'allow_connection' : 'once';
-        allow.textContent = connection ? 'Allow for this chat' : 'Allow once';
+        const helper = appr.kind === 'helper_access';
+        allow.textContent = connection || helper ? 'Allow for this chat' : 'Allow once';
         setT('conclave-approval-reason', appr.transfer ? appr.target + ' · ' + appr.reason
-          : connection ? appr.reason : appr.target || appr.reason || 'Confirmation required');
+          : connection || helper ? appr.reason : appr.target || appr.reason || 'Confirmation required');
       }
     }
 
@@ -3952,7 +3953,7 @@
         id: 'conclave-orchestrator-toggle',
         role: 'switch',
         'aria-checked': orchOn ? 'true' : 'false',
-        title: 'Let the Lead agent invoke connected harnesses as tools via agent.spawn with weekly fuel awareness',
+        title: 'Let the lead agent send helpers to your other connected apps. Each chat asks first.',
         disabled: quotaBusy,
       }, [
         domEl('span', { className: 'cfuel-dot', 'aria-hidden': 'true' }),

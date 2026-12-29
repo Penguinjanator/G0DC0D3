@@ -97,7 +97,7 @@ function resolveCliWorkflow() {
 }
 
 /** --yolo covers work in the current project. A new folder always needs the owner. */
-const approvesUnasked = approval => Boolean(approval) && approval.kind !== 'folder_grant' && !approval.pendingGrant;
+const approvesUnasked = approval => Boolean(approval) && !['folder_grant', 'helper_access'].includes(approval.kind) && !approval.pendingGrant;
 
 function buildCliPolicy(workflow) {
   // Chat inherits the runtime's adaptive defaults. Only batch runs and fixtures
