@@ -95,7 +95,7 @@ test('interactive shell keeps state and standard input, excludes agent and close
     await delay(150);
     send(null,'interrupt');
     await delay(100);
-    send('echo resumed');
+    send('echo re""sumed');
     await wait(p=>p.output.includes('resumed'));
   } finally {controller.abort();await done;}
   assert.throws(()=>send('echo stale'));

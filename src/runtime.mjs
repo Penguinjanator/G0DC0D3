@@ -31,7 +31,7 @@ import { MemoryStore } from './memory.mjs';
 import { distillTaskToSkill, extractEpisodicMemories } from './brain.mjs';
 import { saveUserSkill } from './skills.mjs';
 import { accessStance, HARD_DENY_SHELL_RULES, validatePermissionRules, evaluatePermission, derivePatternRule, assessToolRisk, DEFAULT_SAFE_PRESET } from './permissions.mjs';
-import { isSandboxSupportedPlatform, runCommand, runOwnerShell } from './runner.mjs';
+import { isSandboxSupportedPlatform, runCommand, runOwnerShell, ownerShellCommand } from './runner.mjs';
 import {
   WORKSPACE_MODES,
   DIR_ACCESS_LEVELS,
@@ -1198,7 +1198,7 @@ export class Runtime {
       if (op !== 'input' || typeof line !== 'string' || line.length > 16000 || /[\r\n\0]/.test(line))
         throw fault('INVALID_TOOL','Enter one line at a time.');
       const current = this.getTask(id);
-      this._assertOwnerShell(current, 'exec /bin/sh -i');
+      this._assertOwnerShell(current, ownerShellCommand);
       if (line.trim()) this._assertOwnerShell(current, line);
       terminal.input(line);
     }
@@ -1209,7 +1209,7 @@ export class Runtime {
     if (sessionId !== null && (task.workspaceMode !== 'copy' || typeof sessionId !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionId)))
       throw fault('CHECKS_DENIED','Open a project copy first.');
     const terminal = sessionId === null ? null : {id:sessionId,output:'',input:null};
-    if (terminal) command = 'exec /bin/sh -i';
+    if (terminal) command = ownerShellCommand;
     if (typeof command !== 'string' || !command.trim() || task.pendingApproval || task.pendingQuestion ||
         task.autopilot?.active || task.crewMember || task.pendingMessages?.length || task.deferredMessages?.length ||
         task.epoch !== expectedEpoch || !expectedSnapshotHash ||
