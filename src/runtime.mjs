@@ -586,6 +586,9 @@ export class Runtime {
       projectConnections: task.execution?.projectApi === true
         ? (this.broker.projectConnections?.list(task, privacy, { includeOffline: true }) || [])
         : [],
+      conclaveOrchestrator: (!task.fixtureId && !task.crewMember && typeof this.getConclaveOrchestratorContext === 'function')
+        ? this.getConclaveOrchestratorContext()
+        : null,
       allowChatRecall: allowsCrossChatRecall(task, privacy),
       permissionRules: this._effectivePermissionRules(task),
       task: { ...task, calls: task.calls + 1, ...(privacy.ephemeralSession ? { contextMode: 'clean' } : {}) },
