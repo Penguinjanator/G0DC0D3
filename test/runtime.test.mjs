@@ -177,3 +177,40 @@ test('adaptive refusal recovery switches provider and preserves constraints with
     } finally { await runtime.close(); }
   });
 });
+
+test('connection backoff handles a minute, ten minutes, wake and never retries rejected requests', async () => {
+  const {connectionDelay} = await import('../src/connection-wait.mjs');
+  const cause = {cause:{code:'ENOTFOUND'}};
+  assert.equal(connectionDelay(cause,60000,6),30000);
+  assert.equal(connectionDelay(cause,600000,22),30000);
+  assert.equal(connectionDelay(cause,1800001,22),0);
+  for (const httpStatus of [400,401,402,403,429]) assert.equal(connectionDelay({...cause,httpStatus},0,0),null);
+  assert.equal(connectionDelay({code:'PROVIDER_TIMEOUT'},0,0),null);
+});
+
+test('offline HTTP retry keeps one call, no provider switch, and stops immediately', async () => {
+  await withTempDir(async dir => {
+    let tries = 0;
+    const provider = {id:'offline',kind:'http',async turn(){
+      if (++tries === 2) return {type:'message',text:'Back online.',finish:'done'};
+      throw new TypeError('fetch failed',{cause:{code:'ECONNREFUSED'}});
+    }};
+    const runtime = new Runtime({dataDir:path.join(dir,'state'),providers:new Map([[provider.id,provider]])});
+    try {
+      for (const stop of [false,true]) {
+        const ws = path.join(dir,String(stop)); await fs.mkdir(ws);
+        const task = await runtime.createTask({workspace:ws,workspaceKind:'conversation',objective:'Say hello',providers:[provider.id],policy:{maxCalls:1,mode:'adaptive'}});
+        const running = runtime.run(task.id);
+        if (stop) {
+          for (let i=0;i<150 && !runtime.getEvents(task.id).some(e=>e.type==='routing.retry_scheduled');i++) await new Promise(r=>setTimeout(r,10));
+          await runtime.pause(task.id);
+        }
+        const done = await running;
+        assert.equal(done.status,stop?'paused':'completed');
+        assert.equal(done.calls,1);
+        assert.equal(done.providerId,provider.id);
+        assert.equal(tries,stop?3:2);
+      }
+    } finally {await runtime.close();}
+  });
+});
