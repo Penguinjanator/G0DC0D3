@@ -62,6 +62,8 @@ test('interactive shell keeps state and standard input, excludes agent and close
     try {console.log(require('fs').readFileSync(${JSON.stringify(path.join(outside,'synthetic'))},'utf8'))}catch{console.log('file denied')}
     require('http').get('http://127.0.0.1:${server.address().port}/').on('error',()=>console.log('network denied'));
   `);
+  rt.store.updateTask(id,x=>({...x,execution:{...x.execution,timeoutMs:2000}}));
+  const started = Date.now();
   const sessionId=randomUUID(), controller=new AbortController();
   const req = {sessionId,expectedEpoch:task.epoch,expectedSnapshotHash:(await rt.snapshotTask(id)).snapshotHash};
   const done=rt.runOwnerCommand(id,req,controller.signal);
@@ -97,6 +99,11 @@ test('interactive shell keeps state and standard input, excludes agent and close
     await delay(100);
     send('echo re""sumed');
     await wait(p=>p.output.includes('resumed'));
+    // The agent's command limit does not close the owner's shell, and Bash's no-terminal warnings stay out.
+    await delay(Math.max(0, started + 2500 - Date.now()));
+    send('echo still""open');
+    await wait(p=>p.output.includes('stillopen'));
+    assert.doesNotMatch(send(null,'poll').output,/no job control|terminal process group/);
   } finally {controller.abort();await done;}
   assert.throws(()=>send('echo stale'));
   assert.doesNotMatch(JSON.stringify(rt.getEvents(id)),/alpha-bravo/);

@@ -1229,7 +1229,8 @@ export class Runtime {
       try {
         if (terminal) {
           const result = await runOwnerShell(task, {privacy,signal,onOutput:(_stream,text) => {
-            terminal.output = (terminal.output + text).slice(-64000);
+            // Bash prints these because there is no real terminal behind it. They are harmless.
+            terminal.output = (terminal.output + text).replace(/^bash: (?:cannot set terminal process group|no job control in this shell|warning: setlocale).*\n/gm, '').slice(-64000);
           }}, terminal);
           return {exitCode:result.exitCode, timedOut:result.timedOut, truncated:result.truncated, output:terminal.output};
         }

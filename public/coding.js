@@ -26,7 +26,7 @@ window.codingPane = (() => {
   $('#live-shell').onclick = async event => {
     const task = selectedData.task, tab = consoles[consoleIndex], expectedSnapshotHash = selectedData.snapshotHash;
     if (!event.isTrusted || !tab || tab.controller || !await confirmModal({title:'Start interactive shell?',
-      message:task.workspace + '\nCommands can change this copy. The agent waits until you stop the shell. The normal command timeout applies. Output stays here until you share it.',confirmLabel:'Start shell'}) ||
+      message:task.workspace + '\nCommands can change this copy. The agent waits until you stop the shell. It stays open until you stop it or close this window, for up to 8 hours. Output stays here until you share it.',confirmLabel:'Start shell'}) ||
       task.id !== selectedId || tab !== consoles[consoleIndex] || tab.controller) return;
     const sessionId = tab.sessionId = crypto.randomUUID();
     tab.history = [];
@@ -48,7 +48,7 @@ window.codingPane = (() => {
     try {
       timer = setTimeout(poll,200);
       const r = await post(task.id,{sessionId,expectedEpoch:task.epoch,expectedSnapshotHash},signal);
-      showOutput(tab,r.output + '\n' + (r.truncated ? 'Output shortened · ' : '') + (r.timedOut ? 'Timed out' : 'Shell closed'));
+      showOutput(tab,r.output + '\n' + (r.truncated ? 'Output shortened · ' : '') + (r.timedOut ? 'Closed after 8 hours' : 'Shell closed'));
     } catch (err) { showOutput(tab,tab.output+'\n'+(signal.aborted?'Stopped':err.message)); }
     finally {
       clearTimeout(timer);
