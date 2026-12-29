@@ -340,6 +340,14 @@
             <div id="agent-output"></div>
             <form id="owner-command" hidden>
               <small id="terminal-boundary"></small>
+              <div class="coding-actions" id="shell-tools">
+                <button type="button" class="button button-quiet" id="live-shell">Start shell</button>
+                <button type="button" class="button button-quiet" id="interrupt-shell" hidden>Interrupt</button>
+                <button type="button" class="button button-quiet" id="share-shell">Send to chat</button>
+                <select id="run-slot" aria-label="Project command"><option>Test</option><option>Start</option><option>Build</option></select>
+                <button type="button" class="button button-quiet" id="load-command">Load</button>
+                <button type="button" class="button button-quiet" id="save-command">Save</button>
+              </div>
               <pre id="terminal-output" role="log"></pre>
               <div class="coding-actions">
                 <input id="terminal-command" placeholder="Run in workspace…" aria-label="Shell command" maxlength="16000" autocomplete="off" required>

@@ -62,3 +62,6 @@
 #coding-pane .diff-file-list[hidden] { display: none; }
 #coding-pane .turn-filter select { width: auto; min-width: 0; flex: 1; }
 #coding-pane .changes-toolbar, #coding-pane .diff-viewer-header { padding: 6px 0; }
+#shell-tools { flex-wrap: wrap; }
+#shell-tools[hidden], #shell-tools [hidden] { display: none !important; }
+#terminal-output { max-height: 48vh; overflow: auto; }

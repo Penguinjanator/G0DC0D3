@@ -1396,6 +1396,25 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST' && action==='terminal'){
           const body = await readBody(req);
+          if ((body.op !== undefined || body.sessionId != null) && !ownerWindow())
+            return send(res,403,{error:'Open the shell in the Godmode window.'});
+          if (body.op === 'commands' || body.op === 'save') {
+            const task = runtime.getTask(id);
+            if (!task.sourcePath || task.workspaceMode !== 'copy') return send(res,409,{error:'Open a project copy.'});
+            const key = createHash('sha256').update(task.sourcePath).digest('hex');
+            const projects = runtime.store.getLocalState('projectRunCommands',{});
+            const commands = projects[key] || {};
+            if (body.op === 'save') {
+              if (!['Test','Start','Build'].includes(body.name) || typeof body.command !== 'string' ||
+                  /[\x00-\x1f]/.test(body.command) || body.command.length > 2000)
+                return send(res,400,{error:'Choose one short command.'});
+              if (body.command.trim()) commands[body.name] = body.command.trim();
+              else delete commands[body.name];
+              runtime.store.setLocalState('projectRunCommands',{...projects,[key]:commands});
+            }
+            return send(res,200,{commands});
+          }
+          if (body.op) return send(res,200,runtime.ownerTerminalInput(id,body));
           const client = new AbortController();
           res.once('close', () => client.abort());
           return send(res,200,await runtime.runOwnerCommand(id,body,client.signal));
