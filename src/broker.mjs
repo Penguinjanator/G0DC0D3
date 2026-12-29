@@ -1823,14 +1823,6 @@ export class Broker {
         };
         if (call.args?.action === 'upload') {
           uploadFiles = await resolveUploadPaths(call.args.paths);
-        } else if (call.args?.action === 'batch' && Array.isArray(call.args.steps)) {
-          const map = new Map();
-          for (let i = 0; i < call.args.steps.length; i++) {
-            if (call.args.steps[i]?.action === 'upload') {
-              map.set(i, await resolveUploadPaths(call.args.steps[i].paths));
-            }
-          }
-          if (map.size) uploadFiles = map;
         }
         const res = await this.browser.act(taskId, call.args, outbound || {}, { signal, reviewedTarget, uploadFiles });
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;

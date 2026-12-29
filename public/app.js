@@ -1794,7 +1794,7 @@ function renderApprovalBanner(task, loading = false) {
     moreBtn.disabled = loading || approvalBusy || actionBusy || isCrewBusy(task);
   }
   const alwaysBtn = $('#approval-always');
-  if (alwaysBtn) alwaysBtn.classList.toggle('hidden', isSessionGrant);
+  if (alwaysBtn) alwaysBtn.classList.toggle('hidden', isSessionGrant || (approval.tool === 'browser.act' && approval.args?.action === 'upload'));
   const patBtn = $('#approval-always-pattern');
   if (patBtn) {
     const suggested = approval.suggestedPattern;

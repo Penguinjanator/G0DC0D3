@@ -1238,6 +1238,14 @@ export class RuntimeTurnsMixin {
           let screenedCache;
           let effectiveAction = routineAction(permTask, call, perm, localPreview);
           let effectiveReason = perm.reason || perm.rule?.reason || null;
+          if (call.name === 'browser.act' && call.args?.action === 'upload' && effectiveAction !== 'deny' && !approvedOnce) {
+            const page = await this.broker.browser.reviewTarget(id, call.args, controller.signal);
+            if (!page?.fingerprint) throw fault('PERMISSION_DENIED', 'Open the upload page and inspect it first.');
+            reviewedTarget = page.fingerprint;
+            effectiveAction = 'ask';
+            effectiveReason = 'Share these files with the current page once?';
+            perm.target = JSON.stringify({ files: call.args.paths, page: page.browser });
+          }
           if (finalAnswer && (effectiveAction !== 'allow' || !perm.rule?.routine ||
               evaluatePermission(this._dispatchPermissionRules(permTask), 'check.run', {}).action !== 'allow')) {
             response = finalAnswer;
@@ -1424,7 +1432,7 @@ export class RuntimeTurnsMixin {
               reason: transferScope ? perm.reason : effectiveReason,
               ...(transferScope ? { transfer: true } : {}),
               ...(reviewedTarget ? { reviewedTarget } : {}),
-              suggestedPattern: connectionRequest || transferScope ? null : derivePatternRule(call.name, call.args || {}),
+              suggestedPattern: connectionRequest || transferScope || (call.name === 'browser.act' && call.args?.action === 'upload') ? null : derivePatternRule(call.name, call.args || {}),
               ...connectionRequest,
               risk: transferScope && call.name === 'repo.move' ? { level: 'medium', tags: ['move', 'delete original'] } : assessToolRisk(call.name, call.args || {}),
               trailingCalls: response.calls.slice(idx).map(c => ({ id: c.id, name: c.name })),

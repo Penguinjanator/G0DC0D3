@@ -343,6 +343,11 @@ test('Browser v2 Upload through Broker: workspace-scoped upload works and host/s
   });
   assert.equal(revBatch.needsOwner, true, 'Batch containing upload must require owner review');
 
+  await assert.rejects(browser.act(task.id, {action:'batch', steps:[
+    {action:'upload', selector:'#file-in', paths:['sample.txt']}
+  ]}, outbound), /Upload files separately/);
+  await assert.rejects(browser.reviewTarget(task.id, {action:'batch', steps:[{action:'batch'}]}), /individual actions/);
+
   // Workspace file succeeds
   const upRes = await broker.execute(task.id, {
     id: 'u1',

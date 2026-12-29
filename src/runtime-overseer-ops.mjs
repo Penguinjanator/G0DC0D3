@@ -1659,6 +1659,8 @@ export class RuntimeOverseerOpsMixin {
         || argsHash !== sha256(stableJson(approval.args || {})))) {
       throw Object.assign(fault('APPROVAL_STALE', 'Access changed. Dismiss this request and try again.'), { status: 409 });
     }
+    if (approval.tool === 'browser.act' && approval.args?.action === 'upload' && !['once', 'deny'].includes(decision))
+      throw fault('INVALID_APPROVAL', 'File uploads require one-time approval.');
     const connection = approval.kind === 'project_connection';
     if (decision !== 'deny' && connection !== (decision === 'allow_connection')) {
       throw fault('INVALID_APPROVAL', 'Project API access requires a separate chat approval.');

@@ -1017,6 +1017,8 @@ export class CdpSession {
 
   async reviewTarget(args = {}) {
     if (String(args?.action || '').toLowerCase() === 'batch' && Array.isArray(args.steps) && args.steps.length) {
+      if (args.steps.length > 12 || args.steps.some(s => !s || String(s.action).toLowerCase() === 'batch'))
+        throw fault('INVALID_TOOL', 'Use up to 12 individual actions per batch.');
       const reviewed = [];
       let needsOwner = false;
       for (const step of args.steps.slice(0, 12)) {
@@ -1394,6 +1396,8 @@ export class CdpSession {
     if (action === 'batch') {
       const steps = Array.isArray(args.steps) ? args.steps : [];
       if (!steps.length || steps.length > 12) throw fault('INVALID_TOOL', 'browser.act batch requires 1 to 12 steps.');
+      if (steps.some(s => String(s?.action).toLowerCase() === 'upload'))
+        throw fault('INVALID_TOOL', 'Upload files separately so the owner can review the destination.');
       let done = 0;
       for (let i = 0; i < steps.length; i++) {
         const step = steps[i];
