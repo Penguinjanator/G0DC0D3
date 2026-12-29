@@ -133,3 +133,13 @@ test('a model learns that the project uses Git although commands cannot open .gi
   if (!/exitCode\\+":0/.test(sent[1])) assert.match(sent[1], /this project does use Git/);
   assert.match(sent[2], /\?\? new\.js/);
 });
+
+test('copy selection favors tracked source across folders without trusting the Git index for secrets', async t => {
+  const root = await folder(t, {'early/a.js':'a','early/b.js':'b','late/z.js':'z','.env':'synthetic','untracked.js':'text'});
+  const git = (...args) => promisify(execFile)('git',args,{cwd:root});
+  await git('init','-q');
+  await git('add','early','late','.env');
+  const preview = await previewWorkspace(root,{maxFiles:2});
+  assert.deepEqual(preview.files.map(f=>f.path),['early/a.js','late/z.js']);
+  assert.ok(preview.omitted.some(f=>f.path==='.env' && f.reason!=='copy size limit'));
+});
