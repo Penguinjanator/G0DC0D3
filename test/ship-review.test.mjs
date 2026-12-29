@@ -132,6 +132,10 @@ test('Ship it shows the public destination, waits for a real click, and quotes f
   await wait("!!document.querySelector('[data-ship-review]')");
   await click('[data-ship-review]');
   await wait("document.querySelector('#ship-destination').textContent.includes('PUBLIC')");
+  assert.ok(await ev("$('#ship-title').value"));
+  assert.match(await ev("$('#ship-body').value"), /Verification/);
+  await click('#ship-files summary');
+  await wait("document.querySelector('#ship-files pre')?.textContent.includes('+ two')");
   await ev("$('#ship-title').value = 'Review fixture'");
   await click('#ship-confirm');
   await wait("$('#ship-confirm').textContent.includes('Push')");

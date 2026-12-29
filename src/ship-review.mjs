@@ -94,7 +94,12 @@ export function createShipReview(runtime, { connectHost = connect, publish = shi
         const log = await gh(['run','view',input.run,'--repo',prior.repo,'--log-failed']);
         return { log: redactOutboundText(log, extraSecrets).text.slice(-20000) };
       }
-      const comments = [...(info.latestReviews || []), ...(info.comments || [])].slice(-10).map(c => String(c.body || c.state || '').slice(0, 2000));
+      const inline = await gh(['api', 'repos/'+prior.repo+'/pulls/'+prior.number+'/comments?per_page=10&sort=created&direction=desc'])
+        .then(raw => JSON.parse(raw)).catch(() => null);
+      const comments = [...(info.latestReviews || []), ...(info.comments || []), ...(Array.isArray(inline) ? inline.reverse() : [])]
+        .slice(-20).map(c => [c.author?.login || c.user?.login, c.path && (c.path + ':' + (c.line || c.original_line || '–')),
+          String(c.body || c.state || '').slice(0, 2000)].filter(Boolean).join(' · '));
+      if (!Array.isArray(inline)) comments.push('Inline comments unavailable. Check GitHub.');
       return { state: info.state, mergeable: info.mergeable, review: info.reviewDecision, checks, comments };
     }
     return runtime.sourceChanges.shipFiles(id, async ({ task, files, after, snapshotHash }) => {
@@ -126,7 +131,11 @@ export function createShipReview(runtime, { connectHost = connect, publish = shi
       }
       if (action === 'ship-preview' && !input.paths) {
         if (!files.length) throw fail('No changes in this project copy.');
-        return { destination, author, fingerprint, files, warnings: secretsIn(files.filter(f => !f.unsupported)) };
+        // Never copy transcript, reasoning, paths of excluded files or raw prompts into PR text.
+        const title = redactOutboundText(String(task.title || 'Update project').split('\n')[0], extraSecrets).text.slice(0, 96);
+        const suggestion = { title, body: '## Summary\n' + title + '\n\n## Verification\n' +
+          (task.verification?.passed === true ? 'Workspace checks passed. Verify the selected files in CI.' : 'Review the selected changes and run project checks.') };
+        return { destination, author, fingerprint, suggestion, files, warnings: secretsIn(files.filter(f => !f.unsupported)) };
       }
       const preview = action === 'ship-preview';
       if (!preview && action !== 'ship') throw stale();

@@ -36,14 +36,16 @@ window.ShipReview = (() => {
         notice.append(consent);
         row.append(notice);
       }
-      const changes = element('details'), grid = element('div', '', 'diff-grid');
+      const changes = element('details');
       changes.append(element('summary', 'Review changes'));
-      for (const [heading, value] of [['Before', file.before], ['After', file.after]]) {
-        const panel = element('div', '', 'diff-side');
-        panel.append(element('div', heading, 'diff-label'), element('pre', value ?? 'File absent'));
-        grid.append(panel);
-      }
-      changes.append(grid);
+      changes.addEventListener('toggle', () => {
+        if (!changes.open || changes.childElementCount > 1) return;
+        const hunks = computeHunks(file.before, file.after);
+        const lines = hunks ? hunks.map(h => '@@ -' + h.oldStart + ' +' + h.newStart + ' @@\n' +
+          h.lines.map(l => (l.type === 'add' ? '+ ' : l.type === 'remove' ? '- ' : '  ') + l.text).join('\n')).join('\n')
+          : 'Large file · full comparison\n− Before\n' + file.before + '\n+ After\n' + file.after;
+        changes.append(element('pre', lines || 'No text changes', 'diff-side'));
+      });
       row.append(changes);
     }
     $('#ship-files').append(row);
@@ -67,8 +69,8 @@ window.ShipReview = (() => {
       r.fingerprint = data.fingerprint;
       $('#ship-branch').value = update ? selectedData.task.shipReceipt.branch : 'godmode/' + id.slice(0, 8) + '-' + Date.now().toString(36);
       $('#ship-branch').readOnly = update;
-      $('#ship-title').value = '';
-      $('#ship-body').value = '';
+      $('#ship-title').value = data.suggestion.title;
+      $('#ship-body').value = data.suggestion.body;
       $('#ship-name').value = data.author.name;
       $('#ship-email').value = data.author.email;
       r.rows = data.files.map(file => fileRow(file, data.warnings.find(w => w.path === file.path)));
@@ -114,6 +116,11 @@ window.ShipReview = (() => {
       void open(selectedId);
   });
 
+  function readable(value) {
+    if (value === 'REVIEW_REQUIRED') return 'Waiting for review';
+    if (!value) return '';
+    return value[0] + value.slice(1).toLowerCase().replaceAll('_', ' ');
+  }
   function action(label, fn) {
     const button = element('button', label, 'button button-secondary');
     button.type = 'button';
@@ -156,10 +163,11 @@ window.ShipReview = (() => {
       try {
         const data = await post(task.id, '-status', { commit });
         if (!live()) return;
-        details.replaceChildren(element('p', [data.state, data.review, data.mergeable].filter(Boolean).join(' · ')));
+        details.replaceChildren(element('p', [data.state, data.review, data.mergeable].map(readable).filter(Boolean).join(' · ')));
         if (data.state === 'OPEN') details.append(action('Review follow-up', () => open(task.id, true)));
         for (const check of data.checks) {
-          const line = element('p', check.name + ' · ' + check.status + ' ');
+          const line = element('p', check.name + ' · ' + readable(check.status) + ' ');
+          line.prepend(element('span', '● ', ['SUCCESS','FAILURE'].includes(check.status) ? 'ship-' + check.status.toLowerCase() : 'muted'));
           if (check.status === 'FAILURE' && check.run) line.append(action('Fix this', async () => {
             const { log } = await post(task.id, '-log', { commit, run: check.run });
             if (!live()) return;

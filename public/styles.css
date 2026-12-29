@@ -2561,3 +2561,6 @@ body.is-loops-view .composer-dock {
 #ship-destination, .ship-card { overflow-wrap: anywhere; }
 .ship-card { padding-block: 12px; }
 .ship-card p { margin-block: 5px; white-space: pre-wrap; }
+
+.ship-success { color: var(--lime); }
+.ship-failure { color: var(--red); }
