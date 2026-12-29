@@ -33,6 +33,13 @@ test('unconnected chat keeps its draft through offline preview, keyboard setup a
   // CLI discovery and background workspace polls finish independently on cold starts.
   await ready(`document.readyState === 'complete' && window.G0DApp && $('#setup-dialog')?.open &&
     !$('#setup-refresh').disabled && $('#setup-continue').checkVisibility() && !$('#setup-continue').disabled`, 30000);
+  await read(`(() => {
+    window.alertRequests = 0;
+    window.Notification = { permission: 'default', requestPermission: async () => { window.alertRequests++; return 'granted'; } };
+  })()`);
+  // Headless browsers can deny notification permission by default. Reopen with the fake API.
+  await read("($('#setup-dialog').close(), window.SetupUI.open(), true)");
+  await ready("$('#setup-alerts').checkVisibility() && !$('#setup-continue').disabled");
   await click('#setup-continue');
   await ready("$('#setup-connect').checkVisibility()");
   assert.equal(await read("$('#setup-continue').checkVisibility()"), false);
@@ -42,6 +49,17 @@ test('unconnected chat keeps its draft through offline preview, keyboard setup a
   assert.deepEqual(await read("Array.from(document.querySelectorAll('#welcome-paths strong'), el => el.textContent)"),
     ['Local model', 'Cloud provider', 'Installed app']);
   assert.equal(await read("$('#composer-send').innerText"), 'Connect to send');
+  const background = "window.dispatchEvent(new CustomEvent('godmode-background-finished'))";
+  await read(background);
+  await ready("$('#composer-shell #setup-alerts-on')?.checkVisibility()");
+  await read("$('#setup-alerts-on').click()");
+  assert.equal(await read("window.alertRequests"), 0);
+  await click('#setup-alerts-on');
+  await ready("window.G0DAlerts.get().notificationsEnabled");
+  assert.equal(await read("window.alertRequests"), 1);
+  await click('#setup-alerts-skip');
+  await read(background);
+  assert.equal(await read("$('#setup-alerts').checkVisibility()"), false);
   const draft = 'Please plan a dinner for six.';
   await pool.act(id, { action: 'type', selector: '#composer-input', text: draft });
   await click('#welcome-example');
