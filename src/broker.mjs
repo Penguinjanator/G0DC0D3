@@ -474,7 +474,17 @@ export async function snapshotWorkspace(workspace, limits = {}) {
       throw err;
     }
     if (!pathsEqual(realDirAfter, directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory changed during enumeration.');
+    // Pipeline metadata for consecutive ordinary files only. Never cache a
+    // directory timestamp or skip redirect checks, even for warm snapshots.
+    const probes = new Map();
+    const inspect = async filename => {
+      const real = await fs.realpath(filename);
+      if (!pathsEqual(real, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
+      return fs.lstat(filename);
+    };
+    let cursor = -1;
     for (const entry of entries) {
+      cursor++;
       const lowerName = entry.name.toLowerCase();
       const name = relative ? relative + '/' + entry.name : entry.name;
       // Only enter dependency trees explicitly named by a validated search path.
@@ -499,11 +509,19 @@ export async function snapshotWorkspace(workspace, limits = {}) {
         continue;
       }
       const filename = path.join(root, name);
-      let realFile, inspected;
+      let inspected;
       try {
-        realFile = await fs.realpath(filename);
-        if (!pathsEqual(realFile, filename)) throw error('SNAPSHOT_CHANGED', 'A snapshot file was redirected.');
-        inspected = await fs.lstat(filename);
+        if (!strictLimits && !strictSymlinks && !searchPath && !probes.has(filename)) {
+          for (const next of entries.slice(cursor, cursor + 12)) {
+            const lower = next.name.toLowerCase();
+            if (!next.isFile() || excluded.has(lower) || lower.startsWith('.g0d-write-')) break;
+            const target = path.join(directory, next.name);
+            probes.set(target, inspect(target).catch(err => err));
+          }
+        }
+        inspected = await (probes.get(filename) || inspect(filename));
+        probes.delete(filename);
+        if (inspected instanceof Error) throw inspected;
       } catch (err) {
         if (!strictSymlinks && err?.code === 'ENOENT') continue;
         throw err;

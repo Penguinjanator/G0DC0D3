@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, unlinkSync, fsyncSync, linkSync, realpathSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { isHistoryEventActive } from './conversation-controls.mjs';
 import { protectLocalDataPath } from './private-storage.mjs';
 import { INTERNAL_REASONING_FIELDS } from './prompts.mjs';
@@ -49,6 +49,9 @@ export class Store {
       this.mutationVersion = 0;
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL, event_seq INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS snapshot_contents(hash TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS snapshot_refs(task_id TEXT, hash TEXT, PRIMARY KEY(task_id,hash)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS snapshot_owners ON snapshot_refs(hash);
       CREATE TABLE IF NOT EXISTS task_snapshots(task_id TEXT PRIMARY KEY, initial_snapshot TEXT, import_manifest TEXT);
       CREATE TABLE IF NOT EXISTS workspace_turns(task_id TEXT, position INTEGER, data TEXT NOT NULL, PRIMARY KEY(task_id,position));
       CREATE TABLE IF NOT EXISTS workspace_imports(batch TEXT, kind TEXT, ref TEXT, source TEXT, info TEXT NOT NULL, PRIMARY KEY(batch,kind,ref));
@@ -284,11 +287,47 @@ export class Store {
     const { initialSnapshot, importManifest, ...slim } = task;
     return { slim, initialSnapshot, importManifest };
   }
+  _releaseContents(id) {
+    const refs = this._stmt('SELECT hash FROM snapshot_refs WHERE task_id=?').all(id);
+    this._stmt('DELETE FROM snapshot_refs WHERE task_id=?').run(id);
+    const remove = this._stmt('DELETE FROM snapshot_contents WHERE hash=? AND NOT EXISTS (SELECT 1 FROM snapshot_refs WHERE hash=?)');
+    for (const {hash} of refs) remove.run(hash, hash);
+  }
+  _packSnapshot(id, snapshot) {
+    this._releaseContents(id);
+    if (!Array.isArray(snapshot?.files)) return snapshot;
+    const save = this._stmt('INSERT OR IGNORE INTO snapshot_contents VALUES(?,?)');
+    const link = this._stmt('INSERT OR IGNORE INTO snapshot_refs VALUES(?,?)');
+    const files = snapshot.files.map(file => {
+      if (typeof file?.content !== 'string' || !file.content) return file;
+      const {content, ...metadata} = file;
+      const body = json(content);
+      const hash = createHash('sha256').update(body).digest('hex');
+      save.run(hash, body);
+      link.run(id, hash);
+      return {...metadata, contentRef: hash};
+    });
+    return {...snapshot, files};
+  }
+  _unpackSnapshot(id, snapshot) {
+    if (!Array.isArray(snapshot?.files)) return snapshot;
+    const lookup = this._stmt('SELECT body FROM snapshot_refs JOIN snapshot_contents USING(hash) WHERE task_id=? AND hash=?');
+    for (const file of snapshot.files) {
+      if (!file?.contentRef) continue;
+      const row = lookup.get(id, file.contentRef);
+      if (!row || createHash('sha256').update(row.body).digest('hex') !== file.contentRef)
+        throw new Error('Starting file unavailable. Re-import before applying changes.');
+      file.content = JSON.parse(row.body);
+      delete file.contentRef;
+    }
+    return snapshot;
+  }
   _persistTaskSnapshots(taskId, initialSnapshot, importManifest) {
     if (initialSnapshot === undefined && importManifest === undefined) return;
     this._snapshotCache.delete(taskId);
     const prev = this._stmt('SELECT initial_snapshot, import_manifest FROM task_snapshots WHERE task_id=?').get(taskId);
-    const nextInit = initialSnapshot !== undefined ? (initialSnapshot === null ? null : json(initialSnapshot)) : (prev?.initial_snapshot ?? null);
+    const packed = initialSnapshot === undefined ? undefined : this._packSnapshot(taskId, initialSnapshot);
+    const nextInit = initialSnapshot !== undefined ? (packed === null ? null : json(packed)) : (prev?.initial_snapshot ?? null);
     const nextManifest = importManifest !== undefined ? (importManifest === null ? null : json(importManifest)) : (prev?.import_manifest ?? null);
     this._stmt('INSERT INTO task_snapshots(task_id, initial_snapshot, import_manifest) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET initial_snapshot=excluded.initial_snapshot, import_manifest=excluded.import_manifest')
       .run(taskId, nextInit, nextManifest);
@@ -315,7 +354,7 @@ export class Store {
     }
     if (includeSnapshots) {
       if (task.initialSnapshot === undefined && row.initial_snapshot != null) {
-        task.initialSnapshot = this._parseSnapshot(row.initial_snapshot, 'initial_snapshot');
+        task.initialSnapshot = this._unpackSnapshot(task.id, this._parseSnapshot(row.initial_snapshot, 'initial_snapshot'));
       }
       if (task.importManifest === undefined && row.import_manifest != null) {
         task.importManifest = this._parseSnapshot(row.import_manifest, 'import_manifest');
@@ -341,9 +380,10 @@ export class Store {
       const row = saved && this._stmt('SELECT initial_snapshot, import_manifest FROM task_snapshots WHERE task_id=?').get(id);
       entry = {
         key, size: (saved?.a || 0) + (saved?.b || 0),
-        initialSnapshot: deepFreeze(this._parseSnapshot(row?.initial_snapshot, 'initial_snapshot')),
+        initialSnapshot: deepFreeze(this._unpackSnapshot(id, this._parseSnapshot(row?.initial_snapshot, 'initial_snapshot'))),
         importManifest: deepFreeze(this._parseSnapshot(row?.import_manifest, 'import_manifest')),
       };
+      for (const file of entry.initialSnapshot?.files || []) entry.size += 2 * (file.content?.length || 0);
     }
     this._snapshotCache.delete(id);
     this._snapshotCache.set(id, entry);
@@ -1158,6 +1198,7 @@ export class Store {
     this._stmt('DELETE FROM operations WHERE task_id=?').run(taskId);
     this._stmt('DELETE FROM events WHERE task_id=?').run(taskId);
     this._snapshotCache.delete(taskId);
+    this._releaseContents(taskId);
     this._stmt('DELETE FROM task_snapshots WHERE task_id=?').run(taskId);
     this._stmt('DELETE FROM tasks WHERE id=?').run(taskId);
   }

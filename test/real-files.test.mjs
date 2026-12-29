@@ -86,7 +86,9 @@ test('SQLite files and sidecars stay out of project copies and apply selections'
 test('large files of other kinds never push source files out of a project copy', async t => {
   const media = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`a${i}.bin`, Buffer.alloc(7 * 1024 * 1024, 0)]));
   const project = await folder(t, { ...media, 'z.js': 'x'.repeat(900 * 1024) });
-  const preview = await previewWorkspace(project);
+  const full = await previewWorkspace(project);
+  assert.equal(full.files.length, 6);
+  const preview = await previewWorkspace(project, {maxBytes:32*1024*1024});
   assert.ok(preview.files.some(file => file.path === 'z.js'));
   assert.ok(preview.totalBytes <= 32 * 1024 * 1024);
   assert.ok(preview.omitted.some(item => item.reason === 'copy size limit'));

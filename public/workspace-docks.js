@@ -1494,6 +1494,19 @@ function renderSelected(data, force = false, opts = {}) {
   const oldTaskId = $('#selected-id').dataset.fullId;
   const taskChanged = oldTaskId !== task.id;
   if (taskChanged) {
+    const report = $('#copy-omissions');
+    if (report) {
+      const missing = task.importManifest?.omitted || [];
+      report.open = false;
+      report.classList.toggle('hidden', !missing.length);
+      report.querySelector('summary').textContent = missing.length.toLocaleString() + ' files or folders were not copied · See which';
+      const list = report.querySelector('pre');
+      list.textContent = '';
+      report.ontoggle = () => {
+        if (report.open) list.textContent = missing.map(f => f.path + ' · ' + f.reason).join('\n');
+      };
+      report.querySelector('button').onclick = () => openProjectLocationsDialog(task);
+    }
     $('#chapters-dialog')?.close();
     codingPane.reset();
   }

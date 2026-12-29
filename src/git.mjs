@@ -286,3 +286,10 @@ export async function gitRewind(workspace, stepsOrOptions = 1) {
   const summary = (await run(['log', '-1', '--pretty=%s'], { cwd: workspace, timeout: 5000 })).trim();
   return { ok: true, steps, fromHash, toHash, hash, summary, remainingCommits: count - steps };
 }
+
+// Ranking hint only. Never use Git output as authority to open a path.
+export async function trackedProjectFiles(root) {
+  if (!await hasGit(root)) return new Set();
+  try { return new Set((await run(['ls-files','-z','--cached'], { cwd: root })).split('\0')); }
+  catch { return new Set(); }
+}

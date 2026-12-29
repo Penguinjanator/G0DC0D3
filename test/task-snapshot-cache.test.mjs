@@ -38,3 +38,22 @@ test('the starting copy is read once, stays correct after every kind of change, 
   assert.equal(store.getTask('one'), undefined);
   assert.equal(store._snapshotCache.size, 0);
 });
+
+test('shared bodies survive reopen and same-length replacement until last owner purges', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'shared-snap-'));
+  let store = new Store(dir);
+  t.after(async () => { store.close(); await rm(dir, {recursive:true,force:true}); });
+  for (const id of ['a','b']) store.createTask({id,workspace:join(dir,id),initialSnapshot:snapshot('abc')});
+  const count = () => store._stmt('SELECT count(*) AS n FROM snapshot_contents').get().n;
+  assert.equal(count(),1);
+  store.close();
+  store = new Store(dir);
+  assert.equal(store.getTask('a').initialSnapshot.files[0].content,'abc');
+  store.updateTask('a',task=>{task.initialSnapshot=snapshot('def');return task;});
+  assert.equal(store.getTask('a').initialSnapshot.files[0].content,'def');
+  assert.equal(count(),2);
+  store.purgeTask('a');
+  assert.equal(store.listTasks()[0].initialSnapshot.files[0].content,'abc');
+  store.purgeTask('b');
+  assert.equal(count(),0);
+});
