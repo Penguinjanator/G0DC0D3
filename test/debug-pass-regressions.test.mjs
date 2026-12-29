@@ -141,3 +141,75 @@ test('UI: idle chats hide Steer and Queue, and !Commands closes other popovers',
   await pool.evaluate('ui', { expression: `document.querySelector('#composer-permissions').click()` });
   assert.deepEqual(await read(open), ['permissions-popover']);
 });
+
+test('UI: activating YOLO over custom permission rules keeps second confirm dialog open and replaces rules', async t => {
+  if (!await findChromiumBinary()) return t.skip('Chromium unavailable');
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-yolo-custom-ui-'));
+  const app = await createApp({ dataDir, providers: new Map(), auth: false, importHomeDir: dataDir,
+    overwatchHomeDir: dataDir, cliDiscovery: { home: dataDir, environment: { PATH: '' } } });
+  const pool = new BrowserPool();
+  t.after(async () => { await pool.closeAll(); await app.close(); await fs.rm(dataDir, { recursive: true, force: true }); });
+  app.runtime.updateGlobalPermissions([
+    { tool: 'repo.write', action: 'allow', reason: 'Custom rule 1' },
+    { tool: 'process.run', pattern: 'git push*', action: 'deny', reason: 'Custom rule 2' },
+  ]);
+  await pool.open('ui', { url: await app.listen(0), viewport: { width: 1280, height: 820 } }, { privacy: { localOnly: false } });
+  const read = async expression => JSON.parse((await pool.evaluate('ui', { expression: `JSON.stringify(${expression})` })).result);
+  await waitFor(() => read('document.readyState === "complete" && Boolean(window.G0DApp?.getState?.()?.version) && Array.isArray(state.permissions?.rules)'), 'workspace permissions loaded');
+  await pool.evaluate('ui', { expression: `localStorage.removeItem('g0dc0d3.yoloAccepted'); true` });
+  assert.match(await read(`document.querySelector('#composer-permissions-label')?.textContent || ''`), /^Custom/);
+
+  await pool.evaluate('ui', { expression: `document.querySelector('#composer-permissions').click(); true` });
+  await waitFor(() => read(`Boolean(document.querySelector('#permissions-popover [data-perm-choice="permissive"]'))`), 'YOLO choice visible');
+  await pool.evaluate('ui', { expression: `document.querySelector('#permissions-popover [data-perm-choice="permissive"]').click(); true` });
+  await waitFor(() => read(`Boolean(document.querySelector('#confirm-dialog')?.open && document.querySelector('#confirm-title')?.textContent?.includes('Replace custom'))`), 'first confirm modal opened');
+
+  // Confirm replacing custom rules, then wait past macrotask queue so any stale 'close' event from modal #1 fires.
+  await pool.evaluate('ui', { expression: `document.querySelector('#confirm-accept').click(); true` });
+  await waitFor(() => read(`Boolean(document.querySelector('#confirm-dialog')?.open && document.querySelector('#confirm-title')?.textContent?.includes('Turn on YOLO'))`), 'second confirm modal opened');
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(await read(`Boolean(document.querySelector('#confirm-dialog')?.open)`), true, 'second confirm modal must survive stale close event from modal #1');
+
+  await pool.evaluate('ui', { expression: `document.querySelector('#confirm-accept').click(); true` });
+  await waitFor(() => read(`Array.isArray(state.permissions?.rules) && state.permissions.rules.length === 0`), 'YOLO replaced custom rules');
+  assert.equal(app.runtime.getGlobalPermissions().rules.length, 0);
+  assert.match(await read(`document.querySelector('#composer-permissions-label')?.textContent || ''`), /^YOLO/);
+});
+
+test('UI: timeline refresh during active scrolling preserves scrollTop instead of snapping to top', async t => {
+  if (!await findChromiumBinary()) return t.skip('Chromium unavailable');
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-scroll-snap-ui-'));
+  const wsDir = path.join(dataDir, 'ws');
+  await fs.mkdir(wsDir, { recursive: true });
+  const provider = { id: 'demo', label: 'Demo', kind: 'scripted', async turn() { return { type: 'message', text: 'ok', finish: 'done' }; } };
+  const app = await createApp({ dataDir, providers: new Map([[provider.id, provider]]), auth: false, importHomeDir: dataDir,
+    overwatchHomeDir: dataDir, cliDiscovery: { home: dataDir, environment: { PATH: '' } } });
+  const pool = new BrowserPool();
+  t.after(async () => { await pool.closeAll(); await app.close(); await fs.rm(dataDir, { recursive: true, force: true }); });
+  const task = await app.runtime.createTask({ objective: 'Long timeline scroll stability', workspace: wsDir, workspaceKind: 'conversation', providers: [provider.id] });
+  const body = Array.from({ length: 18 }, (_, i) => `Paragraph ${i + 1}: ${'word '.repeat(24)}`).join('\n\n');
+  for (let i = 0; i < 6; i++) {
+    app.runtime.store.appendEvent(task.id, 'user.message', { id: `u-${i}`, message: `Question ${i + 1}` });
+    app.runtime.store.appendEvent(task.id, 'model.response', { response: { type: 'message', text: `Answer ${i + 1}\n\n${body}` } });
+  }
+  await pool.open('ui', { url: await app.listen(0), viewport: { width: 1280, height: 720 } }, { privacy: { localOnly: false } });
+  const read = async expression => JSON.parse((await pool.evaluate('ui', { expression: `JSON.stringify(${expression})` })).result);
+  await waitFor(() => read('document.readyState === "complete" && Boolean(window.G0DApp?.getState?.()?.version)'), 'app ready');
+  await pool.evaluate('ui', { expression: `selectTask(${JSON.stringify(task.id)}); true` });
+  await waitFor(() => read(`selectedId === ${JSON.stringify(task.id)} && document.querySelector('#task-content').scrollHeight > 1400`), 'long timeline rendered');
+
+  const result = await read(`(() => {
+    const scroller = document.querySelector('#task-content');
+    autoFollowPinned = false;
+    scroller.scrollTop = 600;
+    const before = scroller.scrollTop;
+    // Simulate active trackpad scrolling right as a poll tick forces full hash replacement of history nodes
+    lastUserScrollAt = Date.now();
+    lastUpwardScrollAt = Date.now();
+    for (const child of document.querySelectorAll('#timeline-history > *')) child.dataset.tlHash = 'stale-force-replace';
+    renderSelected(selectedData, true);
+    return { before, after: scroller.scrollTop };
+  })()`);
+  assert.ok(result.before >= 550, `expected scrolled down before refresh, got ${result.before}`);
+  assert.ok(Math.abs(result.after - result.before) <= 20, `expected scrollTop to stay near ${result.before} instead of snapping to ${result.after}`);
+});
