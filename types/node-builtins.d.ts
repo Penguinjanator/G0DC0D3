@@ -19,6 +19,8 @@ declare const process: {
   off(event: string, listener: (...args: any[]) => void): any;
 };
 
+declare function setImmediate(callback: () => void): unknown;
+
 declare module 'node:fs' {
   export const constants: any;
   export function accessSync(p: string, mode?: number): void;
@@ -34,8 +36,12 @@ declare module 'node:fs' {
   export function closeSync(fd: number): void;
   export function statSync(p: string): any;
   export function realpathSync(p: string): string;
+  export namespace realpathSync { function native(path: string): string; }
   export function readFileSync(p: string | URL, enc?: string): any;
   export function readdirSync(path: string): string[];
+  export function readdirSync(path: string, options: { withFileTypes: true }): Array<{
+    name: string; isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean;
+  }>;
   export function mkdirSync(p: string, opts?: any): any;
   export function rmSync(p: string, opts?: any): void;
   export function appendFileSync(p: string, data: string): void;

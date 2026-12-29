@@ -57,3 +57,28 @@ test('shared bodies survive reopen and same-length replacement until last owner 
   store.purgeTask('b');
   assert.equal(count(),0);
 });
+
+test('a large warm snapshot still sees equal-size edits, new files and redirected directories', async t => {
+  const { mkdir, realpath, rename, symlink, writeFile } = await import('node:fs/promises');
+  const { snapshotWorkspace } = await import('../src/broker.mjs');
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'warm-copy-')));
+  t.after(() => rm(dir, {recursive:true,force:true}));
+  const root = join(dir, 'root');
+  const nested = join(root, 'z');
+  await mkdir(nested, {recursive:true});
+  for (let i=0; i<140; i++) await writeFile(join(root, 'a'+i), 'data');
+  const file = join(nested,'file');
+  await writeFile(file, 'first');
+  const before = await snapshotWorkspace(root);
+  assert.equal((await snapshotWorkspace(root)).snapshotHash, before.snapshotHash);
+  await writeFile(file, 'other');
+  const after = await snapshotWorkspace(root);
+  assert.notEqual(after.snapshotHash, before.snapshotHash);
+  assert.equal(after.files.find(f=>f.path==='z/file').content, 'other');
+  await writeFile(join(nested,'new'), 'new');
+  assert.equal((await snapshotWorkspace(root)).files.length,142);
+  await rename(nested, join(dir,'outside'));
+  await symlink(join(dir,'outside'),nested,process.platform==='win32'?'junction':'dir');
+  assert.equal((await snapshotWorkspace(root)).files.length,140);
+  await assert.rejects(snapshotWorkspace(root,{strictSymlinks:true}), {code:'SNAPSHOT_UNSUPPORTED'});
+});
