@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { askedFiles, askedKinds, claimedFiles, endsOnPromise } from '../src/finish-gaps.mjs';
 import { Runtime } from '../src/runtime.mjs';
@@ -194,4 +195,42 @@ test('an inline code example never triggers a retry or requests a file write', a
   assert.equal(result.turns, 1);
   assert.equal(result.task.completionKind, 'answered');
   assert.deepEqual(result.sentBack, []);
+});
+
+/** A job that saves a report to a folder outside the project, once the owner has approved that folder. */
+async function savedElsewhere(t, objective, reply, { content = '# Report\n\nSales grew 4%.\n', save = true } = {}) {
+  const root = await realpath(await mkdtemp(path.join(os.homedir(), 'gaps-'))), workspace = path.join(root, 'p'), desktop = path.join(root, 'Desktop');
+  await mkdir(workspace); await mkdir(desktop);
+  const model = { id: 'm', label: 'm', kind: 'live', available: true, async turn() {
+    return save && !existsSync(path.join(desktop, 'report.md')) ? { type: 'tool', calls: [{ id: 'c' + Math.random(), name: 'repo.write', args: { path: path.join(desktop, 'report.md'), content } }] } : say(reply(desktop));
+  } };
+  const runtime = new Runtime({ dataDir: path.join(root, 'data'), providers: new Map([['m', model]]) });
+  t.after(async () => { await runtime.close(); await rm(root, { recursive: true, force: true }); });
+  const task = await runtime.createTask({ objective, workspace, workspaceMode: 'copy', providers: ['m'], permissionRules: [], acceptance: { mode: 'owner' } });
+  await runtime.run(task.id);
+  for (let round = 0; round < 4 && runtime.getTask(task.id).pendingApproval; round++) {
+    const { id, argsHash } = runtime.getTask(task.id).pendingApproval;
+    await runtime.resolveApproval(task.id, { decision: 'once', approvalId: id, argsHash, resume: true });
+    do await new Promise(resolve => setTimeout(resolve, 20)); while (runtime.runs.has(task.id));
+  }
+  assert.equal(existsSync(path.join(desktop, 'report.md')), save);
+  return runtime.getTask(task.id);
+}
+
+test('a file saved to an approved folder outside the project counts as delivered', async t => {
+  for (const [objective, reply] of [
+    ['Write a one-page report and save it as report.md on my Desktop', desktop => `The report is saved in ${desktop}/report.md.`],
+    ['Write a one-page report and save it as report.md on my Desktop', () => 'The report is on your Desktop as `report.md`.'],
+    ['Put a one-page report on my Desktop', () => 'I saved `report.md` on your Desktop.'],
+    ['Write report.md', () => 'The report is ready in `report.md`.'],
+  ]) assert.equal((await savedElsewhere(t, objective, reply)).finishWarning || null, null, objective);
+  const filler = await savedElsewhere(t, 'Save report.md on my Desktop', () => 'The report is on your Desktop as `report.md`.', { content: 'TODO: fill in the findings\n' });
+  assert.match(filler.finishWarning, /filler text/);
+});
+
+test('an outside file that cannot be checked is not called missing', async t => {
+  assert.match((await savedElsewhere(t, 'Write report.md for the desktop app', () => 'I created report.md.', { save: false })).finishWarning, /report\.md was not made/);
+  assert.match((await savedElsewhere(t, 'Write docs/report.md', () => 'I created docs/report.md.')).finishWarning, /docs\/report\.md was not made/);
+  assert.equal((await savedElsewhere(t, 'Save report.md on my Desktop', () => 'The report is on your Desktop as `report.md`.', { save: false })).finishWarning || null, null);
+  assert.match((await savedElsewhere(t, 'Write report.md', () => 'The report is ready in `report.md`.', { save: false })).finishWarning, /report\.md was not made/);
 });
