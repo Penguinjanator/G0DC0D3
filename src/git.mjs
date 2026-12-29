@@ -286,3 +286,10 @@ export async function gitRewind(workspace, stepsOrOptions = 1) {
   const summary = (await run(['log', '-1', '--pretty=%s'], { cwd: workspace, timeout: 5000 })).trim();
   return { ok: true, steps, fromHash, toHash, hash, summary, remainingCommits: count - steps };
 }
+
+// Read raw configuration only. Never hand a project-controlled URL to a network command.
+export async function gitPublishTarget(cwd) {
+  const origin = await run(['config', '--local', '--no-includes', '--get', 'remote.origin.url'], { cwd });
+  const prefix = await run(['rev-parse', '--show-prefix'], { cwd });
+  return { origin: origin.trim(), prefix: prefix.replace(/\r?\n$/, '') };
+}

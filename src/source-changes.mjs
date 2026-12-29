@@ -120,6 +120,23 @@ export class SourceChanges {
     return files;
   }
   hasUncertain(id) { return this.store.getSourceApplicationSummaries(id).some(record => record.files.some(file => ['writing', 'undoing', 'uncertain'].includes(file.state))); }
+  // Applying to the source updates base(), but must not erase the original Git diff.
+  shipFiles(id, review = async plan => plan) { return this.locked(id, async task => {
+    if (task.workspaceMode !== 'copy' || task.crewMember || this.hasUncertain(id)) throw fail('SHIP_PROJECT', 'Finish reviewing a project copy first.');
+    await this.root(task);
+    const snapshot = await this.runtime.snapshotTask(id);
+    const before = new Map(requireInitialFiles(task).map(f => [f.path, f]));
+    const after = new Map(snapshot.files.map(f => [f.path, f]));
+    const files = [];
+    for (const name of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+      const a = before.get(name), b = after.get(name);
+      if (a && b && a.sha256 === b.sha256) continue;
+      const unsupported = !publishablePath(name) || [a,b].some(f => f && (f.encoding || typeof f.content !== 'string' || f.content.includes('\0')));
+      files.push({ path: name, before: a?.content ?? null, after: b?.content ?? null, unsupported });
+    }
+    this.assertSettled(id, task);
+    return review({ task, files, after, snapshotHash: snapshot.snapshotHash });
+  }); }
   preview(id) { return this.locked(id, async task => {
     if (this.hasUncertain(id)) throw fail('SOURCE_OUTCOME_UNKNOWN', 'Inspect the interrupted source application before making another preview.');
     await this.root(task);

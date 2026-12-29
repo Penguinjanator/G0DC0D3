@@ -34,6 +34,7 @@ import { createGitPatch } from './patch-export.mjs';
 import { MAX_TEXT_FILE_BYTES, TOOLS, readBoundedFile, scopedPath } from './broker.mjs';
 import { resolvePdfOptions } from './artifact-render.mjs';
 import { createSession } from './session.mjs';
+import { createShipReview } from './ship-review.mjs';
 import { redactDiagnostics, environmentSecrets, classifyProviderZdr, checkProviderPrivacyAllowed, networkLocked } from './privacy.mjs';
 import { classifyModel, MODEL_SORT_MODES } from './model-groups.mjs';
 import { createModelCatalog, MODEL_BRANDS } from './model-catalog.mjs';
@@ -78,6 +79,7 @@ const STATIC_FILES = Object.freeze({
   '/app-tasks.js': ['app-tasks.js', 'text/javascript'],
   '/notifications-inbox.js': ['notifications-inbox.js', 'text/javascript'],
   '/services-hub.js': ['services-hub.js', 'text/javascript'],
+  '/ship-review.js': ['ship-review.js', 'text/javascript'],
   '/timeline.js': ['timeline.js', 'text/javascript'],
   '/preview-tabs.js': ['preview-tabs.js', 'text/javascript'],
   '/workspace-docks.js': ['workspace-docks.js', 'text/javascript'],
@@ -301,7 +303,7 @@ async function readOptionalBody(req, maxBytes = 65536) {
   return readBody(req, maxBytes);
 }
 
-export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(projectDir,'.g0dc0d3'),providers,evaluator=evaluateTask,auth=true,keychain,fetchCatalog,fetchOpenRouterCatalog,fetchProviderCatalog,fetchLocal,fetchLiveExercises,cliDiscovery={},importHomeDir,overwatchHomeDir,startScheduler=true,schedulerTickMs=15000}={}) {
+export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(projectDir,'.g0dc0d3'),providers,evaluator=evaluateTask,auth=true,shipAdapters,keychain,fetchCatalog,fetchOpenRouterCatalog,fetchProviderCatalog,fetchLocal,fetchLiveExercises,cliDiscovery={},importHomeDir,overwatchHomeDir,startScheduler=true,schedulerTickMs=15000}={}) {
   let extractingPdf = false, compressingVideo = false;
   dataDir=path.resolve(dataDir);
   const configuredProviders = !providers;
@@ -366,6 +368,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
     if (Array.isArray(ids) && ids.some(id => isCatalogModel(id) || providers.get(id)?.baseUrl === veniceEndpoint)) await catalog.list();
   }
   const session = createSession(auth);
+  const reviewShip = createShipReview(runtime, shipAdapters);
   const sessionFailTimestamps = [];
   let baseUrl;
   let benchmark = {status:'idle',report:null}, benchmarkPromise = null;
@@ -473,6 +476,18 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         return send(res,401,{error:'Invalid local session'});
       }
       if(url.pathname.startsWith('/api/') && !session.accepts(req))return send(res,401,{error:'Open the private launch link printed by this runtime, or use the native app.',code:'SESSION_REQUIRED'});
+      const shipping = url.pathname.match(/^\/api\/tasks\/([^/]+)\/(ship(?:-preview|-status|-log|-retry)?)$/);
+      if (shipping && req.method === 'POST') {
+        // Require the browser's HttpOnly session. A CLI bearer or auth-disabled server cannot publish.
+        if (!session.enabled || !origin || req.headers.authorization || !session.accepts({ headers: { cookie: req.headers.cookie } }))
+          return send(res, 403, { error: 'Use the signed-in Godmode window to publish.' });
+        const body = await readBody(req, 131072);
+        try { return send(res, 200, await reviewShip(decodeURIComponent(shipping[1]), shipping[2], body)); }
+        catch (err) {
+          if (err.code?.startsWith('SHIP_')) return send(res, err.status || 409, { error: err.message, code: err.code });
+          return send(res, 409, { error: 'Could not verify the project or GitHub state. Check GitHub before retrying.' });
+        }
+      }
       const handoff = url.pathname.match(/^\/api\/conversations\/([^/]+)\/(repository|build-intent)$/);
       if (handoff && req.method === 'POST') {
         const [, id, action] = handoff, body = await readBody(req, action === 'repository' ? 4 * 1024 * 1024 : messageBytes);

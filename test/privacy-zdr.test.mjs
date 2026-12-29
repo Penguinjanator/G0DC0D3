@@ -88,6 +88,8 @@ test('Zero-Telemetry Structural Audit: zero analytics SDKs, zero phone-home URLs
   const POLYGLOT_ONLY_HOSTS = new Set(['github.com']);
   // Opt-in per-chat git credential helper host scopes written to sandbox-local .gitconfig (zero outbound fetch/telemetry)
   const RUNNER_GH_CREDENTIAL_HOSTS = new Set(['github.com', 'gist.github.com']);
+  // Sends reviewed files to the user's own repository after they confirm. Blocked by Local-Only, zero telemetry.
+  const SHIP_ONLY_HOSTS = new Set(['github.com']);
   // User-triggered live dashboard widget hosts, strictly scoped to src/widget-engine.mjs (gated by privacy.localOnly, zero telemetry)
   const WIDGET_ONLY_HOSTS = new Set([
     'geocoding-api.open-meteo.com',
@@ -117,6 +119,7 @@ test('Zero-Telemetry Structural Audit: zero analytics SDKs, zero phone-home URLs
         || (name === 'local-providers.mjs' && LOCAL_HF_ONLY_HOSTS.has(host))
         || (name === 'polyglot-benchmark.mjs' && POLYGLOT_ONLY_HOSTS.has(host))
         || (name === 'runner.mjs' && RUNNER_GH_CREDENTIAL_HOSTS.has(host))
+        || (name === 'ship.mjs' && SHIP_ONLY_HOSTS.has(host))
         || (name === 'widget-engine.mjs' && WIDGET_ONLY_HOSTS.has(host))
         || (name === 'win-native.mjs' && host === 'schemas.microsoft.com');
       assert.equal(permitted, true, `Unexpected outbound host "${host}" in src/${name}`);
