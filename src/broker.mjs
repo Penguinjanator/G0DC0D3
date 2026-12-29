@@ -1809,7 +1809,22 @@ export class Broker {
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;
       } else if (call.name === 'browser.act') {
         this.assertCurrent(taskId, epoch, signal);
-        const res = await this.browser.act(taskId, call.args, outbound || {}, { signal, reviewedTarget });
+        let uploadFiles = null;
+        const resolveUploadPaths = async (rawPaths) => {
+          const list = Array.isArray(rawPaths) ? rawPaths : [];
+          if (!list.length || list.length > 10) throw error('INVALID_TOOL', 'browser.act upload requires 1 to 10 workspace file paths.');
+          const out = [];
+          for (const rel of list) {
+            const inspected = await scopedPath(task.workspace, String(rel || ''), { writing: false, withStat: true });
+            if (!inspected.stat?.isFile()) throw error('PATH_IS_FOLDER', `Upload path must be a regular file inside the workspace: ${rel}`);
+            out.push(inspected.target);
+          }
+          return out;
+        };
+        if (call.args?.action === 'upload') {
+          uploadFiles = await resolveUploadPaths(call.args.paths);
+        }
+        const res = await this.browser.act(taskId, call.args, outbound || {}, { signal, reviewedTarget, uploadFiles });
         result = res?.ok ? { ...res, untrustedExternalContent: true } : res;
       } else if (call.name === 'browser.eval') {
         this.assertCurrent(taskId, epoch, signal);

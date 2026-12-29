@@ -9,6 +9,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   KEY_MAP, parseKeySpec, REVIEW_TARGET_SCRIPT, SNAPSHOT_SCRIPT, CONTAINMENT_INIT_SCRIPT, TARGET_POINT_SCRIPT,
   FOCUSED_FIELD_SCRIPT, GROUNDING_SCRIPT, SELECT_SCRIPT, SCROLL_SCRIPT, FOCUS_TARGET_SCRIPT, WAIT_MATCH_SCRIPT,
+  FILE_INPUT_SCRIPT,
 } from './browser-interaction.mjs';
 import { networkLocked, DEFAULT_PRIVACY_SETTINGS, checkTargetScope } from './privacy.mjs';
 import { isPrivateIp } from './network-addresses.mjs';
@@ -65,8 +66,11 @@ const CHROMIUM_CANDIDATES = process.platform === 'win32'
       '/usr/local/bin/chromium',
     ];
 
-const IDLE_TTL_MS = 15 * 60 * 1000;
-const MAX_CONSOLE_LOG = 200;
+const IDLE_TTL_MS = 45 * 60 * 1000;
+const MAX_CONSOLE_LOG = 400;
+const MAX_DEBUG_LOG = 120;
+const MAX_NETWORK_LOG = 80;
+const MAX_WAIT_MS = 30_000;
 const MAX_EVAL_CHARS = 65536;
 const FRAME_EMIT_INTERVAL_MS = 95;
 
@@ -387,6 +391,9 @@ export class CdpSession {
     this.snapshotSequence = 0; // Session namespace + sequence prevents ref reuse after navigation.
     this.pending = new Map();
     this.consoleLogs = [];
+    this.debugLogs = [];
+    this.networkLogs = [];
+    this.pendingRequests = new Map();
     this.latestScreenshot = null; // Buffer (PNG)
     this.screenshotSeq = 0;
     this.latestFrame = null; // { buffer: Buffer, mime: string, seq: number, width: number, height: number, time: number }
@@ -619,9 +626,11 @@ export class CdpSession {
     }
     if (msg.method === 'Runtime.consoleAPICalled') {
       const type = msg.params?.type || 'log';
+      const text = (msg.params?.args || []).map(a => a.value ?? a.description ?? a.type ?? '').join(' ').slice(0, 400);
       if (type === 'error' || type === 'warning') {
-        const text = (msg.params?.args || []).map(a => a.value ?? a.description ?? a.type ?? '').join(' ').slice(0, 400);
         this._pushConsole(type === 'warning' ? 'warn' : 'error', text);
+      } else if (type === 'log' || type === 'info' || type === 'debug') {
+        this._pushDebug(type, text);
       }
     } else if (msg.method === 'Runtime.exceptionThrown') {
       const details = msg.params?.exceptionDetails;
@@ -666,18 +675,64 @@ export class CdpSession {
       }, 3000, msg.sessionId || null).catch(() => {});
     } else if (msg.method === 'Fetch.requestPaused') {
       void this._handleFetchPaused(msg.params, msg.sessionId || null);
+    } else if (msg.method === 'Network.requestWillBeSent') {
+      const reqId = msg.params?.requestId;
+      const req = msg.params?.request;
+      if (reqId && req?.url && /^https?:/i.test(req.url)) {
+        if (this.pendingRequests.size >= 200) {
+          const oldest = this.pendingRequests.keys().next().value;
+          if (oldest) this.pendingRequests.delete(oldest);
+        }
+        this.pendingRequests.set(reqId, {
+          url: this._sanitizeNetUrl(req.url),
+          method: String(req.method || 'GET').slice(0, 16),
+          resourceType: String(msg.params?.type || 'Other').slice(0, 24),
+          startMs: Date.now(),
+        });
+      }
     } else if (msg.method === 'Network.responseReceived') {
+      const reqId = msg.params?.requestId;
+      const meta = reqId ? this.pendingRequests.get(reqId) : null;
+      if (reqId) this.pendingRequests.delete(reqId);
       const resp = msg.params?.response;
       const status = Number(resp?.status || 0);
+      const reqUrl = this._sanitizeNetUrl(resp?.url || meta?.url || '');
+      const statusText = String(resp?.statusText || '').trim().slice(0, 80);
+      if (reqUrl) {
+        this._pushNetwork({
+          url: reqUrl,
+          method: meta?.method || 'GET',
+          resourceType: String(msg.params?.type || meta?.resourceType || 'Other').slice(0, 24),
+          status,
+          ...(statusText ? { statusText } : {}),
+          ok: status > 0 && status < 400,
+          durationMs: meta ? Math.max(0, Date.now() - meta.startMs) : 0,
+          time: new Date().toISOString(),
+        });
+      }
       if (status >= 400) {
-        const reqUrl = String(resp?.url || '').slice(0, 200);
-        const statusText = String(resp?.statusText || '').trim();
         this._pushConsole('network', `HTTP ${status}${statusText ? ` ${statusText}` : ''} ${reqUrl}`.slice(0, 400));
       }
     } else if (msg.method === 'Network.loadingFailed') {
-      const errText = String(msg.params?.errorText || '').trim();
+      const reqId = msg.params?.requestId;
+      const meta = reqId ? this.pendingRequests.get(reqId) : null;
+      if (reqId) this.pendingRequests.delete(reqId);
+      const errText = String(msg.params?.errorText || '').trim().slice(0, 160);
       if (errText && !/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED/i.test(errText)) {
-        const resType = String(msg.params?.type || 'resource');
+        const resType = String(msg.params?.type || meta?.resourceType || 'resource').slice(0, 24);
+        if (meta?.url) {
+          this._pushNetwork({
+            url: meta.url,
+            method: meta.method || 'GET',
+            resourceType: resType,
+            status: 0,
+            ok: false,
+            failed: true,
+            errorText: errText,
+            durationMs: Math.max(0, Date.now() - meta.startMs),
+            time: new Date().toISOString(),
+          });
+        }
         this._pushConsole('network', `Failed ${resType} load: ${errText}`.slice(0, 400));
       }
     } else if (msg.method === 'Page.frameNavigated') {
@@ -806,10 +861,34 @@ export class CdpSession {
     }
   }
 
+  _sanitizeNetUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    try {
+      const u = new URL(s);
+      // Strip query/hash tokens so secrets in URL parameters never leak into logs
+      return `${u.origin}${u.pathname}`.slice(0, 200);
+    } catch {
+      return s.split(/[?#]/)[0].slice(0, 200);
+    }
+  }
+
   _pushConsole(level, message) {
     if (!message) return;
     this.consoleLogs.push({ level, message, time: new Date().toISOString() });
     if (this.consoleLogs.length > MAX_CONSOLE_LOG) this.consoleLogs.shift();
+  }
+
+  _pushDebug(level, message) {
+    if (!message) return;
+    this.debugLogs.push({ level, message, time: new Date().toISOString() });
+    if (this.debugLogs.length > MAX_DEBUG_LOG) this.debugLogs.shift();
+  }
+
+  _pushNetwork(entry) {
+    if (!entry?.url) return;
+    this.networkLogs.push(entry);
+    if (this.networkLogs.length > MAX_NETWORK_LOG) this.networkLogs.shift();
   }
 
   send(method, params = {}, timeoutMs = 30000, sessionId = null) {
@@ -835,7 +914,7 @@ export class CdpSession {
   }
 
   async wait(ms) {
-    const clamped = Math.max(0, Math.min(8000, Number(ms) || 0));
+    const clamped = Math.max(0, Math.min(MAX_WAIT_MS, Number(ms) || 0));
     if (clamped > 0) await new Promise(r => setTimeout(r, clamped));
   }
 
@@ -857,7 +936,7 @@ export class CdpSession {
       format: 'png',
       fromSurface: true,
       ...(fullPage ? { captureBeyondViewport: true } : {}),
-    }, 15000);
+    }, 25000);
     const buf = Buffer.from(res.data || '', 'base64');
     if (buf.byteLength === 0) {
       return {
@@ -891,16 +970,26 @@ export class CdpSession {
     };
   }
 
-  /** @param {{maxChars?: number, ref?: string, selector?: string}} [options] */
-  async snapshot({ maxChars = 12000, ref, selector } = {}) {
-    const limit = Math.max(500, Math.min(65536, Number(maxChars) || 12000));
-    const snapshotArgs = JSON.stringify({ maxChars: limit, namespace: this.refNamespace, sequence: ++this.snapshotSequence, ref, selector });
+  /** @param {{maxChars?: number, maxElements?: number, query?: string, role?: string, ref?: string, selector?: string, includeNetwork?: boolean, includeConsole?: boolean}} [options] */
+  async snapshot({ maxChars = 24000, maxElements = 80, query, role, ref, selector, includeNetwork = false, includeConsole = false } = {}) {
+    const limit = Math.max(500, Math.min(65536, Number(maxChars) || 24000));
+    const elemLimit = Math.max(10, Math.min(300, Number(maxElements) || 80));
+    const snapshotArgs = JSON.stringify({
+      maxChars: limit,
+      maxElements: elemLimit,
+      query: query ? String(query).slice(0, 160) : undefined,
+      role: role ? String(role).slice(0, 40) : undefined,
+      namespace: this.refNamespace,
+      sequence: ++this.snapshotSequence,
+      ref,
+      selector,
+    });
     let evaluated;
     try {
       evaluated = await this.send('Runtime.evaluate', {
         expression: `(${SNAPSHOT_SCRIPT})(${snapshotArgs})`,
         returnByValue: true,
-      }, 10000);
+      }, 12000);
     } catch (err) {
       if (!/context|destroyed|navigat/i.test(String(err?.message || ''))) throw err;
       await this.waitForLoad(6000);
@@ -908,7 +997,7 @@ export class CdpSession {
       evaluated = await this.send('Runtime.evaluate', {
         expression: `(${SNAPSHOT_SCRIPT})(${snapshotArgs})`,
         returnByValue: true,
-      }, 10000);
+      }, 12000);
     }
     if (evaluated?.exceptionDetails) {
       throw fault('BROWSER_SNAPSHOT_ERROR', String(evaluated.exceptionDetails.exception?.description || evaluated.exceptionDetails.text || 'Snapshot evaluation failed').slice(0, 600));
@@ -920,14 +1009,31 @@ export class CdpSession {
     this.lastTitle = val.title || this.lastTitle;
     return {
       ...val,
-      consoleErrors: this.consoleLogs.slice(-15),
+      consoleErrors: this.consoleLogs.slice(-30),
+      ...(includeNetwork ? { networkLog: this.networkLogs.slice(-40) } : {}),
+      ...(includeConsole ? { consoleLog: this.debugLogs.slice(-40) } : {}),
     };
   }
 
-  async reviewTarget({ action, ref, selector, x, y }) {
-    const args = JSON.stringify({ action, ref, selector, x, y });
+  async reviewTarget(args = {}) {
+    if (String(args?.action || '').toLowerCase() === 'batch' && Array.isArray(args.steps) && args.steps.length) {
+      if (args.steps.length > 12 || args.steps.some(s => !s || String(s.action).toLowerCase() === 'batch'))
+        throw fault('INVALID_TOOL', 'Use up to 12 individual actions per batch.');
+      const reviewed = [];
+      let needsOwner = false;
+      for (const step of args.steps.slice(0, 12)) {
+        const sub = await this.reviewTarget(step);
+        reviewed.push(sub.fingerprint);
+        if (sub.needsOwner) needsOwner = true;
+      }
+      const first = await this.reviewTarget(args.steps[0]);
+      const fingerprint = createHash('sha256').update(JSON.stringify([this.refNamespace, this.mainTargetId, 'batch', reviewed])).digest('hex');
+      return { browser: first.browser, fingerprint, needsOwner };
+    }
+    const { action, ref, selector, role, name, x, y } = args || {};
+    const evalArgs = JSON.stringify({ action, ref, selector, role, name, x, y });
     const response = await this.send('Runtime.evaluate', {
-      expression: `(${REVIEW_TARGET_SCRIPT})(${args})`, returnByValue: true,
+      expression: `(${REVIEW_TARGET_SCRIPT})(${evalArgs})`, returnByValue: true,
     }, 2500);
     const data = response?.result?.value;
     if (!data?.url || response.exceptionDetails) throw fault('BROWSER_ELEMENT_NOT_FOUND', 'Refresh the page snapshot before retrying.');
@@ -944,17 +1050,17 @@ export class CdpSession {
       ...(data.destination ? { destinationOrigin: origin(data.destination) } : {}),
     } : {}) };
     const fingerprint = createHash('sha256').update(JSON.stringify([this.refNamespace, this.mainTargetId, data])).digest('hex');
-    return { browser, fingerprint, needsOwner: Boolean(data.sensitive || data.coordinate ||
+    return { browser, fingerprint, needsOwner: Boolean(action === 'upload' || data.sensitive || data.coordinate ||
       (['click', 'double_click', 'press'].includes(action) && hints?.some(h => ['publish','pay','purchase','buy','transfer'].includes(h)))) };
   }
 
-  async resolveTargetPoint({ ref, selector, x, y, focus = false, allowDisabled = false }) {
+  async resolveTargetPoint({ ref = undefined, selector = undefined, role = undefined, name = undefined, x = undefined, y = undefined, focus = false, allowDisabled = false } = {}) {
     if (Number.isFinite(x) && Number.isFinite(y)) return { x: Number(x), y: Number(y) };
-    if (!ref && !selector) throw fault('BROWSER_TARGET_REQUIRED', 'Provide a snapshot ref, selector, or x/y coordinates.');
+    if (!ref && !selector && !role && !name) throw fault('BROWSER_TARGET_REQUIRED', 'Provide a snapshot ref, selector, role/name, or x/y coordinates.');
     const res = await this.send('Runtime.evaluate', {
-      expression: `(${TARGET_POINT_SCRIPT})(${JSON.stringify({ ref, selector, editable: focus, allowDisabled })})`,
+      expression: `(${TARGET_POINT_SCRIPT})(${JSON.stringify({ ref, selector, role, name, editable: focus, allowDisabled })})`,
       awaitPromise: true, returnByValue: true,
-    }, 4000);
+    }, 6000);
     const pt = res?.result?.value;
     if (pt?.error) throw fault(pt.error, pt.message);
     if (!pt) throw fault('BROWSER_ELEMENT_NOT_FOUND', 'Target unavailable; take a new snapshot.');
@@ -987,6 +1093,9 @@ export class CdpSession {
     this.explicitLoopbackNavPending = targetIsLoopback;
     if (!targetIsLoopback) this.topLevelIsLoopback = false;
     this.consoleLogs.length = 0;
+    this.debugLogs.length = 0;
+    this.networkLogs.length = 0;
+    this.pendingRequests.clear();
     const syncTopLevelLoopbackFromLastUrl = () => {
       let isLb = false;
       if (/^https?:/i.test(String(this.lastUrl || ''))) {
@@ -1016,7 +1125,7 @@ export class CdpSession {
       throw fault('BROWSER_NAV_FAILED', `Navigation failed: ${nav.errorText}`);
     }
     await this.waitForLoad(15000);
-    await this.wait(Math.max(0, Math.min(8000, Number(waitMs) || 0)));
+    await this.wait(Math.max(0, Math.min(MAX_WAIT_MS, Number(waitMs) || 0)));
     assertActive();
     if (this.lastBlockedNavError) {
       const blocked = this.lastBlockedNavError;
@@ -1068,15 +1177,15 @@ export class CdpSession {
     } finally { this.explicitLoopbackNavPending = false; }
   }
 
-  async act(args, outboundOpts, { assertActive = () => {} } = {}) {
+  async act(args, outboundOpts, { assertActive = () => {}, uploadFiles = null } = {}) {
     try {
-      return await this._actInner(args, outboundOpts, { assertActive });
+      return await this._actInner(args, outboundOpts, { assertActive, uploadFiles });
     } catch (err) {
       if (err?.code === 'BROWSER_ELEMENT_NOT_FOUND' && !this.closed && !this.disconnected) {
         assertActive();
         const fresh = await this.snapshot().catch(() => null);
         assertActive();
-        const refs = (fresh?.elements || []).slice(0, 12).map(el => {
+        const refs = (fresh?.elements || []).slice(0, 24).map(el => {
           const label = ['input', 'textarea', 'select'].includes(el.tag) ? el.name : el.text || el.name || el.placeholder;
           return `${el.ref} [${el.role || el.tag || 'el'}] ${JSON.stringify(String(label || '').slice(0, 40))}`;
         }).join(', ');
@@ -1086,15 +1195,14 @@ export class CdpSession {
     }
   }
 
-  async _actInner(args, outboundOpts, { assertActive = () => {} } = {}) {
+  async _dispatchSingleStep(args, assertActive, { uploadFiles = null } = {}) {
     assertActive();
-    this.touch();
-    this.activeOutboundOpts = outboundOpts || {};
-    this.lastBlockedNavError = null;
     const action = String(args.action || '').toLowerCase();
     let actPt = null;
     let dialogBeforeClick;
-    let actLabel = args.ref || args.selector || args.key || action;
+    let recoveredRef = false;
+    const actLabel = args.ref || args.selector || (args.role ? `${args.role}:${args.name || ''}` : args.name) || args.key || action;
+
     if (action === 'back') {
       await this.send('Runtime.evaluate', { expression: 'history.back()' });
       await this.waitForLoad(4000);
@@ -1108,8 +1216,8 @@ export class CdpSession {
       await this.waitForLoad(10000);
       await this.wait(args.waitMs ?? 300);
     } else if (action === 'wait') {
-      const budgetMs = Math.max(100, Math.min(8000, Number(args.waitMs ?? 3000)));
-      const css = args.ref || args.selector || '';
+      const budgetMs = Math.max(100, Math.min(MAX_WAIT_MS, Number(args.waitMs ?? 3000)));
+      const css = args.ref || args.selector || args.role || args.name || '';
       const wantText = typeof args.text === 'string' && args.text.trim() ? args.text.trim() : '';
       if (!css && !wantText) {
         await this.wait(budgetMs);
@@ -1119,7 +1227,7 @@ export class CdpSession {
         while (Date.now() <= deadline && !this.closed && !this.disconnected) {
           try {
             const probe = await this.send('Runtime.evaluate', {
-              expression: `(${WAIT_MATCH_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, text: wantText })})`,
+              expression: `(${WAIT_MATCH_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, role: args.role, name: args.name, text: wantText })})`,
               returnByValue: true,
             }, 3000);
             if (probe?.result?.value === true) { matched = true; break; }
@@ -1132,19 +1240,20 @@ export class CdpSession {
           throw fault('BROWSER_CLOSED', 'Contained browser session closed while waiting.');
         }
         if (!matched) {
-          throw fault('BROWSER_WAIT_TIMEOUT', `Timed out after ${budgetMs}ms waiting for ${[css ? `selector "${css}"` : '', wantText ? `text "${wantText}"` : ''].filter(Boolean).join(' and ')}.`);
+          throw fault('BROWSER_WAIT_TIMEOUT', `Timed out after ${budgetMs}ms waiting for ${[css ? `target "${css}"` : '', wantText ? `text "${wantText}"` : ''].filter(Boolean).join(' and ')}.`);
         }
       }
     } else if (action === 'scroll') {
       const dx = Number(args.deltaX) || 0;
       const dy = args.deltaY === undefined ? 500 : (Number(args.deltaY) || 0);
       const scrolled = await this.send('Runtime.evaluate', {
-        expression: `(${SCROLL_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, dx, dy })})`, returnByValue: true,
+        expression: `(${SCROLL_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, role: args.role, name: args.name, dx, dy })})`, returnByValue: true,
       });
       if (scrolled?.result?.value?.error) throw fault(scrolled.result.value.error, scrolled.result.value.message);
       await this.wait(args.waitMs ?? 200);
     } else if (action === 'hover' || action === 'click' || action === 'double_click') {
       const pt = await this.resolveTargetPoint({ ...args, allowDisabled: action === 'hover' });
+      if (pt.recovered) recoveredRef = true;
       if (action === 'click' && pt.nonSubmitButton) dialogBeforeClick = this.dialogOpen;
       assertActive();
       actPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
@@ -1160,9 +1269,54 @@ export class CdpSession {
         }
       }
       await this.wait(args.waitMs ?? 300);
+    } else if (action === 'drag') {
+      const start = await this.resolveTargetPoint({ ref: args.ref, selector: args.selector, role: args.role, name: args.name, x: args.x, y: args.y });
+      if (start.recovered) recoveredRef = true;
+      const end = await this.resolveTargetPoint({ ref: args.toRef, selector: args.toSelector, x: args.toX, y: args.toY, allowDisabled: true });
+      assertActive();
+      actPt = { x: Math.round(end.x), y: Math.round(end.y) };
+      this._reportAction({ action: 'drag', label: actLabel, x: Math.round(start.x), y: Math.round(start.y), url: this.lastUrl, title: this.lastTitle });
+      await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x, y: start.y });
+      await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: start.x, y: start.y, button: 'left', buttons: 1, clickCount: 1 });
+      const steps = 6;
+      for (let i = 1; i <= steps; i++) {
+        assertActive();
+        const t = i / steps;
+        const mx = start.x + (end.x - start.x) * t;
+        const my = start.y + (end.y - start.y) * t;
+        await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: my, button: 'left', buttons: 1 });
+        await this.wait(25);
+      }
+      await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: end.x, y: end.y, button: 'left', clickCount: 1 });
+      await this.wait(args.waitMs ?? 250);
+    } else if (action === 'upload') {
+      const files = Array.isArray(uploadFiles) ? uploadFiles.filter(f => typeof f === 'string' && f) : [];
+      if (!files.length) throw fault('INVALID_TOOL', 'browser.act upload requires verified workspace file paths.');
+      await this.send('DOM.enable').catch(() => {});
+      await this.send('DOM.getDocument', { depth: 0 }).catch(() => {});
+      const evalRes = await this.send('Runtime.evaluate', {
+        expression: `(${FILE_INPUT_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, role: args.role, name: args.name })})`,
+        returnByValue: false,
+      }, 5000);
+      if (evalRes?.exceptionDetails || !evalRes?.result?.objectId) {
+        const rawMsg = String(evalRes?.exceptionDetails?.exception?.description || evalRes?.exceptionDetails?.text || 'File input not found');
+        const m = /\b(BROWSER_[A-Z_]+):([^\n]+)/.exec(rawMsg);
+        if (m) throw fault(m[1], m[2].trim());
+        throw fault('BROWSER_ELEMENT_NOT_FOUND', rawMsg.slice(0, 300));
+      }
+      const objectId = evalRes.result.objectId;
+      try {
+        const { nodeId } = await this.send('DOM.requestNode', { objectId }, 5000);
+        if (!nodeId) throw fault('BROWSER_ELEMENT_NOT_FOUND', 'Could not resolve DOM node for file input.');
+        await this.send('DOM.setFileInputFiles', { nodeId, files }, 5000);
+      } finally {
+        await this.send('Runtime.releaseObject', { objectId }).catch(() => {});
+      }
+      await this.wait(args.waitMs ?? 250);
     } else if (action === 'type') {
-      if (args.ref || args.selector || (Number.isFinite(args.x) && Number.isFinite(args.y))) {
+      if (args.ref || args.selector || args.role || args.name || (Number.isFinite(args.x) && Number.isFinite(args.y))) {
         const pt = await this.resolveTargetPoint({ ...args, focus: true });
+        if (pt.recovered) recoveredRef = true;
         assertActive();
         actPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
         this._reportAction({ action: 'type', label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle });
@@ -1173,7 +1327,7 @@ export class CdpSession {
       }
       assertActive();
       const focused = await this.send('Runtime.evaluate', {
-        expression: `(${FOCUSED_FIELD_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, clear: args.clear })})`,
+        expression: `(${FOCUSED_FIELD_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, role: args.role, name: args.name, clear: args.clear })})`,
         returnByValue: true,
       });
       if (focused?.result?.value !== true) throw fault('BROWSER_ELEMENT_NOT_EDITABLE', 'The intended editable field is not focused; take a new snapshot.');
@@ -1189,11 +1343,12 @@ export class CdpSession {
       }
       await this.wait(args.waitMs ?? 250);
     } else if (action === 'press') {
-      if (args.ref || args.selector) {
-        await this.resolveTargetPoint(args);
+      if (args.ref || args.selector || args.role || args.name) {
+        const pt = await this.resolveTargetPoint(args);
+        if (pt.recovered) recoveredRef = true;
         assertActive();
         const focused = await this.send('Runtime.evaluate', {
-          expression: `(${FOCUS_TARGET_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector })})`, returnByValue: true,
+          expression: `(${FOCUS_TARGET_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, role: args.role, name: args.name })})`, returnByValue: true,
         });
         if (focused?.result?.value !== true) throw fault('BROWSER_ELEMENT_NOT_FOCUSABLE', 'Target did not receive keyboard focus; take a new snapshot.');
       }
@@ -1203,24 +1358,73 @@ export class CdpSession {
       await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...spec });
       await this.wait(args.waitMs ?? 200);
     } else if (action === 'select') {
-      const css = args.ref || args.selector;
-      if (!css) throw fault('BROWSER_TARGET_REQUIRED', 'Provide ref or selector for select action.');
-      await this.resolveTargetPoint(args);
+      const css = args.ref || args.selector || args.role || args.name;
+      if (!css) throw fault('BROWSER_TARGET_REQUIRED', 'Provide ref, selector, or role/name for select action.');
+      const pt = await this.resolveTargetPoint(args);
+      if (pt.recovered) recoveredRef = true;
       assertActive();
       const res = await this.send('Runtime.evaluate', {
-        expression: `(${SELECT_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, text: args.text })})`, returnByValue: true,
+        expression: `(${SELECT_SCRIPT})(${JSON.stringify({ ref: args.ref, selector: args.selector, role: args.role, name: args.name, text: args.text })})`, returnByValue: true,
       });
       const selOut = res?.result?.value;
       if (selOut?.error) throw fault(selOut.error, selOut.message);
       if (!selOut?.ok) {
         if (selOut?.reason === 'option_missing') {
-          throw fault('BROWSER_OPTION_NOT_FOUND', `Option "${args.text}" not found on ${args.ref || args.selector}. Available: ${(selOut.options || []).join(', ')}`);
+          throw fault('BROWSER_OPTION_NOT_FOUND', `Option "${args.text}" not found on ${args.ref || args.selector || args.name}. Available: ${(selOut.options || []).join(', ')}`);
         }
-        throw fault('BROWSER_ELEMENT_NOT_FOUND', `Select element not found: ${args.ref || args.selector}`);
+        throw fault('BROWSER_ELEMENT_NOT_FOUND', `Select element not found: ${args.ref || args.selector || args.name}`);
       }
       await this.wait(args.waitMs ?? 200);
     } else {
       throw fault('INVALID_TOOL', `Unsupported browser action: ${action}`);
+    }
+    return { actPt, actLabel, dialogBeforeClick, recoveredRef };
+  }
+
+  async _actInner(args, outboundOpts, { assertActive = () => {}, uploadFiles = null } = {}) {
+    assertActive();
+    this.touch();
+    this.activeOutboundOpts = outboundOpts || {};
+    this.lastBlockedNavError = null;
+    const action = String(args.action || '').toLowerCase();
+    let actPt = null;
+    let dialogBeforeClick;
+    let actLabel = args.ref || args.selector || args.name || args.key || action;
+    let recoveredRef = false;
+    let completedSteps;
+
+    if (action === 'batch') {
+      const steps = Array.isArray(args.steps) ? args.steps : [];
+      if (!steps.length || steps.length > 12) throw fault('INVALID_TOOL', 'browser.act batch requires 1 to 12 steps.');
+      if (steps.some(s => String(s?.action).toLowerCase() === 'upload'))
+        throw fault('INVALID_TOOL', 'Upload files separately so the owner can review the destination.');
+      const invalid = steps.findIndex(step => !step?.action || String(step.action).toLowerCase() === 'batch');
+      if (invalid !== -1) throw fault('INVALID_TOOL', `Invalid nested batch at step ${invalid + 1}.`);
+      let done = 0;
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i];
+        const stepFiles = uploadFiles instanceof Map ? uploadFiles.get(i) : null;
+        try {
+          const out = await this._dispatchSingleStep(step, assertActive, { uploadFiles: stepFiles });
+          if (out.actPt) actPt = out.actPt;
+          if (out.recoveredRef) recoveredRef = true;
+          done += 1;
+        } catch (err) {
+          err.message = `Batch stopped at step ${i + 1}/${steps.length} (${step.action}): ${err.message}`;
+          if (done > 0) err.actionDispatched = true;
+          throw err;
+        }
+        if (this.lastBlockedNavError) break;
+      }
+      completedSteps = done;
+      actLabel = `batch(${done})`;
+    } else {
+      const stepFiles = uploadFiles instanceof Map ? uploadFiles.get(-1) : uploadFiles;
+      const out = await this._dispatchSingleStep(args, assertActive, { uploadFiles: stepFiles });
+      actPt = out.actPt;
+      actLabel = out.actLabel;
+      dialogBeforeClick = out.dialogBeforeClick;
+      recoveredRef = out.recoveredRef;
     }
 
     assertActive();
@@ -1236,17 +1440,25 @@ export class CdpSession {
     const snap = await this.observeAfterAction(outboundOpts, assertActive);
     this._reportAction({ action, label: actLabel, x: actPt?.x ?? null, y: actPt?.y ?? null, url: snap.url, title: snap.title }, true);
     const dialogChanged = typeof dialogBeforeClick === 'boolean' && typeof snap.dialogOpen === 'boolean' && snap.dialogOpen !== dialogBeforeClick;
-    return { ok: true, action, ...snap, ...(dialogChanged ? { dialogChanged: true } : {}) };
+    return {
+      ok: true,
+      action,
+      ...snap,
+      ...(dialogChanged ? { dialogChanged: true } : {}),
+      ...(recoveredRef ? { recoveredRef: true } : {}),
+      ...(completedSteps !== undefined ? { completedSteps } : {}),
+    };
   }
 
-  async evaluate({ expression }, outboundOpts = null) {
+  async evaluate({ expression, timeoutMs }, outboundOpts = null) {
     this.touch();
     if (outboundOpts && typeof outboundOpts === 'object') this.activeOutboundOpts = outboundOpts;
+    const evalBudget = Math.max(1000, Math.min(30000, Number(timeoutMs) || 15000));
     const res = await this.send('Runtime.evaluate', {
       expression: String(expression || ''),
       awaitPromise: true,
       returnByValue: true,
-    }, 8000);
+    }, evalBudget);
     if (res?.exceptionDetails) {
       throw fault('BROWSER_EVAL_ERROR', String(res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'Evaluation failed').slice(0, 600));
     }
@@ -1350,7 +1562,7 @@ export class CdpSession {
 }
 
 export class BrowserPool {
-  constructor({ getSettings = null, getOutboundOptions = null, onEvent = null, forceHeadless = false } = {}) {
+  constructor({ getSettings = null, getOutboundOptions = null, isTaskActive = null, onEvent = null, forceHeadless = false } = {}) {
     this.sessions = new Map();
     this.transitions = new Map();
     this.sessionVisibleOverrides = new Map();
@@ -1359,6 +1571,7 @@ export class BrowserPool {
     this.ephemeralSessions = new Set();
     this.getSettings = typeof getSettings === 'function' ? getSettings : (() => DEFAULT_BROWSER_SETTINGS);
     this.getOutboundOptions = typeof getOutboundOptions === 'function' ? getOutboundOptions : null;
+    this.isTaskActive = typeof isTaskActive === 'function' ? isTaskActive : null;
     this.onEvent = typeof onEvent === 'function' ? onEvent : null;
     this.forceHeadless = Boolean(forceHeadless);
     this.reapTimer = setInterval(() => this._reapIdle(), 60 * 1000);
@@ -1398,6 +1611,10 @@ export class BrowserPool {
     const now = Date.now();
     for (const [taskId, session] of this.sessions) {
       if (this.takeoverGates.get(taskId)?.active) continue;
+      if (this.isTaskActive?.(taskId)) {
+        session.touch();
+        continue;
+      }
       if (now - session.lastUsedAt > IDLE_TTL_MS) {
         this.closeSession(taskId).catch(() => {});
       }
@@ -2015,7 +2232,7 @@ export class BrowserPool {
     });
   }
 
-  async act(taskId, args, outboundOpts, { signal = null, reviewedTarget = null } = {}) {
+  async act(taskId, args, outboundOpts, { signal = null, reviewedTarget = null, uploadFiles = null } = {}) {
     await this._waitIfTakeover(taskId, signal);
     return this._serialize(taskId, async () => {
       this._assertAgentTurn(taskId, signal);
@@ -2026,7 +2243,7 @@ export class BrowserPool {
         this._assertAgentTurn(taskId, signal);
         if (fresh.fingerprint !== reviewedTarget) throw fault('PERMISSION_DENIED', 'Page or control changed after review. Inspect it again.');
       }
-      return await session.act(args, outboundOpts, { assertActive: () => this._assertAgentTurn(taskId, signal) });
+      return await session.act(args, outboundOpts, { assertActive: () => this._assertAgentTurn(taskId, signal), uploadFiles });
     });
   }
 

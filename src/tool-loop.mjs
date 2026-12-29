@@ -15,11 +15,20 @@ const isLivePoll = call => LIVE_POLLS.has(call.name) || isStatusCommand(call) ||
   typeof call.args?.expression === 'string' &&
   /^(?:window|document|globalThis)(?:\??\.[$\w]+)+;?$/.test(call.args.expression.trim()))
   || (call.name === 'browser.act' && (call.args?.action === 'scroll' || (call.args?.action === 'press' && !call.args?.submit)));
-// Literal text reads still trip the breaker on an unchanged page. Never infer
-// that a general eval (including click(), submit() or assignments) is a read.
-const isTextRead = call => call.name === 'browser.eval' && typeof call.args?.expression === 'string' &&
-  /^document\.querySelector\((['"])[#.\w-]+\1\)\??\.(?:textContent|innerText);?$/.test(call.args.expression.trim());
-const PREVIEW_ACTIONS = new Set(['click', 'type', 'select']);
+// Only reset known inspection shapes after an interaction. An expression
+// starting with a selector can still submit a form or call arbitrary code.
+const isTextRead = call => {
+  if (call.name !== 'browser.eval' || typeof call.args?.expression !== 'string') return false;
+  const expr = call.args.expression.trim();
+  if (!expr || expr.length > 4000) return false;
+  const probe = expr.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '""').replace(/\s+/g, '').replace(/;$/, '');
+  const read = probe.startsWith('JSON.stringify(') && probe.endsWith(')') ? probe.slice(15, -1) : probe;
+  if (/^\[\.\.\.document\.querySelectorAll\(""\)\]\.map\((\w+)=>\1\.(?:textContent|innerText)(?:\.trim\(\))?\)$/.test(read)) return true;
+  const node = read.replace(/document\.(?:(?:querySelector(?:All)?|getElementById|getElementsBy(?:ClassName|TagName))\(""\)|body|documentElement|activeElement)/, 'document.body');
+  return /^(?:window\.)?getComputedStyle\(document\.body\)\.\w+$/.test(node)
+    || /^document\.body\??\.(?:getBoundingClientRect\(\)(?:\.\w+)?|length|value|checked|disabled|(?:textContent|innerText)(?:\.trim\(\)|\.slice\(\d+,\d+\))?)$/.test(node);
+};
+const PREVIEW_ACTIONS = new Set(['click', 'type', 'select', 'drag']);
 const previewPage = url => typeof url === 'string' && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//i.test(url)
   ? sha256(url) : null;
 // How often one localhost button may be pressed again after others were used in between.

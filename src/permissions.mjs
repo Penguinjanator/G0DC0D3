@@ -374,6 +374,7 @@ export function assessToolRisk(toolName, args = {}) {
   if (toolName === 'mcp.call') return { level: 'high', tags: ['mcp', 'host'] };
   if (toolName === 'repo.delete') return { level: 'high', tags: ['delete'] };
   if (toolName === 'git.commit') return { level: 'medium', tags: ['git'] };
+  if (toolName === 'browser.act' && args?.action === 'upload') return { level: 'high', tags: ['file upload'] };
   if (['browser.open', 'browser.act', 'browser.eval'].includes(toolName)) return { level: 'medium', tags: ['browser'] };
   if (['repo.write', 'repo.patch', 'repo.move', 'repo.copy'].includes(toolName)) return { level: 'low', tags: ['edit'] };
   return { level: 'low', tags: ['read'] };

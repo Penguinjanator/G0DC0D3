@@ -95,6 +95,7 @@ export class Runtime {
     const browserPool = new BrowserPool({
       getSettings: () => this.getBrowserSettings(),
       getOutboundOptions: () => this.outboundOptions(),
+      isTaskActive: (taskId) => this.runs.has(taskId),
       onEvent: (evt) => {
         if (evt?.taskId) this._emitStream(evt.taskId, evt);
       }
