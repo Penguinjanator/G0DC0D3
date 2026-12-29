@@ -320,12 +320,18 @@ test('Browser v2 Upload through Broker: workspace-scoped upload works and host/s
   await fs.writeFile(path.join(workspace, 'sample.txt'), 'hello browser v2 upload\n');
   await fs.writeFile(outsideFile, 'TOP_SECRET_HOST_FILE\n');
   await fs.symlink(outsideFile, path.join(workspace, 'escape-link.txt'));
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true, maxRetries: 3 }));
 
   const store = new Store(path.join(rootDir, 'state'));
   const browser = new BrowserPool({ forceHeadless: true });
   const broker = new Broker({ store, browser });
-  t.after(async () => { await broker.close(); store.close(); });
+  t.after(async () => {
+    // Windows cannot unlink the SQLite file until both clients have closed.
+    try { await broker.close(); }
+    finally {
+      store.close();
+      await fs.rm(rootDir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
 
   const task = store.createTask({
     id: 'task-upload-1',
