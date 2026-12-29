@@ -8,9 +8,10 @@ export async function openConclaveFixture(app, pool, sid, root) {
   createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
   const policy = { privacy: { localOnly: false } };
   await pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 } }, policy);
-  await waitForBrowserState(pool, sid, `Boolean(window.G0DConclave?.open && window.G0DApp &&
+  await waitForBrowserState(pool, sid, `Boolean(document.readyState === 'complete' &&
+    window.G0DConclave?.open && window.G0DApp && window.G0DNativeApps &&
     state.setup?.status === 'deferred' && !refreshing && document.querySelector('#connection.online') &&
-    !document.querySelector('dialog[open]'))`, 'a connected workspace after setup', 15000);
+    !document.querySelector('dialog[open]'))`, 'a connected workspace after setup', process.platform === 'win32' ? 45000 : 15000);
 
   // Occlusion is raised before mouse dispatch. Never replay an uncertain click.
   return async (selector, waitMs) => {

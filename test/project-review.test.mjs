@@ -48,8 +48,11 @@ test('review preserves preview and distinguishes saved checks, acceptance and so
   };
 
   await click('#composer-project');
-  await type('[data-project-quick-input]', project, true);
-  await wait('Boolean(pendingProjectPreview?.snapshotHash)', 'project folder attached');
+  await type('[data-project-quick-input]', project);
+  await wait(`$('[data-project-quick-input]')?.value === ${JSON.stringify(project)}`, 'project path entered');
+  await click('[data-project-quick-form] button[type=submit]');
+  await wait('Boolean(pendingProjectPreview && !pendingProjectPreview.loading)', 'project folder scan');
+  assert.equal(await read('Boolean(pendingProjectPreview.snapshotHash)'), 'true', await read('pendingProjectPreview.error || "project folder not attached"'));
   await type('#composer-input', 'Change the heading to Hello Alice.', true);
   await summary('1 file not applied');
   await wait("Boolean($('#artifact-dock iframe')?.checkVisibility())", 'live preview');
