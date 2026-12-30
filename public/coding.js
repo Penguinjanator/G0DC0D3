@@ -48,6 +48,7 @@ window.codingPane = (() => {
     try {
       timer = setTimeout(poll,200);
       const r = await post(task.id,{sessionId,expectedEpoch:task.epoch,expectedSnapshotHash},signal);
+      if (r.error) throw new Error(r.error);
       showOutput(tab,r.output + '\n' + (r.truncated ? 'Output shortened · ' : '') + (r.timedOut ? 'Closed after 8 hours' : 'Shell closed'));
     } catch (err) { showOutput(tab,tab.output+'\n'+(signal.aborted?'Stopped':err.message)); }
     finally {

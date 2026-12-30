@@ -25,8 +25,8 @@ async function fixture(t) {
   const headers = {'x-g0d-request':'1','content-type':'application/json',origin:url};
   const session = await fetch(url+'/api/session',{method:'POST',headers,body:JSON.stringify({token})});
   const cookie = session.headers.get('set-cookie').split(';')[0];
-  const request = (action,body,extra={cookie}) => fetch(url+'/api/tasks/'+id+'/'+action,
-    {method:'POST',headers:{...headers,...extra},body:JSON.stringify(body)});
+  const request = (action,body,extra={cookie},signal) => fetch(url+'/api/tasks/'+id+'/'+action,
+    {method:'POST',headers:{...headers,...extra},signal,body:JSON.stringify(body)});
   return {request,rt,id,workspace,task};
 }
 test('owner can edit an unchanged file once, never overwrite a newer version or write a read-only folder',async t=>{
@@ -107,4 +107,23 @@ test('interactive shell keeps state and standard input, excludes agent and close
   } finally {controller.abort();await done;}
   assert.throws(()=>send('echo stale'));
   assert.doesNotMatch(JSON.stringify(rt.getEvents(id)),/alpha-bravo/);
+});
+
+test('idle interactive owner requests stay connected and disconnect releases the shell',
+  {skip:process.platform==='win32',timeout:40000},async t=>{
+  const {request,rt,id,task} = await fixture(t);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]);
+  try {
+    const res = await request('terminal',{sessionId:randomUUID(),expectedEpoch:task.epoch,
+      expectedSnapshotHash:(await rt.snapshotTask(id)).snapshotHash},undefined,signal);
+    assert.equal(res.status,200);
+    const {value} = await res.body.getReader().read();
+    assert.equal(new TextDecoder().decode(value),'\n');
+    assert.ok(rt.runs.has(id));
+  } finally {
+    controller.abort();
+  }
+  for(let i=0;i<100 && rt.runs.has(id);i++) await delay(50);
+  assert.ok(!rt.runs.has(id));
 });

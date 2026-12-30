@@ -1432,7 +1432,23 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           if (body.op) return send(res,200,runtime.ownerTerminalInput(id,body));
           const client = new AbortController();
           res.once('close', () => client.abort());
-          return send(res,200,await runtime.runOwnerCommand(id,body,client.signal));
+          // The owner request is the shell's lifetime. Keep quiet connections
+          // alive through idle timeouts without weakening disconnect cleanup.
+          const heartbeat = body.sessionId ? setInterval(() => {
+            if (res.destroyed || res.writableNeedDrain) return;
+            if (!res.headersSent) res.writeHead(200, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
+            res.write('\n'); // valid whitespace before the final JSON object
+          }, 15000) : null;
+          try {
+            const result = await runtime.runOwnerCommand(id,body,client.signal);
+            if (res.headersSent) return res.end(JSON.stringify(result));
+            return send(res,200,result);
+          } catch (error) {
+            if (!res.headersSent) throw error;
+            return res.end(JSON.stringify({error:redact(String(error?.message || 'Shell closed.'))}));
+          } finally {
+            if (heartbeat) clearInterval(heartbeat);
+          }
         }
         if(req.method==='POST'&&action==='commit'){
           const body=await readBody(req);
