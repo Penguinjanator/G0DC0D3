@@ -2332,6 +2332,43 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
 .preview-bar .artifact-mode-btn svg { display: none; }
 .preview-bar svg { width: 16px; height: 16px; flex: none; }
 .preview-bar details { flex: none; }
+.preview-zoom {
+  display: flex;
+  align-items: center;
+  flex: none;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+.preview-bar .preview-zoom button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 1rem;
+}
+.preview-bar .preview-zoom [data-preview-zoom="0"] {
+  width: 48px;
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+.preview-bar .preview-zoom button:is(:hover, :focus-visible) { background: var(--panel-raised); color: var(--text); }
+.artifact-stage[data-zoom]:not([data-zoom="100"]) .artifact-iframe {
+  transform: scale(var(--preview-scale));
+  transform-origin: top center;
+}
+.artifact-stage[data-enlarged] { justify-content: flex-start; }
+.artifact-stage[data-zoom][data-enlarged] .artifact-iframe {
+  transform-origin: top left;
+  height: calc(100% / var(--preview-scale));
+}
 .preview-tool {
   position: relative;
   display: inline-flex;

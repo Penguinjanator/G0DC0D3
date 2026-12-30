@@ -75,7 +75,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private var smokeFinished = false
     private var sessionRequired = false
     private var webContentRestarts = 0
-    private var webViewReady = false
+    private var previewHovered = false
+    private var webViewReady = false { didSet { if !webViewReady { previewHovered = false } } }
     private var pendingFocusDetail: [String: String]? = nil
     private let environment = ProcessInfo.processInfo.environment
     private lazy var port: Int = {
@@ -195,8 +196,23 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         configuration.userContentController.add(self, name: "setAppearance")
         configuration.userContentController.add(self, name: "alerts")
         configuration.userContentController.add(self, name: "appUpdater")
+        configuration.userContentController.add(self, name: "previewHover")
         webView = GodModeWebView(frame: .zero, configuration: configuration)
         webView.allowsMagnification = true
+        // PDF plug-ins receive gestures before the page can handle them. Keep
+        // the system gesture everywhere except inside the active preview.
+        var pinch: CGFloat = 0
+        NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+            guard let self = self, event.window === self.window, self.webViewReady, self.previewHovered else { return event }
+            if event.phase == .began { pinch = 0 }
+            pinch += event.magnification
+            let steps = Int(pinch * 10)
+            if steps != 0 {
+                pinch -= CGFloat(steps) / 10
+                self.webView.evaluateJavaScript("window.G0DPreviewTabs?.zoomPanel(\(steps))", completionHandler: nil)
+            }
+            return nil
+        }
         webView.pageZoom = Self.loadSavedZoom()
         webView.onFolderDrag = { [weak self] active in
             self?.emit("godcode-folder-drag", ["active": active])
@@ -311,7 +327,9 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         let origin = message.frameInfo.securityOrigin
         guard message.frameInfo.isMainFrame, origin.protocol == "http", origin.host == "127.0.0.1", origin.port == port else { return }
-        if message.name == "setAppearance", let body = message.body as? [String: String], let base = body["base"] {
+        if message.name == "previewHover" {
+            previewHovered = message.body as? Bool == true
+        } else if message.name == "setAppearance", let body = message.body as? [String: String], let base = body["base"] {
             applyWindowAppearance(base: base, bgHex: body["bg"])
         } else if message.name == "chooseRepository" {
             let panel = NSOpenPanel()
@@ -1107,9 +1125,15 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             webView.evaluateJavaScript("typeof toast==='function'&&toast('\(label)')", completionHandler: nil)
         }
     }
-    @objc private func zoomIn() { applyZoom(webView.pageZoom + 0.1) }
-    @objc private func zoomOut() { applyZoom(webView.pageZoom - 0.1) }
-    @objc private func zoomReset() { applyZoom(1.0, resetPinch: true) }
+    private func zoomFocusedPanel(_ step: Int) {
+        webView.evaluateJavaScript("window.G0DPreviewTabs?.zoomPanel(\(step)) === true") { [weak self] handled, _ in
+            guard let self = self, handled as? Bool != true else { return }
+            self.applyZoom(step == 0 ? 1.0 : self.webView.pageZoom + CGFloat(step) / 10, resetPinch: step == 0)
+        }
+    }
+    @objc private func zoomIn() { zoomFocusedPanel(1) }
+    @objc private func zoomOut() { zoomFocusedPanel(-1) }
+    @objc private func zoomReset() { zoomFocusedPanel(0) }
     @objc private func reload() {
         if !webView.isHidden { webView.reload() }
         else { webContentRestarts = 0; connect() }

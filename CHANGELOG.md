@@ -4,6 +4,7 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 
 ## 0.5.5 (unreleased)
 
+- Zoom a PDF or image in the preview panel without resizing chat. Each open preview tab remembers its own zoom.
 - Check interrupted memory changes before resuming. An incomplete activity record can no longer make a saved change look like it never happened.
 - Review all interrupted steps, even in a long chat. If the list changes while you review it, Godmode asks you to check it again.
 - Choose High Contrast or change navigation keys in Settings → General. The sidebar shows task status in words and chats show when older context has been summarized.

@@ -202,6 +202,7 @@ function initArtifactSplitter() {
 // Keep the iframe, preview tabs and inspect state intact while reviewing the diff.
 function setReviewPreviewHidden(hidden) {
   setVisible('#artifact-dock', !hidden);
+  if (hidden) window.G0DPreviewTabs?.previewHover(false);
   setVisible('#artifact-splitter', !hidden);
   document.body.classList.toggle('artifact-open', !hidden);
   if (selectedData?.task) renderTaskMetaStrip(selectedData.task);
@@ -209,6 +210,7 @@ function setReviewPreviewHidden(hidden) {
 
 function closeArtifactDock({ recordDismiss = true } = {}) {
   artifactOpenSeq += 1;
+  window.G0DPreviewTabs?.previewHover(false);
   window.G0DPreviewTabs?.reset();
   if (recordDismiss && artifactDockState.key) artifactDismissedKeys.add(artifactDockState.key);
   if (artifactDockState.onMessage) window.removeEventListener('message', artifactDockState.onMessage);
@@ -576,6 +578,8 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
 
     dock.onclick = event => {
       if (event.target.closest('[data-preview-close]')) { closeArtifactDock({ recordDismiss: true }); return; }
+      const zoom = event.target.closest('[data-preview-zoom]');
+      if (zoom) { G0DPreviewTabs.zoomPreview(dock, Number(zoom.dataset.previewZoom)); return; }
       if (event.target.closest('.preview-options button')) G0DPreviewTabs.closeMenu(true);
       const qaBtn = event.target.closest('[data-preview-qa]');
       if (qaBtn) {

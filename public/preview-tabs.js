@@ -20,6 +20,11 @@ window.G0DPreviewTabs = (() => {
     const title = escapeHTML(label);
     const hint = escapeHTML((entry || label) + (fileCount > 1 ? ' · ' + fileCount + ' files' : ''));
     const action = (key, name, attrs) => `<button type="button" class="preview-tool" ${attrs} aria-label="${name}" data-hint="${name}">${icon(key)}</button>`;
+    const zoom = `<div class="preview-zoom" role="group" aria-label="Preview zoom">
+      <button type="button" data-preview-zoom="-1" aria-label="Zoom out" title="Zoom out">−</button>
+      <button type="button" data-preview-zoom="0" title="Reset preview zoom" aria-label="Reset preview zoom">100%</button>
+      <button type="button" data-preview-zoom="1" aria-label="Zoom in" title="Zoom in">+</button>
+    </div>`;
     return `<header class="artifact-toolbar preview-bar">
       <div class="preview-name" title="${hint}">${title}</div>
       ${isDocument ? `<div class="artifact-mode-switch" role="group" aria-label="View mode">
@@ -32,12 +37,12 @@ window.G0DPreviewTabs = (() => {
           ${Object.entries(devices).map(([key, name]) => `<button type="button" data-preview-vp="${key}" aria-pressed="${key === viewport}">${icon(key)}${name}<small>${key === 'mobile' ? '390 px' : key === 'tablet' ? '768 px' : 'Fit'}</small></button>`).join('')}
         </div>
       </details>
-      ${action('inspect', 'Inspect', 'data-preview-inspect aria-pressed="false"')}` : ''}
+      ${action('inspect', 'Inspect', 'data-preview-inspect aria-pressed="false"')}` : zoom}
       ${action('reload', 'Reload preview', 'data-preview-reload')}
       <details class="preview-more">
         <summary class="preview-tool" aria-label="More preview actions" data-hint="More actions">${icon('more')}</summary>
         <div class="preview-options" role="group" aria-label="Preview actions">
-          ${isDocument ? `<button type="button" data-preview-qa title="Check desktop and mobile layouts">Run Auto-QA</button>
+          ${isDocument ? `${zoom}<hr><button type="button" data-preview-qa title="Check desktop and mobile layouts">Run Auto-QA</button>
           <button type="button" data-preview-console aria-expanded="false">Console <small class="live-console-count">0</small></button><hr>` : ''}
           <button type="button" data-preview-download>Save file</button>
           ${isDocument ? `<button type="button" data-preview-export="pdf">Export PDF</button>
@@ -85,7 +90,7 @@ window.G0DPreviewTabs = (() => {
     // Refreshes of the same workspace entry replace its tab rather than adding
     // one for every new content hash emitted by the agent.
     const index = tabs.findIndex(tab => tab.key === key || (options.taskId && tab.options.taskId === options.taskId && tab.entry === session.entry));
-    const tab = { key, entry: session.entry, title: options.title || session.entry || 'Preview', options: { ...options, auto: false } };
+    const tab = { key, zoom: tabs[index]?.zoom ?? 100, entry: session.entry, title: options.title || session.entry || 'Preview', options: { ...options, auto: false } };
     if (index >= 0) tabs[index] = tab;
     else tabs.push(tab);
     if (tabs.length > 8) tabs.shift();
@@ -107,9 +112,61 @@ window.G0DPreviewTabs = (() => {
     activeKey = null;
     await activate(tabs[Math.min(index, tabs.length - 1)].key);
   }
+  const dockElement = document.getElementById('artifact-dock');
+  function previewHover(inside) {
+    window.webkit?.messageHandlers?.previewHover?.postMessage(inside && Boolean(dockElement?.querySelector('.artifact-stage iframe')));
+  }
+  dockElement?.addEventListener('pointerenter', () => previewHover(true));
+  dockElement?.addEventListener('pointerleave', () => previewHover(false));
+
+  // Scale the rendered frame without touching its URL, document or sandbox.
+  // Each preview tab owns its zoom until it closes.
+  function zoomPreview(dock, step) {
+    const stage = dock.querySelector('.artifact-stage');
+    if (!stage?.querySelector('iframe')) return false;
+    const tab = dock.querySelector('.preview-bar') && tabs.find(item => item.key === activeKey);
+    const current = tab?.zoom ?? (Number(stage.dataset.zoom) || 100);
+    const percent = step == null ? current : step === 0 ? 100 : Math.min(400, Math.max(50, current + step * 10));
+    const center = (stage.scrollLeft + stage.clientWidth / 2) / Math.max(1, stage.scrollWidth);
+    if (tab) tab.zoom = percent;
+    stage.dataset.zoom = String(percent);
+    stage.style.setProperty('--preview-scale', String(percent / 100));
+    stage.toggleAttribute('data-enlarged', percent > 100);
+    if (percent > 100) stage.scrollLeft = center * stage.scrollWidth - stage.clientWidth / 2;
+    const code = dock.querySelector('.artifact-code-view');
+    if (code) code.style.zoom = String(percent / 100);
+    const reset = dock.querySelector('[data-preview-zoom="0"]');
+    if (reset) {
+      reset.textContent = percent + '%';
+      reset.setAttribute('aria-label', 'Reset preview zoom, currently ' + percent + '%');
+    }
+    if (step != null && !reset?.getClientRects().length) window.toast?.('Preview ' + percent + '%');
+    return true;
+  }
+
+  // The native View menu also calls this when a PDF plug-in owns keyboard focus.
+  function zoomPanel(step) {
+    if (document.querySelector('dialog[open]:not(#code-dock dialog)')) return false;
+    const panels = '#artifact-dock, #coding-pane .tab-panel, #inspector, [data-split-body], #tree-preview';
+    const target = document.querySelector(`:is(${panels}):hover`) ||
+      document.activeElement?.closest(panels);
+    if (!target?.getClientRects().length) return false;
+    if (target.id === 'artifact-dock') return zoomPreview(target, step);
+    const percent = step === 0 ? 100 : Math.min(200, Math.max(60, (Number(target.dataset.zoom) || 100) + step * 10));
+    target.dataset.zoom = String(percent);
+    target.style.zoom = String(percent / 100);
+    window.toast?.('Panel ' + percent + '%');
+    return true;
+  }
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return;
+    const step = { '+': 1, '=': 1, '-': -1, '0': 0 }[event.key];
+    if (step !== undefined && zoomPanel(step)) event.preventDefault();
+  });
   function mount(dock) {
     if (!dock) return;
     dock.querySelector('.preview-tabs')?.remove();
+    zoomPreview(dock);
     const strip = document.createElement('div');
     strip.className = 'preview-tabs';
     strip.hidden = tabs.length < 2;
@@ -151,5 +208,5 @@ window.G0DPreviewTabs = (() => {
     };
     if (!strip.hidden) strip.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
-  return Object.freeze({ remember, mount, reset, toolbar, setTool, closeMenu, devices });
+  return Object.freeze({ remember, mount, reset, zoomPanel, zoomPreview, previewHover, toolbar, setTool, closeMenu, devices });
 })();
