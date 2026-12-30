@@ -1078,6 +1078,7 @@
       if (typeof window.toast === 'function') {
         const msg = decision === 'deny'
           ? (isFolderGrant ? 'Folder access denied — resuming.' : 'Denied — resuming with feedback.')
+          : approval.kind === 'helper_access' ? 'Allowed for this chat.'
           : decision === 'allow_connection' ? 'Project access granted. Revoke it in Privacy.'
           : (isFolderGrant ? 'Folder access granted for this session — resuming.' : 'Allowed once — resuming.');
         window.toast(msg);

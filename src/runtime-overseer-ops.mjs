@@ -1666,6 +1666,8 @@ export class RuntimeOverseerOpsMixin {
     }
     if (approval.tool === 'browser.act' && approval.args?.action === 'upload' && !['once', 'deny'].includes(decision))
       throw fault('INVALID_APPROVAL', 'File uploads require one-time approval.');
+    if (approval.kind === 'helper_access' && !['once', 'deny'].includes(decision))
+      throw fault('INVALID_APPROVAL', 'Helper access requires an explicit decision for this chat.');
     const connection = approval.kind === 'project_connection';
     if (decision !== 'deny' && connection !== (decision === 'allow_connection')) {
       throw fault('INVALID_APPROVAL', 'Project API access requires a separate chat approval.');

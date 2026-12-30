@@ -190,6 +190,8 @@ export async function discoverSubagents(task, runtime = null) {
 /** Connected apps and services a helper could be sent to when the lead names a harness. */
 function connectedHarnesses(runtime, parentTask) {
   const policy = parentTask.policy || {};
+  // Enforce unattended isolation at selection time too, even after an earlier interactive grant.
+  if (parentTask.autopilot?.active || parentTask.scheduleId || parentTask.autopilotGoalId || parentTask.dreamCycle) return [];
   if (parentTask.fixtureId || parentTask.crewMember || policy.autoSwitch === false
     || !['adaptive', 'switch_model', 'hybrid'].includes(policy.mode) || !(Number(policy.maxAttempts ?? 1) > 0)
     || !runtime?.getConclaveQuotasSync?.()?.policy?.orchestratorEnabled) return [];
@@ -197,7 +199,8 @@ function connectedHarnesses(runtime, parentTask) {
     .filter(p => p && p.available !== false && !p.closed && p.kind !== 'scripted')
     .map(provider => ({ provider, harness: harnessIdForProvider(provider),
       local: checkProviderPrivacyAllowed(provider, { ...DEFAULT_PRIVACY_SETTINGS, localOnly: true }).allowed }))
-    .filter(item => item.harness);
+    // A remote-backed endpoint cannot borrow the local harness label.
+    .filter(item => item.harness && (item.harness !== 'local' || item.local));
 }
 
 // The chat's own providers and models on this computer need no further answer.
@@ -210,8 +213,7 @@ const sharedHarnesses = (runtime, task) => new Set([
 /** The other companies this call would send work to for the first time in this chat, or null. */
 export function helperAccessRequest(runtime, task, args = {}) {
   const wanted = normalizeHarnessId(args.harness);
-  // Nobody is there to answer in an unattended run. The helper then stays on the chat's own models.
-  if (!wanted || task.autopilot?.active || task.scheduleId || task.autopilotGoalId || task.dreamCycle) return null;
+  if (!wanted) return null;
   // "auto" asks once per chat. A harness asked for by name may be asked about again after a new request.
   const access = task.helperAccess;
   if (wanted === 'auto' ? access : access?.declined === (task.contractVersion || 1)) return null;
@@ -224,7 +226,7 @@ export function helperAccessRequest(runtime, task, args = {}) {
   if (!names.size) return null;
   const list = [...names.values()].join(', ');
   return { kind: 'helper_access', harnesses: [...names.keys()], target: list,
-    reason: `Let helpers in this chat use ${list}? They can read this project, so its files may be sent there, and the work counts against those plans. If you allow it, that lasts for this chat.` };
+    reason: `Allow helpers to use ${list} for this chat? Project files may be sent to these services and usage counts against your plans.` };
 }
 
 function selectSubagentProviders(runtime, parentTask, spec, modelHint, privacy, { harnessHint = null, role = null } = {}) {

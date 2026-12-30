@@ -80,3 +80,22 @@ test('unattended runs and direct launches never reach a company that was not all
   await runtime._executeAgentSpawn(id, runtime.getTask(id).epoch, { id: 'direct', name: 'agent.spawn', args: { prompt: 'Read private.txt', role: 'explore', harness: 'claude-code' } });
   assert.equal(seen.size, 0);
 });
+
+test('a scheduled job cannot reuse an earlier interactive helper grant', async t => {
+  const { run, seen } = await setup(t, { harness:'codex-cli', extra:{
+    scheduleId:'nightly', helperAccess:{allowed:['codex-cli']}
+  } });
+  assert.equal((await run()).pendingApproval ?? null, null);
+  assert.equal(seen.size, 0);
+});
+
+test('a broad tool approval never grants helper access', async t => {
+  const { runtime, id, run, seen, answer } = await setup(t);
+  const { pendingApproval: a } = await run();
+  for (const decision of ['always','always_pattern']) {
+    assert.throws(() => runtime.resolveApproval(id, {decision,approvalId:a.id,argsHash:a.argsHash,resume:false}), {code:'INVALID_APPROVAL'});
+  }
+  assert.equal(runtime.getTask(id).helperAccess, undefined);
+  await answer('deny');
+  assert.equal(seen.size, 0);
+});

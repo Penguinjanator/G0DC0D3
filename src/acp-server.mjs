@@ -309,12 +309,13 @@ export async function serveAcp({ runtime, providers, dataDir, input, output, log
       while (task.pendingApproval && !session.cancelled) {
         const approval = task.pendingApproval, args = approval.args || {};
         const call = open(approval.callId || approval.id, approval.tool, args, 'pending', proposed(session, approval.tool, args));
+        const helper = approval.kind === 'helper_access';
         const connection = approval.kind === 'project_connection', wider = !approval.kind && approval.suggestedPattern?.label;
         const reply = await ask('session/request_permission', {
           sessionId: session.id,
-          toolCall: { toolCallId: call.id, title: titleOf(approval.tool, args), kind: KINDS[approval.tool] || 'other', status: 'pending', ...location(session, args), ...proposed(session, approval.tool, args) },
+          toolCall: { toolCallId: call.id, title: helper ? approval.reason : titleOf(approval.tool, args), kind: KINDS[approval.tool] || 'other', status: 'pending', ...location(session, args), ...proposed(session, approval.tool, args) },
           options: [
-            { optionId: 'once', name: approval.kind === 'folder_grant' ? 'Allow this folder' : 'Allow', kind: 'allow_once' },
+            { optionId: 'once', name: helper ? 'Allow for this chat' : approval.kind === 'folder_grant' ? 'Allow this folder' : 'Allow', kind: 'allow_once' },
             ...(connection || approval.kind ? [] : [{ optionId: 'always', name: wider ? `Always allow ${approval.suggestedPattern.label}` : 'Always allow this exact request', kind: 'allow_always' }]),
             { optionId: 'deny', name: 'Reject', kind: 'reject_once' },
           ],
