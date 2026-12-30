@@ -22,7 +22,7 @@ import {
 
 const fault = (code, message) => Object.assign(new Error(message), { code });
 const sbQuote = value => JSON.stringify(value);
-export const RUNNER_LIMITS = Object.freeze({ maxTimeoutMs: 600000, maxCheckTimeoutMs: 900000, defaultTimeoutMs: 120000, maxOutputBytes: 262144, maxCommandChars: 65536 });
+export const RUNNER_LIMITS = Object.freeze({ maxTimeoutMs: 600000, maxCheckTimeoutMs: 900000, defaultTimeoutMs: 120000, ownerShellMs: 8 * 60 * 60 * 1000, maxOutputBytes: 262144, maxCommandChars: 65536 });
 export const shellQuote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
 // Use a deliberately narrow literal grammar for credentialed Windows gh.
 // Unsupported quoting/operators never run with GitHub credentials.
@@ -1041,12 +1041,13 @@ async function gitHistoryReadable(root) {
 export const ownerShellCommand = process.platform === 'linux' && existsSync('/bin/bash')
   ? 'exec /bin/bash --noprofile --norc -i' : 'exec /bin/sh -i';
 
-// The owner holds the existing foreground sandbox and its timeout for this
-// session. No credentials, detached daemon, model tool or new policy grant.
+// The owner sees this shell and can stop it, so the agent's command limit does
+// not apply: a dev server has to stay up. It ends on Stop, when the window or
+// app closes, or after this long. No credentials, detached daemon, model tool or new policy grant.
 export function runOwnerShell(task, options, terminal) {
   if (!['darwin','linux'].includes(process.platform)) throw fault('ISOLATION_UNAVAILABLE','Interactive shell requires macOS or Linux.');
   return withTaskProcess(task, {command:ownerShellCommand}, {...options, authenticateGh:false},
-    (exe, args, runOptions) => spawnBounded(exe, args, {...runOptions, terminal}));
+    (exe, args, runOptions) => spawnBounded(exe, args, {...runOptions, timeoutMs:RUNNER_LIMITS.ownerShellMs, terminal}));
 }
 
 export async function runCommand(task, args = {}, options = {}) {

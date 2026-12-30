@@ -25,8 +25,8 @@ async function fixture(t) {
   const headers = {'x-g0d-request':'1','content-type':'application/json',origin:url};
   const session = await fetch(url+'/api/session',{method:'POST',headers,body:JSON.stringify({token})});
   const cookie = session.headers.get('set-cookie').split(';')[0];
-  const request = (action,body,extra={cookie}) => fetch(url+'/api/tasks/'+id+'/'+action,
-    {method:'POST',headers:{...headers,...extra},body:JSON.stringify(body)});
+  const request = (action,body,extra={cookie},signal) => fetch(url+'/api/tasks/'+id+'/'+action,
+    {method:'POST',headers:{...headers,...extra},signal,body:JSON.stringify(body)});
   return {request,rt,id,workspace,task};
 }
 test('owner can edit an unchanged file once, never overwrite a newer version or write a read-only folder',async t=>{
@@ -62,6 +62,8 @@ test('interactive shell keeps state and standard input, excludes agent and close
     try {console.log(require('fs').readFileSync(${JSON.stringify(path.join(outside,'synthetic'))},'utf8'))}catch{console.log('file denied')}
     require('http').get('http://127.0.0.1:${server.address().port}/').on('error',()=>console.log('network denied'));
   `);
+  rt.store.updateTask(id,x=>({...x,execution:{...x.execution,timeoutMs:2000}}));
+  const started = Date.now();
   const sessionId=randomUUID(), controller=new AbortController();
   const req = {sessionId,expectedEpoch:task.epoch,expectedSnapshotHash:(await rt.snapshotTask(id)).snapshotHash};
   const done=rt.runOwnerCommand(id,req,controller.signal);
@@ -97,7 +99,31 @@ test('interactive shell keeps state and standard input, excludes agent and close
     await delay(100);
     send('echo re""sumed');
     await wait(p=>p.output.includes('resumed'));
+    // The agent's command limit does not close the owner's shell, and Bash's no-terminal warnings stay out.
+    await delay(Math.max(0, started + 2500 - Date.now()));
+    send('echo still""open');
+    await wait(p=>p.output.includes('stillopen'));
+    assert.doesNotMatch(send(null,'poll').output,/no job control|terminal process group/);
   } finally {controller.abort();await done;}
   assert.throws(()=>send('echo stale'));
   assert.doesNotMatch(JSON.stringify(rt.getEvents(id)),/alpha-bravo/);
+});
+
+test('idle interactive owner requests stay connected and disconnect releases the shell',
+  {skip:process.platform==='win32',timeout:40000},async t=>{
+  const {request,rt,id,task} = await fixture(t);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]);
+  try {
+    const res = await request('terminal',{sessionId:randomUUID(),expectedEpoch:task.epoch,
+      expectedSnapshotHash:(await rt.snapshotTask(id)).snapshotHash},undefined,signal);
+    assert.equal(res.status,200);
+    const {value} = await res.body.getReader().read();
+    assert.equal(new TextDecoder().decode(value),'\n');
+    assert.ok(rt.runs.has(id));
+  } finally {
+    controller.abort();
+  }
+  for(let i=0;i<100 && rt.runs.has(id);i++) await delay(50);
+  assert.ok(!rt.runs.has(id));
 });
