@@ -1152,12 +1152,17 @@ function renderTimeline(events, total, task) {
   }
   if (['OUTCOME_UNKNOWN', 'RESTART_RECONCILIATION'].includes(task.blocker?.code)
       && !ACTIVE.has(task.status) && !task.draining && !task.pendingApproval && !task.pendingQuestion) {
-    const step = selectedData?.operations?.find(op => !['succeeded', 'failed'].includes(op.status));
+    const unresolvedOps = (selectedData?.operations || []).filter(op => !['succeeded', 'failed'].includes(op.status));
+    const step = unresolvedOps[0] || null;
+    const extraCount = Math.max(0, unresolvedOps.length - 1);
     const last = events.findLast(e => e.type === 'tool.completed' && e.data?.result?.ok && !e.data.result.skipped);
     const title = step
-      ? (task.blocker?.code === 'RESTART_RECONCILIATION' ? 'Interrupted step needs review' : 'Command outcome uncertain')
+      ? (task.blocker?.code === 'RESTART_RECONCILIATION'
+        ? (extraCount > 0 ? `${unresolvedOps.length} interrupted steps need review` : 'Interrupted step needs review')
+        : (extraCount > 0 ? `${unresolvedOps.length} command outcomes uncertain` : 'Command outcome uncertain'))
       : (last ? `Paused after restart · Last step: ${last.data.name}` : 'Paused after restart');
     const stepTarget = step ? [step.args?.command || step.args?.path || '', step.args?.cwd ? `in ${step.args.cwd}` : ''].filter(Boolean).join(' ') : '';
+    const badgeText = step ? (extraCount > 0 ? `${step.name} (+${extraCount} more)` : step.name) : 'Paused';
     const explanation = step
       ? (task.blocker?.code === 'RESTART_RECONCILIATION'
         ? 'The app restarted while this step was running. Confirm whether it finished before resuming.'
@@ -1172,9 +1177,12 @@ function renderTimeline(events, total, task) {
             : '',
           `<button type="button" class="button ${overseerReady ? 'button-secondary' : 'button-primary'}" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="failed"${busyAttr}>Mark failed</button>`,
           `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="succeeded"${busyAttr}>Mark succeeded</button>`,
+          extraCount > 0
+            ? `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="" data-reconcile-count="${unresolvedOps.length}" data-resolution="failed"${busyAttr}>Mark all ${unresolvedOps.length} failed</button>`
+            : '',
         ].filter(Boolean).join('')
       : '<button type="button" class="button button-primary" data-action="resume">Resume</button>';
-    messages.__liveRailHtml = `<section class="restart-review-card" role="region" aria-label="Interrupted step review"><div class="restart-review-head"><strong>${escapeHTML(title)}</strong><span class="restart-review-badge">${escapeHTML(step ? step.name : 'Paused')}</span></div>${stepTarget ? `<code class="restart-review-target">${escapeHTML(stepTarget)}</code>` : ''}<p class="restart-review-note">${escapeHTML(explanation)}</p><div class="restart-review-actions">${choices}<button type="button" class="button button-quiet" data-tab="activity">Review activity</button></div></section>`;
+    messages.__liveRailHtml = `<section class="restart-review-card" role="region" aria-label="Interrupted step review"><div class="restart-review-head"><strong>${escapeHTML(title)}</strong><span class="restart-review-badge">${escapeHTML(badgeText)}</span></div>${stepTarget ? `<code class="restart-review-target">${escapeHTML(stepTarget)}</code>` : ''}<p class="restart-review-note">${escapeHTML(explanation)}</p><div class="restart-review-actions">${choices}<button type="button" class="button button-quiet" data-tab="activity">Review activity</button></div></section>`;
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {

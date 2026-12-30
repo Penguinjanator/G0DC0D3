@@ -1361,19 +1361,24 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         }
         if(req.method==='POST'&&action==='reconcile'){
           const body=await readOptionalBody(req);
+          const operationId = typeof body.operationId === 'string' && body.operationId.trim() ? body.operationId.trim() : undefined;
           if(body.overseer===true){
             const reqAbort = new AbortController();
             const onClose = () => { if (!res.writableEnded) reqAbort.abort(); };
             res.on('close', onClose);
             try {
-              const result=await runtime.reconcileOperationWithOverseer(id,{operationId:body.operationId,resume:body.resume!==false,signal:reqAbort.signal});
+              const result=await runtime.reconcileOperationWithOverseer(id,{operationId,resume:body.resume!==false,signal:reqAbort.signal});
               return send(res,200,{ok:result.ok,task:publicTask(result.task,runtime),resolvedCount:result.resolvedCount,resumed:result.resumed,resolution:result.resolution,reason:result.reason,providerId:result.providerId});
             } finally {
               res.off('close', onClose);
             }
           }
-          const result=runtime.resolveUnknownOperations(id,{operationId:body.operationId,resolution:body.resolution||'failed',note:body.note,resume:body.resume===true});
-          return send(res,200,{task:publicTask(result.task,runtime),resolvedCount:result.resolvedCount,resumed:result.resumed});
+          const result=runtime.resolveUnknownOperations(id,{operationId,resolution:body.resolution||'failed',note:body.note,resume:body.resume===true});
+          let extraSettled = 0;
+          if (result.task.status === 'blocked' && result.task.blocker?.code === 'OUTCOME_UNKNOWN') {
+            extraSettled = await runtime._reconcileIdleOperations(id);
+          }
+          return send(res,200,{task:publicTask(runtime.getTask(id),runtime),resolvedCount:result.resolvedCount + extraSettled,resumed:result.resumed});
         }
         if(req.method==='POST'&&action==='todos-clear'){
           await readOptionalBody(req);
@@ -1629,6 +1634,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           const body=await readBody(req, 24 * 1024 * 1024);
           if(body.action === 'send_now') {
             if(Object.keys(body).some(key=>!['action','messageId','expectedMessage'].includes(key)))throw Object.assign(new Error('Only action, messageId and expectedMessage are accepted when sending a queued message.'),{status:400});
+            await runtime._reconcileIdleOperations(id);
             const result=runtime.sendQueuedMessageNow(id,body);
             if(result.start)run(id);
             return send(res,200,{task:publicTask(runtime.getTask(id),runtime),queued:Boolean(result.queued),preempted:Boolean(result.preempted),duplicate:Boolean(result.duplicate)});
