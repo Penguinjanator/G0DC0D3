@@ -2056,7 +2056,7 @@ try {
     const resp = await fetch(`${baseUrl}/api/tasks/${encodeURIComponent(task.id)}/reconcile`, {
       method: 'POST',
       headers: hdr,
-      body: JSON.stringify({ resolution: 'failed', resume: true }),
+      body: JSON.stringify({ operationId: `${task.id}:op-crash`, resolution: 'failed', resume: true }),
     });
     assert.equal(resp.status, 200, `Expected 200 from POST /reconcile, got ${resp.status}`);
     const body = await resp.json();

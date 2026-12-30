@@ -442,7 +442,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       assert.equal(await ev('document.querySelector(".preview-picker summary").dataset.hint'), 'Viewport · Mobile');
       assert.ok(await ev('document.querySelector(".artifact-stage").classList.contains("vp-mobile")'));
       await click('.preview-more summary');
-      assert.deepEqual(await ev(`[...document.querySelectorAll('.preview-more button')].filter(b=>b.offsetWidth).map(b=>b.dataset.previewExport || b.textContent.trim())`), ['Run Auto-QA', 'Console 0', 'Save file', 'pdf', 'png']);
+      assert.deepEqual(await ev(`[...document.querySelectorAll('.preview-more button')].filter(b=>b.offsetWidth).map(b=>b.dataset.previewExport || b.textContent.trim())`), ['−', '100%', '+', 'Run Auto-QA', 'Console 0', 'Save file', 'pdf', 'png']);
       await pool.act(sid, { action: 'press', key: 'Escape', waitMs: 60 });
       assert.deepEqual(await ev('[artifactDockState.open, document.querySelector(".preview-more").open, document.activeElement.matches(".preview-more summary")]'), [true, false, true]);
       await click('.preview-more summary');
@@ -460,6 +460,55 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       await ev('closeArtifactDock()');
       await pool.sessions.get(sid).send('Emulation.clearDeviceMetricsOverride');
     }
+  });
+
+  await t.test('PDF zoom stays in its own tab and leaves the chat and toolbar alone', async () => {
+    const session = pool.sessions.get(sid);
+    const workspace = path.join(dir, 'zoom');
+    await fs.mkdir(workspace);
+    const pdf = await session.send('Page.printToPDF', { pageRanges: '1' });
+    await fs.writeFile(path.join(workspace, 'sample.pdf'), Buffer.from(pdf.data, 'base64'));
+    const { id } = await app.runtime.createTask({ objective: 'Read sample', workspace, providers: [providers.keys().next().value] });
+    const click = selector => pool.act(sid, { action: 'click', selector, waitMs: 50 });
+    const zoom = () => ev("$('.artifact-stage').dataset.zoom");
+    try {
+      await ev(`selectTask('${id}')`);
+      await ev(`openLivePreview({taskId:'${id}',entry:'sample.pdf',artifactKey:'sample'})`);
+      assert.equal(await ev("artifactDockState.session.mediaKind"), 'pdf');
+      const metrics = () => ev("[getComputedStyle($('#composer-input')).fontSize, $('.preview-bar').offsetHeight, $('.artifact-pdf-frame').getBoundingClientRect().width]");
+      const before = await metrics();
+      await click('[data-preview-zoom="1"]');
+      assert.equal(await zoom(), '110');
+      const after = await metrics();
+      assert.deepEqual(after.slice(0,2), before.slice(0,2));
+      assert.ok(after[2] > before[2] * 1.07);
+      assert.ok(await ev("$('.artifact-stage').scrollWidth > $('.artifact-stage').clientWidth"));
+      await ev(`openLivePreview({html:'<p>Other</p>',title:'other.html',artifactKey:'other'})`);
+      assert.equal(await zoom(), '100');
+      await click('[data-preview-tab="sample"]');
+      await waitFor(async () => (await zoom()) === '110', 'PDF tab zoom restored');
+      await ev("(() => { window.__pdfFrame = $('.artifact-pdf-frame').contentWindow; return true; })()");
+      const shortcut = key => ev(`$('.preview-bar').dispatchEvent(new KeyboardEvent('keydown', {key:'${key}', metaKey:true, bubbles:true, cancelable:true}))`);
+      assert.equal(await shortcut('+'), false);
+      assert.equal(await zoom(), '120');
+      assert.equal(await shortcut('-'), false);
+      assert.equal(await zoom(), '110');
+      assert.equal(await shortcut('0'), false);
+      assert.equal(await zoom(), '100');
+      assert.ok(await ev("window.__pdfFrame === $('.artifact-pdf-frame').contentWindow"));
+      for (const width of [320, 390, 860]) {
+        await session.send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await ev("$('.preview-bar').scrollWidth <= $('.preview-bar').clientWidth && $('[data-preview-close]').getBoundingClientRect().right <= innerWidth"));
+      }
+      await click('[data-preview-zoom="-1"]');
+      assert.equal(await zoom(), '90');
+      await click('[data-preview-zoom="0"]');
+      assert.equal(await zoom(), '100');
+    } finally {
+      await ev('closeArtifactDock()');
+      await session.send('Emulation.clearDeviceMetricsOverride');
+    }
+    assert.equal(await ev('G0DPreviewTabs.zoomPanel(1)'), false);
   });
 
   await t.test('preview tabs switch, close and clear when leaving the chat', async () => {

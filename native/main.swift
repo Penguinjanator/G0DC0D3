@@ -75,7 +75,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private var smokeFinished = false
     private var sessionRequired = false
     private var webContentRestarts = 0
-    private var webViewReady = false
+    private var previewHovered = false
+    private var webViewReady = false { didSet { if !webViewReady { previewHovered = false } } }
     private var pendingFocusDetail: [String: String]? = nil
     private let environment = ProcessInfo.processInfo.environment
     private lazy var port: Int = {
@@ -195,8 +196,23 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         configuration.userContentController.add(self, name: "setAppearance")
         configuration.userContentController.add(self, name: "alerts")
         configuration.userContentController.add(self, name: "appUpdater")
+        configuration.userContentController.add(self, name: "previewHover")
         webView = GodModeWebView(frame: .zero, configuration: configuration)
         webView.allowsMagnification = true
+        // PDF plug-ins receive gestures before the page can handle them. Keep
+        // the system gesture everywhere except inside the active preview.
+        var pinch: CGFloat = 0
+        NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+            guard let self = self, event.window === self.window, self.webViewReady, self.previewHovered else { return event }
+            if event.phase == .began { pinch = 0 }
+            pinch += event.magnification
+            let steps = Int(pinch * 10)
+            if steps != 0 {
+                pinch -= CGFloat(steps) / 10
+                self.webView.evaluateJavaScript("window.G0DPreviewTabs?.zoomPanel(\(steps))", completionHandler: nil)
+            }
+            return nil
+        }
         webView.pageZoom = Self.loadSavedZoom()
         webView.onFolderDrag = { [weak self] active in
             self?.emit("godcode-folder-drag", ["active": active])
@@ -311,7 +327,9 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         let origin = message.frameInfo.securityOrigin
         guard message.frameInfo.isMainFrame, origin.protocol == "http", origin.host == "127.0.0.1", origin.port == port else { return }
-        if message.name == "setAppearance", let body = message.body as? [String: String], let base = body["base"] {
+        if message.name == "previewHover" {
+            previewHovered = message.body as? Bool == true
+        } else if message.name == "setAppearance", let body = message.body as? [String: String], let base = body["base"] {
             applyWindowAppearance(base: base, bgHex: body["bg"])
         } else if message.name == "chooseRepository" {
             let panel = NSOpenPanel()
@@ -536,7 +554,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                     let data = data,
                     let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                     json["app"] as? String == "g0dc0d3" {
-                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
+                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.5"
                 let serverVer = json["version"] as? String ?? ""
                 let hasModernApi = json["veniceCatalog"] as? Bool == true && json["authRequired"] as? Bool == true && json["acp"] as? Bool == true
                 if hasModernApi && (ownsChild || serverVer == bundleVer || serverVer.isEmpty) {
@@ -568,7 +586,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             switch result {
             case .healthy: self.openWorkspace()
             case .versionMismatch(let runningVersion):
-                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
+                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.5"
                 self.showError(
                     "Another G0DM0D3 version (\(runningVersion)) is running",
                     "Quit G0DM0D3 \(runningVersion) before opening G0DM0D3 \(bundleVer), then click Retry. Existing chats and settings stay intact."
@@ -1107,9 +1125,15 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             webView.evaluateJavaScript("typeof toast==='function'&&toast('\(label)')", completionHandler: nil)
         }
     }
-    @objc private func zoomIn() { applyZoom(webView.pageZoom + 0.1) }
-    @objc private func zoomOut() { applyZoom(webView.pageZoom - 0.1) }
-    @objc private func zoomReset() { applyZoom(1.0, resetPinch: true) }
+    private func zoomFocusedPanel(_ step: Int) {
+        webView.evaluateJavaScript("window.G0DPreviewTabs?.zoomPanel(\(step)) === true") { [weak self] handled, _ in
+            guard let self = self, handled as? Bool != true else { return }
+            self.applyZoom(step == 0 ? 1.0 : self.webView.pageZoom + CGFloat(step) / 10, resetPinch: step == 0)
+        }
+    }
+    @objc private func zoomIn() { zoomFocusedPanel(1) }
+    @objc private func zoomOut() { zoomFocusedPanel(-1) }
+    @objc private func zoomReset() { zoomFocusedPanel(0) }
     @objc private func reload() {
         if !webView.isHidden { webView.reload() }
         else { webContentRestarts = 0; connect() }
@@ -1130,7 +1154,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     @objc private func showAbout() {
         showWindow()
         let alert = NSAlert()
-        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.5"
         alert.messageText = "G0DM0D3 \(ver)"
         alert.informativeText = "Local-first AI workspace & GODCODƎ coding harness\n\nNative AppKit/WKWebView client with self-contained Node.js 22 runtime, zero telemetry, zero npm dependencies, macOS Seatbelt command sandboxing, ACP v1 multi-harness coordination, Conclave, North Star AutoResearch, Brain 2.0, Live Browser 2.0, and HyperTuner.\n\nScripted fault checks and live model results are labeled separately."
         alert.beginSheetModal(for: window)

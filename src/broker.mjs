@@ -57,8 +57,6 @@ export const HARMLESS_INTERRUPTED_TOOLS = new Set([
   'browser.close',
   'agent.wait',
   'artifact.render',
-  'memory.save',
-  'memory.delete',
   'task.schedule',
   'task.schedule.cancel',
   'autopilot.configure',
@@ -66,7 +64,10 @@ export const HARMLESS_INTERRUPTED_TOOLS = new Set([
   'workflow.run',
   'agent.message',
 ]);
-export const PROTECTED_PREPARED_OPS = new Set(['ui.ask', 'agent.spawn', 'verify']);
+// A memory write can commit before tool.completed is recorded. Even legacy
+// 'prepared' entries are ambiguous until the owner checks the saved state.
+export const MEMORY_MUTATIONS = new Set(['memory.save', 'memory.delete']);
+export const PROTECTED_PREPARED_OPS = new Set(['ui.ask', 'agent.spawn', 'verify', ...MEMORY_MUTATIONS]);
 export const PLAN_MODE_TOOLS = new Set([...READ_ONLY_TOOLS, 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'ui.open', 'artifact.render', 'ui.ask', 'workflow.run', 'autopilot.stop', 'agent.spawn', 'agent.message', 'agent.wait', 'browser.open', 'browser.close']);
 const challengerTools = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'task.history']);
 const transferIdentity = (...scopes) => sha256(stableJson(scopes.map(s => [s.root, s.relPath, s.grant?.id ?? null])));
@@ -350,6 +351,21 @@ export async function evaluateBounded(evaluator, task, /** @type {{signal?: Abor
   finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 
+// After the link-free walk, macOS may return a different case or Unicode
+// spelling. Only use that spelling for the same entry under the exact root.
+async function verifiedScopedEntry(root, entry, observed) {
+  const real = await fs.realpath(entry);
+  if (isPathWithin(real, root)) {
+    if (pathsEqual(real, entry)) return entry;
+    if (process.platform === 'darwin' && observed && real !== root
+        && real.normalize('NFC').toLowerCase() === entry.normalize('NFC').toLowerCase()) {
+      const actual = await fs.lstat(real);
+      if (!actual.isSymbolicLink() && actual.dev === observed.dev && actual.ino === observed.ino) return real;
+    }
+  }
+  throw error('SYMLINK_DENIED', 'Could not verify the path inside the workspace. Check the folder and use its direct path without symbolic links.');
+}
+
 export async function scopedPath(workspace, relative, { writing = false, withStat = false } = {}) {
   if (typeof relative !== 'string' || relative.includes('\0') || relative.includes('\\')) throw error('PATH_DENIED', 'Use a valid file path without null bytes or backslashes.');
   if (!relative) throw error('PATH_IS_FOLDER', 'Path points to a directory root, not a file. Add the file name, for example "notes.txt". Specify a file path or use repo.glob / repo.search.');
@@ -367,7 +383,7 @@ export async function scopedPath(workspace, relative, { writing = false, withSta
   const root = await fs.realpath(workspace);
   if (!pathsEqual(path.resolve(workspace), root)) throw error('WORKSPACE_CHANGED', 'Canonical task workspace was replaced or redirected.');
   let current = root;
-  let finalStat;
+  let finalStat, deepestStat;
   let deepestExisting = root;
   for (let i = 0; i < components.length; i++) {
     current = path.join(current, components[i]);
@@ -377,6 +393,7 @@ export async function scopedPath(workspace, relative, { writing = false, withSta
       if (i < components.length - 1 && !stat.isDirectory()) throw error('PATH_DENIED', 'A parent path is not a directory.');
       if (i === components.length - 1 && !stat.isFile()) throw error('PATH_DENIED', 'Target must be a regular file.');
       deepestExisting = current;
+      deepestStat = stat;
       if (i === components.length - 1) finalStat = stat;
     } catch (cause) {
       if (cause.code !== 'ENOENT') throw cause;
@@ -384,11 +401,9 @@ export async function scopedPath(workspace, relative, { writing = false, withSta
     }
   }
   if (!isPathWithin(current, root) || pathsEqual(current, root)) throw error('PATH_DENIED', 'Path escapes workspace.');
-  const realDeepest = await fs.realpath(deepestExisting);
-  if (!pathsEqual(realDeepest, deepestExisting) || !isPathWithin(realDeepest, root)) {
-    throw error('SYMLINK_DENIED', 'An ancestor directory was redirected via symbolic link.');
-  }
-  return withStat ? { target: current, stat: finalStat } : current;
+  const verified = await verifiedScopedEntry(root, deepestExisting, deepestStat);
+  const target = verified === deepestExisting ? current : path.join(verified, path.relative(deepestExisting, current));
+  return withStat ? { target, stat: finalStat } : target;
 }
 
 /** Validate a repository-relative file OR directory prefix for read-only search (supports "src", "src/", "./src", "."). */
@@ -422,11 +437,8 @@ export async function scopedSearchPath(workspace, rawPath) {
     if (i === components.length - 1) finalStat = stat;
   }
   if (!isPathWithin(current, root) || pathsEqual(current, root)) throw error('PATH_DENIED', 'Path escapes workspace.');
-  const realTarget = await fs.realpath(current);
-  if (!pathsEqual(realTarget, current) || !isPathWithin(realTarget, root)) {
-    throw error('SYMLINK_DENIED', 'An ancestor directory was redirected via symbolic link.');
-  }
-  return { normalized: components.join('/'), isDir: Boolean(finalStat?.isDirectory()) };
+  const verified = await verifiedScopedEntry(root, current, finalStat);
+  return { normalized: path.relative(root, verified).split(path.sep).join('/'), isDir: Boolean(finalStat?.isDirectory()) };
 }
 
 // Stat-keyed workspace file cache: skips redundant disk reads, UTF-8 decodes, and SHA-256 hashing
@@ -1826,6 +1838,7 @@ export class Broker {
             sourceTaskId: taskId,
             tags: call.args.tags || []
           });
+          operation.effectObserved = result.ok;
         }
       } else if (call.name === 'memory.delete') {
         this.assertCurrent(taskId, epoch, signal);
@@ -1836,6 +1849,7 @@ export class Broker {
           result = this.memory.deleteMemory(call.args.id, {
             allowedScopes: ['global', `project:${task.sourcePath || task.workspace}`],
           });
+          operation.effectObserved = result.deleted;
         }
       } else if (call.name === 'browser.open') {
         this.assertCurrent(taskId, epoch, signal);
@@ -2060,6 +2074,9 @@ export class Broker {
           } else operation.status = 'outcome_unknown';
         }
       } catch { operation.status = 'outcome_unknown'; }
+    } else if (MEMORY_MUTATIONS.has(operation.name)) {
+      operation.status = 'outcome_unknown';
+      operation.result = { ok: false, error: { code: 'OUTCOME_UNKNOWN', message: 'The memory change may have completed. Check saved memories before continuing.' } };
     } else if ((operation.name === 'process.run' || operation.name === 'mcp.call' || operation.customCommands) && operation.status !== 'prepared') {
       operation.status = 'outcome_unknown';
       operation.result = { ok: false, error: { code: 'OUTCOME_UNKNOWN', message: operation.name === 'mcp.call' ? 'MCP tool call may have executed side effects before interruption. Never replay automatically; inspect and resolve the operation.' : 'Command may have changed files before interruption. Never replay automatically; inspect the workspace and resolve the operation.' } };

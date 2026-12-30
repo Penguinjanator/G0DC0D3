@@ -826,17 +826,18 @@ document.addEventListener('click', (event) => {
 });
 
 async function reviewInterruptedStep(button) {
-  const { reconcileUnknown: id, operation: operationId, resolution, reconcileCount } = button.dataset;
+  const { reconcileUnknown: id, operation: operationId, resolution } = button.dataset;
   const isBulk = !operationId;
   const unresolvedOps = (selectedData?.operations || []).filter(op => !['succeeded', 'failed'].includes(op.status));
-  const step = isBulk ? null : selectedData?.operations?.find(op => op.id === operationId);
+  const step = isBulk ? null : unresolvedOps.find(op => op.id === operationId);
   if ((!isBulk && !step) || (isBulk && !unresolvedOps.length) || id !== selectedId || pendingStepReviews.has(id) || !$('#confirm-dialog')) return;
-  const bulkCount = Number(reconcileCount) || unresolvedOps.length;
-  const target = step ? (step.args?.command || step.args?.path || '') : '';
+  const bulkCount = unresolvedOps.length;
+  const target = step ? interruptedStepTarget(step) : '';
   const ok = await confirmModal(isBulk
     ? {
         title: `Mark all ${bulkCount} interrupted steps as ${resolution}?`,
-        message: `${unresolvedOps.slice(0, 5).map(op => `${op.name}${op.args?.command ? `: ${op.args.command}` : op.args?.path ? `: ${op.args.path}` : ''}`).join('\n')}${unresolvedOps.length > 5 ? `\n…and ${unresolvedOps.length - 5} more` : ''}\nCheck the actual results first. This clears all pending interrupted steps without rerunning anything. The agent stays paused.`,
+        message: unresolvedOps.map(op => [op.name, interruptedStepTarget(op)].filter(Boolean).join(' · ')).join('\n')
+          + '\n\nCheck each result first. This records your decision without rerunning anything. The agent stays paused.',
         confirmLabel: `Mark all ${resolution}`,
       }
     : {
@@ -854,15 +855,17 @@ async function reviewInterruptedStep(button) {
   };
   setBusy(true);
   try {
-    const payload = isBulk ? { resolution, resume: false } : { operationId, resolution, resume: false };
+    const payload = isBulk ? { operationIds: unresolvedOps.map(op => op.id), resolution, resume: false } : { operationId, resolution, resume: false };
     const res = await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
       method: 'POST', body: JSON.stringify(payload),
     });
     const count = Number(res?.resolvedCount) || (isBulk ? bulkCount : 1);
     toast(isBulk ? `${count} steps marked ${resolution} — click Resume to continue.` : `Step marked ${resolution} — click Resume to continue.`);
     if (selectedId === id) await selectTask(id);
-  } catch (error) { toast(error.message); }
-  finally { setBusy(false); }
+  } catch (error) {
+    toast(error.message);
+    if (error.code === 'REVIEW_STALE' && selectedId === id) await selectTask(id);
+  } finally { setBusy(false); }
 }
 
 async function reviewInterruptedStepWithOverseer(button) {

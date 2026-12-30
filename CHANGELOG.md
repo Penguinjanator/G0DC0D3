@@ -2,8 +2,12 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
-## 0.5.0 (unreleased)
+## 0.5.5 (unreleased)
 
+- Zoom a PDF or image in the preview panel without resizing chat. Each open preview tab remembers its own zoom.
+- Check interrupted memory changes before resuming. An incomplete activity record can no longer make a saved change look like it never happened.
+- Review all interrupted steps, even in a long chat. If the list changes while you review it, Godmode asks you to check it again.
+- Choose High Contrast or change navigation keys in Settings → General. The sidebar shows task status in words and chats show when older context has been summarized.
 - A chat asks once before a helper sends its work to another company's AI, in every permission mode. Unattended runs stay on the chat's own models.
 - Large projects run much faster. The app no longer re-reads the whole starting copy dozens of times in every step.
 - Keep the owner's interactive shell open for up to eight hours without extending agent commands.
@@ -18,6 +22,18 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 - Limit pictures the model opens to 7 MB, which fits the Claude API after encoding.
 - Tell the model again that it cannot extend the command time limit in Settings.
 - Run a one-shot terminal request that starts with a path, such as `/orders returns 500`.
+- Show the model its own long replies in full, so that a follow-up such as "make paragraph 20 funnier" works. Before, the middle of any reply over about 4,000 characters was cut out.
+- Read large files without a hidden gap. The middle of a long read was cut out, and the next page started after it.
+- Use your own date, weekday and time zone, for the model, its commands and the habit widget. They used UTC, which is already tomorrow on an American evening.
+- Fit about three times as many files in one file list by leaving out fingerprints the model never uses.
+- Tell the model when a command was stopped halfway, and that `~` in a command is not your home folder.
+- Choose Review, Balanced, Overseer or YOLO on one screen that says what runs, what asks, what is always blocked and what the risk is.
+- Add Full access for Overseer and YOLO: internet for commands, folders outside the project and Git history. YOLO turns it on, Overseer reviews each folder, and leaving those modes turns it off.
+- Let commands run for two minutes by default instead of 30 seconds.
+- Name each project chat after your request. Every chat started in the same folder was named after the folder, so the sidebar showed rows of identical names.
+
+## [0.5.0](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.5.0) — 2026-12-27
+
 - Choose files for an explicit `git.commit` with `paths`, leaving unrelated changes staged or untracked as they were.
 - Streamlined `godmode` CLI with remote MCP OAuth sessions, ACP editor support, and approved per-chat project API connections for both commands and background daemons.
 - Authentic Overseer Twin voice sampling, zero-lag composer input and search, and self-healing task continuity across long runs, text tool-call rescue, and live browser inspection.
@@ -33,18 +49,9 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 - Send pictures to local vision models such as Qwen-VL, LLaVA and Gemma. Before, the model was told a picture was attached but never got it. Models that cannot see are now told so.
 - Read, search and edit the "Unicode text" files that Windows programs export.
 - Tell the model how to open PDFs, spreadsheets, Word files and archives instead of only refusing.
-- Show the model its own long replies in full, so that a follow-up such as "make paragraph 20 funnier" works. Before, the middle of any reply over about 4,000 characters was cut out.
-- Read large files without a hidden gap. The middle of a long read was cut out, and the next page started after it.
-- Use your own date, weekday and time zone, for the model, its commands and the habit widget. They used UTC, which is already tomorrow on an American evening.
-- Fit about three times as many files in one file list by leaving out fingerprints the model never uses.
-- Tell the model when a command was stopped halfway, and that `~` in a command is not your home folder.
 - Stop telling the model that its own edits are news. It read its files again instead of continuing, or told you that you had changed them. Only changes made by commands or by you are listed now.
 - Show dates in the commit list the model reads, so it no longer guesses when a version came out.
 - Let the model see the branch, tags and new files, and compare a branch with another one. Commands still cannot open `.git`, and the model is now told why Git fails there.
-- Choose Review, Balanced, Overseer or YOLO on one screen that says what runs, what asks, what is always blocked and what the risk is.
-- Add Full access for Overseer and YOLO: internet for commands, folders outside the project and Git history. YOLO turns it on, Overseer reviews each folder, and leaving those modes turns it off.
-- Let commands run for two minutes by default instead of 30 seconds.
-- Name each project chat after your request. Every chat started in the same folder was named after the folder, so the sidebar showed rows of identical names.
 - Call tools by one name. The instructions said `repo.read` while the model was given `repo__read`.
 - Tell the model the real command time limit. It could ask for up to two minutes, but was always held to the limit in Settings.
 - Start new requests as new, not as "unfinished work".
