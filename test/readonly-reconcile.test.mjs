@@ -7,12 +7,17 @@ import { Runtime } from '../src/runtime.mjs';
 import { sha256 } from '../src/broker.mjs';
 import { createApp } from '../src/server.mjs';
 
+// Windows holds the SQLite database and WAL files open until close completes.
+async function closeAndRemove(owner, dir) {
+  await owner.close();
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+}
+
 test('interrupted read-only, non-destructive, and undispatched prepared ops auto-settle while preserving protected ops', async (t) => {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-ro-reconcile-')));
   const ws = path.join(dir, 'ws');
   const stateDir = path.join(dir, 'state');
   await fs.mkdir(ws, { recursive: true });
-  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
 
   const mockProvider = {
     id: 'mock:ro',
@@ -27,6 +32,8 @@ test('interrupted read-only, non-destructive, and undispatched prepared ops auto
   await fs.mkdir(path.join(dir, 'ws-c'), { recursive: true });
   await fs.mkdir(path.join(dir, 'ws-d'), { recursive: true });
   const rt1 = new Runtime({ dataDir: stateDir, providers: new Map([[mockProvider.id, mockProvider]]), startScheduler: false });
+  let rt2;
+  t.after(() => closeAndRemove(rt2 ?? rt1, dir));
   const taskA = await rt1.createTask({ title: 'Stuck Reads & Harmless', objective: 'Search codebase', workspace: ws, providers: [mockProvider.id] });
   const taskB = await rt1.createTask({ title: 'Mixed Ops', objective: 'Run cmd', workspace: path.join(dir, 'ws-b'), providers: [mockProvider.id] });
   const taskC = await rt1.createTask({ title: 'Question Pending', objective: 'Ask user', workspace: path.join(dir, 'ws-c'), providers: [mockProvider.id] });
@@ -61,8 +68,7 @@ test('interrupted read-only, non-destructive, and undispatched prepared ops auto
   await rt1.close();
 
   // Restart runtime -> startup auto-settlement runs
-  const rt2 = new Runtime({ dataDir: stateDir, providers: new Map([[mockProvider.id, mockProvider]]), startScheduler: false });
-  t.after(() => rt2.close());
+  rt2 = new Runtime({ dataDir: stateDir, providers: new Map([[mockProvider.id, mockProvider]]), startScheduler: false });
 
   // Task A: all 18 harmless/undispatched ops settled automatically; blocker cleared; status unblocked to paused
   const aAfter = rt2.getTask(taskA.id);
@@ -104,7 +110,6 @@ test('hash-provable interrupted repo.write ops auto-reconcile on startup and fol
   const wsUnapplied = path.join(dir, 'ws-unapplied');
   const wsMismatch = path.join(dir, 'ws-mismatch');
   await Promise.all([wsApplied, wsUnapplied, wsMismatch].map(d => fs.mkdir(d, { recursive: true })));
-  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
 
   const beforeBuf = Buffer.from('original\n');
   const afterBuf = Buffer.from('updated\n');
@@ -123,6 +128,8 @@ test('hash-provable interrupted repo.write ops auto-reconcile on startup and fol
   };
 
   const rt1 = new Runtime({ dataDir: stateDir, providers: new Map([[mockProvider.id, mockProvider]]), startScheduler: false });
+  let rt2;
+  t.after(() => closeAndRemove(rt2 ?? rt1, dir));
   const tApplied = await rt1.createTask({ title: 'Write Applied', objective: 'Edit app', workspace: wsApplied, providers: [mockProvider.id] });
   const tUnapplied = await rt1.createTask({ title: 'Write Unapplied', objective: 'Edit app', workspace: wsUnapplied, providers: [mockProvider.id] });
   const tMismatch = await rt1.createTask({ title: 'Write Mismatch', objective: 'Edit app', workspace: wsMismatch, providers: [mockProvider.id] });
@@ -143,8 +150,7 @@ test('hash-provable interrupted repo.write ops auto-reconcile on startup and fol
   await rt1.close();
 
   // Restart -> background startup hash reconciliation settles provable file writes automatically
-  const rt2 = new Runtime({ dataDir: stateDir, providers: new Map([[mockProvider.id, mockProvider]]), startScheduler: false });
-  t.after(() => rt2.close());
+  rt2 = new Runtime({ dataDir: stateDir, providers: new Map([[mockProvider.id, mockProvider]]), startScheduler: false });
   if (rt2._startupReconcile) await rt2._startupReconcile;
 
   // 1) Applied write (disk matches postHash) -> auto-succeeded and unblocked!
@@ -171,7 +177,6 @@ test('POST /api/tasks/:id/reconcile bulk resolves multiple uncertain commands in
   const ws = path.join(dir, 'ws');
   const stateDir = path.join(dir, 'state');
   await fs.mkdir(ws, { recursive: true });
-  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
 
   const mockProvider = {
     id: 'mock:bulk',
@@ -189,8 +194,8 @@ test('POST /api/tasks/:id/reconcile bulk resolves multiple uncertain commands in
     auth: false,
     startScheduler: false,
   });
+  t.after(() => closeAndRemove(app, dir));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
-  t.after(() => app.close());
 
   const task = await app.runtime.createTask({ title: 'Multi Unknown', objective: 'Deploy', workspace: ws, providers: [mockProvider.id] });
   const now = new Date().toISOString();
@@ -241,7 +246,7 @@ for (const name of ['memory.save', 'memory.delete']) {
     const options = { dataDir: path.join(dir, 'state'), startScheduler: false,
       providers: new Map([['mock', { id: 'mock', kind: 'http', available: true }]]) };
     let rt = new Runtime(options);
-    t.after(async () => { await rt.close(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
+    t.after(() => closeAndRemove(rt, dir));
     const task = await rt.createTask({ workspace, objective: 'Update a test preference', providers: ['mock'] });
     rt.store.updateTask(task.id, current => ({ ...current, status: 'running' }));
     const note = { title: 'Test preference', content: 'Use compact widgets.', kind: 'preference' };
