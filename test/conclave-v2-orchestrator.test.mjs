@@ -292,6 +292,8 @@ test('Conclave v2 Runtime Integration: KV-cache prompt split, quota-aware agent.
       providers: ['claude-code'],
       permissionRules: [{ tool: '*', action: 'allow' }],
     });
+    // The owner already let this chat use the other two. test/helper-access.test.mjs covers the question itself.
+    app.runtime.store.updateTask(task.id, current => ({ ...current, helperAccess: { allowed: ['codex-cli', 'antigravity-cli'] } }));
 
     // 1. Verify KV-cache discipline: static doctrine in staticPrefix, live fuel manifest in dynamicTail
     const orchCtx = app.runtime.getConclaveOrchestratorContext();

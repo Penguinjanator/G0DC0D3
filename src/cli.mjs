@@ -97,7 +97,7 @@ function resolveCliWorkflow() {
 }
 
 /** --yolo covers work in the current project. A new folder always needs the owner. */
-const approvesUnasked = approval => Boolean(approval) && approval.kind !== 'folder_grant' && !approval.pendingGrant;
+const approvesUnasked = approval => Boolean(approval) && !['folder_grant', 'helper_access'].includes(approval.kind) && !approval.pendingGrant;
 
 function buildCliPolicy(workflow) {
   // Chat inherits the runtime's adaptive defaults. Only batch runs and fixtures
@@ -637,7 +637,9 @@ async function runChat(runtime, providers, pipedInput = '') {
           const ap = task.pendingApproval;
           let rawAns;
           try {
-            rawAns = await rl.question(yellow(`Approve ${ap.tool} (${ap.target || ''})? [y] once / [p] pattern / [a] always / [n] deny: `));
+            rawAns = await rl.question(yellow(ap.kind === 'helper_access'
+              ? `${ap.reason} [y] allow for this chat / [n] deny: `
+              : `Approve ${ap.tool} (${ap.target || ''})? [y] once / [p] pattern / [a] always / [n] deny: `));
           } catch (qErr) {
             if (qErr?.code === 'ABORT_ERR' || qErr?.code === 'ERR_USE_AFTER_CLOSE') {
               runtime.resolveApproval(task.id, { decision: 'deny', approvalId: ap.id, argsHash: ap.argsHash, resume: false });
@@ -646,7 +648,7 @@ async function runChat(runtime, providers, pipedInput = '') {
             throw qErr;
           }
           const ans = rawAns.trim().toLowerCase();
-          const decision = (ans === 'y' || ans === 'yes') ? 'once' : ans === 'p' ? 'always_pattern' : ans === 'a' ? 'always' : 'deny';
+          const decision = (ans === 'y' || ans === 'yes') ? 'once' : ap.kind === 'helper_access' ? 'deny' : ans === 'p' ? 'always_pattern' : ans === 'a' ? 'always' : 'deny';
           const resolved = runtime.resolveApproval(task.id, { decision, approvalId: ap.id, argsHash: ap.argsHash, resume: false });
           task = resolved.task;
           if (decision === 'deny') break;

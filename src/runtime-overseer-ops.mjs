@@ -37,6 +37,10 @@ function settledByOverseer(operation, resolution) {
   } };
 }
 
+const deniedNote = approval => approval.kind === 'helper_access'
+  ? 'The owner keeps this chat on its own models. Continue yourself, or start a helper without naming a harness.'
+  : 'The owner denied this tool call. Choose a different approach or explain what is blocked.';
+
 export class RuntimeOverseerOpsMixin {
   _privacyFilteredProviders() {
     const settings = this.getPrivacy().settings;
@@ -1662,6 +1666,8 @@ export class RuntimeOverseerOpsMixin {
     }
     if (approval.tool === 'browser.act' && approval.args?.action === 'upload' && !['once', 'deny'].includes(decision))
       throw fault('INVALID_APPROVAL', 'File uploads require one-time approval.');
+    if (approval.kind === 'helper_access' && !['once', 'deny'].includes(decision))
+      throw fault('INVALID_APPROVAL', 'Helper access requires an explicit decision for this chat.');
     const connection = approval.kind === 'project_connection';
     if (decision !== 'deny' && connection !== (decision === 'allow_connection')) {
       throw fault('INVALID_APPROVAL', 'Project API access requires a separate chat approval.');
@@ -1699,6 +1705,11 @@ export class RuntimeOverseerOpsMixin {
         }
         current.extraDirectories = list;
         current.epoch += 1;
+      } else if (approval.kind === 'helper_access') {
+        current.helperAccess = decision === 'deny'
+          ? { ...current.helperAccess, declined: current.contractVersion || 1 }
+          : { allowed: [...new Set([...(current.helperAccess?.allowed || []), ...approval.harnesses])] };
+        if (decision !== 'deny') current.epoch += 1;
       } else if (approval.kind === 'command_grant' && decision !== 'deny') {
         current.execution = { ...current.execution, enabled: true, network: false };
         current.epoch += 1;
@@ -1735,7 +1746,7 @@ export class RuntimeOverseerOpsMixin {
       target: approval.target || '',
       decision,
       source: 'owner',
-      ...(decision === 'deny' ? { guidance: 'The owner denied this tool call. Choose a different approach or explain what is blocked.' } : {})
+      ...(decision === 'deny' ? { guidance: deniedNote(approval) } : {})
     });
     grant?.();
     if (decision === 'deny') {
@@ -1744,7 +1755,7 @@ export class RuntimeOverseerOpsMixin {
         { id: approval.callId || approval.id, name: approval.tool, args: approval.args || {} },
         updated.epoch,
         'PERMISSION_DENIED',
-        'The owner denied this tool call. Choose a different approach or explain what is blocked.'
+        deniedNote(approval)
       );
     }
     for (const trailing of Array.isArray(approval.trailingCalls) ? approval.trailingCalls : []) {
