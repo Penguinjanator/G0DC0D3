@@ -9,7 +9,7 @@
  * Layer 5:  Theme Craft    — Micro-details (scrollbar-thumb, selection-bg, caret-color) + zero blank buttons
  * Layer 6:  Home Widgets   — Moon phase, Focus Sprint live timer, AI widget builder, Clear all
  * Layer 7:  Geometry & CSS — Action cluster gaps (<=12px), yDrift (<=4px), utility strip fill, hit-targets (>=20px), icon a11y, header/composer rhythm, 0 duplicate IDs, 0 tiny fonts, 0 broken imgs
- * Layer 8:  WCAG Audit     — Dynamic settled contrast audit across ALL 11 registered themes
+ * Layer 8:  WCAG Audit     — Dynamic settled contrast audit across all registered themes
  * Layer 9:  Responsive     — Multi-viewport (1280×800, 1024×720, 860×680) zero-overflow, zero-overlap, composer fit & 0 raw error tokens
  * Layer 10: Human Flows    — Loops 4 tabs + Local Top Pick, ⌘K focus/filter, sidebar/inspector/conclave/viz (idle toast), slash menu, Memory CRUD + 400 Poison Gate
  * Layer 11: Markdown/XSS   — Long 200-char code line containment, wide table containment, Copy btn & adversarial XSS sanitization

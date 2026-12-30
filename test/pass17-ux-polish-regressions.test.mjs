@@ -13,7 +13,9 @@ test('pass17: sidebar rows use clean right-click + single ⋯ 3-item menu (Pin, 
   ]);
   const renderTasksIdx = appJs.indexOf("$('#task-list').innerHTML = tasks.length");
   assert.ok(renderTasksIdx > 0);
-  const rowSlice = appJs.slice(renderTasksIdx, renderTasksIdx + 5200);
+  const rowEnd = appJs.indexOf('</section>', renderTasksIdx);
+  assert.ok(rowEnd > renderTasksIdx);
+  const rowSlice = appJs.slice(renderTasksIdx, rowEnd);
   assert.ok(rowSlice.includes('data-task-menu-trigger'), 'Sidebar row must expose single ⋯ trigger button');
   assert.ok(rowSlice.includes('task-row-menu'), 'Sidebar row must include 3-item popover menu');
   assert.ok(rowSlice.includes('data-pin-task') && rowSlice.includes('data-rename-task') && rowSlice.includes('data-delete-task'), 'Menu must include Pin, Rename, Delete');

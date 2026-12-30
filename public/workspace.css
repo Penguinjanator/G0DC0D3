@@ -133,6 +133,21 @@ body[data-app-mode="godmode"] .welcome-mode-sub { display: none !important; }
 .sidebar-section-title .icon-button { margin-right: -5px; min-width: 1.875rem; min-height: 1.875rem; width: 1.875rem; height: 1.875rem; font-size: 1.125rem; }
 .task-item-top { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .task-item-name { flex: 1; min-width: 0; color: var(--text-secondary); font-size: .8125rem; font-weight: 400; line-height: 1.55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-item-status {
+  max-width: 44%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: .75rem;
+}
+.context-note {
+  margin: 1rem auto;
+  color: var(--muted);
+  font-size: .8125rem;
+  line-height: 1.5;
+  text-align: center;
+}
 .task-item.selected .task-item-name { color: var(--text); }
 .task-item-top time, .task-item > time, .task-item-date { display: none; }
 .task-item-bottom { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0 0 13px; color: var(--muted); font-size: .6875rem; line-height: 1.6; }

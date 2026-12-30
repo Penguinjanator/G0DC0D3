@@ -228,7 +228,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <div class="setting-row settings-row-bare">
             <div>
               <h3>Keyboard Shortcuts &amp; Slash Commands</h3>
-              <p>Quick reference for navigation, composer controls, and slash commands. Press <kbd>?</kbd> anytime for the overlay.</p>
+              <p>Change navigation keys on this device. Press <kbd>?</kbd> outside text fields for the full list.</p>
             </div>
             <button type="button" class="button button-secondary" id="settings-open-shortcuts-modal">Quick overlay (?)</button>
           </div>
@@ -238,10 +238,11 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
               <div class="shortcut-row"><span>Search &amp; Command Palette</span><kbd>⌘ K</kbd></div>
               <div class="shortcut-row"><span>Open Settings</span><kbd>⌘ ,</kbd></div>
               <div class="shortcut-row"><span>New chat / thread</span><kbd>⌘ N</kbd></div>
-              <div class="shortcut-row"><span>Focus message composer</span><kbd>/</kbd></div>
+              <label class="shortcut-row"><span>Focus message composer</span><select data-navigation-keys="focusKey"><option value="/">/</option><option value="f">F</option><option value="">Off</option></select></label>
               <div class="shortcut-row"><span>Toggle Split View</span><kbd>⌘ ⇧ S</kbd></div>
-              <div class="shortcut-row"><span>Switch workspace tabs (Conversation → Activity)</span><span class="shortcut-keys"><kbd>1 – 5</kbd><kbd>[</kbd><kbd>]</kbd></span></div>
-              <div class="shortcut-row"><span>Navigate changed files</span><span class="shortcut-keys"><kbd>j</kbd><kbd>k</kbd></span></div>
+              <div class="shortcut-row"><span>Switch workspace tabs (Conversation → Activity)</span><span class="shortcut-keys"><kbd>1 – 5</kbd></span></div>
+              <label class="shortcut-row"><span>Previous / next tab</span><select data-navigation-keys="tabKeys"><option value="[]">[ / ]</option><option value="hl">H / L</option><option value="">Off</option></select></label>
+              <label class="shortcut-row"><span>Next / previous changed file</span><select data-navigation-keys="fileKeys"><option value="jk">J / K</option><option value="np">N / P</option><option value="">Off</option></select></label>
               <div class="shortcut-row"><span>Stop active generation or close dialog</span><kbd>Esc</kbd></div>
             </div>
             <h4 class="shortcuts-group-title">Composer &amp; Modes</h4>
@@ -1135,7 +1136,7 @@ function foldSettings(selector, title, hint) {
   section.before(group);
   group.append(summary, section);
 }
-foldSettings('#settings-section-shortcuts', 'Keyboard shortcuts', 'Keyboard and slash command reference');
+foldSettings('#settings-section-shortcuts', 'Keyboard shortcuts', 'Change navigation keys and browse slash commands');
 $('#ultra-router-section').insertAdjacentHTML('beforebegin', '<h4 class="settings-shared-heading">Routing &amp; supervision · All chats</h4>');
 foldSettings('#hypertuner-card', 'HyperTuner', 'Learn sampling preferences by model and task');
 foldSettings('#autopilot-settings-card', 'Autopilot defaults', 'Duration and Overseer Twin for new loops');
@@ -2320,6 +2321,7 @@ function renderSettingsValues() {
   $('#settings-learning').checked = view.policy.learning;
   const qol = window.G0DQol?.get?.() || { sendKey: 'enter', autoOpenPreview: true, expandThinking: false, pauseBackdrop: false, completionChime: true, chatAutocorrect: false };
   $$('[name="qol-send-key"]').forEach(el => el.checked = el.value === qol.sendKey);
+  $$('select[data-navigation-keys]').forEach(el => el.value = qol[el.dataset.navigationKeys] ?? el.options[0].value);
   if ($('#qol-chat-autocorrect')) $('#qol-chat-autocorrect').checked = qol.chatAutocorrect === true;
   if ($('#qol-auto-preview')) $('#qol-auto-preview').checked = qol.autoOpenPreview !== false;
   if ($('#qol-expand-thinking')) $('#qol-expand-thinking').checked = qol.expandThinking === true;

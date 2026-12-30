@@ -500,6 +500,11 @@ $('#settings-dialog').addEventListener('change', event => {
     settingsFeedback(`Sound volume set to ${vol}%.`);
     return;
   }
+  if (input.matches('select[data-navigation-keys]')) {
+    window.G0DQol.update({ [input.dataset.navigationKeys]: input.value });
+    settingsFeedback('Shortcut saved on this device.');
+    return;
+  }
   if (input.matches('[data-qol]')) {
     const key = input.dataset.qol;
     window.G0DQol?.update?.({ [key]: input.checked });

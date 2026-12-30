@@ -133,12 +133,19 @@ const APP_MODE_STARTERS = Object.freeze({
     { icon: '⎇', title: 'Debug & test repo', prompt: 'Inspect this repository, run the test suite, identify any failing checks or edge cases, and propose a minimal fix' },
   ],
 });
+// Disjoint choices keep single-key navigation clear of OS and command shortcuts.
+const navigationKeys = { focusKey: ['/', 'f', ''], tabKeys: ['[]', 'hl', ''], fileKeys: ['jk', 'np', ''] };
+function readNavigationKeys(values = {}) {
+  return Object.fromEntries(Object.entries(navigationKeys).map(([name, choices]) =>
+    [name, choices.includes(values[name]) ? values[name] : choices[0]]));
+}
 let qolPrefs = (() => {
-  const defaults = { sendKey: 'enter', autoOpenPreview: true, expandThinking: false, pauseBackdrop: false, completionChime: true, chatAutocorrect: false };
+  const defaults = { ...readNavigationKeys(), sendKey: 'enter', autoOpenPreview: true, expandThinking: false, pauseBackdrop: false, completionChime: true, chatAutocorrect: false };
   try {
     const raw = JSON.parse(localStorage.getItem('g0dc0d3.qol.v1') || '{}');
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       return {
+        ...readNavigationKeys(raw),
         sendKey: raw.sendKey === 'mod_enter' ? 'mod_enter' : 'enter',
         autoOpenPreview: raw.autoOpenPreview !== false,
         expandThinking: raw.expandThinking === true,
@@ -153,6 +160,7 @@ let qolPrefs = (() => {
 function updateQolPrefs(patch = {}) {
   qolPrefs = {
     ...qolPrefs,
+    ...readNavigationKeys({ ...qolPrefs, ...patch }),
     ...(patch.sendKey !== undefined ? { sendKey: patch.sendKey === 'mod_enter' ? 'mod_enter' : 'enter' } : {}),
     ...(patch.autoOpenPreview !== undefined ? { autoOpenPreview: Boolean(patch.autoOpenPreview) } : {}),
     ...(patch.expandThinking !== undefined ? { expandThinking: Boolean(patch.expandThinking) } : {}),
@@ -176,13 +184,18 @@ function playCompletionChime(kind = 'done', { force = false } = {}) {
   return false;
 }
 function syncComposerShortcutHints() {
+  $$('[data-navigation-keys]').forEach(el => {
+    const value = qolPrefs[el.dataset.navigationKeys];
+    if (el.tagName === 'SELECT') el.value = value;
+    else el.textContent = value ? [...value].join('  ') : 'Off';
+  });
   const input = $('#composer-input');
   const keys = $('#composer-keys');
   const mod = qolPrefs.sendKey === 'mod_enter';
   const action = $('#composer-send')?.dataset.iconMode === 'connect' ? 'connect a model' : 'send';
   const msg = mod ? `⌘/Ctrl + Enter to ${action}. Enter for a new line.` : `Enter to ${action}. Shift + Enter for a new line.`;
   if (input) {
-    input.title = 'Press / to focus. ' + msg;
+    input.title = (qolPrefs.focusKey ? `Press ${qolPrefs.focusKey} to focus. ` : '') + msg;
     const ac = qolPrefs.chatAutocorrect === true;
     input.spellcheck = ac;
     input.setAttribute('spellcheck', ac ? 'true' : 'false');
