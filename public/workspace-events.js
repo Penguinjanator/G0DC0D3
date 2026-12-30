@@ -826,15 +826,24 @@ document.addEventListener('click', (event) => {
 });
 
 async function reviewInterruptedStep(button) {
-  const { reconcileUnknown: id, operation: operationId, resolution } = button.dataset;
-  const step = selectedData?.operations?.find(op => op.id === operationId);
-  if (!step || id !== selectedId || pendingStepReviews.has(id) || !$('#confirm-dialog')) return;
-  const target = step.args?.command || step.args?.path || '';
-  const ok = await confirmModal({
-    title: `Mark this step as ${resolution}?`,
-    message: `${step.name} ${target}\nCheck the actual result first. This records your decision without rerunning anything. The agent stays paused.`,
-    confirmLabel: `Mark ${resolution}`,
-  });
+  const { reconcileUnknown: id, operation: operationId, resolution, reconcileCount } = button.dataset;
+  const isBulk = !operationId;
+  const unresolvedOps = (selectedData?.operations || []).filter(op => !['succeeded', 'failed'].includes(op.status));
+  const step = isBulk ? null : selectedData?.operations?.find(op => op.id === operationId);
+  if ((!isBulk && !step) || (isBulk && !unresolvedOps.length) || id !== selectedId || pendingStepReviews.has(id) || !$('#confirm-dialog')) return;
+  const bulkCount = Number(reconcileCount) || unresolvedOps.length;
+  const target = step ? (step.args?.command || step.args?.path || '') : '';
+  const ok = await confirmModal(isBulk
+    ? {
+        title: `Mark all ${bulkCount} interrupted steps as ${resolution}?`,
+        message: `${unresolvedOps.slice(0, 5).map(op => `${op.name}${op.args?.command ? `: ${op.args.command}` : op.args?.path ? `: ${op.args.path}` : ''}`).join('\n')}${unresolvedOps.length > 5 ? `\n…and ${unresolvedOps.length - 5} more` : ''}\nCheck the actual results first. This clears all pending interrupted steps without rerunning anything. The agent stays paused.`,
+        confirmLabel: `Mark all ${resolution}`,
+      }
+    : {
+        title: `Mark this step as ${resolution}?`,
+        message: `${step.name} ${target}\nCheck the actual result first. This records your decision without rerunning anything. The agent stays paused.`,
+        confirmLabel: `Mark ${resolution}`,
+      });
   if (!ok || selectedId !== id || button.disabled || pendingStepReviews.has(id)) return;
   const setBusy = busy => {
     if (busy) pendingStepReviews.add(id);
@@ -845,10 +854,12 @@ async function reviewInterruptedStep(button) {
   };
   setBusy(true);
   try {
-    await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
-      method: 'POST', body: JSON.stringify({ operationId, resolution, resume: false }),
+    const payload = isBulk ? { resolution, resume: false } : { operationId, resolution, resume: false };
+    const res = await api(`/api/tasks/${encodeURIComponent(id)}/reconcile`, {
+      method: 'POST', body: JSON.stringify(payload),
     });
-    toast(`Step marked ${resolution} — click Resume to continue.`);
+    const count = Number(res?.resolvedCount) || (isBulk ? bulkCount : 1);
+    toast(isBulk ? `${count} steps marked ${resolution} — click Resume to continue.` : `Step marked ${resolution} — click Resume to continue.`);
     if (selectedId === id) await selectTask(id);
   } catch (error) { toast(error.message); }
   finally { setBusy(false); }

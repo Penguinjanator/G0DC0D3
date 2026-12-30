@@ -1846,8 +1846,8 @@ export class RuntimeOverseerOpsMixin {
         updatedAt: resolvedAt,
       }, ...(settled ? ['tool.reconciled', { operationId: op.id, status: resolution, result: settled }] : []));
     }
-    // Also auto-settle any remaining interrupted pure read-only ops (e.g. batched repo.search/repo.glob).
-    const autoSettled = this._settleHarmlessReadOnlyOperations(id, { updateTask: false });
+    // Also auto-settle any remaining interrupted harmless / never-dispatched ops.
+    const autoSettled = this._settleHarmlessOperations(id, { updateTask: false });
     const remaining = this.getOperations(id).filter(op => !['succeeded', 'failed'].includes(op.status)).length;
     const updated = this.store.updateTask(id, current => {
       if (remaining) return { ...current, status: 'blocked', blocker: { code: 'OUTCOME_UNKNOWN', message: 'Review the remaining interrupted steps.' } };
@@ -1871,6 +1871,7 @@ export class RuntimeOverseerOpsMixin {
     if (active.has(task.status) || this.runs.has(id) || this.broker.locks.has(id)) {
       throw fault('TASK_ACTIVE', 'Pause and wait for active work to settle before reconciling operations.');
     }
+    if (operationId === undefined) await this._reconcileIdleOperations(id);
     const pending = this.getOperations(id).filter(op => !['succeeded', 'failed'].includes(op.status));
     const targetOp = operationId === undefined ? pending[0] : pending.find(op => op.id === operationId);
     if (!targetOp || task.pendingApproval || task.pendingQuestion) {

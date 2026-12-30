@@ -14,7 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { editorChatAtRest, Store } from './store.mjs';
 import { CronScheduler } from './cron.mjs';
 import { TaskTimerManager } from './task-timers.mjs';
-import { Broker, sha256, taskTools, conversationWithoutChecks, bindVerification, stableJson, evaluateBounded, scopedPath, READ_ONLY_TOOLS } from './broker.mjs';
+import { Broker, sha256, taskTools, conversationWithoutChecks, bindVerification, stableJson, evaluateBounded, scopedPath, READ_ONLY_TOOLS, HARMLESS_INTERRUPTED_TOOLS, PROTECTED_PREPARED_OPS, MUTATING_FILE_OPS } from './broker.mjs';
 import { BrowserPool } from './browser-env.mjs';
 import { diagnoseIncident, detectRefusal, rankCandidates, providerIdentity, candidateEligibility, requestProfile, providerTier, isLiberatedModel } from './routing.mjs';
 import { extractDeclineSignature } from './learning.mjs';
@@ -116,6 +116,8 @@ export class Runtime {
     this.closed = false;
     this._privacyController = new AbortController();
     this.sourceChanges = new SourceChanges(this);
+    this._idleReconciles = new Map();
+    const startupFileReconcileIds = [];
     for (const task of this.store.listTaskSummaries()) {
       if (active.has(task.status)) {
         this.store.updateTask(task.id, current => {
@@ -125,10 +127,15 @@ export class Runtime {
           current.todos = reconcileTodosForStatus(current.todos, 'paused');
           return current;
         }, 'task.restarted', { previousStatus: task.status });
-        this._settleHarmlessReadOnlyOperations(task.id);
+        this._settleHarmlessOperations(task.id);
+        if (this._hasHashProvableFileOps(task.id)) startupFileReconcileIds.push(task.id);
       } else if ((task.status === 'blocked' || task.status === 'paused') && this.store.hasUnresolvedOperations(task.id)) {
-        this._settleHarmlessReadOnlyOperations(task.id);
+        this._settleHarmlessOperations(task.id);
+        if (this._hasHashProvableFileOps(task.id)) startupFileReconcileIds.push(task.id);
       }
+    }
+    if (startupFileReconcileIds.length) {
+      this._startupReconcile = Promise.allSettled(startupFileReconcileIds.map(tid => this._reconcileIdleOperations(tid)));
     }
     fs.rm(join(dataDir, 'subagents'), { recursive: true, force: true }).catch(() => {});
     this.crew = new CrewController(this);
@@ -352,7 +359,14 @@ export class Runtime {
     }
     return this.store.getTimelineEvents(id, recentLimit, messageLimit);
   }
-  _settleHarmlessReadOnlyOperations(id, { updateTask = true } = {}) {
+  _hasHashProvableFileOps(id) {
+    return this.getOperations(id).some(op =>
+      op && !['succeeded', 'failed'].includes(op.status)
+      && MUTATING_FILE_OPS.has(op.name)
+      && Boolean(op.postHash || op.preHash)
+    );
+  }
+  _settleHarmlessOperations(id, { updateTask = true } = {}) {
     if (this.closed || this.runs?.has(id) || this.broker?.locks?.has(id)) return 0;
     const task = this.store.getTask(id);
     if (!task || active.has(task.status) || task.pendingApproval || task.pendingQuestion) return 0;
@@ -360,14 +374,16 @@ export class Runtime {
     const now = new Date().toISOString();
     for (const op of this.getOperations(id)) {
       if (!op || ['succeeded', 'failed'].includes(op.status)) continue;
-      // Pure read-only tools (repo.glob, repo.search, repo.read, etc.) never mutate state;
-      // auto-settle them when interrupted so users are never stuck clicking through read calls.
-      if (!READ_ONLY_TOOLS.has(op.name)) continue;
-      const result = {
-        ok: false,
-        error: { code: 'INTERRUPTED', message: 'Read-only operation interrupted before a recorded result.' },
-        reconciled: true,
-      };
+      if (typeof op.name !== 'string' || !op.name || PROTECTED_PREPARED_OPS.has(op.name)) continue;
+      const isReadOnly = READ_ONLY_TOOLS.has(op.name);
+      const isHarmlessTool = HARMLESS_INTERRUPTED_TOOLS.has(op.name);
+      const isUndispatchedPrepared = op.status === 'prepared' && !op.effectObserved;
+      if (!isHarmlessTool && !isUndispatchedPrepared) continue;
+      const result = isReadOnly
+        ? { ok: false, error: { code: 'INTERRUPTED', message: 'Read-only operation interrupted before a recorded result.' }, reconciled: true }
+        : isUndispatchedPrepared
+          ? { ok: false, error: { code: 'INTERRUPTED_BEFORE_EFFECT', message: 'Operation interrupted before dispatch; no side effects occurred.' }, reconciled: true }
+          : { ok: false, error: { code: 'INTERRUPTED', message: 'Non-destructive operation interrupted before a recorded result.' }, reconciled: true };
       this.store.putOperation({
         ...op,
         status: 'failed',
@@ -382,10 +398,60 @@ export class Runtime {
         this.store.updateTask(id, current => {
           const next = { ...current, status: 'paused', blocker: null };
           return next;
-        }, 'operations.reconciled', { count: settled, resolution: 'failed', source: 'auto_readonly' });
+        }, 'operations.reconciled', { count: settled, resolution: 'failed', source: 'auto_harmless' });
       }
     }
     return settled;
+  }
+  _settleHarmlessReadOnlyOperations(id, opts) {
+    return this._settleHarmlessOperations(id, opts);
+  }
+  async _reconcileIdleOperations(id, { updateTask = true } = {}) {
+    if (this.closed || this.runs?.has(id) || this.broker?.locks?.has(id)) return 0;
+    const inflight = this._idleReconciles?.get(id);
+    if (inflight) return inflight;
+    const promise = (async () => {
+      let settled = this._settleHarmlessOperations(id, { updateTask: false });
+      if (this.closed || this.runs?.has(id) || this.broker?.locks?.has(id)) return settled;
+      const task = this.store.getTask(id);
+      if (!task || active.has(task.status) || task.pendingApproval || task.pendingQuestion) return settled;
+      const startEpoch = task.epoch;
+      const fileOps = this.getOperations(id).filter(op =>
+        op && !['succeeded', 'failed'].includes(op.status)
+        && MUTATING_FILE_OPS.has(op.name)
+        && Boolean(op.postHash || op.preHash)
+      );
+      for (const op of fileOps) {
+        if (this.closed || this.runs?.has(id) || this.broker?.locks?.has(id)) break;
+        const fresh = this.store.getTask(id);
+        if (!fresh || fresh.epoch !== startEpoch || active.has(fresh.status) || fresh.pendingApproval || fresh.pendingQuestion) break;
+        const currentOp = this.store.getOperation(op.id);
+        if (!currentOp || ['succeeded', 'failed'].includes(currentOp.status)) continue;
+        try {
+          const reconciled = await this.broker.reconcile({ ...currentOp });
+          if (['succeeded', 'failed'].includes(reconciled?.status)) settled += 1;
+        } catch {}
+      }
+      if (updateTask && settled > 0 && !this.closed && !this.runs?.has(id) && !this.broker?.locks?.has(id)) {
+        const fresh = this.store.getTask(id);
+        if (fresh && !active.has(fresh.status) && !fresh.pendingApproval && !fresh.pendingQuestion) {
+          const remaining = this.getOperations(id).some(op => !['succeeded', 'failed'].includes(op.status));
+          if (!remaining && fresh.status === 'blocked' && fresh.blocker?.code === 'OUTCOME_UNKNOWN') {
+            this.store.updateTask(id, current => {
+              const next = { ...current, status: 'paused', blocker: null };
+              return next;
+            }, 'operations.reconciled', { count: settled, resolution: 'reconciled', source: 'auto_reconcile' });
+          }
+        }
+      }
+      return settled;
+    })();
+    this._idleReconciles?.set(id, promise);
+    try {
+      return await promise;
+    } finally {
+      if (this._idleReconciles?.get(id) === promise) this._idleReconciles.delete(id);
+    }
   }
   getOperations(id) { return this.store.getOperations(id); }
   getRecentOperations(id, limit = 100) { return this.store.getRecentOperations(id, limit); }
@@ -1589,6 +1655,7 @@ export class Runtime {
     if (active.has(task.status)) throw fault('TASK_ACTIVE', 'Pause the task before changing owner settings.');
     if (this.runs.has(id) || this.broker.locks.has(id)) throw fault('RUN_DRAINING', 'Previous work is still settling.');
     if (task.status === 'cancelled') throw fault('TASK_TERMINAL', 'Cancelled task settings cannot change.');
+    this._settleHarmlessOperations(id);
     if (this.getOperations(id).some(operation => !['succeeded', 'failed'].includes(operation.status))) throw fault('OUTCOME_UNKNOWN', 'Reconcile unresolved operations before changing permissions or checks.');
     return task;
   }

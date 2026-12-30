@@ -48,10 +48,30 @@ const binaryAdvice = file => {
 };
 const activeStates = new Set(['running', 'recovering', 'verifying']);
 export const READ_ONLY_TOOLS = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'git.diff', 'git.log', 'tools.discover', 'task.history', 'memory.search', 'memory.recall_chats', 'web.fetch', 'web.search', 'browser.snapshot', 'browser.screenshot', 'process.logs', 'mcp.list']);
+export const HARMLESS_INTERRUPTED_TOOLS = new Set([
+  ...READ_ONLY_TOOLS,
+  'task.todo',
+  'task.focus',
+  'ui.open',
+  'browser.open',
+  'browser.close',
+  'agent.wait',
+  'artifact.render',
+  'memory.save',
+  'memory.delete',
+  'task.schedule',
+  'task.schedule.cancel',
+  'autopilot.configure',
+  'autopilot.stop',
+  'workflow.run',
+  'agent.message',
+]);
+export const PROTECTED_PREPARED_OPS = new Set(['ui.ask', 'agent.spawn', 'verify']);
 export const PLAN_MODE_TOOLS = new Set([...READ_ONLY_TOOLS, 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'ui.open', 'artifact.render', 'ui.ask', 'workflow.run', 'autopilot.stop', 'agent.spawn', 'agent.message', 'agent.wait', 'browser.open', 'browser.close']);
 const challengerTools = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'task.history']);
 const transferIdentity = (...scopes) => sha256(stableJson(scopes.map(s => [s.root, s.relPath, s.grant?.id ?? null])));
-const mutatingFileOps = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy']);
+export const MUTATING_FILE_OPS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move', 'repo.copy']);
+const mutatingFileOps = MUTATING_FILE_OPS;
 const execTools = new Set(['process.run', 'process.start', 'process.logs', 'process.stop']);
 const daemonTools = new Set(['process.start', 'process.logs', 'process.stop']);
 export const conversationWithoutChecks = task => task?.workspaceKind === 'conversation' && !task.fixtureId && !task.sourcePath && !task.checks?.length;
@@ -1951,6 +1971,7 @@ export class Broker {
     }
   }
   async reconcile(operation) {
+    const prevStatus = operation.status;
     if (['repo.write', 'repo.patch'].includes(operation.name) && operation.postHash) {
       const task = this.store.requireTask(operation.taskId);
       try {
@@ -2046,7 +2067,9 @@ export class Broker {
       operation.status = 'failed';
       operation.result = { ok: false, error: { code: 'INTERRUPTED', message: 'Read-only operation interrupted before a recorded result.' }, reconciled: true };
     }
-    this.store.putOperation(operation, 'tool.reconciled', { operationId: operation.id, status: operation.status, result: operation.result });
+    if (operation.status !== prevStatus || !['succeeded', 'failed', 'outcome_unknown'].includes(prevStatus)) {
+      this.store.putOperation(operation, 'tool.reconciled', { operationId: operation.id, status: operation.status, result: operation.result });
+    }
     return operation;
   }
   async reconcileTask(taskId) {
