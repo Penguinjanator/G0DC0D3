@@ -91,6 +91,12 @@ function splitAttachedFileBlocks(rawText) {
   return { prose, files };
 }
 
+function interruptedStepTarget(op) {
+  if (op.name === 'memory.save') return op.args?.title || '';
+  if (op.name === 'memory.delete') return op.args?.id || '';
+  return op.args?.command || op.args?.path || '';
+}
+
 function conversationMessage({ role, text, time, provider, providerObj, key, raw, outcome, thinking, attachments, autoExpandThinking = true }, openDetails) {
   const title = role === 'user' ? 'You' : '<span class="wordmark" role="img" aria-label="GodMode">GODMODƎ</span>';
   const parsedUser = role === 'user' ? splitAttachedFileBlocks(text) : { prose: String(text || ''), files: [] };
@@ -1154,21 +1160,23 @@ function renderTimeline(events, total, task) {
       && !ACTIVE.has(task.status) && !task.draining && !task.pendingApproval && !task.pendingQuestion) {
     const unresolvedOps = (selectedData?.operations || []).filter(op => !['succeeded', 'failed'].includes(op.status));
     const step = unresolvedOps[0] || null;
+    const memoryStep = step?.name === 'memory.save' || step?.name === 'memory.delete';
     const extraCount = Math.max(0, unresolvedOps.length - 1);
     const last = events.findLast(e => e.type === 'tool.completed' && e.data?.result?.ok && !e.data.result.skipped);
     const title = step
-      ? (task.blocker?.code === 'RESTART_RECONCILIATION'
+      ? (memoryStep || task.blocker?.code === 'RESTART_RECONCILIATION'
         ? (extraCount > 0 ? `${unresolvedOps.length} interrupted steps need review` : 'Interrupted step needs review')
         : (extraCount > 0 ? `${unresolvedOps.length} command outcomes uncertain` : 'Command outcome uncertain'))
       : (last ? `Paused after restart · Last step: ${last.data.name}` : 'Paused after restart');
-    const stepTarget = step ? [step.args?.command || step.args?.path || '', step.args?.cwd ? `in ${step.args.cwd}` : ''].filter(Boolean).join(' ') : '';
+    const stepTarget = step ? [interruptedStepTarget(step), step.args?.cwd ? `in ${step.args.cwd}` : ''].filter(Boolean).join(' ') : '';
     const badgeText = step ? (extraCount > 0 ? `${step.name} (+${extraCount} more)` : step.name) : 'Paused';
-    const explanation = step
-      ? (task.blocker?.code === 'RESTART_RECONCILIATION'
+    const explanation = memoryStep
+      ? 'This memory change may have finished. Check saved memories before marking the result.'
+      : step ? (task.blocker?.code === 'RESTART_RECONCILIATION'
         ? 'The app restarted while this step was running. Confirm whether it finished before resuming.'
         : 'This command timed out or spawned a background process and was stopped. Mark whether it succeeded or failed so you can resume.')
       : 'Confirm the last completed step, then resume when ready.';
-    const overseerReady = Boolean(state?.overseer?.enabled || state?.overseer?.ready);
+    const overseerReady = !memoryStep && Boolean(state?.overseer?.enabled || state?.overseer?.ready);
     const busyAttr = pendingStepReviews.has(task.id) ? ' disabled' : '';
     const choices = step
       ? [
@@ -1178,7 +1186,7 @@ function renderTimeline(events, total, task) {
           `<button type="button" class="button ${overseerReady ? 'button-secondary' : 'button-primary'}" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="failed"${busyAttr}>Mark failed</button>`,
           `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="${escapeHTML(step.id)}" data-resolution="succeeded"${busyAttr}>Mark succeeded</button>`,
           extraCount > 0
-            ? `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="" data-reconcile-count="${unresolvedOps.length}" data-resolution="failed"${busyAttr}>Mark all ${unresolvedOps.length} failed</button>`
+            ? `<button type="button" class="button button-secondary" data-reconcile-unknown="${escapeHTML(task.id)}" data-operation="" data-resolution="failed"${busyAttr}>Mark all ${unresolvedOps.length} failed</button>`
             : '',
         ].filter(Boolean).join('')
       : '<button type="button" class="button button-primary" data-action="resume">Resume</button>';

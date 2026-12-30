@@ -194,10 +194,11 @@ test('POST /api/tasks/:id/reconcile bulk resolves multiple uncertain commands in
 
   const task = await app.runtime.createTask({ title: 'Multi Unknown', objective: 'Deploy', workspace: ws, providers: [mockProvider.id] });
   const now = new Date().toISOString();
-  for (const cid of ['cmd1', 'cmd2', 'cmd3']) {
+  // A pending command before the recent-100 window must still be reviewable.
+  for (const cid of ['cmd1', ...Array.from({ length: 100 }, (_, i) => 'done' + i), 'cmd2', 'cmd3']) {
     app.runtime.store.putOperation({
       id: `${task.id}:${cid}`, taskId: task.id, callId: cid, name: 'process.run',
-      args: { command: `echo ${cid}` }, status: 'outcome_unknown', epoch: 1, createdAt: now, updatedAt: now,
+      args: { command: `echo ${cid}` }, status: cid.startsWith('done') ? 'succeeded' : 'outcome_unknown', epoch: 1, createdAt: now, updatedAt: now,
     });
   }
   app.runtime.store.updateTask(task.id, cur => ({
@@ -205,11 +206,25 @@ test('POST /api/tasks/:id/reconcile bulk resolves multiple uncertain commands in
   }));
 
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const res = await fetch(`${base}/api/tasks/${task.id}/reconcile`, {
+  const url = `${base}/api/tasks/${task.id}`;
+  const detail = await (await fetch(url)).json();
+  const ids = detail.operations.filter(op => op.status === 'outcome_unknown').map(op => op.id);
+  assert.deepEqual(ids, ['cmd1', 'cmd2', 'cmd3'].map(cid => task.id + ':' + cid));
+  assert.equal(detail.operations.length, 101);
+  const review = selection => fetch(url + '/reconcile', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
-    body: JSON.stringify({ operationId: '', resolution: 'failed', resume: false }),
+    body: JSON.stringify({ ...selection, resolution: 'failed', resume: false }),
   });
+  for (const selection of [
+    {}, { operationId: '' }, { operationIds: ids.slice(1) }, { operationIds: [ids[0], ids[0], ids[1]] },
+    { operationIds: [...ids.slice(1), 'stale'] }, { operationId: ids[0], operationIds: ids },
+  ]) {
+    const stale = await review(selection);
+    assert.ok(!stale.ok);
+    assert.ok(ids.every(id => app.runtime.store.getOperation(id).status === 'outcome_unknown'));
+  }
+  const res = await review({ operationIds: ids });
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.resolvedCount, 3);
@@ -217,3 +232,37 @@ test('POST /api/tasks/:id/reconcile bulk resolves multiple uncertain commands in
   assert.equal(body.task.blocker, null);
   assert.equal(app.runtime.getOperations(task.id).filter(op => !['succeeded', 'failed'].includes(op.status)).length, 0);
 });
+
+for (const name of ['memory.save', 'memory.delete']) {
+  test(`${name} interrupted after commit stays uncertain on restart and resume`, async t => {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-memory-restart-')));
+    const workspace = path.join(dir, 'ws');
+    await fs.mkdir(workspace);
+    const options = { dataDir: path.join(dir, 'state'), startScheduler: false,
+      providers: new Map([['mock', { id: 'mock', kind: 'http', available: true }]]) };
+    let rt = new Runtime(options);
+    t.after(async () => { await rt.close(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
+    const task = await rt.createTask({ workspace, objective: 'Update a test preference', providers: ['mock'] });
+    rt.store.updateTask(task.id, current => ({ ...current, status: 'running' }));
+    const note = { title: 'Test preference', content: 'Use compact widgets.', kind: 'preference' };
+    const args = name === 'memory.save' ? note : { id: rt.memory.saveMemory(note).memory.id };
+    // Simulate losing just the completion record after the memory transaction.
+    const put = rt.store.putOperation.bind(rt.store);
+    rt.store.putOperation = (op, ...rest) => op.name === name && op.status === 'succeeded' ? undefined : put(op, ...rest);
+    const result = await rt.broker.execute(task.id, { id: 'lost', name, args }, { epoch: task.epoch });
+    assert.equal(name === 'memory.save' ? result.created : result.deleted, true);
+    await rt.close();
+    rt = new Runtime(options);
+    const operationId = task.id + ':lost';
+    assert.equal(rt.store.getOperation(operationId).status, 'prepared');
+    assert.equal(await rt._reconcileIdleOperations(task.id), 0);
+    const unknown = await rt.broker.reconcileTask(task.id);
+    assert.equal(unknown.length, 1);
+    assert.equal(unknown[0].result.error.code, 'OUTCOME_UNKNOWN');
+    assert.equal(await rt._reconcileIdleOperations(task.id), 0);
+    await assert.rejects(rt.reconcileOperationWithOverseer(task.id, { operationId }), { code: 'OWNER_REVIEW_REQUIRED' });
+    assert.equal(rt.store.getOperation(operationId).status, 'outcome_unknown');
+    assert.equal(rt.resolveUnknownOperations(task.id, { operationId, resolution: 'succeeded' }).resolvedCount, 1);
+    assert.equal(rt.store.getOperation(operationId).status, 'succeeded');
+  });
+}

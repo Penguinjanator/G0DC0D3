@@ -57,8 +57,6 @@ export const HARMLESS_INTERRUPTED_TOOLS = new Set([
   'browser.close',
   'agent.wait',
   'artifact.render',
-  'memory.save',
-  'memory.delete',
   'task.schedule',
   'task.schedule.cancel',
   'autopilot.configure',
@@ -66,7 +64,10 @@ export const HARMLESS_INTERRUPTED_TOOLS = new Set([
   'workflow.run',
   'agent.message',
 ]);
-export const PROTECTED_PREPARED_OPS = new Set(['ui.ask', 'agent.spawn', 'verify']);
+// A memory write can commit before tool.completed is recorded. Even legacy
+// 'prepared' entries are ambiguous until the owner checks the saved state.
+export const MEMORY_MUTATIONS = new Set(['memory.save', 'memory.delete']);
+export const PROTECTED_PREPARED_OPS = new Set(['ui.ask', 'agent.spawn', 'verify', ...MEMORY_MUTATIONS]);
 export const PLAN_MODE_TOOLS = new Set([...READ_ONLY_TOOLS, 'task.todo', 'task.focus', 'task.schedule', 'task.schedule.cancel', 'ui.open', 'artifact.render', 'ui.ask', 'workflow.run', 'autopilot.stop', 'agent.spawn', 'agent.message', 'agent.wait', 'browser.open', 'browser.close']);
 const challengerTools = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'task.history']);
 const transferIdentity = (...scopes) => sha256(stableJson(scopes.map(s => [s.root, s.relPath, s.grant?.id ?? null])));
@@ -1826,6 +1827,7 @@ export class Broker {
             sourceTaskId: taskId,
             tags: call.args.tags || []
           });
+          operation.effectObserved = result.ok;
         }
       } else if (call.name === 'memory.delete') {
         this.assertCurrent(taskId, epoch, signal);
@@ -1836,6 +1838,7 @@ export class Broker {
           result = this.memory.deleteMemory(call.args.id, {
             allowedScopes: ['global', `project:${task.sourcePath || task.workspace}`],
           });
+          operation.effectObserved = result.deleted;
         }
       } else if (call.name === 'browser.open') {
         this.assertCurrent(taskId, epoch, signal);
@@ -2060,6 +2063,9 @@ export class Broker {
           } else operation.status = 'outcome_unknown';
         }
       } catch { operation.status = 'outcome_unknown'; }
+    } else if (MEMORY_MUTATIONS.has(operation.name)) {
+      operation.status = 'outcome_unknown';
+      operation.result = { ok: false, error: { code: 'OUTCOME_UNKNOWN', message: 'The memory change may have completed. Check saved memories before continuing.' } };
     } else if ((operation.name === 'process.run' || operation.name === 'mcp.call' || operation.customCommands) && operation.status !== 'prepared') {
       operation.status = 'outcome_unknown';
       operation.result = { ok: false, error: { code: 'OUTCOME_UNKNOWN', message: operation.name === 'mcp.call' ? 'MCP tool call may have executed side effects before interruption. Never replay automatically; inspect and resolve the operation.' : 'Command may have changed files before interruption. Never replay automatically; inspect the workspace and resolve the operation.' } };

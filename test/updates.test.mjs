@@ -619,26 +619,26 @@ test('updates: native macOS launcher reports running version mismatch and owner.
   assert.match(swift, /if process\.terminationStatus != 0, let ownerPid = self\.activeStoreOwnerPid\(in: data, excluding: process\.processIdentifier\)/);
 });
 
-test('the v0.5.0 stable release upgrades v0.4.4 through v0.4.7 on each desktop and is not offered twice', async () => {
+test('the v0.5.5 stable release upgrades v0.4.4 through v0.5.0 on each desktop and is not offered twice', async () => {
   const variants = [
-    ['darwin','arm64','G0DM0D3-0.5.0-macos-arm64.dmg'],
-    ['darwin','x64','G0DM0D3-0.5.0-macos-x64.dmg'],
-    ['win32','x64','G0DM0D3-0.5.0-windows-x64.zip'],
-    ['linux','x64','g0dm0d3-0.5.0-linux-x64.tar.gz'],
-    ['linux','arm64','g0dm0d3-0.5.0-linux-arm64.tar.gz'],
+    ['darwin','arm64','G0DM0D3-0.5.5-macos-arm64.dmg'],
+    ['darwin','x64','G0DM0D3-0.5.5-macos-x64.dmg'],
+    ['win32','x64','G0DM0D3-0.5.5-windows-x64.zip'],
+    ['linux','x64','g0dm0d3-0.5.5-linux-x64.tar.gz'],
+    ['linux','arm64','g0dm0d3-0.5.5-linux-arm64.tar.gz'],
   ];
-  const names = [...variants.map(v => v[2]),'g0dm0d3_0.5.0_amd64.deb','g0dm0d3_0.5.0_arm64.deb','SHA256SUMS.txt'];
-  const assets = names.map(name => ({name,browser_download_url: RELEASES_WEB_URL + '/download/v0.5.0/' + name}));
-  const fetchImpl = async () => Response.json({tag_name:'v0.5.0',html_url:RELEASES_WEB_URL + '/tag/v0.5.0',assets});
+  const names = [...variants.map(v => v[2]),'g0dm0d3_0.5.5_amd64.deb','g0dm0d3_0.5.5_arm64.deb','SHA256SUMS.txt'];
+  const assets = names.map(name => ({name,browser_download_url: RELEASES_WEB_URL + '/download/v0.5.5/' + name}));
+  const fetchImpl = async () => Response.json({tag_name:'v0.5.5',html_url:RELEASES_WEB_URL + '/tag/v0.5.5',assets});
   for (const [platform,arch,expected] of variants) {
-    for (const currentVersion of ['0.4.4', '0.4.5', '0.4.6', '0.4.7']) {
+    for (const currentVersion of ['0.4.4', '0.4.5', '0.4.6', '0.4.7', '0.5.0']) {
       const update = await checkForUpdates({currentVersion,platform,arch,fetchImpl});
       assert.equal(update.updateAvailable,true);
-      assert.equal(update.latestVersion,'0.5.0');
+      assert.equal(update.latestVersion,'0.5.5');
       assert.equal(update.downloadAsset?.name,expected);
       assert.equal(update.checksumAsset?.name,'SHA256SUMS.txt');
     }
-    const current = await checkForUpdates({currentVersion:'0.5.0',platform,arch,fetchImpl});
+    const current = await checkForUpdates({currentVersion:'0.5.5',platform,arch,fetchImpl});
     assert.equal(current.status,'up_to_date');
     assert.equal(current.updateAvailable,false);
   }

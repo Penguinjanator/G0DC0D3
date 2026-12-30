@@ -4,7 +4,7 @@ import { isCatalogModel } from './venice-catalog.mjs';
 import { clearWidgetDataCache } from './widget-engine.mjs';
 import { join, resolve, sep } from 'node:path';
 import { promises as fs } from 'node:fs';
-import { sha256, taskTools, stableJson, clearSnapshotFileCache } from './broker.mjs';
+import { sha256, taskTools, stableJson, clearSnapshotFileCache, MEMORY_MUTATIONS } from './broker.mjs';
 import { DEFAULT_BROWSER_SETTINGS, normalizeBrowserSettings, findChromiumBinary } from './browser-env.mjs';
 import { providerIdentity } from './routing.mjs';
 import { extractDeclineSignature, buildConclaveLeaderboard, eloRankTier, providerDomainStats } from './learning.mjs';
@@ -1814,7 +1814,7 @@ export class RuntimeOverseerOpsMixin {
     }
     return { ...result, approvalId };
   }
-  resolveUnknownOperations(id, { operationId, resolution = 'failed', note = 'Resolved by owner after interruption.', resume = false, source = 'owner', overseerProviderId = null } = {}) {
+  resolveUnknownOperations(id, { operationId, operationIds, resolution = 'failed', note = 'Resolved by owner after interruption.', resume = false, source = 'owner', overseerProviderId = null } = {}) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     this.crew.assertIdle(id);
     if (!['failed', 'succeeded'].includes(resolution)) {
@@ -1825,6 +1825,16 @@ export class RuntimeOverseerOpsMixin {
       throw fault('TASK_ACTIVE', 'Pause and wait for active work to settle before reconciling operations.');
     }
     const pending = this.getOperations(id).filter(op => !['succeeded', 'failed'].includes(op.status));
+    // Resolve exactly the set shown at confirmation. A changed set needs a fresh review.
+    if (operationIds !== undefined) {
+      const reviewed = new Set(Array.isArray(operationIds) ? operationIds : []);
+      if (operationId !== undefined || !reviewed.size || reviewed.size !== operationIds.length ||
+          reviewed.size !== pending.length || pending.some(op => !reviewed.has(op.id))) {
+        throw fault('REVIEW_STALE', 'Interrupted steps changed. Review the latest list.');
+      }
+    } else if (operationId === undefined && pending.length > 1) {
+      throw fault('REVIEW_STALE', 'Select the interrupted steps to review.');
+    }
     const unresolved = operationId === undefined ? pending : pending.filter(op => op.id === operationId);
     if (!unresolved.length || task.pendingApproval || task.pendingQuestion) {
       throw fault('REVIEW_STALE', 'The pending decision changed. Review the latest activity.');
@@ -1877,6 +1887,7 @@ export class RuntimeOverseerOpsMixin {
     if (!targetOp || task.pendingApproval || task.pendingQuestion) {
       throw fault('REVIEW_STALE', 'The pending decision changed. Review the latest activity.');
     }
+    if (MEMORY_MUTATIONS.has(targetOp.name)) throw fault('OWNER_REVIEW_REQUIRED', 'Check saved memories before resolving this step.');
     const overseer = this._resolveOverseer();
     if (!overseer) {
       throw fault('OVERSEER_UNAVAILABLE', 'Enable an Overseer model in Settings → Agent behavior to let Overseer handle interrupted steps.');
@@ -1937,6 +1948,7 @@ export class RuntimeOverseerOpsMixin {
     for (let i = 0; i < maxOps; i++) {
       if (this.closed || !this._current(id, epoch, signal)) break;
       const op = list[i];
+      if (MEMORY_MUTATIONS.has(op.name)) continue;
       // A crash leaves no recorded result, so a finished deploy looks the same as one that never ran.
       // Only the owner can settle that. The broker already settled read-only steps and files it could compare.
       const result = op.executionResult;

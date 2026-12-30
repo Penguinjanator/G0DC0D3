@@ -1373,7 +1373,8 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
               res.off('close', onClose);
             }
           }
-          const result=runtime.resolveUnknownOperations(id,{operationId,resolution:body.resolution||'failed',note:body.note,resume:body.resume===true});
+          if (!operationId && !Array.isArray(body.operationIds)) return send(res,400,{error:'Select the interrupted steps to review.'});
+          const result=runtime.resolveUnknownOperations(id,{operationId,operationIds:body.operationIds,resolution:body.resolution||'failed',note:body.note,resume:body.resume===true});
           let extraSettled = 0;
           if (result.task.status === 'blocked' && result.task.blocker?.code === 'OUTCOME_UNKNOWN') {
             extraSettled = await runtime._reconcileIdleOperations(id);
@@ -1590,7 +1591,11 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             }
             return { path: file.path, sha256: file.sha256, bytes: file.bytes ?? fileBytes, content: null, omitted: true };
           });
-          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getTimelineEvents(id,200,120)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:(runtime.getRecentOperations?runtime.getRecentOperations(id,100):runtime.getOperations(id).slice(-100)).map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(missingBaseline?{missingBaseline:true}:{}),...(snapshotWarning?{snapshotWarning}:{})});
+          // Keep the normal history window small without hiding older decisions.
+          const operations = ['OUTCOME_UNKNOWN', 'RESTART_RECONCILIATION'].includes(task.blocker?.code)
+            ? runtime.getOperations(id).filter((op, index, all) => index >= all.length - 100 || !['succeeded','failed'].includes(op.status))
+            : runtime.getRecentOperations(id, 100);
+          return send(res,200,{task:publicTask(task,runtime),crew:crewSummary,crewBusy:crewBusyNow,sourceApplications:sourceApps,events:displayOutcomes(runtime.getTimelineEvents(id,200,120)).map(value=>displayValue(value)),eventCount:task.eventSeq,displayLimits:{events:200,stringCharacters:32000,messageCharacters:520000,exportUrl:`/api/tasks/${id}/export`},operations:operations.map(value=>displayValue(value)),files:responseFiles,snapshotHash:snapshot.snapshotHash,suggestedChecks:detectProjectChecks(snapshot.files),diff:diffList,workspaceExpired,...(missingBaseline?{missingBaseline:true}:{}),...(snapshotWarning?{snapshotWarning}:{})});
         }
         if(req.method==='DELETE'&&!action) {
           await readBody(req);
