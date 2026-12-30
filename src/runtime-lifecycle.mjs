@@ -752,6 +752,7 @@ export class RuntimeLifecycleMixin {
       if (shouldStart) {
         if (this.sourceChanges.busy(id)) throw fault('SOURCE_BUSY', 'Source changes are still settling.');
         if (this.broker.locks.has(id)) throw fault('RUN_DRAINING', 'Previous work is still settling; retry shortly.');
+        if (this._settleHarmlessReadOnlyOperations(id) > 0) task = this.getTask(id);
         if (this.getOperations(id).some(operation => !['succeeded', 'failed'].includes(operation.status))) {
           throw fault('OUTCOME_UNKNOWN', 'Reconcile unresolved operations before changing the task requirements.');
         }
@@ -826,6 +827,7 @@ export class RuntimeLifecycleMixin {
     if (this.sourceChanges.busy(id)) throw fault('SOURCE_BUSY', 'Source changes are still settling.');
     const isRunning = active.has(task.status);
     if (!isRunning && (this.runs.has(id) || this.broker.locks.has(id))) throw fault('RUN_DRAINING', 'Previous work is still settling; retry shortly.');
+    if (!isRunning) this._settleHarmlessReadOnlyOperations(id);
     if (!isRunning && this.getOperations(id).some(operation => !['succeeded', 'failed'].includes(operation.status))) {
       throw fault('OUTCOME_UNKNOWN', 'Reconcile unresolved operations before sending queued messages.');
     }
@@ -961,6 +963,7 @@ export class RuntimeLifecycleMixin {
       }
     };
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
+    this._settleHarmlessReadOnlyOperations(id);
     const task = this.getTask(id);
     assertIdle(task);
     validateMessage(message, messageId);

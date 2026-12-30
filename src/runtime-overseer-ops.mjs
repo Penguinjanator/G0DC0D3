@@ -1829,7 +1829,6 @@ export class RuntimeOverseerOpsMixin {
     if (!unresolved.length || task.pendingApproval || task.pendingQuestion) {
       throw fault('REVIEW_STALE', 'The pending decision changed. Review the latest activity.');
     }
-    const remaining = pending.length - unresolved.length;
     const resolvedAt = new Date().toISOString();
     for (const op of unresolved) {
       const settled = source === 'overseer' ? settledByOverseer(op, resolution) : null;
@@ -1847,6 +1846,9 @@ export class RuntimeOverseerOpsMixin {
         updatedAt: resolvedAt,
       }, ...(settled ? ['tool.reconciled', { operationId: op.id, status: resolution, result: settled }] : []));
     }
+    // Also auto-settle any remaining interrupted pure read-only ops (e.g. batched repo.search/repo.glob).
+    const autoSettled = this._settleHarmlessReadOnlyOperations(id, { updateTask: false });
+    const remaining = this.getOperations(id).filter(op => !['succeeded', 'failed'].includes(op.status)).length;
     const updated = this.store.updateTask(id, current => {
       if (remaining) return { ...current, status: 'blocked', blocker: { code: 'OUTCOME_UNKNOWN', message: 'Review the remaining interrupted steps.' } };
       const next = { ...current };
@@ -1857,10 +1859,10 @@ export class RuntimeOverseerOpsMixin {
       }
       if (next.status === 'blocked' && !next.blocker) next.status = 'paused';
       return next;
-    }, 'operations.reconciled', { count: unresolved.length, operationId, resolution, source, ...(overseerProviderId ? { overseerProviderId } : {}) });
+    }, 'operations.reconciled', { count: unresolved.length + autoSettled, operationId, resolution, source, ...(overseerProviderId ? { overseerProviderId } : {}) });
     const resumed = Boolean(resume && updated.status === 'queued');
     if (resumed) this.run(id).catch(() => {});
-    return { task: updated, resolvedCount: unresolved.length, resumed };
+    return { task: updated, resolvedCount: unresolved.length + autoSettled, resumed };
   }
   async reconcileOperationWithOverseer(id, { operationId, resume = true, signal } = {}) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');

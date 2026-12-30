@@ -116,7 +116,20 @@ export class Runtime {
     this.closed = false;
     this._privacyController = new AbortController();
     this.sourceChanges = new SourceChanges(this);
-    for (const task of this.store.listTaskSummaries()) if (active.has(task.status)) this.store.updateTask(task.id, current => { current.status = 'paused'; current.epoch += 1; current.blocker = { code: 'RESTART_RECONCILIATION', message: 'Paused after restart. Review the latest activity before resuming.' }; current.todos = reconcileTodosForStatus(current.todos, 'paused'); return current; }, 'task.restarted', { previousStatus: task.status });
+    for (const task of this.store.listTaskSummaries()) {
+      if (active.has(task.status)) {
+        this.store.updateTask(task.id, current => {
+          current.status = 'paused';
+          current.epoch += 1;
+          current.blocker = { code: 'RESTART_RECONCILIATION', message: 'Paused after restart. Review the latest activity before resuming.' };
+          current.todos = reconcileTodosForStatus(current.todos, 'paused');
+          return current;
+        }, 'task.restarted', { previousStatus: task.status });
+        this._settleHarmlessReadOnlyOperations(task.id);
+      } else if ((task.status === 'blocked' || task.status === 'paused') && this.store.hasUnresolvedOperations(task.id)) {
+        this._settleHarmlessReadOnlyOperations(task.id);
+      }
+    }
     fs.rm(join(dataDir, 'subagents'), { recursive: true, force: true }).catch(() => {});
     this.crew = new CrewController(this);
     this.outboundAudit = new OutboundAuditLog({ maxEntries: 100 });
@@ -338,6 +351,41 @@ export class Runtime {
       return [...bySeq.values()].sort((a, b) => (a.seq ?? a.id) - (b.seq ?? b.id));
     }
     return this.store.getTimelineEvents(id, recentLimit, messageLimit);
+  }
+  _settleHarmlessReadOnlyOperations(id, { updateTask = true } = {}) {
+    if (this.closed || this.runs?.has(id) || this.broker?.locks?.has(id)) return 0;
+    const task = this.store.getTask(id);
+    if (!task || active.has(task.status) || task.pendingApproval || task.pendingQuestion) return 0;
+    let settled = 0;
+    const now = new Date().toISOString();
+    for (const op of this.getOperations(id)) {
+      if (!op || ['succeeded', 'failed'].includes(op.status)) continue;
+      // Pure read-only tools (repo.glob, repo.search, repo.read, etc.) never mutate state;
+      // auto-settle them when interrupted so users are never stuck clicking through read calls.
+      if (!READ_ONLY_TOOLS.has(op.name)) continue;
+      const result = {
+        ok: false,
+        error: { code: 'INTERRUPTED', message: 'Read-only operation interrupted before a recorded result.' },
+        reconciled: true,
+      };
+      this.store.putOperation({
+        ...op,
+        status: 'failed',
+        result,
+        updatedAt: now,
+      }, 'tool.reconciled', { operationId: op.id, status: 'failed', result });
+      settled += 1;
+    }
+    if (updateTask && settled > 0) {
+      const remaining = this.getOperations(id).some(op => !['succeeded', 'failed'].includes(op.status));
+      if (!remaining && task.status === 'blocked' && task.blocker?.code === 'OUTCOME_UNKNOWN') {
+        this.store.updateTask(id, current => {
+          const next = { ...current, status: 'paused', blocker: null };
+          return next;
+        }, 'operations.reconciled', { count: settled, resolution: 'failed', source: 'auto_readonly' });
+      }
+    }
+    return settled;
   }
   getOperations(id) { return this.store.getOperations(id); }
   getRecentOperations(id, limit = 100) { return this.store.getRecentOperations(id, limit); }
