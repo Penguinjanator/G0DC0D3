@@ -120,6 +120,35 @@ html[data-theme-animated="true"] .welcome:not(:has(.welcome-dash-grid:not(.hidde
   --blue: #d4d4d8;
   --on-accent: #09090b;
 }
+:root[data-theme-skin="contrast"] {
+  --bg: #000;
+  --panel: #080808;
+  --panel-raised: #151515;
+  --panel-soft: #101010;
+  --surface-solid: #111;
+  --bg-elevated: #101010;
+  --line: #808088;
+  --line-subtle: #56565d;
+  --control-line: #bbb;
+  --text: #fff;
+  --text-secondary: #f5f5f5;
+  --muted: #ddd;
+  --subtle: #ccc;
+  --code: #fff;
+  --signal: #83f5da;
+  --signal-surface: #072720;
+  --signal-line: #74e2c7;
+  --violet: #cfbdff;
+  --violet-dark: #302750;
+  --lime: #a3ffba;
+  --amber: #ffe681;
+  --blue: #91d5ff;
+  --on-accent: #000;
+}
+:root[data-theme-skin="contrast"] :focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
 :root[data-theme-skin="minimal"] .message-user .message-body {
   background: #161619;
   border-color: #27272a;
@@ -978,6 +1007,9 @@ html[data-theme-animated="true"] .welcome:not(:has(.welcome-dash-grid:not(.hidde
 /* Swatch backgrounds (pure CSS, zero inline style=) */
 .theme-swatch-obsidian {
   background: linear-gradient(135deg, #121312 0%, #242130 55%, #b5dcbc 100%);
+}
+.theme-swatch-contrast {
+  background: linear-gradient(135deg, #000 55%, #83f5da 55% 70%, #fff 70%);
 }
 .theme-swatch-minimal {
   background: linear-gradient(135deg, #09090b 0%, #18181b 65%, #71717a 100%);

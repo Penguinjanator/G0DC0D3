@@ -1955,6 +1955,7 @@ body[data-app-mode="godcode"] .composer-options #composer-race {
   font-size: .84rem;
   color: var(--text-secondary);
 }
+.shortcut-row select[data-navigation-keys] { width: 6rem; flex: none; }
 .shortcut-row:last-child {
   border-bottom: 0;
 }

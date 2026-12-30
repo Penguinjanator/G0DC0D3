@@ -111,6 +111,16 @@
       animated: false,
       badge: 'Retro',
       desc: '1993–1995 classic OS battleship gray, 3D pixel bevels, royal navy bars & early-web blue.'
+    },
+    {
+      id: 'contrast',
+      name: 'High Contrast',
+      short: 'Contrast',
+      emoji: '',
+      base: 'dark',
+      animated: false,
+      badge: 'Dark',
+      desc: 'Bright text, clear borders and a mint focus ring on black.'
     }
   ];
 

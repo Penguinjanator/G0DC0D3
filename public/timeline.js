@@ -832,9 +832,15 @@ function renderTimeline(events, total, task) {
       break;
     }
   }
+  // Only a real fold changes what the model sees. Skip bookkeeping checkpoints.
+  const latestFold = conversationEvents.findLast(e => e.type === 'task.compacted' && e.data?.foldedEvents > 0);
   const inActiveTurn = (evIdx) => ACTIVE.has(task.status) && evIdx >= activeTurnStartIdx;
   for (let evIdx = 0; evIdx < conversationEvents.length; evIdx++) {
     const event = conversationEvents[evIdx];
+    if (event === latestFold) {
+      messages.push('<p class="context-note" role="note">Earlier messages summarized for the model. Originals stay in this chat.</p>');
+      continue;
+    }
     const assistantText = event.data?.response?.text || (event.data?.response?.type === 'error' && event.data.replyOutcome ? event.data.response.message || event.data.replyOutcome.label : event.data?.text);
     if (event.type === 'user.message') {
       flush();
@@ -966,7 +972,6 @@ function renderTimeline(events, total, task) {
   const inlineDecision = task.pendingApproval || task.pendingQuestion || (task.status === 'waiting_input' && needsOwnerReview(task));
   if (task.finishWarning && ['waiting_input', 'completed'].includes(task.status)) messages.push(conversationMessage({ role: 'system', text: task.finishWarning, time: task.updatedAt, key: `finish-warning-${task.id}` }, openDetails));
   if (task.blocker?.message && !inlineDecision && !visiblePartial && !ACTIVE.has(task.status) && !TERMINAL.has(task.status)) messages.push(conversationMessage({ role: 'system', text: task.outcome ? `${task.outcome.label}\n\n${task.outcome.detail}` : task.blocker.message, raw: task.outcome ? task.blocker : null, time: task.updatedAt, key: `blocker-${task.id}` }, openDetails));
-  // Keep background context compaction silent in main chat prose (auditable in Activity/Details inspector)
   if (ACTIVE.has(task.status)) {
     const lastUserIdx = events.findLastIndex(e => ['user.message', 'user.messages.applied', 'conversation.rewound'].includes(e.type));
     const lastUserSeq = lastUserIdx >= 0 ? Number(events[lastUserIdx]?.seq || 0) : 0;

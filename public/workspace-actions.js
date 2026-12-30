@@ -2113,7 +2113,8 @@ document.addEventListener('keydown', (event) => {
     if (tab) { event.preventDefault(); tab.click(); }
     return;
   }
-  if (event.key === '/' && !editing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+  const singleKey = !editing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.length === 1;
+  if (singleKey && event.key === qolPrefs.focusKey) {
     event.preventDefault();
     if (narrowLayout.matches) { setInspector(false); setSidebar(false); }
     $('#composer-input').focus(); return;
@@ -2129,21 +2130,21 @@ document.addEventListener('keydown', (event) => {
     }
     return;
   }
-  if (!editing && !event.metaKey && !event.ctrlKey && !event.altKey && currentTab === 'changes' && (event.key === 'j' || event.key === 'k')) {
+  if (singleKey && currentTab === 'changes' && qolPrefs.fileKeys.includes(event.key)) {
     const items = $$('.diff-file-item');
     if (items.length > 1) {
       const currentIdx = items.findIndex(el => el.classList.contains('selected'));
-      const next = event.key === 'j' ? Math.min(currentIdx + 1, items.length - 1) : Math.max(currentIdx - 1, 0);
+      const next = event.key === qolPrefs.fileKeys[0] ? Math.min(currentIdx + 1, items.length - 1) : Math.max(currentIdx - 1, 0);
       if (next !== currentIdx) { items[next].click(); items[next].scrollIntoView({ block: 'nearest' }); }
       event.preventDefault();
     }
     return;
   }
-  if (!editing && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === '[' || event.key === ']')) {
+  if (singleKey && qolPrefs.tabKeys.includes(event.key)) {
     const visibleTabs = $$('.workspace-tab:not(.hidden)');
     const idx = visibleTabs.findIndex(tab => tab.dataset.tab === currentTab);
     if (idx >= 0) {
-      const next = event.key === ']' ? Math.min(idx + 1, visibleTabs.length - 1) : Math.max(idx - 1, 0);
+      const next = event.key === qolPrefs.tabKeys[1] ? Math.min(idx + 1, visibleTabs.length - 1) : Math.max(idx - 1, 0);
       if (next !== idx) visibleTabs[next]?.click();
       event.preventDefault();
     }

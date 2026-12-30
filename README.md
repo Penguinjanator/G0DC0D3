@@ -70,6 +70,8 @@ Hover above the message box in a new chat and choose **✦ Customize** to pick y
 
 ## Quick Start
 
+Already installed? [Get your first result without a terminal](docs/first-chat.md).
+
 [Download a prebuilt release](https://github.com/elder-plinius/G0DC0D3/releases/latest) or build from source with **Node.js 22.13+** and **Git**. No `npm install` needed.
 
 **macOS 12+** *(native Hardened Runtime app + Seatbelt sandbox; requires Xcode CLT)*:
