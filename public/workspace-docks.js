@@ -2570,7 +2570,7 @@ function manageStream(task) {
               }
               const pre = live.querySelector('.terminal-output');
               if (pre) {
-                const nextText = (pre.textContent + delta.text).slice(-32768);
+                const nextText = ((delta.replay ? '' : pre.textContent) + delta.text).slice(-32768);
                 pre.textContent = nextText;
                 pre.scrollTop = pre.scrollHeight;
               }
@@ -2668,6 +2668,7 @@ function disconnectStream() {
   streamThinkingPinned = true;
   streamToolName = '';
   streamToolArgs = null;
+  streamDraftTool = null;
   streamTurnStartedAt = 0;
   streamTextStartedAt = 0;
   streamThinkingStartedAt = 0;
@@ -2917,6 +2918,7 @@ async function refresh() {
       refreshQueued = false;
       setTimeout(refresh, 150);
     }
+    if (typeof wakeRefresh === 'function') wakeRefresh();
   }
 }
 

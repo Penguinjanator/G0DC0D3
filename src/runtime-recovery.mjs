@@ -885,7 +885,7 @@ export class RuntimeRecoveryMixin {
     }
     const shouldSwitch = task.policy.mode === 'switch_model' || (task.policy.mode === 'hybrid' && task.recoveries % 2 === 0);
     if (shouldSwitch) {
-      if (task.providers.length === 1 && task.policy.mode === 'switch_model') return this._status(id, epoch, 'blocked', { code: 'NO_FALLBACK', message: 'No alternate provider configured.' });
+      if (task.providers.length === 1 && task.policy.mode === 'switch_model') return this._status(id, epoch, 'blocked', { code: 'NO_FALLBACK', message: 'No alternate provider configured.', lastIncident: incident });
       if (task.providers.length > 1) {
         const effectiveTimeoutMs = effectiveTurnTimeoutMs(task);
         const lastProgress = typeof this._lastProgressSummary === 'function' ? this._lastProgressSummary(id) : undefined;

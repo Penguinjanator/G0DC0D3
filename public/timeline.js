@@ -394,17 +394,20 @@ function humanizeToolStep(event) {
     case 'repo.write':
     case 'repo.patch': {
       const p = pickPath() || 'file';
+      if (isErr) return { verb: name === 'repo.patch' ? 'Could not edit' : 'Could not save', target: p, badge: 'Not saved', badgeKind: 'err', isErr };
       const verb = name === 'repo.patch' ? (isRun ? 'Editing' : 'Edited') : (isRun ? 'Writing' : 'Wrote');
       const size = formatCompactBytes(res.bytes || (typeof args.content === 'string' ? args.content.length : 0));
       return { verb, target: p, badge: size || durBadge, badgeKind: isErr ? 'err' : 'ok', isErr };
     }
     case 'repo.delete': {
-      return { verb: isRun ? 'Removing' : 'Removed', target: pickPath() || 'file', badge: '', badgeKind: isErr ? 'err' : 'muted', isErr };
+      return { verb: isRun ? 'Removing' : isErr ? 'Could not remove' : 'Removed', target: pickPath() || 'file', badge: '', badgeKind: isErr ? 'err' : 'muted', isErr };
     }
     case 'process.run': {
       const cmd = String(args.command || res.command || 'command').trim();
       const shortCmd = cmd.length > 52 ? `${cmd.slice(0, 49)}…` : cmd;
       const exitCode = res.exitCode ?? res.code;
+      if (res.cancelled) return { verb: 'Stopped', target: shortCmd, badge: durBadge, badgeKind: 'muted', isSkipped: true, isErr: false };
+      if (res.timedOut) return { verb: 'Timed out', target: shortCmd, badge: durBadge, badgeKind: 'err', isErr: true };
       const badge = exitCode !== undefined && exitCode !== null
         ? (exitCode === 0 ? (durBadge || 'exit 0') : `exit ${exitCode}`)
         : durBadge;
@@ -473,7 +476,7 @@ function conversationWork(events, openDetails) {
   const toolDone = events.filter(e => e.type === 'tool.completed' && !e.data?.result?.skipped);
   const checks = events.filter(e => e.type === 'evaluation.completed').length;
   const recoveryCount = stepEvents.filter(e => ['recovery.started', 'model.switched', 'routing.reframe_retry', 'owner.refusal_reported'].includes(e.type)).length;
-  const writes = toolDone.filter(e => ['repo.write', 'repo.patch', 'git.commit'].includes(e.data?.name));
+  const writes = toolDone.filter(e => ['repo.write', 'repo.patch', 'git.commit'].includes(e.data?.name) && e.data?.result?.ok !== false);
   const writePaths = [...new Set(writes.map(e => e.data?.result?.path || e.data?.args?.path).filter(Boolean))];
   const reads = toolDone.filter(e => ['repo.read', 'repo.search', 'repo.list', 'repo.glob'].includes(e.data?.name));
   const fetches = toolDone.filter(e => ['web.fetch', 'web.search'].includes(e.data?.name));
@@ -487,6 +490,8 @@ function conversationWork(events, openDetails) {
   if (fetches.length) parts.push(`${fetches.length} ${fetches.length === 1 ? 'source' : 'sources'} fetched`);
   if (commands.length) parts.push(`${commands.length} ${commands.length === 1 ? 'command' : 'commands'}`);
   if (browserOps.length) parts.push(`${browserOps.length} browser ${browserOps.length === 1 ? 'step' : 'steps'}`);
+  const unsaved = toolDone.filter(e => ['repo.write', 'repo.patch'].includes(e.data?.name) && e.data?.result?.ok === false).length;
+  if (unsaved) parts.unshift(`${unsaved} ${unsaved === 1 ? 'change' : 'changes'} not saved`);
   if (!parts.length && toolDone.length) parts.push(`${toolDone.length} ${toolDone.length === 1 ? 'step' : 'steps'}`);
   if (checks) parts.push(`${checks} ${checks === 1 ? 'check' : 'checks'}`);
   if (recoveryCount) parts.push(`↻ ${recoveryCount} ${recoveryCount === 1 ? 'recovery' : 'recoveries'}`);

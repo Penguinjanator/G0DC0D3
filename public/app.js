@@ -66,6 +66,7 @@ function syncStreamConversation(version) {
   streamThinkingPinned = true;
   streamToolName = '';
   streamToolArgs = null;
+  streamDraftTool = null;
   streamTextStartedAt = 0;
   streamTurnStartedAt = Date.now();
   for (const selector of ['#live-rail-reasoning', '#stream-slot']) {
@@ -92,6 +93,7 @@ let fixtureSignature = '';
 let benchmarkSignature = '';
 let toastTimer;
 let refreshTimer;
+let composerFocusHeld = false;
 let welcomeRequested = false;
 let composerScope = null;
 let createProjectObjective = '';
@@ -1139,7 +1141,13 @@ function renderComposer() {
   const cancelled = task?.status === 'cancelled';
   const busy = messageBusyTasks.has(key);
   const online = $('#connection')?.classList.contains('online');
+  // A disabled box loses the keyboard. Give it back once the new chat has loaded, unless the person moved on.
+  if (loading && !input.disabled && document.activeElement === input) composerFocusHeld = true;
   input.disabled = loading || cancelled;
+  if (composerFocusHeld && !loading) {
+    composerFocusHeld = false;
+    if (!cancelled && (!document.activeElement || document.activeElement === document.body)) input.focus({ preventScroll: true });
+  }
   input.maxLength = 250000;
   const remaining = input.maxLength - input.value.length;
   const showCountNow = remaining <= input.maxLength * .2;
@@ -1875,6 +1883,8 @@ async function resolveApprovalAction(task, decision) {
   const isCommandGrant = task.pendingApproval.kind === 'command_grant';
   const isHelper = task.pendingApproval.kind === 'helper_access';
   const requestedAccess = task.pendingApproval.requestedAccess;
+  const pressed = $('#approval-banner')?.contains(document.activeElement) ? document.activeElement : null;
+  let approved = false;
   approvalBusy = true;
   renderApprovalBanner(task, false);
   try {
@@ -1911,6 +1921,7 @@ async function resolveApprovalAction(task, decision) {
             deny: 'Tool call denied — resuming with feedback.',
           };
     toast(isHelper ? (decision === 'deny' ? 'This chat stays on its own models.' : 'Allowed for this chat.') : decision === 'allow_connection' ? 'Project access granted. Revoke it in Privacy.' : labels[decision] || 'Approval recorded.');
+    approved = true;
     await refresh();
     return true;
   } catch (error) {
@@ -1921,6 +1932,8 @@ async function resolveApprovalAction(task, decision) {
   } finally {
     approvalBusy = false;
     renderApprovalBanner(selectedData?.task || null, false);
+    // The pressed button is gone. Move to the message box, never to the next question, so that a second Enter cannot answer it.
+    if (pressed && (!document.activeElement || document.activeElement === document.body)) (approved ? $('#composer-input') : pressed)?.focus({ preventScroll: true });
   }
 }
 

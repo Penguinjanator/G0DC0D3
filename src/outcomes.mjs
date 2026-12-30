@@ -1,5 +1,5 @@
 // Outcome descriptions are evidence for the UI, never instructions to reroute.
-import { detectRefusal, isSafetyBlockError } from './routing.mjs';
+import { detectRefusal, diagnoseIncident, isSafetyBlockError } from './routing.mjs';
 
 export function classifyProviderFailure(message, codes = []) {
   const text = String(message || ''), code = codes.filter(value => typeof value === 'string').join(' ').toUpperCase();
@@ -40,6 +40,23 @@ export function displayReplyOutcome(response) {
 // Match only the incident belonging to this dispatched response.
 const declineIncident = incident => incident && (incident.kind === 'refusal' || incident.diagnosis === 'refusal' ||
   ['REFUSAL','CONTENT_RESTRICTION','PROVIDER_POLICY'].includes(String(incident.code).toUpperCase()));
+
+// With one model there is nothing to switch to. Name what went wrong with it, not the missing second model.
+function stoppedCause(incident) {
+  const code = String(incident?.code || '').toUpperCase(), status = Number(incident?.httpStatus || /^HTTP_(\d{3})$/.exec(code)?.[1]);
+  const said = String(incident?.message || '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').slice(0, 200);
+  const because = said ? ` (${said})` : '';
+  if (status === 429 || /RATE_LIMIT|QUOTA_EXHAUSTED/.test(code))
+    return ['Rate limit reached', `The model service is refusing requests for now${because}. Wait a little, or check your plan's limits, then resume.`];
+  const { category } = diagnoseIncident(incident || {});
+  if (category === 'protocol' || /PROVIDER_INCOMPLETE/.test(code))
+    return ['Unusable answer', `The model sent an empty or broken answer${because}. Resume to try again, or choose another model.`];
+  if (status >= 500 || /OVERLOADED_ERROR|API_ERROR|VENICE_SERVICE_OUTAGE/.test(code))
+    return ['Model service problem', `The model service reported a fault on its side${because}. Try again in a few minutes.`];
+  if (category === 'transport')
+    return ['No answer from the model', `The model could not be reached${because}. Check that it is running and connected, then resume.`];
+  return ['Stopped', `The run could not continue${because}. Resume to try again, or choose another model.`];
+}
 
 export function displayOutcomes(events) {
   let response;
@@ -92,9 +109,10 @@ export function taskOutcome(task) {
   }
   const legacyPolicy = code === 'PROVIDER_CONFIGURATION' && classifyProviderFailure(blocker.message).code === 'CONTENT_RESTRICTION';
   if (['NO_FALLBACK','NO_ELIGIBLE_FALLBACK'].includes(code) && task.providers?.length === 1) {
-    const declined = declineIncident(blocker.lastIncident || blocker);
-    return {kind: declined ? 'declined' : 'unavailable', label: declined ? 'Request declined' : 'No fallback selected',
-      detail: (declined ? 'The model declined. ' : '') + 'Only one model was selected for this chat. The run stopped without switching.'};
+    if (declineIncident(blocker.lastIncident || blocker)) return { kind: 'declined', label: 'Request declined',
+      detail: 'The model declined. Only one model was selected for this chat. The run stopped without switching.' };
+    const [label, detail] = stoppedCause(blocker.lastIncident);
+    return { kind: 'unavailable', label, detail: `${detail} This chat has no second model to switch to. Your work so far is saved.` };
   }
   if (declineIncident(blocker.lastIncident || blocker) || legacyPolicy)
     return { kind: 'declined', label: 'Request declined', detail: task.status === 'waiting_input' ? 'The model declined. Waiting for your input.' : 'The model declined. ' + (blocker.lastIncident ? blocker.message : 'This run has stopped.') };

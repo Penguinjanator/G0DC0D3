@@ -187,6 +187,8 @@ export class Runtime {
         if (live.thinking) callback({ type: 'thinking', text: live.thinking });
         if (live.text) callback({ type: 'text', text: live.text });
         if (live.toolName) callback({ type: 'tool.start', name: live.toolName, ...(live.toolArgs ? { args: live.toolArgs } : {}) });
+        // Lines printed before this window connected. `replay` means the whole text so far, not one more piece.
+        if (live.output) callback({ type: 'command.chunk', ...live.output, replay: true });
       } catch {}
     }
     return () => { const subs = this._streamSubs.get(taskId); if (subs) { subs.delete(callback); if (!subs.size) this._streamSubs.delete(taskId); } };
@@ -212,10 +214,15 @@ export class Runtime {
         cur.thinking = '';
         cur.toolName = event.name || '';
         cur.toolArgs = event.args || null;
+        cur.output = null;
         this._liveTurn.set(taskId, cur);
+      } else if (event.type === 'command.chunk' && typeof event.text === 'string') {
+        const cur = this._liveTurn.get(taskId);
+        if (cur) cur.output = { callId: event.callId, command: event.command, stream: event.stream,
+          text: ((cur.output?.callId === event.callId ? cur.output.text : '') + event.text).slice(-32768) };
       } else if (event.type === 'tool.completed') {
         const cur = this._liveTurn.get(taskId);
-        if (cur) { cur.toolName = ''; cur.toolArgs = null; }
+        if (cur) { cur.toolName = ''; cur.toolArgs = null; cur.output = null; }
       }
     }
     const subs = this._streamSubs.get(taskId);

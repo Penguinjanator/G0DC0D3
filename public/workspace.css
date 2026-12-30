@@ -664,7 +664,7 @@ body.inspector-open .inspector { display: flex; flex-direction: column; }
 .diff-prefix { display: inline-block; width: 1.5em; min-width: 1.5em; flex: 0 0 1.5em; text-align: center; user-select: none; }
 .diff-line.diff-add .diff-prefix { color: var(--lime); }
 .diff-line.diff-remove .diff-prefix { color: var(--red); }
-.diff-text { padding-right: 18px; }
+.diff-text { padding-right: 18px; white-space: pre-wrap; }
 .diff-empty { padding: 24px; color: var(--muted); font-size: .875rem; }
 .patch-export[open] > summary { margin-bottom: 12px; }
 /* File explorer */

@@ -30,7 +30,14 @@ export function rootsOverlap(a, b) {
   return isPathWithin(a, b) || isPathWithin(b, a);
 }
 
-export function isProtectedDirectoryPath(canonicalPath) {
+/**
+ * Marks a folder the app made for a chat inside its own data folder. A symbol cannot arrive from a request, a model
+ * or the saved task, so only code in this app can set it.
+ */
+export const APP_STORAGE = Symbol('app storage');
+
+/** With appStorage, a folder below `.g0dc0d3` is allowed. The data folder itself and every other protected name are not. */
+export function isProtectedDirectoryPath(canonicalPath, { appStorage = false } = {}) {
   const normalized = stripTrailingSep(canonicalPath);
   if (pathsEqual(normalized, path.parse(normalized).root)) return true;
   if (FORBIDDEN_EXACT_DIRS.has(normalized)) return true;
@@ -41,8 +48,8 @@ export function isProtectedDirectoryPath(canonicalPath) {
     }
   }
   const parts = normalized.split(path.sep).filter(Boolean).map(p => p.toLowerCase());
-  if (parts.some(seg => PROTECTED_DIR_SEGMENTS.has(seg))) return true;
-  return false;
+  return parts.some((seg, i) => PROTECTED_DIR_SEGMENTS.has(seg)
+    && !(appStorage && seg === '.g0dc0d3' && i < parts.length - 1));
 }
 
 /**
@@ -140,7 +147,7 @@ export async function validateCandidateDirectory(rawPath) {
  * Revalidate that a granted directory still exists at its canonical path, is not a symlink,
  * and matches the originally recorded inode identity (dev + ino). Fails closed on mismatch.
  */
-export async function verifyDirectoryIdentity(expectedPath, expectedIdentity, { code = 'WORKSPACE_IDENTITY_CHANGED', label = 'Workspace directory' } = {}) {
+export async function verifyDirectoryIdentity(expectedPath, expectedIdentity, { code = 'WORKSPACE_IDENTITY_CHANGED', label = 'Workspace directory', appStorage = false } = {}) {
   if (typeof expectedPath !== 'string' || !expectedPath || !path.isAbsolute(expectedPath)) {
     throw boundaryError(code, `${label} path is invalid; select the folder again.`);
   }
@@ -163,7 +170,7 @@ export async function verifyDirectoryIdentity(expectedPath, expectedIdentity, { 
   if (!pathsEqual(real, path.resolve(expectedPath))) {
     throw boundaryError(code, `${label} (${expectedPath}) was redirected through a symlink. Select it again.`);
   }
-  if (isProtectedDirectoryPath(real)) {
+  if (isProtectedDirectoryPath(real, { appStorage })) {
     throw boundaryError('PROTECTED_DIRECTORY', `${label} (${expectedPath}) resolves to a protected directory.`);
   }
   if (expectedIdentity && typeof expectedIdentity === 'object') {
@@ -583,6 +590,18 @@ export function commandPaths(command) {
   return [...found].map(([path, writing]) => ({ path, writing, optional: true }));
 }
 
+const APP_WORK_FOLDERS = ['workspaces', 'crews', 'subagents', 'dream-workspaces'];
+
+/** True for a private copy the app keeps in its own data folder. Never for a live project or a granted folder. */
+async function isAppCopy(task, dataDir) {
+  if ((task?.workspaceMode || 'copy') !== 'copy' || !dataDir) return false;
+  const [root, storage] = await Promise.all([fs.realpath(task.workspace), fs.realpath(dataDir)]).catch(() => []);
+  return Boolean(root && storage) && APP_WORK_FOLDERS.some(name => {
+    const folder = path.join(storage, name);
+    return isPathWithin(root, folder) && !pathsEqual(root, folder);
+  });
+}
+
 /**
  * Resolve and revalidate the target root for a file tool call on a task.
  * Enforces primary workspace mode (copy / live_ro / live_rw), primary identity on live workspaces,
@@ -598,6 +617,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
     }
     return {
       root: artRoot,
+      [APP_STORAGE]: true,
       relPath: artRef.relPath,
       isArtifacts: true,
       isExtra: false,
@@ -681,6 +701,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
       const relPath = path.relative(wsRoot, expanded).split(path.sep).join('/');
       return {
         root: task.workspace,
+        [APP_STORAGE]: await isAppCopy(task, dataDir),
         relPath,
         isExtra: false,
         grant: null,
@@ -711,6 +732,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
   }
   return {
     root: task.workspace,
+    [APP_STORAGE]: await isAppCopy(task, dataDir),
     relPath: rawPath,
     isExtra: false,
     grant: null,
@@ -728,6 +750,7 @@ export async function revalidateTaskSandboxRoots(task) {
     await verifyDirectoryIdentity(task.workspace, task.workspaceIdentity, {
       code: 'WORKSPACE_IDENTITY_CHANGED',
       label: 'Live workspace directory',
+      appStorage: task[APP_STORAGE] === true,
     });
   }
   const extraReadOnlyDirs = [];

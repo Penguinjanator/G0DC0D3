@@ -4,6 +4,15 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 
 ## 0.5.5 (unreleased)
 
+- Fix saving when Godmode is started with `npm start`. Every file the agent wrote with its own file tools failed, because the private copies sit in a folder whose name the app itself blocks. Only those copies are allowed now. The data folder and all other protected folders stay closed.
+- Say so when a file could not be saved. The step reads **Could not save**, the model is told once, and you see a warning if its reply still leaves it out.
+- Show what a running command already printed as soon as you open the Terminal tab. The first lines were missing until the command ended.
+- Show new activity within about a second. After a quiet spell the window could run up to 10 seconds behind.
+- Name the real problem when a single model stops answering, such as a rate limit or an empty answer, instead of "No fallback selected".
+- Keep indentation in the review of changes.
+- Mark a command you stopped as **Stopped** instead of giving it a green check mark.
+- Keep the keyboard in the message box after the first message of a chat and after you allow a step.
+- Stop showing the previous chat's activity in a new chat.
 - Zoom a PDF or image in the preview panel without resizing chat. Each open preview tab remembers its own zoom.
 - Check interrupted memory changes before resuming. An incomplete activity record can no longer make a saved change look like it never happened.
 - Review all interrupted steps, even in a long chat. If the list changes while you review it, Godmode asks you to check it again.
