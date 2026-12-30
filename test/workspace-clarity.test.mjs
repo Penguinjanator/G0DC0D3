@@ -32,6 +32,10 @@ test('chat context, task labels and optional navigation preferences survive a re
   await pool.open(sid, { url: app.accessUrl, viewport: { width: 1150, height: 800 } });
   await wait("Boolean(window.G0DApp && !refreshing && document.querySelector('.task-item-status'))");
   assert.equal(await ev("$('.task-item-status').textContent"), 'Paused');
+  assert.equal(await ev("document.querySelectorAll('.task-item-row [data-task-menu-trigger]').length"), 1);
+  await ev("($('.task-item-row [data-task-menu-trigger]').click(), true)");
+  await wait("Boolean($('.task-row-menu [data-rename-task]')?.checkVisibility())");
+  await ev("($('.task-item-row [data-task-menu-trigger]').click(), true)");
   await wait("document.querySelectorAll('.context-note').length === 1");
   assert.match(await ev("$('.context-note').innerText"), /summarized for the model/);
   await ev("(openSettings('general'), true)");
