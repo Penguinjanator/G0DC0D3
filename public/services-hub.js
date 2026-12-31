@@ -2457,7 +2457,41 @@ function togglePinTask(id) {
 
 let sidebarFilter = 'all';
 
+// Replacing a pressed button between pointerdown and click loses the click.
+// Let the browser finish the gesture, including drag or cancellation, first.
+let pressedTaskPointer = null;
+let pendingTaskRender = false;
+$('#task-list')?.addEventListener('pointerdown', event => {
+  if (event.isPrimary && event.button === 0 && event.target.closest('[data-task-row]')) pressedTaskPointer = event.pointerId;
+}, true);
+function finishTaskPress(event) {
+  if (pressedTaskPointer === null || (event.pointerId != null && event.pointerId !== pressedTaskPointer)) return;
+  pressedTaskPointer = null;
+  if (pendingTaskRender) {
+    pendingTaskRender = false;
+    setTimeout(() => renderTasks(), 0);
+  }
+}
+for (const type of ['pointerup', 'pointercancel', 'dragend', 'blur']) window.addEventListener(type, finishTaskPress);
+
+function syncTaskSelection() {
+  const previous = $('#task-list .task-item.selected');
+  const next = selectedId ? $('#task-list [data-select-task="' + CSS.escape(selectedId) + '"]') : null;
+  if (previous === next) return;
+  for (const button of [previous, next]) {
+    if (!button) continue;
+    button.classList.toggle('selected', button === next);
+    button.closest('.task-item-row').classList.toggle('selected', button === next);
+    button.setAttribute('aria-current', String(button === next));
+  }
+}
+
 function renderTasks(force = false) {
+  if (pressedTaskPointer !== null) {
+    pendingTaskRender = true;
+    if (force) listSignature = '';
+    return;
+  }
   if ($('#task-list .inline-rename-input')) return;
   if (!force && $('#task-list .task-row-menu:not(.hidden)')) return;
   const query = $('#task-search').value.trim().toLowerCase();
@@ -2475,8 +2509,8 @@ function renderTasks(force = false) {
       btn.setAttribute('aria-selected', String(on));
     });
   }
-  const signature = JSON.stringify([state.tasks.map(task => [task.id, task.title, task.status, task.updatedAt, task.outcome?.label, Boolean(task.pendingApproval), projectLabel(task), pinnedTaskIds.has(task.id), Boolean(task.autopilot?.active), task.autopilot?.active ? (window.G0DAutopilot?.formatRemaining?.(task.autopilot.expiresAt) || '') : '']), selectedId, query, sidebarFilter, showFilterBar]);
-  if (!force && signature === listSignature) return;
+  const signature = JSON.stringify([state.tasks.map(task => [task.id, task.title, task.status, task.updatedAt, task.outcome?.label, Boolean(task.pendingApproval), projectLabel(task), pinnedTaskIds.has(task.id), Boolean(task.autopilot?.active), task.autopilot?.active ? (window.G0DAutopilot?.formatRemaining?.(task.autopilot.expiresAt) || '') : '']), query, sidebarFilter, showFilterBar]);
+  if (!force && signature === listSignature) return syncTaskSelection();
   listSignature = signature;
   const filteredByType = state.tasks.filter(task => {
     if (sidebarFilter === 'chats') return !isCodingWorkspaceTask(task);

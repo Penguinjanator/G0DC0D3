@@ -531,7 +531,7 @@ body[data-engine-phase="tool"] .jump-latest:not(.hidden)::before {
   margin-left: .04em;
 }
 /* Clickable file line jump target highlight */
-.code-line.is-target-line {
+.code-line.is-target-line, .source-block.is-target-line {
   background: color-mix(in srgb, var(--violet) 26%, transparent);
   border-left: 3px solid var(--violet);
   border-radius: 3px;
@@ -1999,6 +1999,23 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
 .file-code .line-content {
   min-width: 0;
   flex: 1;
+}
+.file-code:has(.source-block) { max-height: 65vh; }
+.file-code .source-block {
+  position: relative;
+  display: block;
+  padding: 0 1em 0 6em;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--source-lines) * 1.75em);
+}
+.file-code .source-block::before {
+  content: attr(data-file-line);
+  position: absolute;
+  left: 0;
+  width: 5em;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
 }
 .diff-inline-comment-form {
   flex-wrap: wrap;

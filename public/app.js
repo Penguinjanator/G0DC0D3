@@ -530,7 +530,6 @@ const crewRequests = new Set();
 const projectLabels = new Map();
 const fileSelections = new Map();
 const fileQueries = new Map();
-const filePages = new Map();
 let fileSignature = '';
 let filePanelTaskId = null;
 const changeSelections = new Map();

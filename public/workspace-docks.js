@@ -1044,14 +1044,77 @@ function ensureOmittedFileLoaded(file) {
       }
       renderFilePreview();
     })
-    .catch(() => {
+    .catch(error => {
       if (selectedId !== taskId) return;
       const live = selectedData?.files?.find(f => f.path === file.path);
-      if (live) live.loadFailed = true;
+      if (live) live.loadFailed = error.code === 'READ_LIMIT' ? 'Over the 16 MiB preview limit.' : 'Could not load the file.';
       renderFilePreview();
     })
     .finally(() => loadingOmittedFiles.delete(key));
 }
+// Keep the original source for copying. The rendered code can contain line
+// numbers, a formatted document, or blocks whose layout is deferred offscreen.
+function bindFileCopy(button, source) {
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(source);
+      toast('File copied.');
+    } catch {
+      toast('Clipboard unavailable. Open Source and select the text to copy.');
+    }
+  };
+}
+
+function renderFileSource(pane, name, text, targetLine) {
+  const pre = document.createElement('pre');
+  pane.replaceChildren(pre);
+  const lines = text.length <= 65536 ? text.split('\n', 1501) : null;
+  if (lines && lines.length <= 1500) {
+    const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+    const highlighted = splitHighlightedLines(highlightCode(text, ext));
+    pre.innerHTML = lines.map((_, i) => {
+      const n = i + 1;
+      return '<span class="code-line' + (n === targetLine ? ' is-target-line' : '') + '" data-file-line="' + n +
+        '"><span class="line-number" aria-hidden="true">' + n + '</span><span class="line-content">' +
+        (highlighted[i] || ' ') + '</span></span>';
+    }).join('');
+    return lines.length;
+  }
+
+  // One text node per block instead of several DOM nodes per line. Keep
+  // native selection and find, and give a requested line its own anchor.
+  const fragment = document.createDocumentFragment();
+  // Bound layout work even for minified bundles with a single huge line.
+  let start = 0, offset = 0, line = 1, first = 1;
+  while (true) {
+    const end = text.indexOf('\n', start);
+    const last = end === -1;
+    const next = last ? text.length : end;
+    if (last || line - first === 127 || line === targetLine || line + 1 === targetLine || next - offset >= 16384) {
+      let pos = offset;
+      do {
+        let stop = Math.min(pos + 16384, next);
+        if (stop < next && /[\uD800-\uDBFF]/.test(text[stop - 1])) stop--;
+        const block = document.createElement('span');
+        block.className = 'source-block' + (first === targetLine ? ' is-target-line' : '');
+        if (pos === offset) block.dataset.fileLine = String(first);
+        const estimated = Math.max(pos === offset ? line - first + 1 : 1, Math.ceil((stop - pos) / 90));
+        block.style.setProperty('--source-lines', String(estimated));
+        block.textContent = text.slice(pos, stop) || ' ';
+        fragment.append(block);
+        pos = stop;
+      } while (pos < next);
+      offset = next + 1;
+      first = line + 1;
+    }
+    if (last) break;
+    start = next + 1;
+    line++;
+  }
+  pre.append(fragment);
+  return line;
+}
+
 function renderFilePreview() {
   if (!$('#file-preview')) return;
   const selPath = fileSelections.get(selectedId);
@@ -1063,72 +1126,75 @@ function renderFilePreview() {
   }
   if (!file) return;
   const targetLine = (fileJumpTarget && fileJumpTarget.path === file.path) ? fileJumpTarget.line : null;
-  const highlightSlice = (sliceLines, ext) => {
-    if (typeof highlightCode !== 'function') return sliceLines.map(l => escapeHTML(l));
-    const html = highlightCode(sliceLines.join('\n'), ext);
-    return typeof splitHighlightedLines === 'function' ? splitHighlightedLines(html) : html.split('\n');
-  };
   const renderUnavailableBody = (f) => {
     if (f.omitted) {
       if (f.loadFailed) {
-        return `<div class="panel-empty"><div><h3>File preview unavailable</h3><p>${Number.isFinite(f.bytes) ? `${f.bytes.toLocaleString()} bytes` : 'Large file'} · could not load preview on demand.</p></div></div>`;
+        return `<div class="panel-empty"><div><h3>File preview unavailable</h3><p>${Number.isFinite(f.bytes) ? `${f.bytes.toLocaleString()} bytes` : 'Large file'} · ${escapeHTML(f.loadFailed)}</p></div></div>`;
       }
       ensureOmittedFileLoaded(f);
       return `<div class="panel-empty"><div><h3>Loading file…</h3><p>${Number.isFinite(f.bytes) ? `${f.bytes.toLocaleString()} bytes` : 'Text file'} · fetching preview on demand.</p></div></div>`;
     }
     return `<div class="panel-empty"><div><h3>Binary file</h3><p>${Number.isFinite(f.bytes) ? `${f.bytes.toLocaleString()} bytes` : 'Binary content'} · text preview unavailable.</p></div></div>`;
   };
-  const renderPane = (f, paneId) => {
+  const splitFile = splitPaneFile && selectedData.files.find(f => f.path === splitPaneFile && f.path !== file.path);
+  const preview = $('#file-preview');
+  const renderPane = (container, f, right = false) => {
+    const name = escapeHTML(f.path);
+    const close = right ? '<button type="button" class="button button-quiet" data-close-split>Close</button>' : '';
+    const header = `<header class="file-preview-header"><code title="${name}">${name}</code>`;
     if (f.content === null) {
-      return `<div class="editor-pane" id="${paneId}"><header class="file-preview-header"><code title="${escapeHTML(f.path)}">${escapeHTML(f.path)}</code>${paneId === 'pane-right' ? `<button type="button" class="button button-quiet" data-close-split>Close</button>` : ''}</header>${renderUnavailableBody(f)}</div>`;
-    }
-    const text = typeof f.content === 'string' ? f.content : pretty(f.content);
-    const lines = text.split('\n'), key = `${selectedId}:${f.path}:${paneId}`, pageSize = 300;
-    const page = Math.max(0, Math.min(filePages.get(key) || 0, Math.ceil(lines.length / pageSize) - 1));
-    filePages.set(key, page);
-    const start = page * pageSize;
-    const ext = f.path.includes('.') ? f.path.split('.').pop().toLowerCase() : '';
-    const sliceLines = lines.slice(start, start + pageSize);
-    const hlLines = highlightSlice(sliceLines, ext);
-    return `<div class="editor-pane" id="${paneId}"><header class="file-preview-header"><code title="${escapeHTML(f.path)}">${escapeHTML(f.path)}</code><button type="button" class="button button-quiet" data-mention-file="${escapeHTML(f.path)}" title="Mention @${escapeHTML(f.path)} in chat">@ Mention</button><button type="button" class="button button-quiet" data-copy-file>Copy</button>${paneId === 'pane-right' ? `<button type="button" class="button button-quiet" data-close-split>Close</button>` : `<button type="button" class="button button-quiet" data-split-view title="Open in split view">Split</button>`}</header><div class="file-code" tabindex="0" role="region" aria-label="File contents"><pre>${sliceLines.map((line, i) => { const ln = start + i + 1; return `<span class="code-line${targetLine === ln ? ' is-target-line' : ''}" data-file-line="${ln}"><span class="line-number" aria-hidden="true">${ln}</span><span class="line-content">${hlLines[i] || ' '}</span></span>`; }).join('')}</pre></div><footer class="file-preview-footer"><span>${lines.length > pageSize ? `Lines ${start + 1}–${Math.min(start + pageSize, lines.length)} of ${lines.length}` : `${lines.length} lines`} · Read only</span>${lines.length > pageSize ? `<div><button type="button" class="button button-quiet" data-file-page="-1" data-pane="${paneId}" ${page === 0 ? 'disabled' : ''}>Prev</button><button type="button" class="button button-quiet" data-file-page="1" data-pane="${paneId}" ${start + pageSize >= lines.length ? 'disabled' : ''}>Next</button></div>` : ''}</footer></div>`;
-  };
-  const splitFile = splitPaneFile && selectedData?.files?.find(f => f.path === splitPaneFile);
-  if (splitFile && splitFile.path !== file.path) {
-    $('#file-preview').innerHTML = `<div class="split-pane-editor">${renderPane(file, 'pane-left')}${renderPane(splitFile, 'pane-right')}</div>`;
-  } else {
-    splitPaneFile = null;
-    if (file.content === null) {
-      $('#file-preview').innerHTML = `<header class="file-preview-header"><code title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code></header>${renderUnavailableBody(file)}`;
+      container.innerHTML = header + close + '</header>' + renderUnavailableBody(f);
       return;
     }
-    const text = typeof file.content === 'string' ? file.content : pretty(file.content);
-    const lines = text.split('\n'), key = `${selectedId}:${file.path}`, pageSize = 300;
-    const page = Math.max(0, Math.min(filePages.get(key) || 0, Math.ceil(lines.length / pageSize) - 1));
-    filePages.set(key, page);
-    const start = page * pageSize;
-    const previewEntry = previewEntryForWorkspace(selectedData?.files, file.path);
-    const livePreviewBtn = previewEntry
-      ? `<button type="button" class="button button-primary file-live-preview-btn" data-workspace-preview="${escapeHTML(previewEntry)}" title="Launch interactive live preview (${escapeHTML(previewEntry)})">▶ Live Preview</button>`
-      : '';
-    const ext = file.path.includes('.') ? file.path.split('.').pop().toLowerCase() : '';
-    const sliceLines = lines.slice(start, start + pageSize);
-    const hlLines = highlightSlice(sliceLines, ext);
-    $('#file-preview').innerHTML = `<header class="file-preview-header"><code title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code>${selectedData?.task?.workspaceMode === 'copy' && !selectedData.task.planMode && selectedData.files.some(f=>f.path===file.path) ? `<button type="button" class="button button-quiet" data-copy-edit="${escapeHTML(file.path)}">Edit</button>` : ''}${livePreviewBtn}<button type="button" class="button button-quiet" data-editor-line="${targetLine || 1}">${codingPane.editorLabel()}</button><button type="button" class="button button-quiet" data-mention-file="${escapeHTML(file.path)}" title="Mention @${escapeHTML(file.path)} in chat">@ Mention</button><button type="button" class="button button-quiet" data-copy-file>Copy file</button><button type="button" class="button button-quiet" data-split-view title="Open another file in split view">Split</button></header><div class="file-code" tabindex="0" role="region" aria-label="File contents"><pre>${sliceLines.map((line, i) => { const ln = start + i + 1; return `<span class="code-line${targetLine === ln ? ' is-target-line' : ''}" data-file-line="${ln}"><span class="line-number" aria-hidden="true">${ln}</span><span class="line-content">${hlLines[i] || ' '}</span></span>`; }).join('')}</pre></div><footer class="file-preview-footer"><span>${lines.length > pageSize ? `Lines ${start + 1}–${Math.min(start + pageSize, lines.length)} of ${lines.length}` : `${lines.length} lines`} · Read only</span>${lines.length > pageSize ? `<div><button type="button" class="button button-quiet" data-file-page="-1" ${page === 0 ? 'disabled' : ''}>Previous</button><button type="button" class="button button-quiet" data-file-page="1" ${start + pageSize >= lines.length ? 'disabled' : ''}>Next</button></div>` : ''}</footer>`;
-    if (typeof file.content === 'string' && richDocument(file.path) && !/\.html?$/i.test(file.path)) {
-      const sourceMode = sourceViewFiles.has(key) || Boolean(targetLine);
+    const source = typeof f.content === 'string' ? f.content : pretty(f.content);
+    const jump = right ? null : targetLine;
+    const key = `${selectedId}:${f.path}`;
+    const entry = !splitFile && previewEntryForWorkspace(selectedData.files, f.path);
+    const edit = !splitFile && selectedData.task.workspaceMode === 'copy' && !selectedData.task.planMode;
+    container.innerHTML = header +
+      (edit ? `<button type="button" class="button button-quiet" data-copy-edit="${name}">Edit</button>` : '') +
+      (entry ? `<button type="button" class="button button-primary file-live-preview-btn" data-workspace-preview="${escapeHTML(entry)}" title="Launch interactive live preview">▶ Live Preview</button>` : '') +
+      (!splitFile ? `<button type="button" class="button button-quiet" data-editor-line="${jump || 1}">${codingPane.editorLabel()}</button>` : '') +
+      `<button type="button" class="button button-quiet" data-mention-file="${name}" title="Mention @${name} in chat">@ Mention</button>
+       <button type="button" class="button button-quiet" data-copy-file>Copy file</button>` +
+      (close || '<button type="button" class="button button-quiet" data-split-view title="Open another file in split view">Split</button>') +
+      '</header><div class="file-code" tabindex="0" role="region" aria-label="File contents"></div><footer class="file-preview-footer"></footer>';
+    bindFileCopy(container.querySelector('[data-copy-file]'), source);
+    const pane = container.querySelector('.file-code');
+    const footer = container.querySelector('.file-preview-footer');
+    if (!splitFile && richDocument(f.path) && !/\.html?$/i.test(f.path)) {
+      const sourceMode = sourceViewFiles.has(key) || Boolean(jump);
       const toggle = document.createElement('button');
       toggle.type = 'button'; toggle.className = 'button button-quiet';
       toggle.textContent = sourceMode ? 'Preview' : 'Source';
       toggle.onclick = () => { if (sourceMode) sourceViewFiles.delete(key); else sourceViewFiles.add(key); fileJumpTarget = null; renderFilePreview(); };
-      $('#file-preview .file-preview-header').append(toggle);
+      container.querySelector('.file-preview-header').append(toggle);
       if (!sourceMode) {
-        const pane = $('#file-preview .file-code');
         pane.classList.add('document-preview');
-        renderDocumentPreview(pane, file.path, file.content);
-        $('#file-preview .file-preview-footer').hidden = true;
+        renderDocumentPreview(pane, f.path, source);
+        footer.hidden = true;
+        return;
       }
     }
+    const count = renderFileSource(pane, f.path, source, jump);
+    footer.textContent = `${count.toLocaleString()} ${count === 1 ? 'line' : 'lines'} · Read only`;
+  };
+  if (splitFile) {
+    const editor = document.createElement('div');
+    editor.className = 'split-pane-editor';
+    preview.replaceChildren(editor);
+    for (const item of [file, splitFile]) {
+      const pane = document.createElement('div');
+      pane.id = item === file ? 'pane-left' : 'pane-right';
+      pane.className = 'editor-pane';
+      editor.append(pane);
+      renderPane(pane, item, item === splitFile);
+    }
+  } else {
+    splitPaneFile = null;
+    renderPane(preview, file);
   }
+  if (file.content === null) return;
   if (targetLine) {
     fileJumpTarget = null;
     requestAnimationFrame(() => {
@@ -2382,9 +2448,6 @@ function manageStream(task) {
             const openInFilesTab = () => {
               fileSelections.set(task.id, delta.path);
               if (Number.isInteger(delta.line) && delta.line > 0) {
-                const page = Math.floor((delta.line - 1) / 300);
-                filePages.set(`${task.id}:${delta.path}`, page);
-                filePages.set(`${task.id}:${delta.path}:pane-left`, page);
                 fileJumpTarget = { path: delta.path, line: delta.line };
               } else {
                 fileJumpTarget = null;
@@ -2693,7 +2756,7 @@ async function selectTask(id, { carryDraft = false } = {}) {
   renderComposer();
   loadSkills(id);
   if (narrowLayout.matches) setSidebar(false);
-  renderTasks(true);
+  syncTaskSelection();
   setVisible('#welcome', false);
   setVisible('#welcome-links', false);
   setVisible('#task-workspace', false);

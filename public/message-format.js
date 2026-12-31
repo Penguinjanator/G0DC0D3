@@ -643,7 +643,7 @@ function renderFileCard(file, { registerCopy = true, highlightBudget = null } = 
   const preview = file.content.length > 2000 ? file.content.slice(0, 2000) + '\n…' : file.content;
   const highlighted = highlightCode(preview, lang, highlightBudget);
   let copyAttr = '';
-  if (registerCopy) {
+  if (registerCopy && !file.truncated) {
     const copyId = `fc_${++fileCopyCounter}`;
     FILE_COPY_STORE.set(copyId, file.content);
     if (FILE_COPY_STORE.size > 400) {
@@ -665,7 +665,7 @@ function renderFileCard(file, { registerCopy = true, highlightBudget = null } = 
   const previewBtn = previewPayload ? `<button type="button" class="file-card-preview" data-preview-content="${messageEscape(previewPayload)}" aria-label="Preview ${messageEscape(file.path)}">Preview</button>` : '';
   const truncNote = file.truncated ? '<span class="file-card-truncated">Content truncated in display</span>' : '';
   const lineCount = `<span class="file-card-lines">${lines}${file.truncated ? '+' : ''} line${lines !== 1 ? 's' : ''}</span>`;
-  return `<div class="file-card"><div class="file-card-header"><span class="file-card-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5.5L13 6v7.5H4z"/><path d="M9.5 2.5V6H13"/></svg></span><span class="file-card-path">${messageEscape(file.path)}</span>${lineCount}${truncNote}<span class="file-card-actions"><button type="button" class="code-copy" data-copy-code${copyAttr} aria-label="Copy file content">Copy</button>${previewBtn}</span></div><pre class="message-code hljs file-card-code" tabindex="0" role="region" aria-label="Contents of ${messageEscape(file.path)}"><code>${highlighted}</code></pre></div>`;
+  return `<div class="file-card"><div class="file-card-header"><span class="file-card-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5.5L13 6v7.5H4z"/><path d="M9.5 2.5V6H13"/></svg></span><span class="file-card-path">${messageEscape(file.path)}</span>${lineCount}${truncNote}<span class="file-card-actions"><button type="button" class="code-copy" data-copy-code${copyAttr || ' disabled title="Full file unavailable. Open it in Files to copy."'} aria-label="Copy file content">Copy</button>${previewBtn}</span></div><pre class="message-code hljs file-card-code" tabindex="0" role="region" aria-label="Contents of ${messageEscape(file.path)}"><code>${highlighted}</code></pre></div>`;
 }
 
 const FORMAT_BODY_CACHE = new Map();

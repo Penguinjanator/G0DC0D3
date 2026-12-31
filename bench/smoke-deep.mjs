@@ -1980,6 +1980,64 @@ try {
       return `brands(${brandCheck.pickerCount}+strip, 0 collapsed) · Autopilot(dlg+banner+badge+Loops .loops-item, unified Twin) · Voice DOM(bar+asr+aria+backspace+done) OK`;
     });
 
+    await runCheck('Conversation click survives a sidebar refresh and full source copies from both panes', async () => {
+      const point = await ev(`(async () => {
+        await refresh();
+        setSidebar(true);
+        const list = document.querySelector('#task-list');
+        const btn = list.querySelector('[data-select-task][aria-current="false"]');
+        btn.scrollIntoView({ block: 'nearest' });
+        const rect = btn.getBoundingClientRect();
+        return { id: btn.dataset.selectTask, x: rect.x + 32, y: rect.y + rect.height / 2 };
+      })()`);
+      const mouse = type => pool.sessions.get(sid).send('Input.dispatchMouseEvent',
+        { type, x: point.x, y: point.y, button: 'left', clickCount: 1 });
+      await mouse('mousePressed');
+      try { await ev('renderTasks(true)'); }
+      finally { await mouse('mouseReleased'); }
+      const switched = await ev(`(async () => {
+        for (let i = 0; i < 100 && !selectedData?.task; i++) await new Promise(r => setTimeout(r, 30));
+        return [selectedData?.task?.id, document.querySelector('#task-list [aria-current="true"]')?.dataset.selectTask];
+      })()`);
+      assert.deepEqual(switched, [point.id, point.id]);
+      const result = await ev(`(async () => {
+        const button = document.querySelector('#task-list .task-item.selected');
+        const other = document.querySelector('#task-list [data-select-task][aria-current="false"]');
+        await selectTask(other.dataset.selectTask);
+        const stable = button.isConnected && other.getAttribute('aria-current') === 'true';
+        const large = 'line <b> 🚀\\r\\n'.repeat(12000) + 'LAST\\r\\n';
+        const single = 'x'.repeat(90000) + 'TAIL';
+        const original = selectedData.files;
+        const oldPath = fileSelections.get(selectedId);
+        const copied = [];
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async s => copied.push(s) } });
+        try {
+          selectedData.files = [{ path: 'large.js', content: large }, { path: 'single.txt', content: single }];
+          fileSelections.set(selectedId, 'large.js');
+          splitPaneFile = 'single.txt';
+          fileJumpTarget = { path: 'large.js', line: 8001 };
+          chooseTab('files');
+          renderFiles(selectedData.files);
+          const pane = document.querySelector('#file-preview');
+          const anchored = !!pane.querySelector('[data-file-line="8001"].is-target-line');
+          const atEnd = pane.textContent.includes('LAST') && pane.textContent.includes('TAIL');
+          const bounded = pane.querySelectorAll('*').length < 300 && !pane.querySelector('pre b, [data-file-page]');
+          selectedData.files = original;
+          pane.querySelectorAll('[data-copy-file]').forEach(b => b.click());
+          return { stable, anchored, atEnd, bounded, full: copied[0] === large && copied[1] === single };
+        } finally {
+          delete navigator.clipboard;
+          selectedData.files = original;
+          fileSelections.set(selectedId, oldPath);
+          splitPaneFile = fileJumpTarget = null;
+          renderFiles(original);
+          chooseTab('timeline');
+        }
+      })()`);
+      assert.deepEqual(result, { stable: true, anchored: true, atEnd: true, bounded: true, full: true });
+      return 'single click during refresh, stable buttons, line jump, literal text and exact split copies';
+    });
+
     await runCheck('Layer 15 · Zero-Tolerance Runtime Hygiene (Console Errors, Uncaught Exceptions & CSP Violations)', async () => {
       const tel = await ev(`window.__smokeTelemetry || { errors: [], rejections: [], csp: [] }`);
       const cdpStatus = pool.getStatus(sid);
