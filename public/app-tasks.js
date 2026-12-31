@@ -1585,7 +1585,7 @@ function newConversation({ keepPendingProject = false } = {}) {
   fileJumpTarget = null;
   try { localStorage.setItem('g0dc0d3.selectedTask', 'welcome'); } catch { /* Optional preference. */ }
   chooseTab('timeline');
-  renderTasks(true);
+  renderTasks();
   renderEmpty();
   syncSecurityPostureChrome();
   window.G0DConclave?.syncTask(null);

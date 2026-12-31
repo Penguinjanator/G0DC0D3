@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { withTaskProcess, shellQuote } from './runner.mjs';
+import { APP_STORAGE } from './workspace-grants.mjs';
 
 const worker = fileURLToPath(new URL('./file-effects-worker.mjs', import.meta.url));
 
@@ -26,6 +27,8 @@ export async function applyFileEffect(scope, effect, { signal } = {}) {
     workspace: root, workspaceMode: 'live_rw',
     workspaceIdentity: { dev: st.dev, ino: st.ino, birthtimeMs: st.birthtimeMs },
     extraDirectories: [], execution: { enabled: true, network: false },
+    // Run from source, the app keeps private copies below `.g0dc0d3`, a name no project may have.
+    [APP_STORAGE]: scope[APP_STORAGE] === true,
   };
   const workerCommand = process.platform === 'win32'
     ? `"${process.execPath}" "${worker}"`

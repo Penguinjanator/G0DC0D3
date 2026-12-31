@@ -369,6 +369,26 @@ test('v0.3.5 Cycle 3: empty-rules hard-deny, /api/state hides crewMember, /api/t
     assert.equal(fileBody.content, 'lazy-loaded-content\n');
     assert.equal(fileBody.binary, false);
 
+    const text = 'x'.repeat(8 * 1024 * 1024) + 'last line 🍏\r\n';
+    await fs.writeFile(path.join(ws, 'large.txt'), text);
+    const route = base + '/api/tasks/task-normal';
+    const detail = await (await fetch(route)).json();
+    const summary = detail.files.find(f => f.path === 'large.txt');
+    assert.equal(summary.content, null);
+    assert.equal(summary.omitted, true);
+    const opened = await (await fetch(route + '/file?path=large.txt')).json();
+    assert.ok(opened.content === text, 'Explicit file read must include the last line and final newline');
+    await fs.truncate(path.join(ws, 'large.txt'), 16 * 1024 * 1024 + 1);
+    const oversized = await (await fetch(route + '/file?path=large.txt')).json();
+    assert.equal(oversized.error?.code ?? oversized.code, 'READ_LIMIT');
+    await fs.writeFile(path.join(ws, 'legacy.txt'), Buffer.from('\ufeffhello 世界', 'utf16le'));
+    const legacy = await (await fetch(route + '/file?path=legacy.txt')).json();
+    assert.equal(legacy.content, '\ufeffhello 世界');
+    await fs.writeFile(path.join(ws, 'binary.dat'), Buffer.from([0, 1, 0, 2]));
+    const binary = await (await fetch(route + '/file?path=binary.dat')).json();
+    assert.equal(binary.binary, true);
+    assert.equal(binary.content, null);
+
     const traversalRes = await fetch(`${base}/api/tasks/task-normal/file?path=../etc/passwd`);
     assert.notEqual(traversalRes.status, 200, 'Traversal path must be rejected');
   } finally {

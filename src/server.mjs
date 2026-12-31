@@ -31,7 +31,8 @@ import { createSetup } from './setup.mjs';
 import { loadProviderReferences } from './provider-references.mjs';
 import { inspectPrompt, PERSONAS } from './prompts.mjs';
 import { createGitPatch } from './patch-export.mjs';
-import { MAX_TEXT_FILE_BYTES, TOOLS, readBoundedFile, scopedPath } from './broker.mjs';
+import { MAX_EDITABLE_FILE_BYTES, MAX_TEXT_FILE_BYTES, TOOLS, readBoundedFile, scopedPath } from './broker.mjs';
+import { decodeAnyText } from './text-encoding.mjs';
 import { resolvePdfOptions } from './artifact-render.mjs';
 import { createSession } from './session.mjs';
 import { createShipReview } from './ship-review.mjs';
@@ -1535,13 +1536,8 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           }
           const targetScope = await resolveTaskTargetRoot(fullTask, relPath, { writing: false, dataDir: runtime.store?.dataDir });
           const inspected = await scopedPath(targetScope.root, targetScope.relPath, { withStat: true });
-          const MAX_VIEW_FILE_BYTES = 8 * 1024 * 1024;
-          const data = await readBoundedFile(inspected.target, MAX_VIEW_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat });
-          if (data.includes(0)) {
-            return send(res, 200, { path: relPath, content: null, binary: true, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') });
-          }
-          let content = null;
-          try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data); } catch { content = null; }
+          const data = await readBoundedFile(inspected.target, MAX_EDITABLE_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat });
+          const content = decodeAnyText(data)?.text ?? null;
           return send(res, 200, { path: relPath, content, binary: content === null, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') });
         }
         if(req.method==='GET'&&!action) {
@@ -1583,6 +1579,8 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           let inlineFileBytes = 0;
           const MAX_INLINE_TASK_FILE_BYTES = 4 * 1024 * 1024;
           const responseFiles = snapshot.files.map(file => {
+            // Large and legacy-encoded files have no inline text. Decode only when opened.
+            if (file.oversized || file.encoding) return { ...file, omitted: true };
             if (file.content === null || typeof file.content !== 'string') return file;
             const fileBytes = Buffer.byteLength(file.content);
             if (changedPaths.has(file.path) || inlineFileBytes + fileBytes <= MAX_INLINE_TASK_FILE_BYTES) {

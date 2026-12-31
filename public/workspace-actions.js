@@ -2650,6 +2650,11 @@ function hasActiveWorkForPolling() {
   if (selectedData?.task && (ACTIVE.has(selectedData.task.status) || selectedData.task.draining)) return true;
   return false;
 }
+let refreshIntervalMs = 0;
+// Work can start while the slow idle timer is waiting. Do not let the window sit on old news for up to 10 seconds.
+function wakeRefresh() {
+  if (refreshTimer && refreshIntervalMs > 1100 && hasActiveWorkForPolling()) scheduleRefresh();
+}
 function scheduleRefresh() {
   if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
   if (document.hidden) return;
@@ -2658,6 +2663,7 @@ function scheduleRefresh() {
   if (activeNow) lastActiveWorkAt = now;
   const idleMs = now - lastActiveWorkAt;
   const intervalMs = activeNow ? 1100 : (idleMs < 15000 ? 2000 : (idleMs < 60000 ? 5000 : 10000));
+  refreshIntervalMs = intervalMs;
   refreshTimer = setTimeout(async () => {
     refreshTimer = null;
     if (!document.hidden) await refresh();

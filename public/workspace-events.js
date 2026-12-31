@@ -74,24 +74,6 @@ document.addEventListener('click', (event) => {
   if (command) { event.stopPropagation(); event.stopImmediatePropagation(); runCommand(Number(command.dataset.commandIndex)); return; }
   const fileButton = event.target.closest('[data-open-file]');
   if (fileButton) { fileJumpTarget = null; fileSelections.set(selectedId,fileButton.dataset.openFile); renderFileTree(); renderFilePreview(); $$('.file-tree-item').find(item => item.dataset.openFile === fileSelections.get(selectedId))?.focus({preventScroll:true}); return; }
-  const pageButton = event.target.closest('[data-file-page]');
-  if (pageButton) {
-    fileJumpTarget = null;
-    const pane = pageButton.dataset.pane || '';
-    const path = pane === 'pane-right' ? splitPaneFile : fileSelections.get(selectedId);
-    const key = pane ? `${selectedId}:${path}:${pane}` : `${selectedId}:${path}`;
-    filePages.set(key, (filePages.get(key) || 0) + Number(pageButton.dataset.filePage));
-    renderFilePreview();
-    (pane ? $(`#${pane} .file-code`) : $('.file-code'))?.focus();
-    return;
-  }
-  const copyFileBtn = event.target.closest('[data-copy-file]');
-  if (copyFileBtn) {
-    const targetPath = copyFileBtn.closest('#pane-right') ? splitPaneFile : fileSelections.get(selectedId);
-    const file = selectedData?.files?.find(file => file.path === targetPath);
-    if (file) navigator.clipboard.writeText(typeof file.content === 'string' ? file.content : pretty(file.content)).then(() => toast('File copied.')).catch(() => toast('Clipboard unavailable. Select the file contents to copy.'));
-    return;
-  }
   const crewButton = event.target.closest('[data-crew-action]');
   if (crewButton) { crewAction(crewButton.dataset.crewAction); return; }
   if (event.target.closest('[data-crew-review]')) { openCrewReview(); return; }
@@ -332,7 +314,11 @@ document.addEventListener('click', (event) => {
   const copyCode = event.target.closest('[data-copy-code]');
   if (copyCode) {
     const fullCopyText = copyCode.dataset.copyFullId && window.__g0dFileCopyStore?.get(copyCode.dataset.copyFullId);
-    const codeEl = copyCode.closest('.message-code-block')?.querySelector('pre code') || copyCode.closest('.file-card')?.querySelector('pre code');
+    if (copyCode.closest('.file-card') && typeof fullCopyText !== 'string') {
+      toast('Full file unavailable. Open it in Files to copy.');
+      return;
+    }
+    const codeEl = copyCode.closest('.message-code-block')?.querySelector('pre code');
     const textToCopy = typeof fullCopyText === 'string' ? fullCopyText : codeEl?.textContent;
     if (typeof textToCopy === 'string') {
       if (!copyCode.dataset.defaultLabel) copyCode.dataset.defaultLabel = copyCode.textContent.trim() || 'Copy';
@@ -457,9 +443,6 @@ document.addEventListener('click', (event) => {
     }
     fileSelections.set(selectedId, filePath);
     if (Number.isInteger(lineNum) && lineNum > 0) {
-      const page = Math.floor((lineNum - 1) / 300);
-      filePages.set(`${selectedId}:${filePath}`, page);
-      filePages.set(`${selectedId}:${filePath}:pane-left`, page);
       fileJumpTarget = { path: filePath, line: lineNum };
     } else {
       fileJumpTarget = null;

@@ -4,7 +4,7 @@ import { connectionDelay } from './connection-wait.mjs';
 import { ownerRequest, projectEvidence } from './permission-review.mjs';
 import { suggestedProjectCheck } from './project-check.mjs';
 import { useProjectPaths } from './project-paths.mjs';
-import { finishWarning, unbackedClaim, unreportedFailure } from './finish-check.mjs';
+import { finishWarning, unbackedClaim, unreportedFailure, unreportedSave } from './finish-check.mjs';
 import { finishGaps, gapsForModel, gapsForOwner } from './finish-gaps.mjs';
 import { runAnswerRace } from './answer-race.mjs';
 import { stitchContinuation } from './providers.mjs';
@@ -846,7 +846,7 @@ export class RuntimeTurnsMixin {
           gapRounds++; gapCount = gaps.length;
           // Say everything at once, so that one mistake never costs two extra replies.
           const operations = this.getOperations(id), failed = failureHeld ? null
-            : unreportedFailure(operations, epoch, response.text) || (live.workspaceKind !== 'conversation' && unbackedClaim(operations, READ_ONLY_TOOLS, response.text)) || null;
+            : unreportedFailure(operations, epoch, response.text) || unreportedSave(operations, epoch, response.text) || (live.workspaceKind !== 'conversation' && unbackedClaim(operations, READ_ONLY_TOOLS, response.text)) || null;
           if (failed) failureHeld = true;
           this.store.appendEvent(id, 'hook.context', { hook: 'Finish check', text: [gapsForModel(gaps), failed].filter(Boolean).join('\n\n') });
           continue;
@@ -862,10 +862,11 @@ export class RuntimeTurnsMixin {
       const check = response.type === 'message' && response.finish === 'done' && !synthesize &&
         checkAttempts < 2 && !replyOutcome(response) && task.execution?.enabled &&
         suggestedProjectCheck(task, snapshot, this._dispatchPermissionRules(task), this.getOperations(id), epoch);
-      // Hold a reply once when it leaves out that the last command failed, or reports work nobody did.
+      // Hold a reply once when it leaves out that the last command or a save failed, or reports work nobody did.
       if (!check && response.type === 'message' && response.finish === 'done' && !synthesize && !task.fixtureId && !task.planMode && !failureHeld) {
         const operations = this.getOperations(id);
         const failed = unreportedFailure(operations, epoch, response.text)
+          || unreportedSave(operations, epoch, response.text)
           || (task.workspaceKind !== 'conversation' && unbackedClaim(operations, READ_ONLY_TOOLS, response.text));
         if (failed) {
           failureHeld = true;
