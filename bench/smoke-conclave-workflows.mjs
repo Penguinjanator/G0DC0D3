@@ -375,7 +375,19 @@ try {
   assert.deepEqual(turns, ['neon', 'astra', 'fable', 'astra', 'fable']);
   assert.match(await ev(`document.querySelector('#pi-output').textContent`), /Delegated from Specialist 1/);
   await clickWorker('#pi-close');
+  // The next worker's button must survive a selection followed by a poll.
+  await ev(`(async () => {
+    await G0DConclave.loadSnapshot(G0DApp.getSelectedId());
+    window.nextWorkerButton = document.querySelector('.crb-team button:nth-child(2)');
+    return true;
+  })()`);
   await clickWorker('.crb-team button:nth-child(3)');
+  assert.equal(await ev(`(async () => {
+    await G0DConclave.loadSnapshot(G0DApp.getSelectedId());
+    const next = window.nextWorkerButton;
+    delete window.nextWorkerButton;
+    return next.isConnected && next.getAttribute('aria-pressed') === 'false';
+  })()`), true, 'A worker selection followed by refresh must preserve the next click target');
   await waitFor(`document.querySelector('#pi-output').textContent.includes('Recheck the quantity')`);
   await capture('worker-thread');
   for (const width of [320, 390, 768]) {
@@ -398,6 +410,15 @@ try {
     }
   }
   await session.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  // Wait for the desktop layout to settle after the emulated phone viewport.
+  await waitFor(`(async () => {
+    const button = document.querySelector('.crb-team button:nth-child(2)');
+    const before = button.getBoundingClientRect();
+    await new Promise(requestAnimationFrame);
+    const after = button.getBoundingClientRect();
+    return innerWidth === 1440 && button.isConnected && before.x === after.x && before.y === after.y &&
+      button.contains(document.elementFromPoint(after.x + after.width / 2, after.y + after.height / 2));
+  })()`);
   await clickWorker('.crb-team button:nth-child(2)');
   await waitFor(`document.querySelector('#pi-output').innerText.includes('Delegated to Specialist 2')`);
   await clickWorker('#pi-close');

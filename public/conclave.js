@@ -2269,7 +2269,7 @@
           const model = worker?.modelLabel || entry?.modelLabel;
           const title = [s.displayName || s.name, model, status].filter(Boolean).join(' · ');
           const label = `<i aria-hidden="true">${status === 'Paused' ? 'Ⅱ' : status === 'Failed' ? '!' : entry?.ok && !worker?.canPause ? '✓' : '·'}</i> ${esc(s.displayName || s.name)}${model ? '<b>' + esc(model) + '</b>' : ''}`;
-          return worker ? `<button type="button" data-team-worker="${esc(worker.workerId)}" title="${esc(title)}" aria-label="${esc(title)}" data-state="${status}" aria-pressed="${worker.workerId === selectedWorkerId}">${label}</button>` : `<span>${label}</span>`;
+          return worker ? `<button type="button" data-team-worker="${esc(worker.workerId)}" title="${esc(title)}" aria-label="${esc(title)}" data-state="${status}" aria-pressed="false">${label}</button>` : `<span>${label}</span>`;
         }).join('') : '';
         const reuse = team && cs.canCorrect ? '<button type="button" class="button button-quiet" data-team-reuse>Reuse team</button>' : '';
         const synth = team && cs.canCorrect && !held && cs.needsSynthesis && reports
@@ -2934,13 +2934,18 @@
     const focusThread = Boolean(worker && !forceShowLaunchpad && !demoMode && activeLens === 'stage' &&
       data?.conclaveSession?.workflowId === 'lead-team' && worker.conclaveRunId === data.conclaveSession.runId);
     dockEl().classList.toggle('ct-focus', focusThread);
-    if (!worker || forceShowLaunchpad || activeLens === 'apps') {
+    // Keep selection out of the banner HTML so a poll cannot replace a pressed button.
+    const visible = worker && !forceShowLaunchpad && activeLens !== 'apps';
+    dockEl().querySelectorAll('[data-team-worker]').forEach(btn => {
+      const pressed = String(Boolean(visible && btn.dataset.teamWorker === worker.workerId));
+      if (btn.getAttribute('aria-pressed') !== pressed) btn.setAttribute('aria-pressed', pressed);
+    });
+    if (!visible) {
       window.G0DWorkerThread.clear();
       panel.classList.add('hidden');
       return;
     }
     panel.classList.remove('hidden');
-    dockEl().querySelectorAll('[data-team-worker]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.teamWorker === worker.workerId)));
     const st = statusInfo(worker.status);
     const setT = (id, v) => {
       const el = document.getElementById(id);
