@@ -56,16 +56,28 @@ test('started from source, the agent can write, edit, move and delete files in i
 test('the data folder and every other protected folder stay closed', async t => {
   const { dir, dataDir, runtime, task } = await fromSource(t, []);
   const open = { appStorage: true };
-  for (const folder of [dataDir, path.join(dir, '.git', 'x'), path.join(dir, '.ssh', 'x'), path.join(task.workspace, '.git'), path.join(task.workspace, '.claude', 'x'), '/etc/x'])
+  const systemFolder = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : '/etc/x';
+  for (const folder of [dataDir, path.join(dir, '.git', 'x'), path.join(dir, '.ssh', 'x'), path.join(task.workspace, '.git'), path.join(task.workspace, '.claude', 'x'), systemFolder])
     assert.equal(isProtectedDirectoryPath(folder, open), true, folder);
   assert.equal(isProtectedDirectoryPath(task.workspace), true, 'nothing changes without the mark');
   assert.equal(isProtectedDirectoryPath(task.workspace, open), false);
 
-  const marked = async (value, root = '') => (await resolveTaskTargetRoot({ ...task, ...value }, root || 'a.txt', { writing: false, dataDir }))[APP_STORAGE];
+  const marked = async (value, root = '') => (await resolveTaskTargetRoot({ ...task, ...value }, root || 'a.txt', { writing: true, dataDir }))[APP_STORAGE];
   assert.equal(await marked({}), true);
   assert.equal(await marked({ workspace: dataDir }), false, 'the data folder is no private copy');
   assert.equal(await marked({ workspace: path.join(dataDir, 'workspaces') }), false, 'nor is the folder that holds all copies');
   assert.equal(await marked({ workspace: dir }), false);
+
+  assert.equal(await marked({ workspace: path.join(task.workspace, 'child') }), false);
+  assert.equal(await marked({ workspace: path.join(dataDir, 'crews', 'one') }), false);
+  assert.equal(await marked({ workspace: path.join(dataDir, 'crews', 'one', 'solver-1') }), true);
+  assert.equal(await marked({ workspace: path.join(dataDir, 'subagents', 'one', 'worker-1') }), true);
+  assert.equal(await marked({ workspace: path.join(dataDir, 'dream-workspaces', 'one') }), true);
+  assert.equal(await marked({}, '@artifacts/x'), true);
+  assert.equal(await marked({ artifactsDir: path.join(dataDir, 'artifacts', 'other') }, '@artifacts/x'), false);
+  assert.equal(await marked({ artifactsDir: task.workspace }, '@artifacts/x'), false);
+  assert.equal(isProtectedDirectoryPath(path.join(task.workspace, '.g0dc0d3', 'nested'), open), true);
+  assert.equal((await resolveTaskTargetRoot(task, 'a.txt', { dataDir }))[APP_STORAGE], false, 'read tools need no exception');
 
   // A project cannot be opened there, and a name in a saved task or a request does not count as the mark.
   await assert.rejects(createImportedTask(runtime, dataDir, { objective: 'x', sourcePath: task.workspace, providerIds: ['a'], allowScripted: true }), { code: 'PROTECTED_DIRECTORY' });

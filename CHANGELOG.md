@@ -4,6 +4,8 @@ All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in t
 
 ## 0.5.5 (unreleased)
 
+- Keep a conversation click from getting lost when the sidebar refreshes. Switching chats updates the selection in place.
+- Scroll through source files without 300-line pages. **Copy file** copies the full source in either pane. Text files up to 16 MiB load on demand.
 - Fix saving when Godmode is started with `npm start`. Every file the agent wrote with its own file tools failed, because the private copies sit in a folder whose name the app itself blocks. Only those copies are allowed now. The data folder and all other protected folders stay closed.
 - Say so when a file could not be saved. The step reads **Could not save**, the model is told once, and you see a warning if its reply still leaves it out.
 - Show what a running command already printed as soon as you open the Terminal tab. The first lines were missing until the command ended.

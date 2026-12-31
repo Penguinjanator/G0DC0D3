@@ -49,7 +49,7 @@ export function isProtectedDirectoryPath(canonicalPath, { appStorage = false } =
   }
   const parts = normalized.split(path.sep).filter(Boolean).map(p => p.toLowerCase());
   return parts.some((seg, i) => PROTECTED_DIR_SEGMENTS.has(seg)
-    && !(appStorage && seg === '.g0dc0d3' && i < parts.length - 1));
+    && !(appStorage && seg === '.g0dc0d3' && i < parts.length - 1 && parts.indexOf(seg) === i));
 }
 
 /**
@@ -590,16 +590,17 @@ export function commandPaths(command) {
   return [...found].map(([path, writing]) => ({ path, writing, optional: true }));
 }
 
-const APP_WORK_FOLDERS = ['workspaces', 'crews', 'subagents', 'dream-workspaces'];
-
-/** True for a private copy the app keeps in its own data folder. Never for a live project or a granted folder. */
-async function isAppCopy(task, dataDir) {
-  if ((task?.workspaceMode || 'copy') !== 'copy' || !dataDir) return false;
-  const [root, storage] = await Promise.all([fs.realpath(task.workspace), fs.realpath(dataDir)]).catch(() => []);
-  return Boolean(root && storage) && APP_WORK_FOLDERS.some(name => {
-    const folder = path.join(storage, name);
-    return isPathWithin(root, folder) && !pathsEqual(root, folder);
-  });
+// Only the file worker needs this exception. Match the actual storage layout,
+// never an arbitrary descendant or a custom artifacts directory.
+async function isAppStorage(task, dataDir, root, artifacts = false) {
+  if (!dataDir || !root || (!artifacts && (task.workspaceMode || 'copy') !== 'copy')) return false;
+  const storage = await fs.realpath(dataDir).catch(() => null);
+  if (!storage || path.basename(storage).toLowerCase() !== '.g0dc0d3' || !isPathWithin(root, storage)) return false;
+  const parts = path.relative(storage, root).split(path.sep);
+  if (parts.some(part => !part || PROTECTED_DIR_SEGMENTS.has(part.toLowerCase()))) return false;
+  if (artifacts) return parts.length === 2 && parts[0] === 'artifacts' && parts[1] === task.id;
+  if (parts[0] === 'workspaces' || parts[0] === 'dream-workspaces') return parts.length === 2;
+  return (parts[0] === 'crews' || parts[0] === 'subagents') && parts.length === 3;
 }
 
 /**
@@ -617,7 +618,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
     }
     return {
       root: artRoot,
-      [APP_STORAGE]: true,
+      [APP_STORAGE]: writing && await isAppStorage(task, dataDir, artRoot, true),
       relPath: artRef.relPath,
       isArtifacts: true,
       isExtra: false,
@@ -701,7 +702,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
       const relPath = path.relative(wsRoot, expanded).split(path.sep).join('/');
       return {
         root: task.workspace,
-        [APP_STORAGE]: await isAppCopy(task, dataDir),
+        [APP_STORAGE]: writing && await isAppStorage(task, dataDir, task.workspace),
         relPath,
         isExtra: false,
         grant: null,
@@ -732,7 +733,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
   }
   return {
     root: task.workspace,
-    [APP_STORAGE]: await isAppCopy(task, dataDir),
+    [APP_STORAGE]: writing && await isAppStorage(task, dataDir, task.workspace),
     relPath: rawPath,
     isExtra: false,
     grant: null,
