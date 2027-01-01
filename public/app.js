@@ -474,6 +474,11 @@ let composerAutocompleteState = { visible: false, accept: null, shouldDeferEnter
 const draftsChangedHere = new Set();
 // The last text this window itself saved for a chat.
 const draftsWrittenHere = new Map();
+let draftClearVersion = null;
+function clearDraftCache(version) {
+  draftClearVersion = version;
+  composerDrafts.clear(); composerDraftTimes.clear(); draftsChangedHere.clear(); draftsWrittenHere.clear();
+}
 /** Take over the saved drafts, except the ones this window has changed. */
 function readStoredDrafts() {
   const records = JSON.parse(localStorage.getItem('g0dc0d3.drafts.v1') || '[]');
@@ -489,17 +494,33 @@ function readStoredDrafts() {
   }
   for (const [key, [text, savedAt]] of changed) if (text) { composerDrafts.set(key, text); composerDraftTimes.set(key, savedAt); }
 }
-try { readStoredDrafts(); } catch { draftStorageAvailable = false; }
+try {
+  draftClearVersion = localStorage.getItem('g0dc0d3.drafts.cleared');
+  readStoredDrafts();
+} catch { draftStorageAvailable = false; }
 let draftPersistTimer = null;
 function forgetAllComposerDrafts() {
-  composerDrafts.clear(); composerDraftTimes.clear(); draftsChangedHere.clear(); draftsWrittenHere.clear();
+  clearDraftCache(String(Date.now()) + "-" + Math.random());
   if (draftPersistTimer) { clearTimeout(draftPersistTimer); draftPersistTimer = null; }
-  try { localStorage.setItem('g0dc0d3.drafts.cleared', String(Date.now())); localStorage.removeItem('g0dc0d3.drafts.v1'); draftStorageAvailable = true; } catch { draftStorageAvailable = false; }
+  try { localStorage.setItem('g0dc0d3.drafts.cleared', draftClearVersion); localStorage.removeItem('g0dc0d3.drafts.v1'); draftStorageAvailable = true; } catch { draftStorageAvailable = false; }
 }
 function flushComposerDraftStorage() {
   if (draftPersistTimer) { clearTimeout(draftPersistTimer); draftPersistTimer = null; }
   if (!draftsChangedHere.size) return;
-  try { readStoredDrafts(); } catch { /* Unreadable: write what this window has. */ }
+  // Other tabs can read the same draft list before either writes it. Serialize the whole merge.
+  if (globalThis.navigator?.locks?.request) {
+    return navigator.locks.request('g0dc0d3-drafts', persistComposerDrafts).catch(persistComposerDrafts);
+  }
+  persistComposerDrafts();
+}
+function persistComposerDrafts() {
+  if (!draftsChangedHere.size) return;
+  try {
+    // A clear in another tab wins even if its storage event is still in the queue.
+    const version = localStorage.getItem('g0dc0d3.drafts.cleared');
+    if (version !== draftClearVersion) return clearDraftCache(version);
+    readStoredDrafts();
+  } catch { /* Unreadable: write what this window has. */ }
   while (composerDrafts.size > 20) {
     const oldest = composerDrafts.keys().next().value;
     composerDrafts.delete(oldest);
@@ -526,9 +547,9 @@ function flushComposerDraftStorage() {
   }
 }
 if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', flushComposerDraftStorage);
+  window.addEventListener('beforeunload', persistComposerDrafts); // The page cannot wait for an asynchronous lock here.
   window.addEventListener('storage', event => {
-    if (event.key === 'g0dc0d3.drafts.cleared') { composerDrafts.clear(); composerDraftTimes.clear(); draftsChangedHere.clear(); draftsWrittenHere.clear(); return; }
+    if (event.key === 'g0dc0d3.drafts.cleared') return clearDraftCache(event.newValue);
     if (event.key !== 'g0dc0d3.drafts.v1') return;
     // Text typed in this window and still in its box stays this window's, whatever another window sent or saved.
     // It is stored again with the next change here or when this window closes. Writing it at once would make two windows overwrite each other for ever.

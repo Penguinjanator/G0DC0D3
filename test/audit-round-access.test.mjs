@@ -188,6 +188,25 @@ test('one window never erases the unsent text of another', async () => {
   assert.equal(JSON.parse(store.get('g0dc0d3.drafts.v1')).find(row => row.key === 'C')?.text, 'typed in window two');
   two.forgetAllComposerDrafts(); one.flushComposerDraftStorage();
   assert.equal(store.has('g0dc0d3.drafts.v1'), false, 'cleared drafts stay cleared');
+
+  // Hold the shared lock while eight independent windows all have a save pending.
+  const pending = [], locks = { request(name, write) {
+    assert.equal(name, 'g0dc0d3-drafts');
+    return new Promise(resolve => pending.push(() => resolve(write())));
+  } };
+  const windows = Array.from({ length: 8 }, open);
+  windows.forEach((tab, i) => {
+    tab.navigator = { locks };
+    tab.saveComposerDraft('chat-' + i, 'draft ' + i, { immediate: true });
+  });
+  assert.equal(pending.length, 8);
+  pending.splice(0).reverse().forEach(save => save());
+  const rows = JSON.parse(store.get('g0dc0d3.drafts.v1'));
+  assert.deepEqual(rows.map(row => row.text).sort(), windows.map((_, i) => 'draft ' + i));
+  windows[1].saveComposerDraft('chat-1', 'queued', { immediate: true });
+  windows[0].forgetAllComposerDrafts();
+  pending.shift()();
+  assert.equal(store.has('g0dc0d3.drafts.v1'), false, 'a queued save cannot resurrect cleared drafts');
 });
 
 test('Alt Y and Alt N never answer a question in the middle of a text', async () => {
