@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { promises as fs, cpSync, existsSync, readFileSync, renameSync } from 'node:fs';
+import { promises as fs, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Runtime } from './runtime.mjs';
@@ -93,16 +93,32 @@ function defaultDirectory() {
   const own = `${defaultDesktopDataDir()}-cli`;
   if (existsSync(path.join(own, 'state.sqlite')) || !existsSync(path.join(beside, 'state.sqlite'))) return own;
   if (existsSync(path.join(beside, 'owner.lock'))) return beside; // In use, or not closed cleanly. Move it another time.
+  let staging;
   try {
-    cpSync(beside, `${own}.moving`, { recursive: true, force: true });
-    // Every chat names the folder of its files. Point it at the new place.
-    const inJson = folder => JSON.stringify(folder + path.sep).slice(1, -1);
-    const db = new DatabaseSync(path.join(`${own}.moving`, 'state.sqlite'));
-    try { db.prepare('UPDATE tasks SET data = replace(data, ?, ?)').run(inJson(path.resolve(beside)), inJson(own)); } finally { db.close(); }
-    renameSync(`${own}.moving`, own);
+    mkdirSync(path.dirname(own), { recursive: true, mode: 0o700 });
+    staging = mkdtempSync(`${own}.moving-`);
+    cpSync(beside, staging, { recursive: true, verbatimSymlinks: true });
+    const file = path.join(staging, 'state.sqlite');
+    if (!lstatSync(file).isFile()) throw new Error('Invalid chat database');
+    // Move only managed workspace paths. Prompts and live projects may also mention the old directory.
+    const prefix = path.join(beside, 'workspaces') + path.sep;
+    const db = new DatabaseSync(file);
+    try {
+      db.prepare(`UPDATE tasks SET data = json_set(data, '$.workspace', ? || substr(json_extract(data, '$.workspace'), length(?) + 1))
+        WHERE json_valid(data) AND instr(json_extract(data, '$.workspace'), ?) = 1`)
+        .run(path.join(own, 'workspaces') + path.sep, prefix, prefix);
+    } finally { db.close(); }
+    renameSync(staging, own);
+    staging = undefined;
     process.stderr.write(`Your command-line chats now live in ${own}, so updates to the app keep them.\n`);
     return own;
-  } catch { return beside; }
+  } catch {
+    if (existsSync(path.join(own, 'state.sqlite'))) return own;
+    process.stderr.write('Could not move terminal chats. Back them up before updating the app.\n');
+    return beside;
+  } finally {
+    if (staging) rmSync(staging, { recursive: true, force: true });
+  }
 }
 /** The packaging scripts add buildCommit. A source checkout does not have it. */
 function packaged() {

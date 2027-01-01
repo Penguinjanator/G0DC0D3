@@ -672,6 +672,8 @@ export function isToolUnconditionallyDenied(rules, toolName) {
   return false;
 }
 
+const rulePath = value => process.platform === 'win32' ? value.replaceAll('\\', '/') : value;
+
 /** The same file, as a short path in the project or shared folder and as a full path.
  * @param {string} raw @param {any} task */
 function spellings(raw, task) {
@@ -691,18 +693,26 @@ function spellings(raw, task) {
 /** Does a path rule cover this file? A rule such as "*test*" is about the files in the project. Where the project itself lies must not count.
  * @param {any} rule @param {any} value @param {any} task */
 function pathRuleMatches(rule, value, task) {
-  const raw = String(value || ''), allowing = rule.action === 'allow';
+  if (rule.pattern === '*') return true;
+  if (typeof rule.pattern !== 'string') return false;
+  const raw = rulePath(String(value || '')), pattern = rulePath(rule.pattern), allowing = rule.action === 'allow';
   // Names that differ only in case are the same file on most Macs and on Windows.
   const same = (pattern, name) => globMatch(pattern, name) || (!allowing && process.platform !== 'linux' && globMatch(pattern.toLowerCase(), name.toLowerCase()));
-  if (!raw) return same(rule.pattern, raw);
-  const { short, full } = spellings(raw, task), home = rule.pattern.startsWith('~/');
-  if (home || /^(?:\/|[A-Za-z]:[\\/])/.test(rule.pattern)) {
-    const pattern = home ? path.join(homedir(), rule.pattern.slice(2)) : rule.pattern;
-    return full.some(name => same(pattern, name));
+  if (!raw) return same(pattern, raw);
+  if (pattern.startsWith('~/') || path.isAbsolute(pattern)) {
+    const absolute = pattern.startsWith('~/') ? rulePath(path.join(homedir(), pattern.slice(2))) : pattern;
+    return spellings(raw, task).full.some(name => same(absolute, rulePath(name)));
   }
-  const pattern = rule.pattern.replace(/^(?:\.\/+)+/, '');
-  // An Allow counts only for the tidied name. Anything stricter may also match the path as it was written.
-  return [...(short.length ? short : full), ...(allowing ? [] : [raw])].some(name => same(pattern, name));
+  const relative = pattern.startsWith('./') ? pattern.replace(/^(?:\.\/+)+/, '') : pattern;
+  // Relative rules and targets need no workspace or grant lookup.
+  if (!path.isAbsolute(raw) && !raw.startsWith('~/')) {
+    if (!raw.includes('//') && !/(^|\/)\.{1,2}(\/|$)/.test(raw)) return same(relative, raw);
+    if (!allowing && same(relative, raw)) return true;
+    const tidy = path.posix.normalize(raw);
+    return (allowing || tidy !== raw) && same(relative, tidy);
+  }
+  const { short, full } = spellings(raw, task);
+  return (short.length ? short : full).some(name => same(relative, rulePath(name)));
 }
 
 export function evaluatePermission(rules, toolName, args = {}, task = null) {

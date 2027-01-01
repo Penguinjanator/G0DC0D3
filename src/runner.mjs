@@ -411,7 +411,7 @@ async function credentialFoldersBelow(root) {
       for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
         if (!entry.isDirectory()) continue;
         const child = path.join(dir, entry.name);
-        if (CREDENTIAL_FOLDERS.includes(entry.name.toLowerCase())) { if (depth) found.push(child); }
+        if (CREDENTIAL_FOLDERS.includes(entry.name.toLowerCase())) { if (depth || entry.name !== entry.name.toLowerCase()) found.push(child); }
         else if (!['node_modules', '.git'].includes(entry.name)) next.push(child);
       }
     }
@@ -508,9 +508,10 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
   const denyReadWriteClauses = [];
   const denyWriteClauses = [];
   // Keys inside a shared folder stay closed, in any letter case.
-  const anyCase = name => name.replace(/[a-z]/g, letter => `[${letter}${letter.toUpperCase()}]`).replace(/^\./, '\\.');
+  // Seatbelt regex literals are raw. Keep the path in a subpath filter and match a literal dot with [.].
+  const keyNames = CREDENTIAL_FOLDERS.map(name => name.slice(1).replace(/[a-z]/g, letter => `[${letter}${letter.toUpperCase()}]`));
   for (const dir of new Set([...extraReadOnlyRoots, ...extraReadWriteRoots])) {
-    for (const name of CREDENTIAL_FOLDERS) denyReadWriteClauses.push(`(regex #${sbQuote(`^${sbRegexEscape(dir.replace(/\/+$/, ''))}/(.*/)?${anyCase(name)}(/|$)`)})`);
+    denyReadWriteClauses.push(`(require-all (subpath ${sbQuote(dir)}) (regex #"/[.](${keyNames.join('|')})(/|$)"))`);
   }
   for (const dir of rootsToProtect) {
     const esc = sbRegexEscape(dir.replace(/\/+$/, ''));

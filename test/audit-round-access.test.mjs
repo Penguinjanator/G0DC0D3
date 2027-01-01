@@ -45,6 +45,7 @@ test('the place of the project on the disk never counts for a path rule', () => 
   assert.equal(check([ask, { tool: 'repo.write', pattern: 'src/*', action: 'allow' }], 'repo.write', './src/pay.js', '/w'), 'allow');
   assert.equal(check([{ tool: 'repo.read', pattern: 'private/*', action: 'deny' }, { tool: 'repo.read', pattern: '*public*', action: 'allow' }], 'repo.read', 'private/a', '/srv/public/app'), 'deny');
   assert.equal(check([{ tool: 'repo.*', pattern: '*/build/*', action: 'deny' }], 'repo.read', 'src/a.js', '/home/u/build/app'), 'allow');
+  assert.equal(check([{ tool: 'repo.*', pattern: '*/build/*', action: 'deny' }], 'repo.read', '/home/u/build/app/src/a.js', '/home/u/build/app'), 'allow');
 });
 
 test('a question shows what will really happen', async t => {
@@ -87,16 +88,21 @@ test('keys inside a shared folder stay closed', async t => {
   await runtime.run(id);
   const text = JSON.stringify(ops().map(op => op.result));
   assert.ok(text.includes('hello') && !text.includes('.ssh'), text.slice(0, 600));
-  if (process.platform === 'linux') {
-    await fs.mkdir(path.join(shared, 'anna', '.ssh'), { recursive: true }); await fs.writeFile(path.join(shared, 'anna', '.ssh', 'id'), 'DEEPKEY');
+  if (['linux', 'darwin'].includes(process.platform)) {
+    const keys = ['.ssh', '.AWS', '.gnupg', '.kube'].map(name => path.join(shared, 'a.b', name, 'id_test'));
+    for (const key of keys) {
+      await fs.mkdir(path.dirname(key), { recursive: true });
+      await fs.writeFile(key, 'DEEPKEY');
+    }
     runtime.updateExecution(id, { enabled: true, network: false, timeoutMs: 20000 });
-    queue.push({ name: 'process.run', args: { command: `cat ${path.join(shared, 'anna', '.ssh', 'id')}; cat ${path.join(shared, 'note.txt')}` } });
+    queue.push({ name: 'process.run', args: { command: `cat ${keys.map(key => JSON.stringify(key)).join(' ')}; cat ${JSON.stringify(path.join(shared, 'note.txt'))}` } });
     const sent = await runtime.submitMessage(id, 'Go on', undefined, 'queue'); if (sent.start) await runtime.run(id);
     const run = ops().find(op => op.name === 'process.run');
-    if (!/ISOLATION_UNAVAILABLE|SANDBOX/.test(JSON.stringify(run.result))) assert.ok(JSON.stringify(run.result).includes('hello') && !JSON.stringify(run.result).includes('DEEPKEY'), JSON.stringify(run.result));
+    if (run.result?.error?.code === 'ISOLATION_UNAVAILABLE') return t.skip('No OS sandbox');
+    assert.equal(run.result.stdout, 'hello', JSON.stringify(run.result));
   }
   const profile = sandboxProfile({ workspace: '/w', scratch: '/s', nodeFile: '/n', extraReadOnlyRoots: ['/shared'] });
-  assert.ok(profile.includes('/shared/(.*/)?') && profile.includes('[sS][sS][hH]'), profile);
+  assert.ok(profile.includes('(require-all (subpath "/shared")') && profile.includes('[sS][sS][hH]'), profile);
 });
 
 test('values for a program never stand in its arguments', async () => {
@@ -201,4 +207,19 @@ test('round and square brackets mark maths, and ordinary escaped brackets stay t
   assert.ok(!context.render('\\[see this\n\n```js\nconst a = 1;\n```\nlast\\]').includes('md-math'));
   assert.match(context.render('It is \\(read-only\\) or \\(on/off\\).'), /\(read-only\) or \(on\/off\)/);
   assert.match(context.render('See \\[not a link\\] and \\(a note\\) here.'), /\[not a link\] and \(a note\)/);
+});
+
+test('a background command survives the reply and stops when Shell is disabled', { skip: process.platform === 'win32' }, async t => {
+  const { runtime, id, ops } = await box(t, [{ name: 'process.start', args: { command: 'node -e "setTimeout(() => {}, 30000)"', waitMs: 200 } }]);
+  runtime.updateExecution(id, { enabled: true, network: false, timeoutMs: 20000 });
+  await runtime.run(id);
+  const started = ops().find(op => op.name === 'process.start')?.result;
+  if (started?.error?.code === 'ISOLATION_UNAVAILABLE') return t.skip('No OS sandbox');
+  const daemons = runtime.broker.daemons;
+  const record = daemons.byTask.get(id)?.values().next().value;
+  assert.ok(record?.running, JSON.stringify(started));
+  runtime.updateExecution(id, { enabled: false });
+  for (let i = 0; i < 100 && daemons.byTask.has(id); i++) await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(daemons.byTask.has(id), false);
+  assert.equal(record.running, false);
 });

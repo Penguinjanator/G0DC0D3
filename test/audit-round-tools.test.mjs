@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -119,12 +120,18 @@ test('a one-shot answer is all that standard output holds, and --json is all JSO
 
 test('an installed app keeps terminal chats outside its own folder and brings old ones along', { skip: process.platform === 'win32' }, async t => {
   const { home, app, run } = await terminal(t, { packaged: true });
-  await run(['Say it', '--standalone', '--data', path.join(app, '.g0dc0d3')]);
+  const old = path.join(app, '.g0dc0d3'), objective = 'Describe ' + path.join(old, 'workspaces', 'sample');
+  await run([objective, '--standalone', '--data', old]);
   const list = await run(['list', '--standalone']);
   assert.equal(JSON.parse(list.out).length, 1, list.err);
   const found = (await fs.readdir(home, { recursive: true })).filter(name => name.endsWith('state.sqlite'));
   assert.equal(found.length, 1, String(found));
   const { workspace } = JSON.parse(list.out)[0];
+  const copy = new DatabaseSync(path.join(home, found[0]), { readOnly: true });
+  try { assert.equal(JSON.parse(copy.prepare('SELECT data FROM tasks').get().data).objective, objective); }
+  finally { copy.close(); }
+  assert.equal(JSON.parse((await run(['list', '--standalone'])).out).length, 1);
+  await fs.access(path.join(old, 'state.sqlite'));
   await fs.rm(app, { recursive: true });
   await fs.access(path.join(home, found[0])); await fs.access(workspace);
 });
