@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { auditFolder } from './helpers/audit-folder.mjs';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -13,16 +14,14 @@ import { resolveTaskTargetRoot } from '../src/workspace-grants.mjs';
 import { createGitPatch, repositoryPrefix, withExecutable } from '../src/patch-export.mjs';
 import { createSession } from '../src/session.mjs';
 
-const read = name => fs.readFile(new URL(`../public/${name}`, import.meta.url), 'utf8');
+const read = async name => (await fs.readFile(new URL(`../public/${name}`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 const pick = (source, name) => { const start = source.indexOf(`function ${name}(`); assert.ok(start >= 0, name); return source.slice(start, source.indexOf('\n}', start) + 2); };
-async function folder(t) { const dir = await fs.realpath(await fs.mkdtemp(path.join(os.homedir(), 'audit-access-'))); t.after(() => fs.rm(dir, { recursive: true, force: true })); return dir; }
-async function box(t, calls, { files = { 'a.txt': 'a\n' }, rules = [{ tool: '*', action: 'allow', reason: 't' }], dir: given, ...extra } = {}) {
-  const dir = given || await folder(t), source = path.join(dir, 'source'); await fs.mkdir(source, { recursive: true });
+async function box(t, calls, { files = { 'a.txt': 'a\n' }, rules = [{ tool: '*', action: 'allow', reason: 't' }], ...extra } = {}) {
+  const dir = await auditFolder(t, () => runtime.close(), os.homedir()), source = path.join(dir, 'source'); await fs.mkdir(source, { recursive: true });
   for (const [name, text] of Object.entries(files)) { await fs.mkdir(path.dirname(path.join(source, name)), { recursive: true }); await fs.writeFile(path.join(source, name), text); }
   let n = 0; const queue = [...calls];
   const model = { id: 'm', label: 'm', kind: 'http', available: true, async turn() { const next = queue.shift(); return next ? { type: 'tool', calls: [{ id: `c${n++}`, ...next }] } : { type: 'message', finish: 'done', text: 'Done.' }; } };
   const runtime = new Runtime({ dataDir: path.join(dir, 'data'), startScheduler: false, providers: new Map([['m', model]]) });
-  t.after(() => runtime.close());
   const task = await createImportedTask(runtime, path.join(dir, 'data'), { objective: 'Work', sourcePath: source, providerIds: ['m'], ...extra });
   runtime.store.updateTask(task.id, current => { current.permissionRules = rules; return current; });
   return { dir, source, runtime, id: task.id, workspace: task.workspace, queue, ops: () => runtime.getOperations(task.id) };
@@ -73,13 +72,13 @@ test('taking access away stops the background jobs that still use it', async t =
   assert.deepEqual(stopped, [], 'more access stops nothing');
   runtime.updateExecution(id, { enabled: true, network: false, timeoutMs: 10000 });
   assert.deepEqual(stopped, [id]);
-  const shared = await folder(t), { grant } = await runtime.grantExtraDirectory(id, { path: shared, access: 'rw' });
+  const shared = await auditFolder(t, null, os.homedir()), { grant } = await runtime.grantExtraDirectory(id, { path: shared, access: 'rw' });
   runtime.revokeExtraDirectory(id, grant.id);
   assert.equal(stopped.length, 2);
 });
 
 test('keys inside a shared folder stay closed', async t => {
-  const shared = await folder(t); await fs.mkdir(path.join(shared, '.ssh')); await fs.writeFile(path.join(shared, '.ssh', 'id'), 'KEYTEXT'); await fs.writeFile(path.join(shared, 'note.txt'), 'hello');
+  const shared = await auditFolder(t, null, os.homedir()); await fs.mkdir(path.join(shared, '.ssh')); await fs.writeFile(path.join(shared, '.ssh', 'id'), 'KEYTEXT'); await fs.writeFile(path.join(shared, 'note.txt'), 'hello');
   const { runtime, id, queue, ops } = await box(t, []);
   await runtime.grantExtraDirectory(id, { path: shared, access: 'ro', alias: 'home' });
   const task = runtime.getTask(id);
@@ -130,10 +129,10 @@ test('undo takes back edits without a checkpoint first, and keeps line endings',
 });
 
 test('a patch keeps the run permission and the place in a larger repository, and names a file it cannot hold', async t => {
-  const dir = await folder(t), app = path.join(dir, 'packages', 'app'); await fs.mkdir(app, { recursive: true }); await fs.writeFile(path.join(app, 'a.txt'), 'one\n');
+  const dir = await auditFolder(t, null, os.homedir()), app = path.join(dir, 'packages', 'app'); await fs.mkdir(app, { recursive: true }); await fs.writeFile(path.join(app, 'a.txt'), 'one\n');
   const git = (...args) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', ...args], { cwd: dir, encoding: 'utf8' });
-  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'first');
-  const copy = await folder(t); await fs.writeFile(path.join(copy, 'run.sh'), '#!/bin/sh\n'); await fs.chmod(path.join(copy, 'run.sh'), 0o755);
+  git('init', '-q'); git('config', 'core.autocrlf', 'false'); git('add', '.'); git('commit', '-qm', 'first');
+  const copy = await auditFolder(t, null, os.homedir()); await fs.writeFile(path.join(copy, 'run.sh'), '#!/bin/sh\n'); await fs.chmod(path.join(copy, 'run.sh'), 0o755);
   const prefix = await repositoryPrefix(app);
   assert.equal(prefix, 'packages/app/');
   assert.equal(await repositoryPrefix(copy), '');

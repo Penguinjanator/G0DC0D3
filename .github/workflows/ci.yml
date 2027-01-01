@@ -13,9 +13,9 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # AppContainer builds and Windows process checks can take 20 minutes
-    # before the browser smoke tests even start. Keep all individual deadlines.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 20 }}
+    # Windows builds, AppContainer and bulk import can take nearly 30 minutes
+    # before the browser smoke tests start. Keep all individual deadlines.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:

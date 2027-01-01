@@ -1,10 +1,10 @@
 import test from 'node:test';
+import { auditFolder } from './helpers/audit-folder.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
@@ -13,13 +13,11 @@ import { createImportedTask } from '../src/workspaces.mjs';
 import { createDaemonClient } from '../src/cli-daemon.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-async function folder(t) { const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'audit-tools-'))); t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 3 })); return dir; }
 async function project(t, files, calls, extra = {}) {
-  const dir = await folder(t), source = path.join(dir, 'source'), queue = [...calls]; let n = 0;
+  const dir = await auditFolder(t, () => runtime.close()), source = path.join(dir, 'source'), queue = [...calls]; let n = 0;
   for (const [name, data] of Object.entries(files)) { await fs.mkdir(path.dirname(path.join(source, name)), { recursive: true }); await fs.writeFile(path.join(source, name), data); }
   const model = { id: 'm', label: 'm', kind: 'http', available: true, async turn() { const next = queue.shift(); return next ? { type: 'tool', calls: [{ id: `c${n++}`, ...next }] } : { type: 'message', finish: 'done', text: 'Done.' }; } };
   const runtime = new Runtime({ dataDir: path.join(dir, 'data'), startScheduler: false, providers: new Map([['m', model]]) });
-  t.after(() => runtime.close());
   const task = await createImportedTask(runtime, path.join(dir, 'data'), { objective: 'Work', sourcePath: source, providerIds: ['m'], ...extra });
   runtime.store.updateTask(task.id, current => { current.permissionRules = [{ tool: '*', action: 'allow', reason: 't' }]; return current; });
   return { source, runtime, id: task.id, workspace: task.workspace };
@@ -52,9 +50,8 @@ test('a file that the comparison left out is not offered for deletion', async t 
 });
 
 async function app(t, extra = {}) {
-  const dir = await folder(t), instance = await createApp({ dataDir: path.join(dir, 'data'), providers: new Map(), auth: false, cliDiscovery: { probes: [] }, startScheduler: false, ...extra });
+  const dir = await auditFolder(t, () => instance.close()), instance = await createApp({ dataDir: path.join(dir, 'data'), providers: new Map(), auth: false, cliDiscovery: { probes: [] }, startScheduler: false, ...extra });
   await new Promise(done => instance.server.listen(0, '127.0.0.1', done));
-  t.after(() => instance.close());
   const base = `http://127.0.0.1:${instance.server.address().port}`;
   return { dir, app: instance, base, call: async (url, body, method = 'POST') => { const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json', 'x-g0d-request': '1' }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: res.status, json: await res.json() }; } };
 }
@@ -97,7 +94,7 @@ test('the terminal passes typed limits to the open app and starts Autopilot ther
 });
 
 async function terminal(t, { packaged = false } = {}) {
-  const dir = await folder(t), home = path.join(dir, 'home'); await fs.mkdir(home);
+  const dir = await auditFolder(t), home = path.join(dir, 'home'); await fs.mkdir(home);
   const model = http.createServer((req, res) => { req.resume().on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(req.method === 'POST' ? { choices: [{ message: { content: 'The answer.' }, finish_reason: 'stop' }] } : { data: [{ id: 'm' }] })); }); });
   await new Promise(done => model.listen(0, '127.0.0.1', done)); t.after(() => { model.closeAllConnections(); model.close(); });
   let app = root;

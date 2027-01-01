@@ -1,8 +1,8 @@
 import test from 'node:test';
+import { auditFolder } from './helpers/audit-folder.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { promises as fs } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { HttpProvider } from '../src/providers-http.mjs';
 import { createLocalProviderManager } from '../src/local-providers.mjs';
@@ -17,7 +17,6 @@ async function server(t, answer) {
   return `http://127.0.0.1:${app.address().port}/v1`;
 }
 const chat = (content, finish = 'stop', usage) => ({ json: { choices: [{ message: { content }, finish_reason: finish }], ...(usage ? { usage } : {}) } });
-async function folder(t) { const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'audit-models-'))); t.after(() => fs.rm(dir, { recursive: true, force: true })); return dir; }
 const picture = { name: 'a.png', mediaType: 'image/png', dataUrl: `data:image/png;base64,${'A'.repeat(140000)}` };
 
 test('a picture does not shrink the reply, and continued replies keep the picture and report usage', async t => {
@@ -32,7 +31,7 @@ test('a picture does not shrink the reply, and continued replies keep the pictur
 });
 
 test('the loaded context size wins over the size a model was trained for', async t => {
-  const dir = await folder(t);
+  const dir = await auditFolder(t);
   const url = await server(t, (_, req) => req.url === '/v1/models' ? { json: { data: [{ id: 'm', meta: { n_ctx_train: 40960 } }] } }
     : req.url === '/props' ? { json: { default_generation_settings: { n_ctx: 8192 } } }
     : req.url === '/api/show' ? { json: { parameters: 'stop "x"\nnum_ctx                        8192', model_info: { 'qwen3.context_length': 40960 } } } : { status: 404 });
@@ -44,7 +43,7 @@ test('the loaded context size wins over the size a model was trained for', async
 });
 
 test('the same model on two local servers gives two entries, and the built-in engine keeps one', async t => {
-  const dir = await folder(t), manager = await createLocalProviderManager({ dataDir: dir, providers: new Map(), fetchImpl: async () => new Response('{}', { status: 404 }) });
+  const dir = await auditFolder(t), manager = await createLocalProviderManager({ dataDir: dir, providers: new Map(), fetchImpl: async () => new Response('{}', { status: 404 }) });
   await manager.register({ baseUrl: 'http://127.0.0.1:1111/v1', model: 'qwen3:8b', stack: 'ollama' });
   await manager.register({ baseUrl: 'http://127.0.0.1:2222/v1', model: 'qwen3-8b', stack: 'lmstudio' });
   await manager.register({ baseUrl: 'http://localhost:2222/v1/', model: 'qwen3-8b', stack: 'lmstudio' });
@@ -64,10 +63,9 @@ test('an answer that mentions a thinking tag is shown whole', () => {
 });
 
 async function project(t, provider, files) {
-  const dir = await folder(t), source = path.join(dir, 'source'); await fs.mkdir(source);
+  const dir = await auditFolder(t, () => runtime.close()), source = path.join(dir, 'source'); await fs.mkdir(source);
   for (const [name, text] of Object.entries(files)) await fs.writeFile(path.join(source, name), text);
   const runtime = new Runtime({ dataDir: path.join(dir, 'data'), startScheduler: false, providers: new Map([[provider.id, provider]]) });
-  t.after(() => runtime.close());
   const task = await createImportedTask(runtime, path.join(dir, 'data'), { objective: 'Look at the notes', sourcePath: source, providerIds: [provider.id] });
   return { runtime, task };
 }

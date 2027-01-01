@@ -1,8 +1,8 @@
 import test from 'node:test';
+import { auditFolder } from './helpers/audit-folder.mjs';
 import assert from 'node:assert/strict';
 import { promises as fs, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import os from 'node:os';
 import path from 'node:path';
 import { Runtime } from '../src/runtime.mjs';
 import { Store } from '../src/store.mjs';
@@ -13,12 +13,10 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 const until = async (check, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) { const value = await check(); if (value) return value; } return null; };
 const say = (text, extra = {}) => ({ type: 'message', finish: 'done', text, ...extra });
 const model = (id, turn, extra = {}) => ({ id, label: id, model: id, kind: 'http', available: true, turn, ...extra });
-async function folder(t) { const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'audit-jobs-'))); t.after(() => fs.rm(dir, { recursive: true, force: true })); return dir; }
 async function setup(t, providers, { files, ...options } = {}) {
-  const dir = await folder(t), dataDir = path.join(dir, 'data');
+  const dir = await auditFolder(t, () => box.runtime.close()), dataDir = path.join(dir, 'data');
   const open = () => new Runtime({ dataDir, providers: new Map(providers.map(p => [p.id, p])), startScheduler: false, ...options });
   const box = { dir, dataDir, runtime: open(), async reopen() { await box.runtime.close(); return box.runtime = open(); } };
-  t.after(() => box.runtime.close());
   box.chat = (objective, extra = {}) => createConversationTask(box.runtime, dataDir, { objective, providerIds: [providers[0].id], ...extra });
   box.project = async (extra = {}) => {
     const workspace = path.join(dataDir, 'workspaces', 'p'); await fs.mkdir(workspace, { recursive: true });
@@ -97,11 +95,11 @@ test('a failed run that could not be saved does not look busy for good', async t
 });
 
 test('a lock left by a crash does not block the app when its number belongs to another program', { skip: !['linux', 'darwin'].includes(process.platform) }, async t => {
-  const dir = await folder(t); new Store(dir).close();
+  const dir = await auditFolder(t, () => first.close()); new Store(dir).close();
   const other = spawn('sleep', ['30']); t.after(() => other.kill());
   const lock = value => writeFileSync(path.join(dir, 'owner.lock'), JSON.stringify({ token: 'old', createdAt: '2026-01-01T00:00:00.000Z', ...value }));
   for (const value of [{ pid: other.pid }, { pid: process.pid }, { pid: other.pid, started: 'another start' }]) { lock(value); new Store(dir).close(); }
-  const first = new Store(dir); t.after(() => first.close());
+  const first = new Store(dir);
   assert.throws(() => new Store(dir), { code: 'STORE_LOCKED' }, 'a running owner still blocks');
 });
 
