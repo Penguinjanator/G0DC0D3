@@ -42,6 +42,10 @@ test('undo in a live folder never touches the owner\'s commits or unsaved work',
 
 test('undo still works in a project copy', async t => {
   const { runtime, task, git } = await setup(t, 'copy');
+  // Edits without a checkpoint are the last step. One undo takes back only those.
+  await runtime.rewindTask(task.id, 1);
+  assert.equal(git('log', '-1', '--format=%s'), 'my work');
+  assert.equal(git('status', '--porcelain'), '');
   await runtime.rewindTask(task.id, 1);
   assert.equal(git('log', '-1', '--format=%s'), 'first');
 });

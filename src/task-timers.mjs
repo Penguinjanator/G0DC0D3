@@ -13,6 +13,8 @@ export function timerIterations(args) {
   return Math.max(1, Math.min(MAX_ITERATIONS, Number.isInteger(args.maxIterations) ? args.maxIterations : 20));
 }
 
+const MISSED_AFTER_MS = 10 * 60_000;
+
 /**
  * Manages per-task one-shot wait timers, recurring interval schedules,
  * and reactive early wakeups (e.g., when a background subagent or daemon settles).
@@ -124,6 +126,27 @@ export class TaskTimerManager {
     };
   }
 
+  /**
+   * Timers live in memory. After a start, arm the saved ones again. One that came due moments ago still fires.
+   * One that came due long ago is called missed: starting old work by surprise could cost money or do harm.
+   */
+  restore(tasks) {
+    let late = 0;
+    for (const task of tasks) {
+      if (!Array.isArray(task?.timers) || !task.timers.length || task.status === 'cancelled') continue;
+      const missed = [];
+      for (const meta of task.timers.slice(0, MAX_TIMERS_PER_TASK)) {
+        const due = Date.parse(meta?.nextFireAt), wait = due - Date.now();
+        if (!meta?.timerId || this.byTask.get(task.id)?.has(meta.timerId)) continue;
+        if (!Number.isFinite(due) || wait < -MISSED_AFTER_MS || task.status === 'paused') { missed.push(meta.timerId); continue; }
+        const entry = { meta: { ...meta }, handle: null };
+        this._taskMap(task.id).set(meta.timerId, entry);
+        this._arm(task.id, entry, wait > 3000 ? wait : 3000 + 2000 * late++);
+      }
+      if (missed.length) this._syncStore(task.id, 'timer.cancelled', { cancelledIds: missed, remaining: this.byTask.get(task.id)?.size || 0, reason: 'Missed while the app was closed' });
+    }
+  }
+
   _arm(taskId, entry, delayMs) {
     if (entry.handle) clearTimeout(entry.handle);
     const h = setTimeout(() => {
@@ -199,7 +222,11 @@ export class TaskTimerManager {
   cancel(taskId, timerId = 'all', reason = 'Cancelled') {
     const map = this.byTask.get(taskId);
     if (!map || map.size === 0) {
-      return { ok: true, cancelledIds: [], remaining: 0 };
+      // A saved timer with nothing behind it would stay on screen for good.
+      let saved = [];
+      try { saved = this.store.getTask(taskId)?.timers || []; } catch { /* The chat is gone. */ }
+      if (saved.length) this._syncStore(taskId, 'timer.cancelled', { cancelledIds: saved.map(timer => timer.timerId), remaining: 0, reason });
+      return { ok: true, cancelledIds: saved.map(timer => timer.timerId), remaining: 0 };
     }
     const cancelledIds = [];
     if (timerId === 'all' || !timerId) {

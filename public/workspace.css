@@ -335,6 +335,7 @@ body[data-app-mode="godmode"] .welcome-mode-sub { display: none !important; }
 .message-markdown td { padding: 7px 12px; vertical-align: top; border-top: 1px solid var(--line-subtle); }
 .message-markdown tbody tr:hover { background: var(--surface-subtle); }
 .message-code.hljs { background: var(--panel); }
+:root[data-theme="light"] .hljs-subst { color: inherit; }
 :root:not([data-theme="light"]) pre.message-code.hljs .hljs-keyword { color: #ff7b72; }
 :root:not([data-theme="light"]) pre.message-code.hljs .hljs-string { color: #a5d6ff; }
 :root:not([data-theme="light"]) pre.message-code.hljs .hljs-comment { color: #8b949e; font-style: italic; }

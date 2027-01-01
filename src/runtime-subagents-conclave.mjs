@@ -288,14 +288,29 @@ export class RuntimeSubagentsConclaveMixin {
     });
     return { task: this.getTask(taskId), promise: entry.promise, resumed: true, runId: cs.runId };
   }
-  _abortTaskSubagents(taskId) {
+  /** @param {string} taskId @param {{ keepBackground?: boolean }} [options] Background helpers go on after the reply. Pause, cancel and delete stop them too. */
+  _abortTaskSubagents(taskId, { keepBackground = false } = {}) {
     for (const spawn of this._subagentSpawns?.values() || []) {
       if (spawn.taskId === taskId) spawn.controller.abort();
     }
     const sessions = this._subagentSessions.get(taskId);
     if (!sessions) return;
     for (const s of sessions.values()) {
+      if (keepBackground && s.background && s.status === 'running') continue;
       try { s.controller?.abort(); } catch {}
+    }
+  }
+  /** After a finished reply: drop the helpers' copies, but keep work that still runs or was never merged. */
+  async _tidyFinishedSubagents(taskId) {
+    const sessions = this._subagentSessions.get(taskId);
+    if (!sessions) return;
+    const keep = session => session.status === 'running' || (session.mode === 'worktree' && session.lastResult?.filesChanged?.length > 0 && !session.merged);
+    if (![...sessions.values()].some(keep)) return this._cleanupTaskSubagents(taskId);
+    for (const [workerId, session] of [...sessions]) {
+      if (keep(session)) continue;
+      await cleanupSubagentWorktree(session).catch(() => {});
+      this._workerSteers.delete(`${taskId}:${workerId}`);
+      sessions.delete(workerId);
     }
   }
   async _cleanupTaskSubagents(taskId) {
@@ -429,6 +444,7 @@ export class RuntimeSubagentsConclaveMixin {
     const roleSlug = String(session.role || role || 'worker').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'worker';
     const sameRoleCount = [...taskSessions.values()].filter(s => String(s?.role || '').toLowerCase() === String(session.role || '').toLowerCase()).length;
     session.alias = `${roleSlug}-${sameRoleCount + 1}`;
+    session.background = background;
     taskSessions.set(workerId, session);
 
     let activeMap = this.activeSubagents.get(id);
@@ -470,7 +486,7 @@ export class RuntimeSubagentsConclaveMixin {
             this.store.appendEvent(id, 'subagent.completed', { workerId, callId: call.id, ...result });
             this.recordConclaveAgentRun(result?.role || role, { ok: Boolean(result?.ok), durationMs: result?.durationMs || 0 });
             this._emitStream(id, { type: 'subagent.completed', worker: { ...initialState, ...result, status: result?.ok ? 'completed' : 'failed' } });
-            this.timers?.notifyEvent(id, 'subagent', `Subagent ${workerId} (${initialState.role}) ${result?.ok ? 'completed' : 'failed'}: ${String(result?.summary || '').slice(0, 200)}`);
+            this.timers?.notifyEvent(id, 'subagent', `Subagent ${workerId} (${initialState.role}) ${result?.ok ? 'completed' : 'failed'}: ${String(result?.ok ? result.summary || '' : result?.error?.message || result?.summary || 'no reason was given').slice(0, 200)}`);
           } catch {}
         }
         return result;
@@ -679,7 +695,8 @@ export class RuntimeSubagentsConclaveMixin {
         providerId: session.providerId || null,
         calls: session.totalCalls,
         durationMs: Date.now() - session.startedMs,
-        summary: session.summary || lr.summary || (session.status === 'running' ? 'Still running…' : ''),
+        ...(session.status !== 'running' && lr.error ? { error: lr.error } : {}),
+        summary: session.status !== 'running' && lr.error ? lr.summary || lr.error.message || 'The helper stopped.' : session.summary || lr.summary || (session.status === 'running' ? 'Still running…' : ''),
         filesChanged: Array.isArray(lr.filesChanged) ? lr.filesChanged : [],
         diffStat: lr.diffStat || '',
         diffPreview: lr.diffPreview || '',
@@ -720,6 +737,8 @@ export class RuntimeSubagentsConclaveMixin {
     });
     this._recordSubagentOp(id, epoch, call, result);
     if (result?.ok) {
+      const merged = this._subagentSessions.get(id)?.get(workerId);
+      if (merged) merged.merged = !result.skippedPaths?.length;
       this.store.appendEvent(id, 'subagent.adopted', { workerId, appliedPaths: result.appliedPaths, deletedPaths: result.deletedPaths, skippedPaths: result.skippedPaths });
       this._emitStream(id, { type: 'conclave.update', kind: 'adopted', workerId, appliedPaths: result.appliedPaths, deletedPaths: result.deletedPaths });
     }
@@ -1462,9 +1481,9 @@ export class RuntimeSubagentsConclaveMixin {
         id: `appr-${appr.id || 'pending'}`,
         kind: 'approval',
         title: `Approve ${appr.tool || 'tool action'}`,
-        detail: appr.target || appr.reason || 'Awaiting human confirmation before proceeding.',
+        detail: (['folder_grant', 'command_grant'].includes(appr.kind) && appr.reason) || appr.display || appr.target || appr.reason || 'Awaiting human confirmation before proceeding.',
         options: [
-          { id: 'once', label: 'Allow once', action: 'approval', value: 'once', primary: true },
+          { id: 'once', label: ['folder_grant', 'command_grant', 'helper_access', 'project_connection'].includes(appr.kind) ? 'Allow for this chat' : 'Allow once', action: 'approval', value: 'once', primary: true },
           { id: 'deny', label: 'Deny', action: 'approval', value: 'deny', danger: true },
         ],
         resolved: false,

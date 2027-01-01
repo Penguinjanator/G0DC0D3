@@ -679,7 +679,7 @@ $('#privacy-burn-btn')?.addEventListener('click', async () => {
 $('#privacy-shred-all-btn')?.addEventListener('click', async () => {
   const ok = await confirmModal({
     title: 'Delete saved data?',
-    message: 'Deletes saved chats, memories, loop state, schedules, diagnostic logs, and caches from this installation. Settings, connections, and workspace files stay. Backups and system snapshots are not erased. This cannot be undone.',
+    message: 'Deletes saved chats, memories, loop state, schedules, diagnostic logs, and caches from this installation. Files that were made in chats, and changes in project copies that you did not apply, are deleted too: save or apply them first. Your original project folders, settings and connections stay. Backups and system snapshots are not erased. This cannot be undone.',
     confirmLabel: 'Delete Saved Data',
     danger: true,
   });
@@ -699,7 +699,9 @@ $('#privacy-shred-all-btn')?.addEventListener('click', async () => {
       overseerData = res.overseer;
       state.overseer = res.overseer;
     }
-    if (typeof newConversation === 'function') newConversation();
+    if (typeof forgetAllComposerDrafts === 'function') forgetAllComposerDrafts();
+    if (typeof stashedAttachments !== 'undefined') stashedAttachments.clear();
+    if (typeof newConversation === 'function') newConversation({ discard: true });
     if (typeof refresh === 'function') await refresh().catch(() => {});
     if (typeof renderOverseerSection === 'function') renderOverseerSection();
     if (typeof renderOverseerEdge === 'function') renderOverseerEdge();
@@ -724,7 +726,7 @@ $('#drafts-clear').addEventListener('click', async () => {
     danger: true,
   });
   if (!ok) return;
-  composerDrafts.clear(); composerDraftTimes.clear(); saveComposerDraft('welcome', ''); $('#composer-input').value = ''; resizeComposer(); renderComposer(); settingsFeedback(draftStorageAvailable ? 'Saved drafts cleared.' : 'Could not clear stored drafts.', !draftStorageAvailable);
+  forgetAllComposerDrafts(); $('#composer-input').value = ''; resizeComposer(); renderComposer(); settingsFeedback(draftStorageAvailable ? 'Saved drafts cleared.' : 'Could not clear stored drafts.', !draftStorageAvailable);
 });
 $('#benchmark-open')?.addEventListener('click', () => { openBenchmark(); });
 $('#welcome-create')?.addEventListener('click', () => { $('#settings-dialog')?.close(); openCreate(); });
@@ -1524,7 +1526,7 @@ function renderSchedulesList() {
     const statusLabel = job.running ? 'Running' : job.enabled ? 'Active' : 'Paused';
     const detail = schedulesDetailOpen.get(job.id);
     const lastChip = job.lastStatus
-      ? `<span class="meta-chip sched-status-${escapeHTML(job.lastStatus)}">Last: ${escapeHTML(job.lastStatus)}${job.lastRunAt ? ` · ${escapeHTML(formatScheduleTime(job.lastRunAt))}` : ''}</span>`
+      ? `<span class="meta-chip sched-status-${escapeHTML(job.lastStatus)}">Last: ${escapeHTML({ waiting_input: 'needs your answer', paused_budget: 'stopped at its limit' }[job.lastStatus] || job.lastStatus)}${job.lastRunAt ? ` · ${escapeHTML(formatScheduleTime(job.lastRunAt))}` : ''}</span>`
       : '<span class="meta-chip">Never run</span>';
     return `<article class="sched-job-card ${statusCls}" data-sched-id="${escapeHTML(job.id)}">
       <div class="sched-job-top">
@@ -2428,7 +2430,7 @@ async function handleImportUploadFile(file) {
     const selectedKeys = new Set((res.sessions || []).filter(s => !s.alreadyImported).map(s => s.importKey));
     importUploadState = { filename: file.name, content, sessions: res.sessions || [], selectedKeys };
     renderUploadPreview();
-    if (fb) fb.textContent = `Detected ${res.totalFound} conversation${res.totalFound === 1 ? '' : 's'} in ${file.name}.`;
+    if (fb) fb.textContent = `Detected ${res.totalFound} conversation${res.totalFound === 1 ? '' : 's'} in ${file.name}.${res.remaining ? ` The first ${res.sessions.length} are listed. Import them, then choose the file again for the next ones.` : ''}`;
   } catch (err) {
     if (seq !== importUploadSeq) return;
     importUploadState = null;
@@ -2526,6 +2528,7 @@ $('#import-upload-commit')?.addEventListener('click', async () => {
     if (res.skippedCount) parts.push(`${res.skippedCount} skipped`);
     if (res.failedCount) parts.push(`${res.failedCount} failed`);
     if (res.totalMemories) parts.push(`${res.totalMemories} memories`);
+    if (res.remaining > 0) parts.push(`${res.remaining} more in the file: choose it again to continue`);
     const summary = parts.join(' · ') || 'Nothing new to import.';
     if (fb) fb.textContent = summary;
     toast(summary);

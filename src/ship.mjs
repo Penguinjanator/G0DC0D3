@@ -123,7 +123,7 @@ export async function ship({ remote, base, branch, title, body = '', author, fil
       // Keep the line endings the repository uses.
       const content = current !== null && !current.includes('\r\n') && file.before.includes('\r\n') ? text(file.after) : file.after;
       const id = (await git(['hash-object', '-w', '--no-filters', '--stdin'], { input: content })).trim();
-      await git(['update-index', '-z', '--index-info'], { env: index, input: `${mode || '100644'} ${id}\t${full}\0` });
+      await git(['update-index', '-z', '--index-info'], { env: index, input: `${mode || (file.executable ? '100755' : '100644')} ${id}\t${full}\0` });
     }
     if (conflicts.length) throw Object.assign(fail('SHIP_CONFLICT', `Nothing was sent. ${conflicts.map(item => `${item.path}: ${item.reason}`).join(' ')}`), { conflicts });
     const tree = (await git(['write-tree', '--missing-ok'], { env: index })).trim();

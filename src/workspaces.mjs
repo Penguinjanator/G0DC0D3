@@ -415,7 +415,7 @@ export async function createImportedTask(runtime,dataDir,input) {
   const workspace=path.join(path.resolve(dataDir),'workspaces',randomUUID());await fs.mkdir(workspace,{recursive:true,mode:0o700});
   try {
     for(const file of capture.files){const full=path.join(workspace,file.path);await fs.mkdir(path.dirname(full),{recursive:true});await fs.writeFile(full,file.data||file.content,{mode:file.executable?0o700:0o600});}
-    try { await gitInit(workspace); } catch {}
+    try { await gitInit(workspace, { all: true }); } catch {}
     const extraDirectories = await resolveInitialExtraDirectories(runtime, workspace, input.extraDirectories);
     const gitInfo = await detectGitUndoInfo(capture.sourcePath, 'copy');
     const manifest={...capture,files:capture.files.map(({content,data,...file})=>file)};

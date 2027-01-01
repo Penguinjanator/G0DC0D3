@@ -46,6 +46,17 @@ let pendingProject = (() => {
 let routeTaskId = null;
 let routeDirty = false;
 let streamSource = null;
+// A browser opens at most six connections to one address. Four live streams may be open in all windows together; the rest refresh instead.
+const streamPlaces = typeof navigator !== 'undefined' && navigator.locks?.request ? navigator.locks : null;
+/** Ask for a place. `granted` gets a function that gives it back, or null when all are taken. */
+function takeStreamPlace(granted, slot = 0) {
+  if (!streamPlaces) return granted(() => {});
+  streamPlaces.request(`g0dc0d3-stream-${slot}`, { ifAvailable: true }, lock => {
+    if (lock) return new Promise(release => granted(() => release()));
+    if (slot < 3) takeStreamPlace(granted, slot + 1); else granted(null);
+  }).catch(() => granted(() => {}));
+}
+let streamPlace = null, streamPlaceAsked = false;
 let streamTaskId = null;
 let streamText = '';
 let streamThinking = '';
@@ -88,6 +99,7 @@ const tabScrollPositions = new Map();
 let overseerDirectivesDraft = null;
 let routeBusy = false;
 let detailSignature = '';
+let wholeRefresh = false;
 let listSignature = '';
 let fixtureSignature = '';
 let benchmarkSignature = '';
@@ -458,20 +470,62 @@ let skillsFetchVersion = 0;
 const planBannerDismissedVersion = new Map();
 const copyCodeTimers = new WeakMap();
 let composerAutocompleteState = { visible: false, accept: null, shouldDeferEnter: () => false };
-try {
+// Chats whose draft this window changed since its last save. Every other draft belongs to whichever window saved it last.
+const draftsChangedHere = new Set();
+// The last text this window itself saved for a chat.
+const draftsWrittenHere = new Map();
+let draftClearVersion = null;
+function clearDraftCache(version) {
+  draftClearVersion = version;
+  composerDrafts.clear(); composerDraftTimes.clear(); draftsChangedHere.clear(); draftsWrittenHere.clear();
+}
+/** Take over the saved drafts, except the ones this window has changed. */
+function readStoredDrafts() {
   const records = JSON.parse(localStorage.getItem('g0dc0d3.drafts.v1') || '[]');
+  const changed = new Map([...draftsChangedHere].map(key => [key, [composerDrafts.get(key), composerDraftTimes.get(key)]]));
+  composerDrafts.clear(); composerDraftTimes.clear();
   if (Array.isArray(records)) for (const record of records.slice(-20)) {
-    if (record && typeof record.key === 'string' && record.key.length < 100
+    if (record && typeof record.key === 'string' && record.key.length < 100 && !changed.has(record.key)
       && typeof record.text === 'string' && record.text.length <= 250000
       && Number.isFinite(record.savedAt) && Date.now() - record.savedAt < 7 * 86400000) {
       composerDrafts.set(record.key, record.text);
       composerDraftTimes.set(record.key, record.savedAt);
     }
   }
+  for (const [key, [text, savedAt]] of changed) if (text) { composerDrafts.set(key, text); composerDraftTimes.set(key, savedAt); }
+}
+try {
+  draftClearVersion = localStorage.getItem('g0dc0d3.drafts.cleared');
+  readStoredDrafts();
 } catch { draftStorageAvailable = false; }
 let draftPersistTimer = null;
+function forgetAllComposerDrafts() {
+  clearDraftCache(String(Date.now()) + "-" + Math.random());
+  if (draftPersistTimer) { clearTimeout(draftPersistTimer); draftPersistTimer = null; }
+  try { localStorage.setItem('g0dc0d3.drafts.cleared', draftClearVersion); localStorage.removeItem('g0dc0d3.drafts.v1'); draftStorageAvailable = true; } catch { draftStorageAvailable = false; }
+}
 function flushComposerDraftStorage() {
   if (draftPersistTimer) { clearTimeout(draftPersistTimer); draftPersistTimer = null; }
+  if (!draftsChangedHere.size) return;
+  // Other tabs can read the same draft list before either writes it. Serialize the whole merge.
+  if (globalThis.navigator?.locks?.request) {
+    return navigator.locks.request('g0dc0d3-drafts', persistComposerDrafts).catch(persistComposerDrafts);
+  }
+  persistComposerDrafts();
+}
+function persistComposerDrafts() {
+  if (!draftsChangedHere.size) return;
+  try {
+    // A clear in another tab wins even if its storage event is still in the queue.
+    const version = localStorage.getItem('g0dc0d3.drafts.cleared');
+    if (version !== draftClearVersion) return clearDraftCache(version);
+    readStoredDrafts();
+  } catch { /* Unreadable: write what this window has. */ }
+  while (composerDrafts.size > 20) {
+    const oldest = composerDrafts.keys().next().value;
+    composerDrafts.delete(oldest);
+    composerDraftTimes.delete(oldest);
+  }
   let saved = false;
   while (!saved) {
     try {
@@ -479,6 +533,7 @@ function flushComposerDraftStorage() {
       else localStorage.removeItem('g0dc0d3.drafts.v1');
       draftStorageAvailable = true;
       saved = true;
+      draftsChangedHere.clear();
     } catch {
       if (composerDrafts.size > 1) {
         const oldest = composerDrafts.keys().next().value;
@@ -492,11 +547,21 @@ function flushComposerDraftStorage() {
   }
 }
 if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', flushComposerDraftStorage);
+  window.addEventListener('beforeunload', persistComposerDrafts); // The page cannot wait for an asynchronous lock here.
+  window.addEventListener('storage', event => {
+    if (event.key === 'g0dc0d3.drafts.cleared') return clearDraftCache(event.newValue);
+    if (event.key !== 'g0dc0d3.drafts.v1') return;
+    // Text typed in this window and still in its box stays this window's, whatever another window sent or saved.
+    // It is stored again with the next change here or when this window closes. Writing it at once would make two windows overwrite each other for ever.
+    const text = composerScope !== null ? $('#composer-input')?.value : '';
+    if (text && draftsWrittenHere.get(composerScope) === text && composerDrafts.get(composerScope) === text) draftsChangedHere.add(composerScope);
+    try { readStoredDrafts(); } catch { /* Keep what this window has. */ }
+  });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushComposerDraftStorage(); });
 }
 function saveComposerDraft(key, text, { immediate = false } = {}) {
   const now = Date.now(), previousText = composerDrafts.get(key), previousTime = composerDraftTimes.get(key);
+  if ((text || '') !== (previousText || '')) { draftsChangedHere.add(key); if (text) draftsWrittenHere.set(key, text); else draftsWrittenHere.delete(key); }
   composerDrafts.delete(key);
   composerDraftTimes.delete(key);
   if (text) {
@@ -1244,7 +1309,8 @@ function renderComposer() {
   $('#composer-permissions').disabled = loading || cancelled;
   const permRulesNow = task && Array.isArray(task.permissionRules)
     ? task.permissionRules
-    : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
+    // Not loaded is not the same as no rules, which would read as YOLO.
+    : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : null);
   const shortPermLabel = typeof permissionSummary === 'function' ? permissionSummary(permRulesNow) : 'Permissions';
   setText('#composer-permissions-label', shortPermLabel);
   $('#composer-permissions').classList.toggle('is-yolo', shortPermLabel.startsWith('YOLO'));
@@ -1657,7 +1723,7 @@ async function rewindTaskAction(task, steps = 1) {
   try {
     const response = await api(`/api/tasks/${encodeURIComponent(task.id)}/rewind`, { method: 'POST', body: JSON.stringify({ steps }) });
     checkpointsCacheKey = '';
-    if (selectedData && response.task && selectedData.task?.id === task.id) renderSelected({ ...selectedData, task: response.task }, true);
+    // Do not draw the new task with the old files: the next refresh would find nothing new and keep them on screen.
     toast(`Rewound ${response.rewind?.steps || steps} checkpoint(s) to ${response.rewind?.toHash || 'previous commit'}.`);
     await refresh();
     return true;
@@ -1825,7 +1891,7 @@ function renderApprovalBanner(task, loading = false) {
     patBtn.classList.toggle('hidden', isSessionGrant || !suggested?.label);
     if (suggested?.label) patBtn.textContent = `Allow "${suggested.label}" (this chat)`;
   }
-  const targetText = approval.target || (approval.args && Object.keys(approval.args).length ? JSON.stringify(approval.args).slice(0, 220) : '');
+  const targetText = approval.display || approval.target || (approval.args && Object.keys(approval.args).length ? JSON.stringify(approval.args).slice(0, 220) : '');
   setText('#approval-target', targetText);
   setVisible('#approval-target', Boolean(targetText));
   setText('#approval-reason', approval.reason || approval.rule?.reason || 'Confirm this tool call before execution.');
@@ -3388,11 +3454,18 @@ function wireHomeDashboard() {
 }
 
 
-$('#approval-banner')?.addEventListener('keydown', event => {
-  if (event.currentTarget.dataset.shortcuts !== 'true' || !event.isTrusted || !event.altKey || event.metaKey ||
-      event.shiftKey || event.ctrlKey || event.repeat || event.isComposing ||
-      !event.target.matches('#approval-once,#approval-deny') || !['KeyY','KeyN'].includes(event.code)) return;
+// The buttons say Alt Y and Alt N, so the keys work where the keyboard normally is: in the message box as well as on the buttons.
+document.addEventListener('keydown', event => {
+  const banner = $('#approval-banner');
+  if (banner?.dataset.shortcuts !== 'true' || !event.isTrusted || !event.altKey || event.metaKey ||
+      event.shiftKey || event.ctrlKey || event.repeat || event.isComposing || !['KeyY','KeyN'].includes(event.code) ||
+      !(event.target === document.body || event.target.matches?.('#approval-once,#approval-deny,#composer-input')) ||
+      document.querySelector('dialog[open]')) return;
+  // Alt also types letters, and Option N starts an ñ on a Mac. So never in the middle of a text.
+  if (event.target.id === 'composer-input' && (event.target.value || (event.code === 'KeyN' && /Mac/.test(navigator.platform)))) return;
+  const button = $(event.code === 'KeyY' ? '#approval-once' : '#approval-deny');
+  if (!button || button.disabled || !button.checkVisibility()) return;
   event.preventDefault();
   event.stopPropagation();
-  $(event.code === 'KeyY' ? '#approval-once' : '#approval-deny').click();
-});
+  button.click();
+}, true);

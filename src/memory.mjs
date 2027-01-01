@@ -709,6 +709,8 @@ export class MemoryStore {
   _deleteMemories(ids, { allowedScopes = null } = {}) {
     const scopes = allowedScopes === null ? null : allowedScopes.map(normalizeMemoryScope);
     const deletedIds = this._transactionWithMirror(() => {
+      // An older note that one of these replaced is hidden from every list. Delete it as well, or nobody ever could.
+      ids = this._stmt(`WITH RECURSIVE gone(id) AS (SELECT value FROM json_each(?) UNION SELECT m.id FROM memories m JOIN gone ON m.superseded_by = gone.id) SELECT id FROM gone`).all(JSON.stringify(ids)).map(row => row.id);
       const rows = scopes === null
         ? this._stmt('DELETE FROM memories WHERE id IN (SELECT value FROM json_each(?)) RETURNING id').all(JSON.stringify(ids))
         : this._stmt('DELETE FROM memories WHERE id IN (SELECT value FROM json_each(?)) AND scope IN (SELECT value FROM json_each(?)) RETURNING id').all(JSON.stringify(ids), JSON.stringify(scopes));

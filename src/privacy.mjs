@@ -512,6 +512,16 @@ const OUTBOUND_SECRET_PATTERNS = [
   /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|https?):\/\/[^\/\s:@]{0,64}:[^\/\s@]{6,}@/gi
 ];
 
+const SECRET_PLACEHOLDER = '[redacted secret]';
+/**
+ * A cloud model sees these words where a file holds a secret. When it saves the whole file, it sends the words back,
+ * and the real secret would be lost. Call this before such a save.
+ */
+export function assertSecretsKept(before, after) {
+  const count = text => typeof text === 'string' ? text.split(SECRET_PLACEHOLDER).length - 1 : 0;
+  if (count(after) > count(before)) throw Object.assign(new Error(`Not saved: the new text contains ${SECRET_PLACEHOLDER}. Those words stand for a real key or password that is hidden from you, and saving them would destroy it. Use repo.patch on the other lines only, and leave that line alone. To move it or copy it, use a command.`), { code: 'SECRET_HIDDEN' });
+}
+
 export function redactOutboundText(text, extraSecrets = []) {
   if (typeof text !== 'string' || !text) return { text: text || '', count: 0 };
   let out = text;
@@ -523,13 +533,13 @@ export function redactOutboundText(text, extraSecrets = []) {
     if (out.includes(secret)) {
       const parts = out.split(secret);
       count += parts.length - 1;
-      out = parts.join('[redacted secret]');
+      out = parts.join(SECRET_PLACEHOLDER);
     }
   }
   for (const regex of OUTBOUND_SECRET_PATTERNS) {
     out = out.replace(regex, () => {
       count += 1;
-      return '[redacted secret]';
+      return SECRET_PLACEHOLDER;
     });
   }
   return { text: out, count };

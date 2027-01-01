@@ -2,7 +2,7 @@
 // stdout carries only the answer (or one JSON event per line); progress goes to stderr.
 import { promises as fs } from 'node:fs';
 import { createConversationTask, createImportedTask, fileDiff } from './workspaces.mjs';
-import { createGitPatch } from './patch-export.mjs';
+import { createGitPatch, repositoryPrefix, withExecutable } from './patch-export.mjs';
 import { requireInitialFiles } from './source-changes.mjs';
 
 export const EXEC_EXIT = Object.freeze({ ok: 0, failed: 1, usage: 2, needsOwner: 3, budget: 4 });
@@ -82,7 +82,7 @@ export async function runExec({ runtime, providers, dataDir, prompt, sourcePath,
     // Compare with the imported files. The copy commits checkpoints, so "git diff" there is empty.
     changedFiles = fileDiff(requireInitialFiles(task), (await runtime.snapshotTask(id)).files);
     if (patchFile) {
-      try { await fs.writeFile(patchFile, createGitPatch(changedFiles)); }
+      try { await fs.writeFile(patchFile, createGitPatch(await withExecutable(task.workspace, changedFiles), { prefix: await repositoryPrefix(sourcePath) })); }
       catch (cause) { patchProblem = `Could not write the patch: ${cause.message}`; }
     }
   } else if (patchFile) patchProblem = '--patch needs a project; none was given.';

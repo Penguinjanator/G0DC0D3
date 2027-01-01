@@ -3,6 +3,7 @@ import { connectionDelay } from './connection-wait.mjs';
 /* Extracted Runtime turn-execution loop: RuntimeTurnsMixin */
 import { ownerRequest, projectEvidence } from './permission-review.mjs';
 import { suggestedProjectCheck } from './project-check.mjs';
+import { questionText } from './permissions.mjs';
 import { useProjectPaths } from './project-paths.mjs';
 import { finishWarning, unbackedClaim, unreportedFailure, unreportedSave } from './finish-check.mjs';
 import { finishGaps, gapsForModel, gapsForOwner } from './finish-gaps.mjs';
@@ -61,6 +62,9 @@ function mergeTokenUsage(baseUsage, nextUsage) {
   if (!nextUsage || typeof nextUsage !== 'object') return baseUsage || undefined;
   if (!baseUsage || typeof baseUsage !== 'object') return { ...nextUsage };
   const merged = { ...baseUsage };
+  // What the service says it charged. If one part has no charge, the sum would be too low: then the estimate from tokens is better.
+  if (typeof baseUsage.cost === 'number' && typeof nextUsage.cost === 'number') merged.cost = baseUsage.cost + nextUsage.cost;
+  else delete merged.cost;
   const numericFields = [
     'input_tokens', 'output_tokens', 'total_tokens',
     'inputTokens', 'outputTokens', 'totalTokens',
@@ -643,6 +647,8 @@ export class RuntimeTurnsMixin {
             }
             const cur = this.getTask(id);
             if (cur.calls >= cur.policy.maxCalls) break;
+            // The parts so far are not on the chat's bill yet. Count them before paying for one more.
+            if (spendBlocker(chargeTask({ policy: cur.policy, spend: cur.spend }, provider, { type: 'message', usage: mergedUsage }, this.modelCatalog), [provider], this.modelCatalog)) break;
             const nextHop = hops + 1;
             const contEvent = {
               providerId: task.providerId, hop: nextHop, maxContinuations: maxContHops, totalChars: stitched.length,
@@ -797,7 +803,9 @@ export class RuntimeTurnsMixin {
         const hasNativeFileEdits = needsTextFallbackCheck ? this.store.hasNativeFileEdits(id) : false;
         const allowTextFallbackExtract = needsTextFallbackCheck && (!provider.capabilities?.nativeTools || (provider.tier === 'local' && !hasNativeFileEdits));
         if (allowTextFallbackExtract && !hasNativeFileEdits) {
-          const extracted = extractFileWrites(response.text || '');
+          const extracted = extractFileWrites(response.text || '')
+            // A file name above a block can be a quote from that file. Never replace a file that exists with it.
+            .filter(file => !file.quoted || !snapshot.files.some(existing => existing.path === file.path));
           if (extracted.length > 0) {
             response = { ...response, type: 'tool', calls: extracted.map((file, i) => ({
               id: `synth_${task.calls}_${i}`, name: 'repo.write', args: { path: file.path, content: file.content }
@@ -1013,7 +1021,7 @@ export class RuntimeTurnsMixin {
           if (canBatch) {
             const batch = response.calls.slice(idx, runEnd);
             for (const c of batch) {
-              if (evaluatePermission(effectiveRules, c.name, c.args).action !== 'allow') { canBatch = false; break; }
+              if (evaluatePermission(effectiveRules, c.name, c.args, liveTask).action !== 'allow') { canBatch = false; break; }
               if (!liveTask.fixtureId && !liveTask.crewMember) {
                 const probePath = c.name === 'repo.glob' ? c.args?.pattern : (['repo.read', 'repo.search', 'repo.symbols'].includes(c.name) ? c.args?.path : null);
                 if (typeof probePath === 'string' && probePath.trim()) {
@@ -1140,7 +1148,7 @@ export class RuntimeTurnsMixin {
           }
           let permTask = this.getTask(id);
           const dispatchRules = this._dispatchPermissionRules(permTask);
-          const perm = evaluatePermission(dispatchRules, call.name, call.args);
+          const perm = evaluatePermission(dispatchRules, call.name, call.args, permTask);
           const stance = permTask.execution?.fullAccess ? accessStance(dispatchRules) : 'ask';
           // A grant cannot make a read-only plan writable or connect an absent integration.
           if (perm.action !== 'deny' && permTask.planMode && !PLAN_MODE_TOOLS.has(call.name)) {
@@ -1228,7 +1236,7 @@ export class RuntimeTurnsMixin {
           // Sandboxed-first inline command escalation: if the model requests process.run/process.start
           // before the owner enabled commands for this session, prompt inline instead of failing silently.
           if (perm.action !== 'deny' && !permTask.planMode && ['process.run', 'process.start'].includes(call.name) && !permTask.fixtureId && !permTask.crewMember && !permTask.execution?.enabled) {
-            const cmdPreview = String(call.args?.command || '').trim().slice(0, 140);
+            const command = String(call.args?.command || '').trim(), cmdPreview = command.length > 140 ? `${command.slice(0, 140)}…` : command;
             const approval = {
               id: randomUUID(),
               kind: 'command_grant',
@@ -1236,7 +1244,8 @@ export class RuntimeTurnsMixin {
               tool: call.name,
               args: call.args || {},
               argsHash: sha256(stableJson(call.args || {})),
-              target: cmdPreview,
+              target: command,
+              ...(questionText(call.name, call.args) ? { display: questionText(call.name, call.args) } : {}),
               trailingCalls: response.calls.slice(idx).map(c => ({ id: c.id, name: c.name })),
               rule: null,
               reason: `Enable sandboxed command execution (network: off) for this session to run: ${cmdPreview || call.name}?`,
@@ -1458,6 +1467,7 @@ export class RuntimeTurnsMixin {
               args: call.args || {},
               argsHash: sha256(stableJson(call.args || {})),
               target: perm.target,
+              ...(questionText(call.name, call.args) ? { display: questionText(call.name, call.args) } : {}),
               rule: perm.rule,
               reason: transferScope ? perm.reason : effectiveReason,
               ...(transferScope ? { transfer: true } : {}),
@@ -1574,7 +1584,7 @@ export class RuntimeTurnsMixin {
                   if (this.getTransparencyConfig().tools?.[call.name]?.enabled === false) return false;
                   if (finalAnswer && evaluatePermission(this._dispatchPermissionRules(current), 'check.run', {}).action !== 'allow') return false;
                   if (replay && replay.scope !== this._approvalScope(current, call.name)) return false;
-                  const latest = evaluatePermission(this._dispatchPermissionRules(current), call.name, call.args);
+                  const latest = evaluatePermission(this._dispatchPermissionRules(current), call.name, call.args, current);
                   return !routine || routineAction(current, call, latest,
                     this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback === true) === 'allow';
                 } : undefined });

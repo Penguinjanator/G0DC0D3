@@ -248,7 +248,7 @@ async function purgeTaskAction(task) {
       selectedId = null;
       selectedData = null;
       closeArtifactDock({ recordDismiss: false });
-      newConversation();
+      newConversation({ deleted: task.id });
     }
     renderTasks(true);
     await refresh();
@@ -536,7 +536,6 @@ async function restoreCheckpointAction(task, hash) {
   try {
     const response = await api(`/api/tasks/${encodeURIComponent(task.id)}/rewind`, { method: 'POST', body: JSON.stringify({ hash, ...(task.workspaceMode === 'live_rw' ? { confirmLive: true } : {}) }) });
     checkpointsCacheKey = '';
-    if (selectedData && response.task && selectedData.task?.id === task.id) renderSelected({ ...selectedData, task: response.task }, true);
     if (response.rewind?.backup) await confirmModal({title:'Checkpoint restored', message:'Your previous work is backed up. Recover it from the project folder with ' + response.rewind.backup.recover, confirmLabel:'Done'});
     else toast(`Restored checkpoint ${response.rewind?.toHash || hash.slice(0, 7)}.`);
     await refresh();
@@ -1545,7 +1544,41 @@ function chooseTab(name, { rememberScroll = true } = {}) {
   updateLatestButton();
 }
 
-function newConversation({ keepPendingProject = false } = {}) {
+/** A message that could not be sent goes back into the box, before anything typed since. */
+function returnUnsentText(key, raw) {
+  const input = composerScope === key ? $('#composer-input') : null, typed = input ? input.value : composerDrafts.get(key) || '';
+  const text = !typed.trim() || typed === raw ? raw : `${raw}\n\n${typed}`;
+  saveComposerDraft(key, text);
+  if (input && input.value !== text) { input.value = text; resizeComposer(); }
+}
+
+/** Start a chat with text the app wrote. What waits on the home page is neither sent nor lost. @param {string} text */
+function askInNewChat(text) {
+  const input = $('#composer-input');
+  if (!selectedId) captureComposerDraft();
+  const waiting = { text: composerDrafts.get('welcome') || '', files: selectedId ? stashedAttachments.get('welcome') : composerAttachments.length || composerFileAttachments.length ? { media: composerAttachments, files: composerFileAttachments } : null };
+  if (selectedId) { captureComposerDraft(); switchComposerAttachments(selectedId, null); }
+  stashedAttachments.delete('welcome');
+  newConversation({ discard: true });
+  const version = selectionVersion;
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+  $('#composer-form')?.requestSubmit?.();
+  if (!waiting.text && !waiting.files) return;
+  const giveBack = (tries = 0) => {
+    if (selectionVersion === version && tries < 240 && (messageBusyTasks.has('welcome') || input.value === text)) return void setTimeout(giveBack, 250, tries + 1);
+    if (composerScope === 'welcome') {
+      if (input.value.trim() && input.value !== waiting.text) { returnUnsentText('welcome', waiting.text); return; }
+      input.value = waiting.text; resizeComposer();
+      if (waiting.files) { composerAttachments = waiting.files.media; composerFileAttachments = waiting.files.files; renderComposerAttachments(); }
+    } else if (waiting.files) stashedAttachments.set('welcome', waiting.files);
+    if (waiting.text && !composerDrafts.get('welcome')) saveComposerDraft('welcome', waiting.text, { immediate: true });
+  };
+  setTimeout(giveBack, 250);
+}
+
+function newConversation({ keepPendingProject = false, discard = false, deleted = null } = {}) {
   codingPane.reset();
   if (typeof closeAllPopovers === 'function') closeAllPopovers();
   rememberTaskScroll();
@@ -1563,12 +1596,17 @@ function newConversation({ keepPendingProject = false } = {}) {
     try { localStorage.removeItem(PENDING_PROJECT_KEY); } catch {}
   }
   window.G0DDictation?.flushAndStop?.();
-  if (selectedId) captureComposerDraft();
+  // Coming from another chat, a first message that was typed earlier is still waiting here. On the home page itself, New chat starts over.
+  const returning = Boolean(selectedId || deleted) && !discard;
+  if (deleted) saveComposerDraft(deleted, '');
+  else if (returning) captureComposerDraft();
+  const waiting = returning ? composerDrafts.get('welcome') || '' : '';
+  if (typeof switchComposerAttachments === 'function' && returning) { switchComposerAttachments(selectedId || deleted, 'welcome'); if (deleted) stashedAttachments.delete(deleted); }
+  else if (typeof clearComposerAttachments === 'function') clearComposerAttachments();
   composerScope = 'welcome';
-  saveComposerDraft('welcome', '');
+  if (!waiting) saveComposerDraft('welcome', '');
   const composerEl = $('#composer-input');
-  if (composerEl) { composerEl.value = ''; resizeComposer(); }
-  if (typeof clearComposerAttachments === 'function') clearComposerAttachments();
+  if (composerEl) { composerEl.value = waiting; resizeComposer(); }
   disconnectStream();
   welcomeRequested = true;
   draftShellNetwork = false;
@@ -1677,7 +1715,7 @@ async function submitMessage(event) {
     if (task?.id !== taskId || task.draining || isCrewBusy(task) || task.status === 'cancelled') return;
     handoffBusy = true;
   } finally {
-    if (!handoffBusy) messageBusyTasks.delete(key);
+    if (!handoffBusy) { messageBusyTasks.delete(key); renderComposer(); }
   }
   const taskId = selectedId, version = selectionVersion;
   const task = selectedData?.task;
@@ -1709,7 +1747,7 @@ async function submitMessage(event) {
     if (!raw.trim().startsWith('/')) codingPane.sent(notes);
     messageSubmissions.delete(key);
     if (response?.parallel) toast('Parallel sidecar started — running alongside main agent.');
-    if (composerScope === key) clearComposerAttachments();
+    sentComposerAttachments(key);
     if (selectedId === taskId && version === selectionVersion && response.task && selectedData) {
       if (currentTab === 'activity') chooseTab('timeline');
       renderSelected({ ...selectedData, task: response.task }, true, { scrollToBottom: true });
@@ -1718,11 +1756,7 @@ async function submitMessage(event) {
     await refresh();
   } catch (error) {
     composerErrors.set(key, error.message);
-    if (!composerDrafts.get(key)) saveComposerDraft(key, raw);
-    if (composerScope === key) {
-      const inp = $('#composer-input');
-      if (inp && !inp.value) { inp.value = raw; resizeComposer(); }
-    }
+    returnUnsentText(key, raw);
   } finally {
     messageBusyTasks.delete(key);
     if (selectedData?.task?.id === taskId) renderControls(selectedData.task);
@@ -1847,7 +1881,7 @@ async function startConversation(raw, message = raw.trim()) {
       pendingProjectPreview = null;
       pendingProjectPreviewSeq += 1;
       try { localStorage.removeItem(PENDING_PROJECT_KEY); } catch {}
-      if (composerScope === 'welcome') clearComposerAttachments();
+      sentComposerAttachments('welcome');
       if (composerDrafts.get('welcome') === raw) saveComposerDraft('welcome', '');
       if (composerScope === 'welcome' && $('#composer-input').value === raw) { $('#composer-input').value = ''; resizeComposer(); }
       state.tasks.unshift(task);
@@ -1871,7 +1905,7 @@ async function startConversation(raw, message = raw.trim()) {
       pendingProjectPreviewSeq += 1;
       try { localStorage.removeItem(PENDING_PROJECT_KEY); } catch {}
     }
-    if (composerScope === 'welcome') clearComposerAttachments();
+    sentComposerAttachments('welcome');
     if (composerDrafts.get('welcome') === raw) saveComposerDraft('welcome', '');
     if (composerScope === 'welcome' && $('#composer-input').value === raw) { $('#composer-input').value = ''; resizeComposer(); }
     state.tasks.unshift(task);
@@ -1887,11 +1921,7 @@ async function startConversation(raw, message = raw.trim()) {
   } catch (error) {
     composerErrors.set(createdId || 'welcome', error.message);
     if (!createdId) {
-      if (!composerDrafts.get('welcome')) saveComposerDraft('welcome', raw);
-      if (composerScope === 'welcome') {
-        const inp = $('#composer-input');
-        if (inp && !inp.value) { inp.value = raw; resizeComposer(); }
-      }
+      returnUnsentText('welcome', raw);
     }
   } finally {
     messageBusyTasks.delete('welcome');

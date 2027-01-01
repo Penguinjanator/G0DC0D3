@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
-import { revalidateTaskSandboxRoots, resolveTaskTargetRoot } from './workspace-grants.mjs';
+import { CREDENTIAL_FOLDERS, revalidateTaskSandboxRoots, resolveTaskTargetRoot } from './workspace-grants.mjs';
 import { executionNetworkPolicy, createExecutionProxy } from './execution-network.mjs';
 import {
   buildWindowsSandboxManifest,
@@ -21,6 +21,22 @@ import {
 } from './win-native.mjs';
 
 const fault = (code, message) => Object.assign(new Error(message), { code });
+let swept = false;
+/** A killed app cannot tidy up after itself. Once per start, remove the temporary command folders whose app is gone. */
+export async function sweepRunFolders(base = os.tmpdir()) {
+  for (const name of await fs.readdir(base).catch(() => [])) {
+    const pid = Number(/^g0dc0d3-run-(\d+)-[A-Za-z0-9]{6}$/.exec(name)?.[1]);
+    if (!pid || pid === process.pid) continue;
+    try { process.kill(pid, 0); continue; } catch (error) { if (error.code !== 'ESRCH') continue; }
+    const folder = path.join(base, name), stat = await fs.lstat(folder).catch(() => null);
+    if (!stat?.isDirectory() || (process.getuid && stat.uid !== process.getuid())) continue;
+    await fs.chmod(path.join(folder, '.denied-dir'), 0o700).catch(() => {});
+    await fs.rm(folder, { recursive: true, force: true }).catch(() => {});
+  }
+}
+export function sweepRunFoldersOnce() {
+  if (!swept) { swept = true; void sweepRunFolders(); }
+}
 const sbQuote = value => JSON.stringify(value);
 export const RUNNER_LIMITS = Object.freeze({ maxTimeoutMs: 600000, maxCheckTimeoutMs: 900000, defaultTimeoutMs: 120000, ownerShellMs: 8 * 60 * 60 * 1000, maxOutputBytes: 262144, maxCommandChars: 65536 });
 export const shellQuote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
@@ -381,6 +397,31 @@ function isReadOnlyGhApi(command) {
   return endpoint !== null;
 }
 
+const credentialSearches = new Map();
+/** Key folders further down in a shared folder, such as another person's home in a backup. A bounded search, kept for five minutes. @param {string} root */
+async function credentialFoldersBelow(root) {
+  const known = credentialSearches.get(root);
+  if (known && Date.now() - known.at < 5 * 60_000) return known.found;
+  const found = [];
+  let level = [root], seen = 0;
+  for (let depth = 0; depth < 5 && level.length && seen < 3000; depth++) {
+    const next = [];
+    for (const dir of level) {
+      if (++seen > 3000) break;
+      for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        if (!entry.isDirectory()) continue;
+        const child = path.join(dir, entry.name);
+        if (CREDENTIAL_FOLDERS.includes(entry.name.toLowerCase())) { if (depth || entry.name !== entry.name.toLowerCase()) found.push(child); }
+        else if (!['node_modules', '.git'].includes(entry.name)) next.push(child);
+      }
+    }
+    level = next;
+  }
+  if (credentialSearches.size > 50) credentialSearches.clear();
+  credentialSearches.set(root, { at: Date.now(), found });
+  return found;
+}
+
 function isReadOnlyGhCommand(command) {
   if (typeof command !== 'string') return false;
   const trimmed = command.trim();
@@ -388,6 +429,8 @@ function isReadOnlyGhCommand(command) {
   if (/^gh\s+auth(?:\s|$)/.test(trimmed)) return /^gh\s+auth\s+status$/.test(trimmed);
   if (/(?:^|\s)(?:-t|--show-token)(?:=|\s|$)/.test(trimmed)) return false;
   if (/^gh\s+api(?:\s|$)/.test(trimmed)) return isReadOnlyGhApi(trimmed);
+  // A filter or template can print environment variables, which may hold the sign-in token.
+  if (/(?:^|\s)(?:-[A-Za-z]*[qt]|--jq|--template)/.test(trimmed) && /\benv\b/i.test(trimmed.replace(/["'\\]/g, ''))) return false;
   if (/^gh\s+search\s+(?:repos|issues|prs|commits|code)\b/.test(trimmed)) return true;
   return /^gh\s+(?:(?:repo|pr|issue|release|run|workflow)\s+(?:list|view|diff|checks|status)\b|status\b)/.test(trimmed);
 }
@@ -464,6 +507,12 @@ export function sandboxProfile({ workspace, workspaceReadOnly = false, scratch, 
   const rootsToProtect = [...new Set([workspace, ...(Array.isArray(protectedRootDirs) ? protectedRootDirs : []), ...extraReadWriteRoots].filter(Boolean))];
   const denyReadWriteClauses = [];
   const denyWriteClauses = [];
+  // Keys inside a shared folder stay closed, in any letter case.
+  // Seatbelt regex literals are raw. Keep the path in a subpath filter and match a literal dot with [.].
+  const keyNames = CREDENTIAL_FOLDERS.map(name => name.slice(1).replace(/[a-z]/g, letter => `[${letter}${letter.toUpperCase()}]`));
+  for (const dir of new Set([...extraReadOnlyRoots, ...extraReadWriteRoots])) {
+    denyReadWriteClauses.push(`(require-all (subpath ${sbQuote(dir)}) (regex #"/[.](${keyNames.join('|')})(/|$)"))`);
+  }
   for (const dir of rootsToProtect) {
     const esc = sbRegexEscape(dir.replace(/\/+$/, ''));
     const gitCaseRegex = `^${esc}/\\.[gG][iI][tT](/|$)`;
@@ -1083,7 +1132,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
   const extraReadOnlyDirs = [...validated.extraReadOnlyDirs, ...(readOnly ? validated.extraReadWriteDirs : [])];
   const extraReadWriteDirs = readOnly ? [] : validated.extraReadWriteDirs;
   const { root, cwd: directory } = await resolveTaskCommandDirectory(task, cwd);
-  const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0dc0d3-run-')));
+  const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), `g0dc0d3-run-${process.pid}-`)));
   let proxy;
   try {
     const [runtime, toolchainRoots, sourceDeps] = await Promise.all([
@@ -1532,7 +1581,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
       }
       for (const extraDir of [...extraReadOnlyDirs, ...extraReadWriteDirs]) {
         const isExtraRw = extraReadWriteDirs.includes(extraDir);
-        for (const name of ['.git', '.g0dc0d3']) {
+        for (const name of ['.git', '.g0dc0d3', ...CREDENTIAL_FOLDERS]) {
           const candidate = path.join(extraDir, name);
           try {
             const st = await fs.lstat(candidate);
@@ -1540,7 +1589,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
             else if (st.isDirectory()) maskedDirs.push(candidate);
             else maskedFiles.push(candidate);
           } catch (err) {
-            if (isExtraRw && err?.code === 'ENOENT') {
+            if (isExtraRw && err?.code === 'ENOENT' && !CREDENTIAL_FOLDERS.includes(name)) {
               await acquireLinuxPlaceholder(candidate);
               heldPlaceholders.push(candidate);
               maskedDirs.push(candidate);
@@ -1548,6 +1597,7 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
           }
         }
       }
+      for (const extraDir of [...extraReadOnlyDirs, ...extraReadWriteDirs]) maskedDirs.push(...(await credentialFoldersBelow(extraDir)).filter(dir => !maskedDirs.includes(dir)));
       for (const extraRwDir of extraReadWriteDirs) {
         for (const name of ['.claude', '.opencode']) {
           const candidate = path.join(extraRwDir, name);
@@ -1576,7 +1626,8 @@ export async function withTaskProcess(task, { command, cwd = '.', timeoutMs } = 
         workspace: root, workspaceReadOnly, cwd: directory, scratch, homeDir: home, tmpDir: temporary, deniedDir, deniedFile,
         ...runtime, runtimeFileEntries, toolchainRoots, extraReadOnlyRoots, extraReadWriteRoots, systemEntries, resolvConfRealPath, maskedDirs, maskedFiles, readOnlyPaths,
         env, network: directNetwork,
-        useSanitizedSpawnEnv: Boolean(processEnv?.VENICE_API_KEY || processEnv?.OPENROUTER_API_KEY),
+        // Arguments can be read by every user of the computer. Values may be secrets, so pass them only through the environment.
+        useSanitizedSpawnEnv: true,
       };
       // Real launch probe (cached per platform+network+bwrap+workspace+grants, bounded): fails closed if user namespaces / AppArmor deny bwrap entry.
       const linuxProbeKey = `linux:${effectiveNetwork ? 1 : 0}:${bwrap}:${root}:${sourceDeps?.dir || ''}:${extraRootsSig}`;

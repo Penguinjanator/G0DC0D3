@@ -1,4 +1,5 @@
 import { environmentSecrets, redactOutboundText } from './privacy.mjs';
+import { sha256, stableJson } from './stable-json.mjs';
 import { SKILL_SLUG_RE } from './skills.mjs';
 
 const PREFERENCE_PATTERNS = [
@@ -41,7 +42,7 @@ export function slugifySkillName(raw, fallback = 'saved-workflow') {
  * Extracts durable user preferences, verified coding recipes, and Conclave council decisions
  * without storing noisy one-off chatter or any secrets.
  */
-export function extractEpisodicMemories(task, events = [], { extraSecrets = null } = {}) {
+export function extractEpisodicMemories(task, events = [], { extraSecrets = null, since = null } = {}) {
   if (!task || task.fixtureId || task.crewMember) return [];
   const list = Array.isArray(events) ? events : [];
   const scope = task.sourcePath ? `project:${task.sourcePath}` : 'global';
@@ -70,7 +71,7 @@ export function extractEpisodicMemories(task, events = [], { extraSecrets = null
   const userTexts = [
     stripUntrustedBlocks(task.objective || ''),
     ...(Array.isArray(task.followups) ? task.followups.map(f => stripUntrustedBlocks(f?.message || '')) : []),
-  ].filter(Boolean);
+  ].slice(since?.messages || 0).filter(Boolean);
   const INTERROGATIVE_PREFIX_RE = /^(?:do|does|did|should|would|could|can|will|what|which|why|how|when|where|who|is|are|am|have|has|if|whether)\b/i;
   for (const raw of userTexts) {
     const cleanRaw = scrub(raw, extraSecrets);
@@ -110,6 +111,7 @@ export function extractEpisodicMemories(task, events = [], { extraSecrets = null
 
   // 1b. Promote distilled mid-session user constraints from Anchored Compaction semantic memory
   const distilledPrefs = Array.isArray(task.workingSummary?.semantic?.constraintsAndPrefs)
+    && since?.notes !== sha256(stableJson(task.workingSummary.semantic.constraintsAndPrefs))
     ? task.workingSummary.semantic.constraintsAndPrefs
     : [];
   for (const rawPref of distilledPrefs.slice(0, 2)) {
@@ -128,7 +130,7 @@ export function extractEpisodicMemories(task, events = [], { extraSecrets = null
 
   // 2. Conclave 2.0 Council Decision / Verdict episode
   const conclaveDone = [...list].reverse().find(e => e.type === 'conclave.completed');
-  if (conclaveDone?.data) {
+  if (conclaveDone?.data && !(conclaveDone.seq <= since?.seq)) {
     const lastReply = [...list].reverse().find(e => e.type === 'model.response' && typeof e.data?.response?.text === 'string');
     const verdictExcerpt = scrub(String(lastReply?.data?.response?.text || ''), extraSecrets).replace(/\s+/g, ' ').trim().slice(0, 700);
     const specs = (conclaveDone.data.specialists || []).map(s => s.name || s.slug).join(', ');
@@ -147,10 +149,12 @@ export function extractEpisodicMemories(task, events = [], { extraSecrets = null
   // 3. Verified Coding / Project Episode (files modified + tests/checks passed or completed cleanly)
   const modifiedFiles = new Set();
   const passedChecks = [];
+  let newEdits = false;
   for (const ev of list) {
     if (ev.type === 'tool.completed' && ev.data?.status === 'succeeded') {
       if (['repo.write', 'repo.patch', 'repo.delete', 'repo.move'].includes(ev.data.name) && ev.data?.result?.path) {
         modifiedFiles.add(ev.data.result.path);
+        if (!(ev.seq <= since?.seq)) newEdits = true;
       }
       if (ev.data.name === 'process.run' && ev.data?.result?.exitCode === 0 && ev.data?.args?.command) {
         const cmd = scrub(String(ev.data.args.command), extraSecrets).slice(0, 120);
@@ -158,7 +162,7 @@ export function extractEpisodicMemories(task, events = [], { extraSecrets = null
       }
     }
   }
-  if (modifiedFiles.size > 0 && task.status === 'completed') {
+  if (newEdits && task.status === 'completed') {
     const lastReply = [...list].reverse().find(e => e.type === 'model.response' && typeof e.data?.response?.text === 'string');
     const summaryLine = scrub(String(lastReply?.data?.response?.text || ''), extraSecrets).replace(/\s+/g, ' ').trim().slice(0, 480);
     const filesLine = [...modifiedFiles].slice(0, 10).join(', ');

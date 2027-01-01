@@ -168,6 +168,8 @@ export class Runtime {
     this._bgSweepControllers = new Set();
     this._burnEpoch = 0;
     this._retitlingTasks = new Set();
+    // Only the app that stays open. A terminal command would start other chats and cut them off when it ends.
+    if (startScheduler) this.timers.restore(this.store.listTaskSummaries());
     if (startScheduler) {
       this._overwatchTimer = setInterval(() => {
         this.checkScheduledOverwatchTick().catch(() => {});
@@ -622,7 +624,15 @@ export class Runtime {
     if (task.contextMode === 'clean') return { learned: 0, titles: [], skipped: 'clean_slate' };
     if (!this._allowsTaskLearning(task)) return { learned: 0, titles: [], skipped: 'learning_disabled' };
     const events = this.getEvents(id);
-    const items = extractEpisodicMemories(task, events, { extraSecrets: this.outboundSecrets?.() });
+    // Read each message once. Reading old ones again would bring back what the owner deleted or corrected since.
+    const learned = events.findLast(event => event.type === 'memory.auto_learned'), learnedAt = Date.parse(learned?.createdAt || learned?.at || '');
+    const since = task.learnedThrough || (learned ? {
+      messages: 1 + (task.followups || []).filter(item => Date.parse(item.createdAt) <= learnedAt).length,
+      seq: learned.seq || 0, notes: sha256(stableJson(task.workingSummary?.semantic?.constraintsAndPrefs || [])),
+    } : null);
+    const items = extractEpisodicMemories(task, events, { extraSecrets: this.outboundSecrets?.(), since });
+    const through = { messages: 1 + (task.followups || []).length, seq: events.at(-1)?.seq || 0, notes: sha256(stableJson(task.workingSummary?.semantic?.constraintsAndPrefs || [])) };
+    this.store.updateTask(id, current => { current.learnedThrough = through; return current; });
     if (!items.length) return { learned: 0, titles: [] };
     const savedTitles = [];
     for (const item of items) {
@@ -1098,21 +1108,25 @@ export class Runtime {
       let current;
       try { current = this.getTask(id); } catch { return null; }
       if (active.has(current.status) || (turnFinished(current) && (current.pendingMessages?.length || current.deferredMessages?.length))) {
-        const failed = this.store.updateTask(id, value => { value.status = 'failed'; value.blocker = { code: cause.code || 'RUNTIME_ERROR', message: cause.message }; return value; }, 'task.status', { status: 'failed', error: cause.message });
+        let failed;
+        // With a full disk this cannot be saved either. Remember it, or the chat would say that it is running for good.
+        try { failed = this._failRun(id, cause); } catch { this._rememberFailure(id, cause); return current; }
         return this._promotePendingProviders(id) || failed;
       }
       return this._promotePendingProviders(id) || current;
     }).finally(() => {
       if (this.runs.get(id) === entry) this.runs.delete(id);
       this._liveTurn.delete(id);
-      this._abortTaskSubagents(id);
       try {
-        const settled = this.store.getTask(id);
-        if (settled && ['completed', 'cancelled', 'failed'].includes(settled.status)) {
+        const settled = this.store.getTask(id), replied = Boolean(settled && turnFinished(settled));
+        // Work that was sent to the background goes on after the reply. It ends with Stop, a failed run or a deleted chat.
+        this._abortTaskSubagents(id, { keepBackground: replied });
+        if (replied) this._tidyFinishedSubagents(id).catch(() => {});
+        else if (settled && ['cancelled', 'failed'].includes(settled.status)) {
           this._cleanupTaskSubagents(id).catch(() => {});
           this.broker?.daemons?.stopAllForTask?.(id).catch(() => {});
-          this.broker?.clearReadImages?.(id);
         }
+        if (settled && ['completed', 'cancelled', 'failed'].includes(settled.status)) this.broker?.clearReadImages?.(id);
       } catch {}
       if (this._vizTokens && this._vizTokens.size > 200) {
         const oldest = this._vizTokens.keys().next().value;
@@ -1566,6 +1580,7 @@ export class Runtime {
     if (this.crew.busy(id)) { this.crew.pause(id); return this.getTask(id); }
     const task = this.getTask(id);
     if (terminal.has(task.status)) {
+      this.broker?.daemons?.stopAllForTask?.(id).catch(() => {});
       this.runs.get(id)?.controller.abort();
       return task;
     }
@@ -1607,8 +1622,28 @@ export class Runtime {
     this._cleanupTaskSubagents(id).catch(() => {});
     return changed;
   }
+  _failRun(id, cause) {
+    return this.store.updateTask(id, value => { value.status = 'failed'; value.blocker = { code: cause.code || 'RUNTIME_ERROR', message: cause.message }; return value; }, 'task.status', { status: 'failed', error: cause.message });
+  }
+  _rememberFailure(id, cause) {
+    this._unsavedFailures ||= new Map();
+    this._unsavedFailures.set(id, cause);
+    this._unsavedTimer ||= setInterval(() => {
+      for (const taskId of this.closed ? [] : [...this._unsavedFailures.keys()]) try { this._settleUnsavedFailure(taskId); } catch { /* Still no space: try again later. */ }
+      if (!this.closed && this._unsavedFailures.size) return;
+      clearInterval(this._unsavedTimer); this._unsavedTimer = null;
+    }, 1000);
+    this._unsavedTimer.unref?.();
+  }
+  _settleUnsavedFailure(id) {
+    const cause = this._unsavedFailures?.get(id);
+    if (!cause) return;
+    if (!this.runs.has(id) && active.has(this.getTask(id).status)) this._failRun(id, cause);
+    this._unsavedFailures.delete(id);
+  }
   resume(id, options = {}) {
     this.crew.assertIdle(id);
+    this._settleUnsavedFailure(id);
     const task = this.getTask(id);
     const hasQueued = Boolean(task.pendingMessages?.length || task.deferredMessages?.length);
     if (task.status === 'cancelled' || (terminal.has(task.status) && !hasQueued) || active.has(task.status) || task.status === 'queued') return task;
@@ -1666,6 +1701,15 @@ export class Runtime {
     if (this.getOperations(id).some(operation => !['succeeded', 'failed'].includes(operation.status))) throw fault('OUTCOME_UNKNOWN', 'Reconcile unresolved operations before changing permissions or checks.');
     return task;
   }
+  /** A background job keeps the folders and network it started with. When the chat has less now, stop its jobs. */
+  _stopJobsIfNarrowed(before, after) {
+    const had = before?.execution || {}, has = after?.execution || {};
+    const lost = ['enabled', 'network', 'fullAccess', 'sshAgent', 'githubAccess', 'projectApi'].some(key => had[key] && !has[key])
+      || (had.network && has.network && JSON.stringify(had.networkHosts || null) !== JSON.stringify(has.networkHosts || null))
+      || (before?.extraDirectories || []).some(grant => !(after?.extraDirectories || []).some(now => now.path === grant.path && (now.access === 'rw' || now.access === grant.access)));
+    if (lost) this.broker.daemons?.stopAllForTask?.(before.id).catch(() => {});
+    return after;
+  }
   updateExecution(id, patch) {
     const task = this._assertOwnerSettingsIdle(id), execution = normalizeExecution(patch, task.execution);
     if (task.execution?.fullAccess && !execution.fullAccess) {
@@ -1677,12 +1721,12 @@ export class Runtime {
     if (execution.fullAccess && accessStance(this._effectivePermissionRules(task)) === 'ask') throw fault('ACCESS_NEEDS_MODE', 'Full access needs Overseer or YOLO mode.');
     if (!execution.enabled || !execution.network || !execution.projectApi) this.broker.projectConnections?.revoke(id);
     this._autoPermissionCache?.delete(id);
-    return this.store.updateTask(id, current => {
+    return this._stopJobsIfNarrowed(task, this.store.updateTask(id, current => {
       if (!execution.fullAccess) current.extraDirectories = (current.extraDirectories || []).filter(grant => !grant?.automatic);
       current.execution = execution; current.executionSource = 'session'; current.epoch += 1; current.verification = null;
       if (current.status === 'completed') { current.status = 'paused'; current.completionKind = null; delete current.completedAt; delete current.acceptedSnapshotHash; }
       return current;
-    }, 'execution.updated', { execution, source: 'owner' });
+    }, 'execution.updated', { execution, source: 'owner' }));
   }
   getSavedDirectories() {
     return normalizeSavedDirectories(this.store.getLocalState('savedWorkspaceDirectories', []));
@@ -1771,6 +1815,7 @@ export class Runtime {
       'workspace.grant_revoked',
       { id: target.id, alias: target.alias, path: target.path, access: target.access, source: 'owner' }
     );
+    this._stopJobsIfNarrowed(task, updatedTask);
     return { task: updatedTask, revoked: target };
   }
   getTaskBoundary(id) {

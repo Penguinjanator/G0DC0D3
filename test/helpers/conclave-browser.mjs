@@ -1,13 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { createSetup, SETUP_VERSION } from '../../src/setup.mjs';
-import { waitForBrowserState } from './browser-state.mjs';
+import { launchBrowserFixture, waitForBrowserState } from './browser-state.mjs';
 
 // This disposable workspace represents a returning owner. First-run dialogs
 // have separate coverage in setup-consent and sovereignty-ui.
 export async function openConclaveFixture(app, pool, sid, root) {
   createSetup(app.runtime.store).acknowledge({ version: SETUP_VERSION, status: 'deferred' });
   const policy = { privacy: { localOnly: false } };
-  await pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 } }, policy);
+  await launchBrowserFixture(() => pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 } }, policy));
   await waitForBrowserState(pool, sid, `Boolean(document.readyState === 'complete' &&
     window.G0DConclave?.open && window.G0DApp && window.G0DNativeApps &&
     state.setup?.status === 'deferred' && !refreshing && document.querySelector('#connection.online') &&

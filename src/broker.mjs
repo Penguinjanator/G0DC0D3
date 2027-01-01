@@ -18,6 +18,7 @@ import {
   parseArtifactsRef,
   verifyDirectoryIdentity,
   classifyBoundaryError,
+  holdsCredentials,
 } from './workspace-grants.mjs';
 import {
   withEphemeralArtifactServer,
@@ -33,6 +34,7 @@ export { sha256, stableJson } from './stable-json.mjs';
 import { promises as fs, constants, realpathSync, lstatSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { decodeAnyText, encodeText } from './text-encoding.mjs';
+import { assertSecretsKept } from './privacy.mjs';
 import { isPathWithin, pathsEqual } from './win-native.mjs';
 
 export const MAX_TEXT_FILE_BYTES = 1024 * 1024;
@@ -912,6 +914,7 @@ export class Broker {
         });
         const extraSnap = await snapshotWorkspace(grant.path, { expectedRoot: grant.path });
         for (const f of extraSnap.files) {
+          if (holdsCredentials(f.path)) continue;
           files.push({ path: `@extra/${grant.alias}/${f.path}`, sha256: f.sha256, bytes: f.bytes });
         }
       }
@@ -994,7 +997,8 @@ export class Broker {
       const targetScope = await resolveTaskTargetRoot(task, call.args.path || '', { writing: false, dataDir: this.store?.dataDir });
       const searchScope = targetScope.relPath ? await scopedSearchPath(targetScope.root, targetScope.relPath) : null;
       const globMatcher = call.args.glob ? compileGlob(call.args.glob) : null;
-      const snapshot = await snapshotWorkspace(targetScope.root, { expectedRoot: targetScope.root, searchPath: searchScope?.normalized });
+      const whole = await snapshotWorkspace(targetScope.root, { expectedRoot: targetScope.root, searchPath: searchScope?.normalized });
+      const snapshot = targetScope.isExtra ? { ...whole, files: whole.files.filter(file => !holdsCredentials(file.path)) } : whole;
       const prefix = targetScope.isArtifacts ? '@artifacts/' : (targetScope.isExtra ? `@extra/${targetScope.grant.alias}/` : '');
       for (const file of snapshot.files) if (file.encoding) {
         const bytes = await scopedPath(targetScope.root, file.path, { withStat: true }).then(({ target, stat }) => readBoundedFile(target, MAX_EDITABLE_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: stat })).catch(() => null);
@@ -1373,6 +1377,9 @@ export class Broker {
           content = applyPatchText(text, call.args);
           if (Buffer.byteLength(content) > MAX_EDITABLE_FILE_BYTES) throw error('WRITE_LIMIT', `Patched file would exceed the ${Math.round(MAX_EDITABLE_FILE_BYTES / (1024 * 1024))} MiB text file limit.`);
         }
+        // A model does not send back the invisible mark at the start of some Windows files. Without it they cannot be read again.
+        if (call.name === 'repo.write' && decodedPrevious?.text?.startsWith('\uFEFF') && !content.startsWith('\uFEFF')) content = '\uFEFF' + content;
+        assertSecretsKept(decodedPrevious?.text, content);
         operation.preHash = preHash;
         // Keep the file's own encoding: other programs still expect it.
         const data = encodeText(content, decodedPrevious?.encoding);

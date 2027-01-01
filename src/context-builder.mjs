@@ -7,6 +7,7 @@ import { learningContext } from './learning.mjs';
 import { applyToolOverrides } from './prompt-transparency.mjs';
 import { validateExecution, validateChecks } from './runner.mjs';
 import { maskToolObservation, resolveContextByteLimit, TOOL_RESULT_CHAR_LIMIT } from './compaction.mjs';
+import { selectProgressiveTools } from './tool-selection.mjs';
 import { redactDiagnostics } from './privacy.mjs';
 import { detectWorkspaceStack, extractProjectGuidance, reachedPaths, scrubPortableEvent } from './prompts.mjs';
 export { scrubPortableEvent };
@@ -120,13 +121,13 @@ export function normalizeContextMode(mode = 'unified') {
 export function extractFileWrites(text) {
   if (!text || typeof text !== 'string') return [];
   const fileMap = new Map();
-  const add = (path, content) => {
+  const add = (path, content, quoted = false) => {
     if (!path || typeof content !== 'string' || !content.trim()) return;
     const norm = path.replace(/^\.\//, '');
     if (!content.includes('\n') && content.includes('\\n')) {
       content = content.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
     }
-    fileMap.set(norm, content);
+    fileMap.set(norm, { content, quoted });
   };
   const isContextEcho = obj => obj && (obj.ownerChecks || obj.ownerFollowups || obj.contextManifest || (obj.tools && obj.objective && obj.constraints));
 
@@ -164,10 +165,10 @@ export function extractFileWrites(text) {
     const preceding = segments.slice(0, i).join('');
     const fileHint = preceding.match(/(?:\/\/\s*(?:file|filename):\s*|`)([\w./-]+\.\w+)`?\s*$/);
     if (fileHint && (lang === 'js' || lang === 'mjs' || lang === 'javascript' || lang === 'ts' || lang === 'json' || lang === 'css' || lang === 'html' || lang === 'py' || lang === 'python' || lang === '')) {
-      add(fileHint[1], block);
+      add(fileHint[1], block, true);
     }
   }
-  return [...fileMap].map(([path, content]) => ({ path, content }));
+  return [...fileMap].map(([path, { content, quoted }]) => ({ path, content, ...(quoted ? { quoted } : {}) }));
 }
 
 export function formatTranscript({ task, events = [], operations = [], diffStat = '' } = {}) {
@@ -446,6 +447,27 @@ function shorterReply(text, limit) {
   }
 }
 
+const FAILED_TRY = /^(?:recovery\.|routing\.|provider\.retry$|model\.request$)/;
+
+/**
+ * Each failed try adds a few kilobytes of notes about itself. When the next try fails as well, and nothing else happened
+ * in between, the older notes say nothing new, so only the last ones stay. Without this a run of failures makes every
+ * request larger, which is the wrong direction when the model or its server already has trouble.
+ */
+function withoutRepeatedFailures(events) {
+  const drop = new Set();
+  let tries = [];
+  for (const event of events) {
+    if (!FAILED_TRY.test(event.type)) { tries = []; continue; }
+    if (event.type === 'recovery.started') {
+      const earlier = tries.findIndex(item => item.type === 'recovery.started');
+      if (earlier >= 0) for (const item of tries.splice(0)) drop.add(item);
+    }
+    tries.push(event);
+  }
+  return drop.size ? events.filter(event => !drop.has(event)) : events;
+}
+
 export function compactEvent(event, tier, replyBytes = REPLY_BYTES) {
   if (!event.data || typeof event.data !== 'object') return event;
   // Never leak private/synthetic reasoning or partialThinking blocks into portable model context.
@@ -607,6 +629,20 @@ export function retainFollowupsForContext(task, history = []) {
 }
 
 /** Byte-bounded observable context with dynamic model-window scaling and watermark folding. */
+/** About what the fixed instructions take, sent beside the context. */
+const SYSTEM_PROMPT_BYTES = 12 * 1024;
+
+/** The start of a long file or command result, for a model with no room for all of it. Null when it has no text to shorten. */
+function shortenResult(event, room) {
+  const size = value => Buffer.byteLength(JSON.stringify(value));
+  const result = event?.data?.result;
+  const key = ['content', 'stdout', 'text'].find(name => typeof result?.[name] === 'string' && result[name].length > 1000);
+  if (!key) return null;
+  const keep = result[key].length - (size(event) - room) * 1.1 - 300;
+  if (keep < 600) return null;
+  return { ...event, data: { ...event.data, result: { ...result, [key]: `${result[key].slice(0, Math.floor(keep))}\n[Cut here: this model has room for only ${Math.floor(keep)} of ${result[key].length} characters. Read the next part with a start line or offset.]` } } };
+}
+
 export function buildContext({ task, history, files, snapshotHash, learning, memories = [], unifiedContext = null, transparency = null, provider = null, byteLimit = resolveContextByteLimit(provider, task), totalHistoryCount = history.length, hasEnabledMcpServers = true, permissionRules = task.permissionRules, allowChatRecall = true, projectConnections = [], conclaveOrchestrator = null }) {
   history = activeHistory(task, history);
   const compactedBeforeSeq = Number.isInteger(task?.workingSummary?.compactedBeforeSeq) && task.workingSummary.compactedBeforeSeq > 0
@@ -880,7 +916,7 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
       if (origin !== undefined && origin < recentStart) recentStart = origin;
     }
   }
-  const recent = hotHistory.slice(recentStart);
+  const recent = withoutRepeatedFailures(hotHistory.slice(recentStart));
   const recentCutoff = Math.max(0, recent.length - 30);
   // Preserve every tool result from the most recent completed tool turn verbatim (even for 15–20+ read batches)
   const latestToolBatchCallIds = new Set();
@@ -933,10 +969,31 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
   const replyBytes = replyByteLimit(provider, byteLimit);
   // O(N) incremental byte accounting instead of O(N^2) full-context JSON.stringify per event/file
   let approxBytes = size(context);
+  let historyLimit = byteLimit, narrowed = false;
+  // On a small window the tool descriptions alone fill the normal budget. Count only the ones that will be sent,
+  // and give the conversation the room that is really left: the window without the instructions, this fixed part and a reply.
+  const smallWindow = Number(provider?.modelMetadata?.contextWindow || provider?.contextWindow || 0);
+  if (!task.fixtureId && smallWindow > 0 && smallWindow <= 32768) {
+    narrowed = true;
+    context.tools = selectProgressiveTools(context.tools, { ...context, history: recent }, { tier: provider.tier });
+    approxBytes = size(context);
+    // Leave room for a real reply. The provider counts 3.2 characters a token when it works out how long that may be.
+    const reply = Math.min(Number(provider.maxOutputTokens) || 8192, Math.floor(smallWindow / 5));
+    historyLimit = Math.max(approxBytes + 4096, Math.min(72 * 1024, Math.floor((smallWindow - reply) * 3.2) - SYSTEM_PROMPT_BYTES));
+    byteLimit = Math.max(byteLimit, historyLimit);
+    manifest.byteLimit = byteLimit;
+  }
   const addEvent = (event, tier) => {
-    const compacted = compactEvent(event, tier, replyBytes);
-    const delta = size(compacted) + 1;
-    if (approxBytes + delta > byteLimit - 2048) return;
+    let compacted = compactEvent(event, tier, replyBytes);
+    let delta = size(compacted) + 1;
+    const room = historyLimit - 2048 - approxBytes;
+    if (delta > room) {
+      const short = narrowed ? shortenResult(compacted, room - 512) : null;
+      if (!short) return;
+      compacted = short;
+      delta = size(short) + 1;
+      if (delta > room) return;
+    }
     context.history.unshift(compacted);
     approxBytes += delta;
     included.add(event);
@@ -1061,7 +1118,11 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     // Let an already included tool result use the estimate's reserve for its
     // parent. Otherwise a new schema can strand the result and lose both.
     // The exact manifest pass below still enforces the original byte limit.
-    if (approxBytes + evBytes + 1 > byteLimit - (isParentOfIncludedTools ? 0 : 2048)) continue;
+    if (narrowed && event.type === 'tool.completed' && approxBytes + evBytes + 1 > historyLimit - 1024) {
+      const short = shortenResult(compacted, historyLimit - 1024 - approxBytes - 256);
+      if (short && approxBytes + size(short) + 1 <= historyLimit - 1024) { compacted = short; evBytes = size(short); }
+    }
+    if (approxBytes + evBytes + 1 > historyLimit - (isParentOfIncludedTools ? 0 : narrowed ? 1024 : 2048)) continue;
     context.history.unshift(compacted);
     if (event.type === 'tool.completed') {
       const cid = extractToolCallId(event);

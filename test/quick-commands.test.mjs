@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
 import { createSetup, SETUP_VERSION } from '../src/setup.mjs';
-import { waitForBrowserState } from './helpers/browser-state.mjs';
+import { launchBrowserFixture, waitForBrowserState } from './helpers/browser-state.mjs';
 import { waitFor } from './helpers/wait-for.mjs';
 
 for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick commands reopen and preserve a draft at ' + width, async t => {
@@ -52,16 +52,7 @@ for (const [width, height] of [[1280, 820], [860, 680], [640, 400]]) test('quick
   });
   assert.equal(stateResponse.status, 200);
   assert.equal((await stateResponse.json()).setup.status, 'deferred');
-  const launch = () => pool.open(id, { url: root, viewport: { width, height } });
-  try {
-    await launch();
-  } catch (error) {
-    // macOS CI can kill Chromium before its debug port opens. Never retry UI actions.
-    if (process.platform !== 'darwin' || error.code !== 'BROWSER_LAUNCH_FAILED' ||
-        !error.message.startsWith('Contained browser exited early (signal SIGKILL)')) throw error;
-    t.diagnostic('Chromium was killed before startup. Retrying launch once.');
-    await launch();
-  }
+  await launchBrowserFixture(() => pool.open(id, { url: root, viewport: { width, height } }));
   // Polling can run while the composer is usable. Wait for the rendered controls
   // and keep the two-frame hit test above for each actual click.
   await waitFor(() => read("document.readyState === 'complete' && document.fonts.status === 'loaded' && !!window.G0DApp"),

@@ -243,6 +243,9 @@ function renderAutoUrlLink(info, { codeSpan = false } = {}) {
   return `<a href="${hrefEsc}" target="_blank" rel="noopener noreferrer" class="${cls}" title="Open ${hrefEsc} in browser">${inner}</a>`;
 }
 
+/** What only maths has. Escaped brackets around ordinary words, such as \\(read-only\\), stay as they are. */
+const MATHS = /\\[A-Za-z]|[\^=+<>]|_(?:\{|[A-Za-z0-9](?![A-Za-z]))|[A-Za-z0-9)]\s*\*\s*[A-Za-z0-9(]/;
+
 function messageInline(text, depth = 0, inLink = false) {
   const rawInput = String(text);
   if (depth > 2 || (depth === 0 && markdownBudgetRemaining(rawInput) < 0)) return messageEscape(rawInput);
@@ -264,10 +267,16 @@ function messageInline(text, depth = 0, inLink = false) {
     closer[r] = lastByLen.get(runs[r][1]);
     lastByLen.set(runs[r][1], r);
   }
-  const spans = /(`+)|\*\*((?:`[^`\n]+`|[^*`\n]|\*(?!\*))+)\*\*|\*([^*\n]+)\*|(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])|~~([^~\n]+)~~|(!?\[)|(<(?:https?:\/\/|mailto:)[^<>\s]+>)|(?<![A-Za-z0-9._/@:=-])(https?:\/\/[^\s<>'"]+|(?:localhost|127\.0\.0\.1):\d{2,5}(?:\/[^\s<>'"]*)?)|(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)|\\([!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~])/g;
+  const spans = /(`+)|\*\*((?:`[^`\n]+`|[^*`\n]|\*(?!\*))+)\*\*|\*([^*\n]+)\*|(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])|~~([^~\n]+)~~|(!?\[)|(<(?:https?:\/\/|mailto:)[^<>\s]+>)|(?<![A-Za-z0-9._/@:=-])(https?:\/\/[^\s<>'"]+|(?:localhost|127\.0\.0\.1):\d{2,5}(?:\/[^\s<>'"]*)?)|(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)|\\\(([^\n]{1,400}?)\\\)|\\([!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~])/g;
   let html = '', end = 0, newline = -1, match;
   while ((match = spans.exec(source))) {
-    const [whole, ticks, strong, emStar, emUnder, strike, linkStart, autoLink, bareUrl, inlineMath, escaped] = match;
+    const [whole, ticks, strong, emStar, emUnder, strike, linkStart, autoLink, bareUrl, dollarMath, roundMath, escaped] = match;
+    if (roundMath !== undefined && !MATHS.test(roundMath) && !/^\s*[A-Za-z0-9]{1,2}\s*$/.test(roundMath)) { // Ordinary text in escaped brackets.
+      html += unesc(source.slice(end, match.index)) + '(';
+      end = spans.lastIndex = match.index + 2;
+      continue;
+    }
+    const inlineMath = dollarMath ?? roundMath?.trim();
     if (escaped !== undefined) {
       html += unesc(source.slice(end, match.index)) + messageEscape(escaped);
       end = spans.lastIndex;
@@ -498,6 +507,18 @@ function messageMarkdown(text, options = {}) {
       continue;
     }
 
+    // Display Math block (\\[...\\])
+    const square = /^\s*\\\[(.*)$/.exec(line);
+    if (square) {
+      let last = i;
+      while (last < lines.length && last - i < 60 && !/\\\]\s*$/.test(lines[last]) && lines[last].trim() && !/^\s*```/.test(lines[last])) last++;
+      const math = last < lines.length && /\\\]\s*$/.test(lines[last]) ? lines.slice(i, last + 1).join('\n').replace(/^\s*\\\[/, '').replace(/\\\]\s*$/, '') : '';
+      if (MATHS.test(math)) {
+        blocks.push(`<div class="md-math-block" role="math">${formatMathTex(math.trim())}</div>`);
+        i = last + 1; continue;
+      }
+    }
+
     // Blockquote & GitHub-style Callouts (> [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION])
     if (line.startsWith('> ') || line === '>') {
       const quoteLines = [];
@@ -604,7 +625,7 @@ function messageMarkdown(text, options = {}) {
     // Paragraph
     const paragraph = [line]; i++;
     while (i < lines.length && lines[i].trim() && !/^(?:#{1,6}\s|\s*(?:[-+*]|[0-9]+[.)])\s|>\s?|(-{3,}|\*{3,}|_{3,})\s*$)/.test(lines[i])) {
-      if (messageFenceAt(lines, i) || lines[i].trim() === '$$') break;
+      if (messageFenceAt(lines, i) || lines[i].trim() === '$$' || /^\s*\\\[\s*$/.test(lines[i]) || (/^\s*\\\[/.test(lines[i]) && MATHS.test(lines[i].replace(/\\[[\]]/g, '')))) break;
       if (lines[i].includes('|') && i + 1 < lines.length && tableDivider.test(lines[i + 1])) break;
       paragraph.push(lines[i++]);
     }

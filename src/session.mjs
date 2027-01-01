@@ -15,12 +15,12 @@ export function createSession(enabled = true) {
     accepts(req) {
       if (!enabled) return true;
       const bearer = req.headers.authorization?.replace(/^Bearer /, '');
-      const cookie = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('g0d_session='))?.slice(12);
-      return matches(bearer) || matches(cookie);
+      // Browsers share cookies between ports of one host, so each copy of the app uses its own name.
+      return matches(bearer) || (req.headers.cookie || '').split(';').some(item => matches(/^\s*g0d_session(?:_\d+)?=(.*)$/.exec(item)?.[1]));
     },
     exchange(value, res) {
       if (!enabled || matches(value)) {
-        res.setHeader('Set-Cookie', `g0d_session=${token}; HttpOnly; SameSite=Strict; Path=/`);
+        res.setHeader('Set-Cookie', `g0d_session${res.socket?.localPort ? `_${res.socket.localPort}` : ''}=${token}; HttpOnly; SameSite=Strict; Path=/`);
         return true;
       }
       return false;

@@ -379,15 +379,17 @@ async function fetchAllowlistedDownload(startUrl, { fetchImpl = fetch, timeoutMs
     // Recheck before each network hop, including redirects and the installer
     // request following a potentially slow checksum lookup.
     if (isLocalOnly()) throw Object.assign(new Error('Update downloads are disabled in Local-Only mode.'), { status: 403, code: 'PRIVACY_LOCAL_ONLY' });
-    const combinedSignal = signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-      : AbortSignal.timeout(timeoutMs);
-    const res = await fetchImpl(current, {
-      method: 'GET',
-      redirect: 'manual',
-      signal: combinedSignal,
-      headers: { 'User-Agent': 'G0DC0D3-AutoUpdater' },
-    });
+    // The limit covers waiting for an answer. A large file on a slow connection may take longer: the reader stops only when nothing arrives.
+    const waiting = new AbortController(), timer = setTimeout(() => waiting.abort(new DOMException('The download server did not answer in time.', 'TimeoutError')), timeoutMs);
+    let res;
+    try {
+      res = await fetchImpl(current, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: signal ? AbortSignal.any([signal, waiting.signal]) : waiting.signal,
+        headers: { 'User-Agent': 'G0DC0D3-AutoUpdater' },
+      });
+    } finally { clearTimeout(timer); }
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers?.get?.('location') || '';
       await res.body?.cancel?.().catch(() => {});
@@ -686,7 +688,8 @@ export function createUpdateManager({
         let sumText;
         try {
           const sumRes = await fetchAllowlistedDownload(checksumAsset.url, { fetchImpl, timeoutMs: 15000, signal, isLocalOnly });
-          sumText = await readBoundedText(sumRes, MAX_CHECKSUM_BYTES);
+          let slow;
+          sumText = await Promise.race([readBoundedText(sumRes, MAX_CHECKSUM_BYTES), new Promise((_, reject) => { slow = setTimeout(() => { reject(new Error('The checksum did not arrive in time.')); void sumRes.body?.cancel?.().catch(() => {}); }, 15000); })]).finally(() => clearTimeout(slow));
         } catch (err) {
           if (err?.code === 'PRIVACY_LOCAL_ONLY') throw err;
           throw Object.assign(new Error('Could not fetch release SHA256 checksum to verify download integrity.'), { status: 502, code: 'UPDATE_CHECKSUM_FETCH_FAILED' });
@@ -740,7 +743,10 @@ export function createUpdateManager({
                 await reader.cancel().catch(() => {});
                 throw Object.assign(new Error('Download cancelled because Local-Only mode was enabled.'), { status: 403, code: 'PRIVACY_LOCAL_ONLY' });
               }
-              const { done, value } = await reader.read();
+              let idle;
+              const { done, value } = await Promise.race([reader.read(), new Promise((_, reject) => {
+                idle = setTimeout(() => { reject(Object.assign(new Error('The download stopped: nothing arrived for 60 seconds. Try again.'), { status: 504, code: 'UPDATE_STALLED' })); void reader.cancel().catch(() => {}); }, 60_000);
+              })]).finally(() => clearTimeout(idle));
               if (done) break;
               const chunk = Buffer.from(value);
               received += chunk.byteLength;

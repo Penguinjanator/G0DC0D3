@@ -1,6 +1,7 @@
 import { TOOL_RESULT_CHAR_LIMIT } from './compaction.mjs';
 import { parseTemporalFilter } from './recall-time.mjs';
 export { parseTemporalFilter };
+import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, unlinkSync, fsyncSync, linkSync, realpathSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -25,6 +26,37 @@ const safeParse = row => {
   if (!row) return undefined;
   try { return JSON.parse(row.data); } catch { return undefined; }
 };
+
+/** False when the running process with this number started after the lock was written. @param {any} owner */
+function isOwner(owner) {
+  const started = processStart(owner.pid);
+  if (!started) return true;
+  if (owner.started) return started === owner.started;
+  // A lock from an older version has no start time. Only compare the dates when they are far apart, because a clock can be corrected.
+  const began = process.platform === 'darwin' ? Date.parse(`${started} UTC`) : processStartMs(owner.pid), locked = Date.parse(owner.createdAt);
+  return !(Number.isFinite(began) && Number.isFinite(locked) && began > locked + 10 * 60_000);
+}
+/** @param {number} pid */
+function processStartMs(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'), boot = Number(/^btime (\d+)/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]);
+    return (boot + Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]) / 100) * 1000;
+  } catch { return NaN; }
+}
+/** When a process started, as text that stays the same while it runs, or null when the system does not say. */
+function processStart(pid) {
+  try {
+    if (process.platform === 'linux') {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      return `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`;
+    }
+    if (process.platform === 'darwin') return execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000, env: { LC_ALL: 'C', TZ: 'UTC' }, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+  } catch { /* Not known: keep the careful answer. */ }
+  return null;
+}
+
+// A damaged event is left out. The rest of the chat still opens.
+const readEvent = row => { const event = safeParse(row); return event ? { id: Number(row.id), ...event } : null; };
 
 // Chats opened in an editor share its folder. One that is waiting for its owner
 // does not hold the folder against the others; a working one does.
@@ -212,7 +244,7 @@ export class Store {
       let handle;
       try {
         handle = openSync(tmpPath, 'wx', 0o600);
-        writeFileSync(handle, json({ pid: process.pid, token: this.ownerToken, createdAt: new Date().toISOString() }));
+        writeFileSync(handle, json({ pid: process.pid, started: processStart(process.pid), token: this.ownerToken, createdAt: new Date().toISOString() }));
         fsyncSync(handle);
         closeSync(handle);
         handle = undefined;
@@ -229,6 +261,8 @@ export class Store {
         if (!Number.isInteger(owner.pid) || owner.pid <= 0 || typeof owner.token !== 'string') throw Object.assign(new Error('Data directory has an invalid ownership lock.'), { code: 'STORE_LOCKED' });
         let alive = true;
         try { process.kill(owner.pid, 0); } catch (probe) { if (probe.code === 'ESRCH') alive = false; }
+        // After a crash or power cut another program can get the same number. It started at another time, so it is not the owner.
+        if (alive && !isOwner(owner)) alive = false;
         if (alive) throw Object.assign(new Error(`Data directory is already owned by process ${owner.pid}.`), { code: 'STORE_LOCKED' });
         // Conservative stale-owner recovery. This PID/token protocol prevents
         // ordinary duplicate launches; it is not an OS advisory lock and cannot
@@ -405,23 +439,33 @@ export class Store {
   }
   requireTask(id) { const task = this.getTask(id); if (!task) throw Object.assign(new Error('Task not found'), { code: 'TASK_NOT_FOUND' }); return task; }
   listTasks() {
-    return this._stmt("SELECT t.data, t.event_seq, s.initial_snapshot, s.import_manifest FROM tasks t LEFT JOIN task_snapshots s ON s.task_id=t.id ORDER BY COALESCE(json_extract(t.data, '$.lastMessageAt'), json_extract(t.data, '$.updatedAt'), json_extract(t.data, '$.createdAt')) DESC, t.rowid DESC")
-      .all().map(row => this._hydrateTaskRow(row, { includeSnapshots: true })).filter(Boolean);
+    return this._readableTasks("SELECT t.data, t.event_seq, s.initial_snapshot, s.import_manifest FROM tasks t LEFT JOIN task_snapshots s ON s.task_id=t.id ORDER BY COALESCE(json_extract(t.data, '$.lastMessageAt'), json_extract(t.data, '$.updatedAt'), json_extract(t.data, '$.createdAt')) DESC, t.rowid DESC")
+      .map(row => this._hydrateTaskRow(row, { includeSnapshots: true })).filter(Boolean);
+  }
+  /** One damaged row stops a whole query. Then ask again without the damaged rows, so that every other chat still opens. */
+  _readableTasks(sql) {
+    try { return this._stmt(sql).all(); } catch (error) {
+      if (!/malformed JSON/i.test(String(error?.message))) throw error;
+      const damaged = this._stmt('SELECT id FROM tasks WHERE NOT json_valid(data)').all().map(row => row.id);
+      if (damaged.length !== this.damagedTasks?.length) console.error(`${damaged.length} damaged chat${damaged.length === 1 ? '' : 's'} could not be opened and ${damaged.length === 1 ? 'is' : 'are'} left untouched in the database: ${damaged.join(', ')}`);
+      this.damagedTasks = damaged;
+      return this._stmt(sql.replace(/ FROM tasks( t)?\b/, ' FROM (SELECT rowid, * FROM tasks WHERE json_valid(data))$1')).all();
+    }
   }
   listTaskSummaries() {
-    return this._stmt("SELECT json_remove(data, '$.initialSnapshot', '$.importManifest', '$.completionLedger', '$.recentToolCalls', '$.routeFailures', '$.attachments') AS data, event_seq FROM tasks ORDER BY COALESCE(json_extract(data, '$.lastMessageAt'), json_extract(data, '$.updatedAt'), json_extract(data, '$.createdAt')) DESC, rowid DESC")
-      .all().map(row => this._hydrateTaskRow(row, { includeSnapshots: false })).filter(Boolean);
+    return this._readableTasks("SELECT json_remove(data, '$.initialSnapshot', '$.importManifest', '$.completionLedger', '$.recentToolCalls', '$.routeFailures', '$.attachments') AS data, event_seq FROM tasks ORDER BY COALESCE(json_extract(data, '$.lastMessageAt'), json_extract(data, '$.updatedAt'), json_extract(data, '$.createdAt')) DESC, rowid DESC")
+      .map(row => this._hydrateTaskRow(row, { includeSnapshots: false })).filter(Boolean);
   }
   hasNativeFileEdits(taskId) {
-    return Boolean(this._stmt("SELECT 1 FROM events WHERE task_id=? AND type='tool.completed' AND json_extract(data,'$.data.name') IN ('repo.write','repo.patch') LIMIT 1").get(taskId));
+    return Boolean(this._stmt("SELECT 1 FROM events WHERE task_id=? AND type='tool.completed' AND CASE WHEN json_valid(data) THEN json_extract(data,'$.data.name') END IN ('repo.write','repo.patch') LIMIT 1").get(taskId));
   }
   hasRemovedMessage(taskId, messageId) {
-    return Boolean(this._stmt("SELECT 1 FROM events WHERE task_id=? AND type='user.message.removed' AND json_extract(data,'$.data.id')=? LIMIT 1").get(taskId, messageId));
+    return Boolean(this._stmt("SELECT 1 FROM events WHERE task_id=? AND type='user.message.removed' AND CASE WHEN json_valid(data) THEN json_extract(data,'$.data.id') END=? LIMIT 1").get(taskId, messageId));
   }
   createTask(task) {
     return this.transaction(() => {
       // Lightweight indexed/columnar workspace-overlap check (never parses full task snapshots under BEGIN IMMEDIATE)
-      const existingRows = this._stmt("SELECT id, json_extract(data,'$.workspace') AS workspace, json_extract(data,'$.status') AS status, json_extract(data,'$.editorSession.id') AS editor, json_extract(data,'$.pendingApproval.id') AS approval FROM tasks").all();
+      const existingRows = this._readableTasks("SELECT id, json_extract(data,'$.workspace') AS workspace, json_extract(data,'$.status') AS status, json_extract(data,'$.editorSession.id') AS editor, json_extract(data,'$.pendingApproval.id') AS approval FROM tasks");
       for (const existing of existingRows) {
         if (!existing.workspace || !task.workspace) continue;
         const overlaps = existing.workspace === task.workspace || existing.workspace.startsWith(task.workspace + sep) || task.workspace.startsWith(existing.workspace + sep);
@@ -644,15 +688,15 @@ export class Store {
     return result;
   }
   getEvents(taskId, after = 0) {
-    return this._stmt('SELECT id,data FROM events WHERE task_id=? AND seq>? ORDER BY seq').all(taskId, Number(after) || 0).map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
+    return this._stmt('SELECT id,data FROM events WHERE task_id=? AND seq>? ORDER BY seq').all(taskId, Number(after) || 0).map(readEvent).filter(Boolean);
   }
   getRecentEvents(taskId, limit = 80) {
     const count = Math.max(1, Math.min(1000, Math.trunc(limit) || 80));
-    return this._stmt('SELECT id,data FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?').all(taskId, count).reverse().map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
+    return this._stmt('SELECT id,data FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?').all(taskId, count).reverse().map(readEvent).filter(Boolean);
   }
   /** Everything after `seq`, oldest first. Keeps the newest `limit` if there are more. */
   getEventsAfter(taskId, seq = 0, limit = 4000) {
-    return this._stmt('SELECT id,data FROM events WHERE task_id=? AND seq>? ORDER BY seq DESC LIMIT ?').all(taskId, seq, limit).reverse().map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
+    return this._stmt('SELECT id,data FROM events WHERE task_id=? AND seq>? ORDER BY seq DESC LIMIT ?').all(taskId, seq, limit).reverse().map(readEvent).filter(Boolean);
   }
   getTimelineEvents(taskId, recentLimit = 200, messageLimit = 120) {
     const recent = this.getRecentEvents(taskId, recentLimit);
@@ -661,13 +705,14 @@ export class Store {
       type IN ('user.message','user.messages.applied','model.interrupted','conclave.completed','advisor.interjection','task.created')
       OR (
         type='model.response'
-        AND coalesce(json_extract(data,'$.data.superseded'),0)=0
-        AND length(trim(coalesce(json_extract(data,'$.data.response.text'),json_extract(data,'$.data.text'),'')))>0
+        AND CASE WHEN json_valid(data) THEN coalesce(json_extract(data,'$.data.superseded'),0)=0
+        AND length(trim(coalesce(json_extract(data,'$.data.response.text'),json_extract(data,'$.data.text'),'')))>0 END
       )
     ) ORDER BY seq DESC LIMIT ?`).all(taskId, msgCap);
     const bySeq = new Map();
     for (const row of convoRows) {
-      const ev = { id: Number(row.id), ...JSON.parse(row.data) };
+      const ev = readEvent(row);
+      if (!ev) continue;
       bySeq.set(ev.seq ?? ev.id, ev);
     }
     for (const ev of recent) bySeq.set(ev.seq ?? ev.id, ev);
@@ -682,9 +727,9 @@ export class Store {
       .reverse().map(row => JSON.parse(row.data));
   }
   latestModelResponse(taskId, { forRecall = false } = {}) {
-    const row = this._stmt(`SELECT json_extract(data,'$.data.response') AS reply FROM ${forRecall ? 'chat_recall_events' : 'events'}
+    const row = this._stmt(`SELECT CASE WHEN json_valid(data) THEN json_extract(data,'$.data.response') END AS reply FROM ${forRecall ? 'chat_recall_events' : 'events'}
       WHERE task_id=? AND type='model.response'
-      AND coalesce(json_extract(data,'$.data.superseded'),0)=0 ORDER BY seq DESC LIMIT 1`).get(taskId);
+      AND CASE WHEN json_valid(data) THEN coalesce(json_extract(data,'$.data.superseded'),0)=0 END ORDER BY seq DESC LIMIT 1`).get(taskId);
     return row?.reply ? JSON.parse(row.reply) : null;
   }
   searchEvents(taskId, { query = '', afterSeq = 0, limit = 10 } = {}) {
@@ -1222,7 +1267,7 @@ export class Store {
       const task = this.getTask(taskId);
       if (!task) return { deleted: false, task: null };
       // Recursively purge any child crew worker tasks so transcripts never orphan in SQLite.
-      const children = this._stmt("SELECT id FROM tasks WHERE json_extract(data,'$.crewMember.parentId')=?").all(taskId);
+      const children = this._stmt("SELECT id FROM tasks WHERE CASE WHEN json_valid(data) THEN json_extract(data,'$.crewMember.parentId') END=?").all(taskId);
       for (const child of children) {
         if (child?.id && child.id !== taskId) this._purgeSingleTaskRows(child.id);
       }
@@ -1235,6 +1280,14 @@ export class Store {
     });
     if (result.deleted) this.checkpointDeletedData();
     return result;
+  }
+  /** Chats whose saved data cannot be read. They are in no list, so only Delete saved data reaches them. */
+  purgeDamagedTasks() {
+    return this.transaction(() => {
+      const ids = this._stmt('SELECT id FROM tasks WHERE NOT json_valid(data)').all().map(row => row.id);
+      for (const id of ids) this._purgeSingleTaskRows(id);
+      return ids.length;
+    });
   }
   checkpointDeletedData() {
     if (this.closed || this._txDepth > 0) return false;

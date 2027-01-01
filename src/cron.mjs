@@ -536,7 +536,7 @@ export class CronScheduler {
     const jobs = this.store.listScheduledJobs();
     for (const job of jobs) {
       // Mark any leftover in-flight run from an earlier crash as interrupted
-      const runs = this.store.listScheduledRuns(job.id, 5);
+      const runs = this.store.listScheduledRuns(job.id, 200);
       for (const run of runs) {
         if (run.status === 'running') {
           this.store.putScheduledRun({
@@ -801,7 +801,7 @@ export class CronScheduler {
       let status = 'completed';
       try {
         result = await this.onTrigger(job, run);
-        if (result?.status && ['completed', 'failed', 'blocked', 'paused', 'cancelled'].includes(result.status)) {
+        if (result?.status && ['completed', 'failed', 'blocked', 'paused', 'cancelled', 'waiting_input', 'paused_budget'].includes(result.status)) {
           status = result.status;
         }
         if (result?.error) errMsg = String(result.error).slice(0, 1000);

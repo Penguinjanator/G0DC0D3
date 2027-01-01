@@ -6,6 +6,12 @@ const THINK_OPEN_TAGS = ['<think>', '<thought>', '<|thought|>'];
 const THINK_CLOSE_TAGS = ['</think>', '</thought>', '<|/thought|>'];
 const MAX_THINK_TAG_LEN = 12;
 
+/** True when a tag after this text starts thinking: at the start of a line and outside code. Elsewhere the answer only mentions the tag. */
+const startsThinking = before => !/\S/.test(before.slice(before.lastIndexOf('\n') + 1)) && ((before.match(/^[ \t]*```/gm) || []).length % 2 === 0);
+/** A closing tag that the answer only talks about: in backticks, or inside a code block that is closed again later. */
+const mentioned = (text, index, length) => (text[index - 1] === '`' && text[index + length] === '`')
+  || ((text.slice(0, index).match(/^[ \t]*```/gm) || []).length % 2 === 1 && (text.slice(index).match(/^[ \t]*```/gm) || []).length % 2 === 1);
+
 /**
  * Streaming splitter for inline reasoning tags (<think>...</think>, <thought>...</thought>)
  * emitted inside delta.content by local servers (llama.cpp, Ollama, LM Studio, MLX, vLLM).
@@ -17,6 +23,7 @@ export function createThinkTagSplitter({ onThinking = () => {}, onText = () => {
   let closeTag = '</think>';
   let buf = '';
   let stripLeadingAfterClose = false;
+  let said = '';
 
   const findEarliestOpen = (str) => {
     const lower = str.toLowerCase();
@@ -49,6 +56,7 @@ export function createThinkTagSplitter({ onThinking = () => {}, onText = () => {
       out = out.replace(/^[\r\n]+/, '');
       if (out.length > 0) stripLeadingAfterClose = false;
     }
+    said += chunk;
     if (out) onText(out);
   };
 
@@ -59,6 +67,11 @@ export function createThinkTagSplitter({ onThinking = () => {}, onText = () => {
       if (!inThink) {
         const hit = findEarliestOpen(buf);
         if (hit) {
+          if (!startsThinking(said + buf.slice(0, hit.idx))) {
+            emitText(buf.slice(0, hit.idx + hit.openLen));
+            buf = buf.slice(hit.idx + hit.openLen);
+            continue;
+          }
           if (hit.idx > 0) emitText(buf.slice(0, hit.idx));
           buf = buf.slice(hit.idx + hit.openLen);
           inThink = true;
@@ -109,7 +122,7 @@ export function splitInlineThinkTags(rawText) {
   if (!hasOpen) {
     for (const ct of THINK_CLOSE_TAGS) {
       const idx = lower.indexOf(ct);
-      if (idx > 0) {
+      if (idx > 0 && !mentioned(src, idx, ct.length)) {
         const thought = src.slice(0, idx).trim();
         const rest = src.slice(idx + ct.length).replace(/^[\r\n]+/, '');
         if (thought) return { text: rest, thinking: thought };

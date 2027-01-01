@@ -3,7 +3,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
+import { assertSecretsKept, checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { routineAction, evaluatePermission, isToolUnconditionallyDenied, HARD_DENY_SHELL_RULES } from './permissions.mjs';
 import { runLifecycleHooks } from './hooks.mjs';
 import { chargeTask, spendBlocker } from './spend.mjs';
@@ -399,7 +399,8 @@ async function executeWorktreeTool(worktreeDir, parentTask, call, { signal, priv
         return { ok: false, error: { code: 'STALE_FILE', message: `File ${call.args.path} changed since last read.` } };
       }
     }
-    const w = await atomicWriteUtf8(worktreeDir, call.args.path, call.args.content);
+    assertSecretsKept(curContent, call.args.content);
+    const w = await atomicWriteUtf8(worktreeDir, call.args.path, curContent?.startsWith('\uFEFF') && !call.args.content.startsWith('\uFEFF') ? '\uFEFF' + call.args.content : call.args.content);
     return { ok: true, path: call.args.path, sha256: w.sha, bytes: w.bytes };
   }
   if (call.name === 'repo.patch') {
@@ -416,6 +417,7 @@ async function executeWorktreeTool(worktreeDir, parentTask, call, { signal, priv
     } catch (patchErr) {
       return { ok: false, error: { code: patchErr?.code || 'PATCH_ERROR', message: patchErr?.message || `Patch failed for ${call.args.path}.` } };
     }
+    assertSecretsKept(text, nextText);
     const w = await atomicWriteUtf8(worktreeDir, call.args.path, nextText);
     return { ok: true, path: call.args.path, sha256: w.sha, bytes: w.bytes };
   }
@@ -849,6 +851,7 @@ export async function driveSubagentSession(session, {
   signal = null,
   onProgress = null,
 } = {}) {
+  session.merged = false;
   const startedRun = Date.now();
   const outbound = runtime.outboundOptions();
   const privacy = outbound.privacy || DEFAULT_PRIVACY_SETTINGS;
@@ -1379,7 +1382,7 @@ export async function driveSubagentSession(session, {
             : liveParent;
           const effectiveRules = workerRules(runtime, freshParent);
           const isIsolatedWorktreeWrite = session.mode === 'worktree' && SUBAGENT_WORKTREE_WRITE_TOOLS.has(tc.name);
-          const perm = evaluatePermission(effectiveRules, tc.name, tc.args || {});
+          const perm = evaluatePermission(effectiveRules, tc.name, tc.args || {}, { ...freshParent, workspace: session.worktreeDir || freshParent?.workspace });
           // Only inherit the lead's offline check path, never its one-time approvals.
           const routine = session.mode === 'worktree' && tc.name === 'process.run' && perm.rule?.routine &&
             routineAction(freshParent, tc, perm) === 'allow';
@@ -1441,7 +1444,7 @@ export async function driveSubagentSession(session, {
           emitProgress('tool', { calls: session.totalCalls, step: step + 1, maxTurns: boundTurns });
           const baseParent = routine ? runtime.getTask(parentTask.id) : freshParent || liveParent || parentTask;
           if (routine) {
-            const latest = evaluatePermission(workerRules(runtime, baseParent), tc.name, tc.args);
+            const latest = evaluatePermission(workerRules(runtime, baseParent), tc.name, tc.args, baseParent);
             if (!latest.rule?.routine || routineAction(baseParent, tc, latest) !== 'allow') {
               return { tc, toolRes: { ok: false, error: { code: 'PERMISSION_DENIED', message: 'Access changed before worker command.' } } };
             }

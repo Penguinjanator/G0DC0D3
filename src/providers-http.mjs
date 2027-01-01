@@ -318,7 +318,8 @@ const clampMaxTokensToContextWindow = (body, contextWindow, protocol) => {
       m: body.messages || body.input || null,
       s: body.system || body.instructions || null,
       t: body.tools || null,
-    }).length;
+    // A picture or clip is sent as long text, but the model does not read it as text. Count about what one costs.
+    }, (name, value) => typeof value === 'string' && value.length > 5000 && (/^data:[\w.+-]+\/[\w.+-]+;base64,/.test(value) || (name === 'data' && /^[A-Za-z0-9+/=]+$/.test(value))) ? 'x'.repeat(4800) : value).length;
   } catch { return; }
   const estPromptTokens = Math.ceil(promptChars / 3.2);
   const remaining = Math.max(512, ctxWin - estPromptTokens - 256);
@@ -2430,6 +2431,7 @@ export class HttpProvider {
       instructions = `${staticInstructions}${dynamicInstructions}`;
       secretsRedacted = cleaned.count;
     }
+    const userContent = formatUserContent(this.protocol, prompt, context.task?.attachments);
     const headers = { 'content-type': 'application/json', ...this.headers };
     const key = httpCredentials.get(this) ?? (this.apiKeyEnv ? process.env[this.apiKeyEnv] : null);
     let endpoint, body;
@@ -2445,7 +2447,7 @@ export class HttpProvider {
         model: this.model, max_tokens: maxOutputTokens,
         system: anthropicSystem,
         messages: [
-          { role: 'user', content: prompt },
+          { role: 'user', content: userContent },
           { role: 'assistant', content: partial },
           { role: 'user', content: AUTO_CONTINUE_PROMPT },
         ],
@@ -2456,7 +2458,7 @@ export class HttpProvider {
       body = {
         model: this.model, instructions, max_output_tokens: maxOutputTokens, store: false,
         input: [
-          { role: 'user', content: prompt },
+          { role: 'user', content: userContent },
           { role: 'assistant', content: partial },
           { role: 'user', content: AUTO_CONTINUE_PROMPT },
         ],
@@ -2468,7 +2470,7 @@ export class HttpProvider {
         model: this.model, max_tokens: maxOutputTokens,
         messages: [
           { role: 'system', content: instructions },
-          { role: 'user', content: prompt },
+          { role: 'user', content: userContent },
           { role: 'assistant', content: partial },
           { role: 'user', content: AUTO_CONTINUE_PROMPT },
         ],
@@ -2542,7 +2544,7 @@ export class HttpProvider {
       return { type: 'error', code: response.status === 429 ? 'rate_limit' : `http_${response.status}`, message: `Continuation HTTP ${response.status}`, retryable, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) };
     }
     if (body.stream && response.body && !(response.headers?.get('content-type') || '').toLowerCase().includes('application/json')) {
-      let text = '', thinking = '', refusal = false, outputLimited = false, sawTerminal = false, lineBuf = '', bytes = 0, currentEvent = '', streamError = null;
+      let text = '', thinking = '', usage = null, refusal = false, outputLimited = false, sawTerminal = false, lineBuf = '', bytes = 0, currentEvent = '', streamError = null;
       const thinkSplit = createThinkTagSplitter({
         onText: chunk => { try { onDelta({ type: 'text', text: chunk }); } catch {} },
         onThinking: chunk => { try { onDelta({ type: 'thinking', text: chunk }); } catch {} },
@@ -2556,6 +2558,8 @@ export class HttpProvider {
         const payload = line.slice(5).trim();
         if (!payload || payload === '[DONE]') return;
         let parsed; try { parsed = JSON.parse(payload); } catch { return; }
+        const used = parsed.usage || parsed.message?.usage || parsed.response?.usage;
+        if (used) usage = { ...(usage || {}), ...used };
         if (parsed.error || (parsed.type || currentEvent) === 'error') {
           streamError = parsed.error || parsed;
           return;
@@ -2639,18 +2643,18 @@ export class HttpProvider {
         if (key) errMsg = errMsg.split(key).join('[redacted credential]');
         const rawCode = String(streamError.code || 'provider_response_failed');
         const safety = isSafetyBlockError(errMsg, rawCode);
-        return { type: 'error', code: safety ? 'CONTENT_RESTRICTION' : 'provider_response_failed', ...(safety ? { kind: 'refusal' } : {}), message: errMsg.slice(0, 1000), retryable: true };
+        return { type: 'error', code: safety ? 'CONTENT_RESTRICTION' : 'provider_response_failed', ...(safety ? { kind: 'refusal' } : {}), message: errMsg.slice(0, 1000), retryable: true, ...(usage ? { usage } : {}) };
       }
       if (!sawTerminal && !refusal) {
-        return { type: 'error', code: 'provider_incomplete', message: 'Continuation stream ended before completion.', retryable: true };
+        return { type: 'error', code: 'provider_incomplete', message: 'Continuation stream ended before completion.', retryable: true, ...(usage ? { usage } : {}) };
       }
       if (!refusal && !text.trim()) {
         if (outputLimited && thinking.trim()) {
-          return { type: 'error', code: 'output_limit', exhaustedReasoning: true, message: 'Continuation exhausted output tokens while reasoning.', retryable: true };
+          return { type: 'error', code: 'output_limit', exhaustedReasoning: true, message: 'Continuation exhausted output tokens while reasoning.', retryable: true, ...(usage ? { usage } : {}) };
         }
-        return { type: 'error', code: 'provider_incomplete', message: 'Continuation stream ended with no text.', retryable: true };
+        return { type: 'error', code: 'provider_incomplete', message: 'Continuation stream ended with no text.', retryable: true, ...(usage ? { usage } : {}) };
       }
-      return { type: 'message', text, finish: refusal ? 'refusal' : outputLimited ? 'length' : 'done' };
+      return { type: 'message', text, finish: refusal ? 'refusal' : outputLimited ? 'length' : 'done', ...(usage ? { usage } : {}) };
     }
     let rawCont;
     try {
@@ -2685,9 +2689,9 @@ export class HttpProvider {
       outputLimited = ch?.finish_reason === 'length';
     }
     if (!refusal && !text.trim()) {
-      return { type: 'error', code: 'provider_incomplete', message: 'Continuation returned empty output.', retryable: true };
+      return { type: 'error', code: 'provider_incomplete', message: 'Continuation returned empty output.', retryable: true, ...(data.usage ? { usage: data.usage } : {}) };
     }
-    return { type: 'message', text, finish: refusal ? 'refusal' : outputLimited ? 'length' : 'done' };
+    return { type: 'message', text, finish: refusal ? 'refusal' : outputLimited ? 'length' : 'done', ...(data.usage ? { usage: data.usage } : {}) };
   }
 }
 

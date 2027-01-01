@@ -2214,9 +2214,10 @@
         const allow = apprStrip.querySelector('.conclave-approval-btns button:first-child');
         allow.dataset.conclaveApprove = connection ? 'allow_connection' : 'once';
         const helper = appr.kind === 'helper_access';
-        allow.textContent = connection || helper ? 'Allow for this chat' : 'Allow once';
+        const lasting = ['folder_grant', 'command_grant'].includes(appr.kind);
+        allow.textContent = connection || helper || lasting ? 'Allow for this chat' : 'Allow once';
         setT('conclave-approval-reason', appr.transfer ? appr.target + ' · ' + appr.reason
-          : connection || helper ? appr.reason : appr.target || appr.reason || 'Confirmation required');
+          : connection || helper ? appr.reason : lasting ? (appr.kind === 'command_grant' ? `${appr.display || appr.target} · ` : '') + appr.reason : appr.display || appr.target || appr.reason || 'Confirmation required');
       }
     }
 
