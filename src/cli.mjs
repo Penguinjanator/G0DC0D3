@@ -170,6 +170,7 @@ async function inOpenApp(app) {
   const chosen = positionals[0] ? all.find(task => task.id === positionals[0]) : command === 'resume' ? all[0] : null;
   if (!chosen || chosen.place === 'terminal') return false;
   if (command === 'inspect') { print(await client.getTask(chosen.id)); return true; }
+  if (option('workflow') !== undefined) throw new Error('--workflow applies only when creating a new task.');
   await client.resume(chosen.id, typedLimits());
   let task;
   do { await new Promise(done => setTimeout(done, 500)); task = (await client.getTask(chosen.id))?.task; } while (['running', 'queued', 'recovering', 'verifying'].includes(task?.status));
@@ -180,7 +181,7 @@ async function inOpenApp(app) {
 
 /** The limits the person typed, for a chat that the open app runs. What the app cannot honour stops here, never silently. */
 function typedLimits() {
-  for (const name of ['workflow', 'workspace-mode', 'add-dir']) {
+  for (const name of ['workspace-mode', 'add-dir']) {
     if (option(name) !== undefined) throw new Error(`--${name} does not work while the app is open. Add --standalone to run without it.`);
   }
   const limits = {};
@@ -376,6 +377,7 @@ async function runDaemonChat(session, pipedInput = '') {
 
       if (!taskId) {
         const created = await client.createTask({
+          workflow: resolveCliWorkflow()?.name,
           objective: line,
           ...(sourcePath ? { sourcePath } : { workspaceKind: 'conversation' }),
           providerIds,
@@ -821,6 +823,7 @@ if (command === 'help' || command === '--help' || command === '-h' || hasFlag('h
   }
   const sourcePath = !hasFlag('no-source') && option('source') ? path.resolve(option('source')) : undefined;
   const created = await client.createTask({
+    workflow: resolveCliWorkflow()?.name,
     objective: goal,
     ...(sourcePath ? { sourcePath } : { workspaceKind: 'conversation' }),
     providerIds,

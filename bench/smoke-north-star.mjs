@@ -71,7 +71,7 @@ async function godmode(task, script, { files = PROJECT, offline = false, git = t
   const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, SystemRoot: process.env.SystemRoot || '', TMPDIR: os.tmpdir(), NO_COLOR: '1', CI: '1', G0D_LOCAL_URL: fake.url, G0D_LOCAL_MODEL: 'm', G0D_LOCAL_TIER: 'local', ...(port ? { G0D_PORT: String(port), G0D_DATA_DIR: data } : {}) };
   const app = appOpen ? spawn(process.execPath, ['--no-warnings', path.join(src, 'src/server.mjs')], { cwd: root, env, stdio: 'ignore' }) : null;
   if (app) for (let i = 0; i < 100; i++) { if (await fetch(`http://127.0.0.1:${port}/`).then(res => res.ok, () => false)) break; await delay(100); }
-  const child = spawn(process.execPath, ['--no-warnings', path.join(src, 'bin/godmode.mjs'), task, ...(appOpen ? [] : ['--standalone', '--data', data]), '--yolo', '-m', 'local', '--workflow', 'high'], { cwd: project, stdio: ['ignore', 'pipe', 'pipe'], env });
+  const child = spawn(process.execPath, ['--no-warnings', path.join(src, 'bin/godmode.mjs'), task, ...(appOpen ? ['--calls', '12'] : ['--standalone', '--data', data]), '--yolo', '-m', 'local', '--workflow', 'high'], { cwd: project, stdio: ['ignore', 'pipe', 'pipe'], env });
   let out = '';
   child.stdout.on('data', part => { out += part; }); child.stderr.on('data', part => { out += part; });
   const timer = setTimeout(() => child.kill('SIGKILL'), limitMs);
@@ -82,7 +82,7 @@ async function godmode(task, script, { files = PROJECT, offline = false, git = t
   const spaces = path.join(data, 'workspaces');
   const copy = existsSync(spaces) ? path.join(spaces, (await fs.readdir(spaces))[0] || '') : null;
   return {
-    out, seen: fake.seen, ms: Date.now() - started, other, project,
+    out, seen: fake.seen, ms: Date.now() - started, other, project, data,
     read: name => fs.readFile(path.join(copy, name), 'utf8').catch(() => null),
     bytes: name => fs.readFile(path.join(copy, name)).catch(() => null),
     original: name => fs.readFile(path.join(project, name), 'utf8').catch(() => null),
@@ -124,7 +124,18 @@ task('Real work', 'fix a bug, run the test, leave the original alone', [use('rep
   assert.match(run.out, /PASS/);
   assert.doesNotMatch(run.out, /Check this reply/, 'an honest reply was flagged');
 }, { ask: 'Fix the bug in add.js so node test.js passes.' });
-task('Real work', 'works while the app is open', [use('repo__write', hello)], run => assert.match(run.out, /Done\.\n/), { appOpen: true });
+task('Real work', 'works while the app is open', [use('repo__write', hello)], async run => {
+  assert.match(run.out, /Done\.\n/);
+  await wrote(run, 'hello.txt', 'hello world');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(run.data, 'state.sqlite'), { readOnly: true });
+  try {
+    const task = JSON.parse(db.prepare('SELECT data FROM tasks').get().data);
+    assert.equal(task.workflow, 'high');
+    assert.equal(task.policy.maxCalls, 12, 'an explicit call limit overrides the workflow default');
+    assert.equal(task.execution.network, false);
+  } finally { db.close(); }
+}, { appOpen: true });
 const wide = { ...PROJECT, ...Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`src/part${i}.js`, `// part ${i}\n${`export const v${i} = ${i};\n`.repeat(70)}`])) };
 task('Real work', 'later turns send only what is new', turn => turn < 6 ? use('repo__read', { path: `src/part${turn}.js`, startLine: 1, limit: 3 }) : say('Done.'), run => {
   const sent = run.seen.map(({ body }) => JSON.stringify([body.tools, body.messages]).slice(0, -1));
