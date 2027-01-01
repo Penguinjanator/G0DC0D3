@@ -542,7 +542,7 @@ test('[P1-5] Windows launcher uses server-issued #session= URL and authenticates
     assert.equal(ex.status, 200, `Session exchange must succeed, got ${ex.status}`);
     const setCookie = ex.headers.get('set-cookie') || '';
     const cookiePair = setCookie.split(';')[0];
-    assert.ok(cookiePair.includes('g0d_session='), `Expected g0d_session cookie, got: ${setCookie}`);
+    assert.match(cookiePair, /^g0d_session_\d+=/, `Expected g0d_session cookie, got: ${setCookie}`);
 
     // Authenticated /api/state must return 200
     const authed = await fetch(`${baseUrl}/api/state`, {

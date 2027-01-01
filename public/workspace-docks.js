@@ -753,6 +753,8 @@ function downloadCurrentArtifact() {
     return;
   }
   let filesMap = artifactDockState.files;
+  // A bundle from a reply belongs together. A project has many files that this page never uses.
+  const fromProject = !filesMap;
   if (!filesMap && artifactDockState.taskId && Array.isArray(selectedData?.files)) {
     filesMap = {};
     for (const f of selectedData.files) {
@@ -788,17 +790,18 @@ function downloadCurrentArtifact() {
     // Inline sibling CSS & classic JS files for a self-contained single-file download
     for (const [fname, content] of entries) {
       if (fname === htmlEntry[0]) continue;
-      const escF = fname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const folder = htmlEntry[0].includes('/') ? htmlEntry[0].slice(0, htmlEntry[0].lastIndexOf('/') + 1) : '';
+      const escF = (folder && fname.startsWith(folder) ? fname.slice(folder.length) : fname).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       if (/\.css$/i.test(fname)) {
         const linkRe = new RegExp(`<link\\b[^>]*href=["'](?:\\.\\/)?${escF}(?:[?#][^"']*)?["'][^>]*>`, 'i');
         const safeCss = content.replace(/<\/style(?=\s|>|\/)/gi, '<\\/style');
         if (linkRe.test(output)) output = output.replace(linkRe, () => `<style>\n${safeCss}\n</style>`);
-        else output = /<\/head>/i.test(output) ? output.replace(/<\/head>/i, () => `<style>\n${safeCss}\n</style>\n</head>`) : `<style>\n${safeCss}\n</style>\n${output}`;
+        else if (!fromProject) output = /<\/head>/i.test(output) ? output.replace(/<\/head>/i, () => `<style>\n${safeCss}\n</style>\n</head>`) : `<style>\n${safeCss}\n</style>\n${output}`;
       } else if (/\.m?js$/i.test(fname) && !/\b(?:import|export)\s+/.test(content)) {
         const scriptRe = new RegExp(`<script\\b[^>]*src=["'](?:\\.\\/)?${escF}(?:[?#][^"']*)?["'][^>]*>\\s*<\\/script>`, 'i');
         const safeJs = content.replace(/<\/script(?=\s|>|\/)/gi, '<\\/script');
         if (scriptRe.test(output)) output = output.replace(scriptRe, () => `<script>\n${safeJs}\n</script>`);
-        else output = /<\/body>/i.test(output) ? output.replace(/<\/body>/i, () => `<script>\n${safeJs}\n</script>\n</body>`) : `${output}\n<script>\n${safeJs}\n</script>`;
+        else if (!fromProject) output = /<\/body>/i.test(output) ? output.replace(/<\/body>/i, () => `<script>\n${safeJs}\n</script>\n</body>`) : `${output}\n<script>\n${safeJs}\n</script>`;
       }
     }
     filename = /\.html?$/i.test(safeBase) ? safeBase : `${safeBase}.html`;
@@ -2359,13 +2362,26 @@ function manageStream(task) {
     if (slot) slot.textContent = '';
   }
   syncEnginePresence(task);
+  if (shouldStream && !streamPlace && streamTaskId !== task.id) {
+    syncLiveElapsedTimer(isActive);
+    if (streamPlaceAsked) return;
+    streamPlaceAsked = true;
+    takeStreamPlace(release => {
+      streamPlaceAsked = false;
+      if (!release) return; // The next refresh asks again.
+      streamPlace = release;
+      const now = selectedData?.task;
+      if (now) manageStream(now); else disconnectStream();
+    });
+    if (!streamPlace) return;
+  }
   if (shouldStream && streamTaskId !== task.id) {
     if (streamLastTaskId === task.id && Date.now() < streamRetryUntil) {
       syncLiveElapsedTimer(isActive);
       return;
     }
     if (streamLastTaskId !== task.id) { streamBackoffMs = 0; streamRetryUntil = 0; streamLastTaskId = task.id; }
-    disconnectStream();
+    disconnectStream({ keepPlace: true });
     streamTaskId = task.id;
     streamContractVersion = task.contractVersion || 1;
     streamText = '';
@@ -2565,6 +2581,8 @@ function manageStream(task) {
                 live = document.createElement('div');
                 live.className = 'terminal-block terminal-live-block';
                 live.dataset.taskId = task.id;
+                live.dataset.command = delta.command || '';
+                panel.querySelectorAll('.terminal-block.is-running').forEach(el => { if ($('.terminal-cmd', el)?.textContent === delta.command) el.remove(); });
                 live.innerHTML = `<div class="terminal-prompt"><span class="terminal-ps1">$</span><span class="terminal-cmd">${escapeHTML(delta.command || 'command')}</span><span class="terminal-exit">running…</span></div><pre class="terminal-output"></pre>`;
                 emu.append(live);
               }
@@ -2653,7 +2671,8 @@ function manageStream(task) {
     syncLiveElapsedTimer(isActive);
   }
 }
-function disconnectStream() {
+function disconnectStream({ keepPlace = false } = {}) {
+  if (!keepPlace && streamPlace) { streamPlace(); streamPlace = null; }
   if (streamSource) { try { streamSource.close(); } catch {} streamSource = null; }
   if (typeof streamFlushRaf !== 'undefined' && streamFlushRaf) { cancelAnimationFrame(streamFlushRaf); streamFlushRaf = 0; }
   if (typeof streamMdTrailTimer !== 'undefined' && streamMdTrailTimer) { clearTimeout(streamMdTrailTimer); streamMdTrailTimer = null; }
@@ -2732,7 +2751,7 @@ async function selectTask(id, { carryDraft = false } = {}) {
     closeArtifactDock({ recordDismiss: false });
     window.G0DVisualizer?.onTaskChanged?.(id);
     composerAutocompleteState.hide?.();
-    if (!moveDraft && typeof clearComposerAttachments === 'function') clearComposerAttachments();
+    if (!moveDraft && typeof switchComposerAttachments === 'function') switchComposerAttachments(selectedId || 'welcome', id);
   }
   window.G0DDictation?.flushAndStop?.();
   if (moveDraft) {
@@ -2884,13 +2903,14 @@ async function refresh() {
       const id = selectedId;
       const version = selectionVersion;
       const curTask = selectedData?.task?.id === id ? selectedData.task : null;
-      const qs = curTask
+      const qs = curTask && !wholeRefresh
         ? `?sinceVersion=${encodeURIComponent(curTask.version ?? 0)}&sinceEventSeq=${encodeURIComponent(curTask.eventSeq ?? 0)}&sinceEpoch=${encodeURIComponent(curTask.epoch ?? 0)}&sinceCrew=${encodeURIComponent(`${selectedData.crewBusy ? 1 : 0}:${selectedData.crew?.status || ''}:${(selectedData.sourceApplications || []).length}:${curTask.draining ? 1 : 0}:${(curTask.pendingMessages || []).length}:${(curTask.deferredMessages || []).length}:${curTask.sourceBusy ? 1 : 0}`)}`
         : '';
       const resp = await fetch(`/api/tasks/${encodeURIComponent(id)}${qs}`, {
         headers: { 'Content-Type': 'application/json', 'X-G0D-Request': '1' },
         cache: 'no-store',
       });
+      if (!qs) wholeRefresh = false;
       if (resp.status !== 304) {
         const type = resp.headers.get('content-type') ?? '';
         const detail = type.includes('json') ? await resp.json() : { error: await resp.text() };

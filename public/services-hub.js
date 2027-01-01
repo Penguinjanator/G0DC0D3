@@ -745,15 +745,7 @@ function askModelAboutOverwatch({ reportIdx = null, findingIdx = null, alertIdx 
   const settingsDlg = $('#settings-dialog');
   if (settingsDlg?.open) settingsDlg.close();
   window.G0DSplit?.close?.();
-  if (typeof newConversation === 'function') newConversation();
-  const input = $('#composer-input');
-  if (input) {
-    input.value = prompt;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.focus();
-    const form = $('#composer-form');
-    if (form?.requestSubmit) form.requestSubmit();
-  }
+  askInNewChat(prompt);
   renderOverseerEdge();
 }
 function formatOverwatchReportSummaryLine(r) {

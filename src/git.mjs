@@ -126,9 +126,13 @@ export async function trackedProjectFiles(root) {
   catch { return new Set(); }
 }
 
-export async function gitInit(workspace) {
+/** Start the private history of a folder the app made. With `all`, files that the project tells Git to ignore are kept too, so that Undo can bring them back. */
+export async function gitInit(workspace, { all = false } = {}) {
   await run(['init', '-b', 'main'], { cwd: workspace });
-  await run(['add', '-A'], { cwd: workspace });
+  // This history only serves Undo, so every byte counts. The project's own rules would change line endings when a file comes back.
+  await fs.mkdir(path.join(workspace, '.git', 'info'), { recursive: true });
+  await fs.writeFile(path.join(workspace, '.git', 'info', 'attributes'), '* -text -eol -ident -filter -working-tree-encoding\n');
+  await run(['add', '-A', ...(all ? ['-f'] : [])], { cwd: workspace });
   await run(['commit', '-q', '-m', 'initial workspace', '--allow-empty'], { cwd: workspace });
 }
 
@@ -311,6 +315,8 @@ export async function gitRewind(workspace, stepsOrOptions = 1) {
   if (!await hasGit(workspace) || !await hasHead(workspace)) {
     throw Object.assign(new Error('No git history in this workspace.'), { code: 'NO_GIT_HISTORY' });
   }
+  // A step that was stopped half way has no checkpoint yet. Give it one, or going back one step would also take the finished step before it.
+  await gitAutoCommit(workspace, 'unfinished step');
   const countText = await run(['rev-list', '--first-parent', '--count', 'HEAD'], { cwd: workspace, timeout: 5000 });
   const count = Number(countText.trim());
   if (!Number.isInteger(count) || count <= 1 || steps >= count) {

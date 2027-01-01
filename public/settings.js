@@ -1429,8 +1429,10 @@ window.settingsFeedback = settingsFeedback;
 const settingsTask = () => settingsTaskId && selectedData?.task?.id === settingsTaskId ? selectedData.task : null;
 
 function renderTaskSettings(task) {
-  const commands = (selectedData?.operations || []).filter(op => op.name === 'process.run');
   const panel = $('#agent-output');
+  // The live block already shows the running command with its output.
+  const live = ACTIVE.has(task?.status) ? panel?.querySelector(`.terminal-live-block[data-task-id="${CSS.escape(task.id)}"]`)?.dataset.command : null;
+  const commands = (selectedData?.operations || []).filter(op => op.name === 'process.run' && !(op.status === 'dispatching' && op.args?.command === live));
   if (panel) {
     const nextHtml = commands.length ? `<div class="terminal-emulator" role="log" aria-label="Terminal output">${commands.map(op => {
       const result = op.result || {};
@@ -1450,7 +1452,7 @@ function renderTaskSettings(task) {
         ? `<button type="button" class="terminal-action-btn terminal-fix-btn" data-cmd-fix="${escapeHTML(cmd)}" data-cmd-exit="${escapeHTML(String(exitCode))}" data-cmd-output="${escapeHTML(tailOutput)}" title="Send this failing command and output to the agent to fix" aria-label="Fix failing command with agent">✦ Fix</button>`
         : '';
       const copyBtn = output ? `<button type="button" class="terminal-copy-btn" data-copy-text="${escapeHTML(plainOutput)}" aria-label="Copy command output">Copy</button>` : '';
-      return `<div class="terminal-block ${ok ? '' : 'terminal-error'}"><div class="terminal-prompt"><span class="terminal-ps1">$</span><span class="terminal-cmd">${escapeHTML(cmd)}</span><span class="terminal-exit ${running || result.cancelled ? '' : ok ? 'exit-ok' : 'exit-fail'}">${escapeHTML(String(exitCode))}</span>${result.durationMs != null ? `<span class="terminal-duration">${escapeHTML(duration(result.durationMs))}</span>` : ''}${fixBtn}${rerunBtn}${copyBtn}</div>${output ? `<pre class="terminal-output">${ansi}</pre>` : ''}</div>`;
+      return `<div class="terminal-block${running ? ' is-running' : ''} ${ok ? '' : 'terminal-error'}"><div class="terminal-prompt"><span class="terminal-ps1">$</span><span class="terminal-cmd">${escapeHTML(cmd)}</span><span class="terminal-exit ${running || result.cancelled ? '' : ok ? 'exit-ok' : 'exit-fail'}">${escapeHTML(String(exitCode))}</span>${result.durationMs != null ? `<span class="terminal-duration">${escapeHTML(duration(result.durationMs))}</span>` : ''}${fixBtn}${rerunBtn}${copyBtn}</div>${output ? `<pre class="terminal-output">${ansi}</pre>` : ''}</div>`;
     }).join('')}</div>` : '<div class="panel-empty"><div><h3>No commands yet.</h3><p>Shell commands executed by the agent appear here.</p><button type="button" class="button button-secondary" data-command-settings>Command settings</button></div></div>';
     if (!ACTIVE.has(task?.status)) {
       panel.querySelectorAll('.terminal-live-block').forEach(el => el.remove());

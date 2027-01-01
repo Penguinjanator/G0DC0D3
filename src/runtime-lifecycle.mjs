@@ -18,12 +18,13 @@ import { sha256, stableJson } from './broker.mjs';
 import { routeUltraPlinian } from './ultra-router.mjs';
 import { replyOutcome } from './outcomes.mjs';
 import { normalizeQuestionAnswers } from './questions.mjs';
+import { encodeText } from './text-encoding.mjs';
 import { gitCheckpoints, gitCommit, gitDiffSummary, gitRewind, hasGit } from './git.mjs';
 import { PERMISSION_PRESETS } from './permissions.mjs';
 import { COMPACTION_KEEP_TAIL_EVENTS, computeCompactionWatermark, distillSemanticSummary, extractDeterministicHighlights, mergeAnchoredSemantic } from './compaction.mjs';
 import { defaultPolicy, normalizeEffort, formatTranscript } from './context-builder.mjs';
 import { checkProviderPrivacyAllowed } from './privacy.mjs';
-import { active, terminal, reconcileTodosForStatus, fault, taskSnapshot, validateAttachments, assertClipSupport, messageCharLimit, validateMessage, checkMessageLimit, withFollowups, copyWorkspaceSafely, MAX_SIDECARS_PER_TASK } from './runtime-helpers.mjs';
+import { turnFinished, active, terminal, reconcileTodosForStatus, fault, taskSnapshot, validateAttachments, assertClipSupport, messageCharLimit, validateMessage, checkMessageLimit, withFollowups, copyWorkspaceSafely, MAX_SIDECARS_PER_TASK } from './runtime-helpers.mjs';
 
 function attachmentsDigest(attachments) {
   if (!Array.isArray(attachments) || !attachments.length) return '';
@@ -210,9 +211,13 @@ export class RuntimeLifecycleMixin {
               const origByPath = new Map(source.initialSnapshot.files.map(f => [f.path, f]));
               current.initialSnapshot = {
                 ...structuredClone(source.initialSnapshot),
-                files: [...baseMap.entries()].map(([p, content]) => {
-                  if (content === null) return structuredClone(origByPath.get(p) || { path: p, content: null, bytes: 0, sha256: null });
-                  return { path: p, content, bytes: Buffer.byteLength(content, 'utf8'), sha256: sha256(content) };
+                files: [...baseMap.entries()].map(([p, applied]) => {
+                  const original = origByPath.get(p);
+                  if (original && (original.sha256 || null) === applied.hash) return structuredClone(original);
+                  const text = typeof applied.content === 'string';
+                  // Like a snapshot, keep no text for a file in an older encoding.
+                  return { path: p, content: text && !applied.encoding ? applied.content : null, ...(applied.encoding ? { encoding: applied.encoding } : {}),
+                    bytes: text ? encodeText(applied.content, applied.encoding)?.length ?? 0 : 0, sha256: applied.hash };
                 }),
               };
             } catch {
@@ -615,11 +620,12 @@ export class RuntimeLifecycleMixin {
       release();
     }
   }
-  async submitMessage(id, message, messageId, mode = 'steer', attachments) {
+  async submitMessage(id, message, messageId, mode = 'steer', attachments, tries = 0) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     validateMessage(message, messageId);
     const validAttachments = validateAttachments(attachments);
     if (!['steer', 'queue', 'parallel'].includes(mode)) throw fault('INVALID_MESSAGE', 'Choose steer, queue, or parallel.');
+    this._settleUnsavedFailure(id);
     let task = this.getTask(id);
     // If a task just paused or completed and its run() promise is still finishing teardown/memory hooks,
     // wait boundedly so the follow-up doesn't strand on a paused task or falsely reject with TASK_TERMINAL.
@@ -756,6 +762,11 @@ export class RuntimeLifecycleMixin {
         if (this.getOperations(id).some(operation => !['succeeded', 'failed'].includes(operation.status))) {
           throw fault('OUTCOME_UNKNOWN', 'Reconcile unresolved operations before changing the task requirements.');
         }
+      }
+      // Another message or the end of the stopped run can land while this one waits above. Writing the older copy would erase it, so start again from the new state.
+      if (this.getTask(id).version !== task.version) {
+        if (tries >= 5) throw fault('MESSAGE_STALE', 'This chat is changing right now. Send the message again.');
+        return this.submitMessage(id, message, messageId, mode, attachments, tries + 1);
       }
       this.autopilot?.onUserMessage?.(id);
       const pending = {
@@ -916,6 +927,8 @@ export class RuntimeLifecycleMixin {
     return this.store.updateTask(id, current => {
       const ensured = this._ensureLiveProviderTask(current);
       return { ...ensured, objective: original ? message : ensured.objective, followups,
+        // The edited message is new text, so it is read for memories again.
+        ...(ensured.learnedThrough ? { learnedThrough: { ...ensured.learnedThrough, messages: Math.min(ensured.learnedThrough.messages, original ? 0 : index + 1) } } : {}),
         historyExclusions: [...(ensured.historyExclusions || []), [start, ensured.eventSeq]], conversationRevision: revision + 1,
         status: 'paused', epoch: ensured.epoch + 1, contractVersion, verification: null, workingSummary: null, completionKind: null, replyOutcome: null, completedAt: null,
         pendingApproval: null, approvedOnceCall: null, recentToolCalls: [],
@@ -1286,7 +1299,8 @@ export class RuntimeLifecycleMixin {
     const lastReply = [...events].reverse().find(e => e.type === 'model.response' && !e.data?.superseded && e.data?.response?.text);
     const summary = lastReply?.data?.response?.text ? String(lastReply.data.response.text).trim().slice(0, 400) : null;
     return {
-      status: finalTask.status,
+      // Waiting for review is the normal end of a run. Waiting for an answer, a limit or the provider is not.
+      status: turnFinished(finalTask) ? 'completed' : finalTask.status,
       taskId: finalTask.id,
       summary,
       error: finalTask.blocker?.message || null,

@@ -2229,7 +2229,8 @@ document.addEventListener('keydown', (event) => {
   if (window.G0DLoops?.isOpen?.()) { window.G0DLoops.close(); consumeEsc(); return; }
   if (document.body.classList.contains('code-open')) { window.closeChatCode?.(); consumeEsc(); return; }
   const activeTaskNow = selectedData?.task?.id === selectedId ? selectedData.task : null;
-  if (!editing && activeTaskNow && ACTIVE.has(activeTaskNow.status) && !$('#composer-input')?.value?.trim()) {
+  // The stop button says Esc. It works from an empty message box too, where the keyboard is after sending.
+  if ((!editing || event.target === $('#composer-input')) && !event.isComposing && activeTaskNow && ACTIVE.has(activeTaskNow.status) && !$('#composer-input')?.value?.trim()) {
     event.preventDefault();
     taskAction('pause');
     return;
@@ -2678,6 +2679,16 @@ document.addEventListener('visibilitychange', () => {
     refresh().finally(scheduleRefresh);
   }
 });
+// Files can change in another program, which the app is not told about. Look again when the owner comes back to the changes.
+let filesCheckedAt = 0;
+function checkFilesAgain() {
+  if (!selectedData?.task || !['changes', 'files'].includes(currentTab) || Date.now() - filesCheckedAt < 3000) return;
+  filesCheckedAt = Date.now();
+  wholeRefresh = true;
+  refresh();
+}
+window.addEventListener('focus', checkFilesAgain);
+document.addEventListener('click', event => { if (event.target.closest?.('.workspace-tab[data-tab="changes"], .workspace-tab[data-tab="files"]')) setTimeout(checkFilesAgain, 0); });
 window.addEventListener('focus', () => {
   if (!document.hidden && Date.now() - lastActiveWorkAt >= 15000) {
     lastActiveWorkAt = Date.now();

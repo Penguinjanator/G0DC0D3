@@ -21,6 +21,16 @@ const PROTECTED_DIR_SEGMENTS = new Set([
   '.git', '.g0dc0d3', '.ssh', '.gnupg', '.aws', '.kube', '.claude', '.opencode',
 ]);
 
+/** Sharing a folder does not share the keys inside it. */
+export const CREDENTIAL_FOLDERS = Object.freeze(['.ssh', '.gnupg', '.aws', '.kube']);
+const credentialPart = relPath => String(relPath || '').split(/[\\/]/).find(part => CREDENTIAL_FOLDERS.includes(part.toLowerCase()));
+/** @param {string} relPath */
+export const holdsCredentials = relPath => Boolean(credentialPart(relPath));
+function assertNoCredentials(relPath) {
+  const name = credentialPart(relPath);
+  if (name) throw boundaryError('PROTECTED_DIRECTORY', `"${name}" holds sign-in keys and stays closed, also inside a shared folder.`);
+}
+
 function boundaryError(code, message, boundaryCategory = 'workspace_scope', extra = {}) {
   return Object.assign(new Error(message), { code, boundaryCategory, ...extra });
 }
@@ -646,6 +656,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
         `Extra directory "${grant.alias}" (${grant.path}) is granted read-only. Re-grant with read/write access to modify files there.`
       );
     }
+    assertNoCredentials(extraRef.relPath);
     return {
       root: grant.path,
       relPath: extraRef.relPath,
@@ -675,6 +686,7 @@ export async function resolveTaskTargetRoot(task, rawPath, { writing = false, da
         const relPath = isPathWithin(expanded, grant.path)
           ? path.relative(grant.path, expanded).split(path.sep).join('/')
           : stripTrailingSep(expanded).slice(stripTrailingSep(grant.path).length).replace(/^\/+/, '');
+        assertNoCredentials(relPath);
         return {
           root: grant.path,
           relPath,

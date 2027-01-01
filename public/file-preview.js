@@ -111,7 +111,10 @@ function renderDocumentPreview(pane, name, source, { full = false } = {}) {
     }
     if (extension === 'json' && text.length === source.length) {
       try {
-        content = JSON.stringify(JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text), null, 2);
+        // Parsing rounds long numbers. Show the tidy form only when it says the same as the file.
+        const plain = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, bare = value => value.replace(/("(?:[^"\\]|\\.)*")|\s+/g, (_, quoted) => quoted || '');
+        const tidy = JSON.stringify(JSON.parse(plain), null, 2);
+        if (bare(tidy) === bare(plain)) content = tidy;
       } catch {}
     }
     if (content.length <= 250000 && window.hljs?.getLanguage(language)) pre.innerHTML = highlightCode(content, language);

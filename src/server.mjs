@@ -24,13 +24,13 @@ import { createProviderSettings, linuxSecretToolKeychain, nativeKeychain, window
 import { createLocalProviderManager } from './local-providers.mjs';
 import { createLocalWhisperService } from './local-whisper.mjs';
 import { getCliInstallStatus, installCliToPath, uninstallCliFromPath } from './cli-daemon.mjs';
-import { isSandboxSupportedPlatform } from './runner.mjs';
+import { isSandboxSupportedPlatform, sweepRunFoldersOnce } from './runner.mjs';
 import { pathsEqual } from './win-native.mjs';
 import { createCliConnections } from './provider-connections.mjs';
 import { createSetup } from './setup.mjs';
 import { loadProviderReferences } from './provider-references.mjs';
 import { inspectPrompt, PERSONAS } from './prompts.mjs';
-import { createGitPatch } from './patch-export.mjs';
+import { createGitPatch, repositoryPrefix, withExecutable } from './patch-export.mjs';
 import { MAX_EDITABLE_FILE_BYTES, MAX_TEXT_FILE_BYTES, TOOLS, readBoundedFile, scopedPath } from './broker.mjs';
 import { decodeAnyText } from './text-encoding.mjs';
 import { resolvePdfOptions } from './artifact-render.mjs';
@@ -306,6 +306,7 @@ async function readOptionalBody(req, maxBytes = 65536) {
 
 export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(projectDir,'.g0dc0d3'),providers,evaluator=evaluateTask,auth=true,shipAdapters,keychain,fetchCatalog,fetchOpenRouterCatalog,fetchProviderCatalog,fetchLocal,fetchLiveExercises,cliDiscovery={},importHomeDir,overwatchHomeDir,startScheduler=true,schedulerTickMs=15000}={}) {
   let extractingPdf = false, compressingVideo = false;
+  sweepRunFoldersOnce();
   dataDir=path.resolve(dataDir);
   const configuredProviders = !providers;
   providers ||= new Map([...createScriptedProviders(),...environmentProviders()]);
@@ -1263,7 +1264,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           const snapshot=await runtime.snapshotTask(id);
           const current=runtime.getTask(id);
           if(current.epoch!==task.epoch||unsettled())return send(res,409,{error:'Task changed during export. Try again after it settles.'});
-          const patch=createGitPatch(fileDiff(requireInitialFiles(task),snapshot.files));
+          const patch=createGitPatch(await withExecutable(task.workspace,fileDiff(requireInitialFiles(task),snapshot.files)),{prefix:await repositoryPrefix(task.sourcePath)});
           if(!patch)return send(res,409,{error:'There are no changes to export.'});
           res.writeHead(200,{'content-type':'text/x-diff; charset=utf-8','cache-control':'no-store',
             'content-disposition':`attachment; filename="g0dc0d3-${task.id}.patch"`,'x-g0d-snapshot':snapshot.snapshotHash});
@@ -1491,6 +1492,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
                   file.sha256 !== body.expectedHash || file.bytes > 1024 * 1024)
                 throw Object.assign(new Error('Open an unchanged text file in an idle project copy.'),{status:409});
             } else if(!diff.find(d=>d.path===filePath))throw Object.assign(new Error('File not in diff.'),{status:404});
+            // In the owner's own folder there is no undo, so the request must name the version it was made from.
+            else if ((body.expectedHash !== undefined || (liveTask.workspaceMode === 'live_rw' && snapshot.files.some(f => f.path === filePath))) && snapshot.files.find(f => f.path === filePath)?.sha256 !== body.expectedHash)
+              throw Object.assign(new Error('This file changed after the review was loaded. Nothing was overwritten. Look at the new version and try again.'),{status:409,code:'FILE_CHANGED'});
             await resolveTaskTargetRoot(liveTask, filePath, { writing: true });
             const wsFile=await scopedPath(liveTask.workspace,filePath,{writing:true});
             let fileMode = 0o600;
@@ -1515,6 +1519,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
                 if (bytes.includes(0) || createHash('sha256').update(bytes).digest('hex') !== body.expectedHash ||
                     runtime.getTask(id).epoch !== body.epoch || runtime.runs.has(id))
                   throw Object.assign(new Error('File changed. Reopen it before saving.'),{status:409});
+              } else if (body.expectedHash !== undefined) {
+                const bytes = await readBoundedFile(verifiedWsFile, MAX_TEXT_FILE_BYTES, 'READ_LIMIT');
+                if (createHash('sha256').update(bytes).digest('hex') !== body.expectedHash) throw Object.assign(new Error('This file changed while the edit was prepared. Nothing was overwritten.'),{status:409,code:'FILE_CHANGED'});
               }
               await fs.rename(tmpFile, verifiedWsFile);
               renamed = true;
@@ -1523,9 +1530,9 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             }
             runtime.store.updateTask(id,current=>{current.epoch+=1;current.verification=null;if(current.status==='completed'){current.status='paused';current.completionKind=null;delete current.completedAt;delete current.acceptedSnapshotHash;}return current;},'workspace.hunk_edited',{path:filePath,source:'owner'});
             const newSnapshot=await runtime.snapshotTask(id);
-            return fileDiff(requireInitialFiles(liveTask),newSnapshot.files);
+            return {diff:fileDiff(requireInitialFiles(liveTask),newSnapshot.files),sha256:newSnapshot.files.find(f=>f.path===filePath)?.sha256??null};
           });
-          return send(res,200,{diff:newDiff});
+          return send(res,200,newDiff);
         }
         if(req.method==='GET'&&action==='file') {
           const fullTask = runtime.getTask(id);
@@ -1574,7 +1581,11 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           }
           // A missing baseline is different from a genuinely empty starting folder.
           const missingBaseline = !Array.isArray(task.initialSnapshot?.files);
-          const diffList = (workspaceExpired || snapshotFailed || missingBaseline) ? [] : fileDiff(task.initialSnapshot.files, snapshot.files);
+          let diffList = (workspaceExpired || snapshotFailed || missingBaseline) ? [] : fileDiff(task.initialSnapshot.files, snapshot.files);
+          if (snapshot.truncatedFileCount) {
+            const there = await Promise.all(diffList.map(entry => entry.after === null && runtime.sourceChanges.stillThere(task, entry.path)));
+            diffList = diffList.filter((_, index) => !there[index]);
+          }
           const changedPaths = new Set(diffList.map(entry => entry.path));
           let inlineFileBytes = 0;
           const MAX_INLINE_TASK_FILE_BYTES = 4 * 1024 * 1024;

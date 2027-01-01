@@ -184,6 +184,10 @@ test('Local & HuggingFace provider manager persists models, redacts bearer keys,
       stack: 'vllm',
     });
     assert.equal(moved.entry.hasApiKey, false);
+    assert.notEqual(moved.id, reg.id, 'the same model on another server gets its own entry');
+    assert.deepEqual(mgrB.secrets(), ['local-vllm-secret-token'], 'the first server keeps its entry and key');
+    await mgrB.remove(moved.id);
+    await mgrB.remove(reg.id);
     assert.deepEqual(mgrB.secrets(), []);
 
     // SSRF & fragment rejection in pullOllamaModel

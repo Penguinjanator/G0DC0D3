@@ -62,6 +62,8 @@
       lane.es = null;
       lane.esTaskId = null;
     }
+    lane?.place?.();
+    if (lane) lane.place = null;
   }
 
   function closeAllStreams() {
@@ -80,6 +82,18 @@
     }
     if (lane.es && lane.esTaskId === lane.taskId && lane.es.readyState !== EventSource.CLOSED) return;
     closeLaneStream(lane);
+    if (lane.placeAsked) return;
+    lane.placeAsked = true;
+    takeStreamPlace(release => {
+      lane.placeAsked = false;
+      if (!release) return; // No place: this lane refreshes every few seconds.
+      if (lane.es || !isOpen || !lanes.includes(lane) || !lane.taskId) return release();
+      lane.place = release;
+      openLaneStream(lane);
+    });
+  }
+
+  function openLaneStream(lane) {
     const tid = lane.taskId;
     const es = new EventSource(`/api/tasks/${encodeURIComponent(tid)}/stream`);
     lane.es = es;

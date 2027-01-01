@@ -354,6 +354,14 @@ export function createDaemonClient({ baseUrl, token, fetchImpl = globalThis.fetc
     getTask: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}`),
     getEvents: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}/events`),
     resolveApproval: (taskId, body) => request(`/api/tasks/${encodeURIComponent(taskId)}/approval`, { method: 'POST', body: JSON.stringify(body) }),
-    startAutopilot: (taskId, body) => request(`/api/tasks/${encodeURIComponent(taskId)}/autopilot/start`, { method: 'POST', body: JSON.stringify(body) }),
+    startAutopilot: async (taskId, body) => {
+      const started = await request(`/api/tasks/${encodeURIComponent(taskId)}/autopilot`, { method: 'POST', body: JSON.stringify(body) });
+      if (started?.task?.status === 'queued') await request(`/api/tasks/${encodeURIComponent(taskId)}/run`, { method: 'POST', body: '{}' });
+      return started?.autopilot ?? started;
+    },
+    resume: async (taskId, policy) => {
+      if (policy && Object.keys(policy).length) await request(`/api/tasks/${encodeURIComponent(taskId)}/policy`, { method: 'PATCH', body: JSON.stringify(policy) });
+      return request(`/api/tasks/${encodeURIComponent(taskId)}/resume`, { method: 'POST', body: '{}' });
+    },
   };
 }

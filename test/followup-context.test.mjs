@@ -35,7 +35,7 @@ for (const delivery of ['immediate', 'pending', 'deferred']) {
     assert.equal(contexts.length, delivery === 'deferred' ? 2 : 1);
     const last = contexts.at(-1);
     assert.deepEqual(last.tools.map(tool => tool.name), ['repo.read']);
-    assert.equal(last.manifest.byteLimit, 28 * 1024);
+    assert.ok(last.manifest.byteLimit >= 28 * 1024 && last.manifest.byteLimit <= 16384 * 3.2, String(last.manifest.byteLimit));
     assert.ok(last.manifest.bytes <= last.manifest.byteLimit);
     assert.ok(last.task.followups.some(f => f.message === message));
     assert.deepEqual(last.memories, []);

@@ -20,7 +20,7 @@ test('pass19 (!debug): static & CSS regression guards across unified workspace, 
   ]);
 
   // 1) pendingProject cleared on newConversation() & startConversation()
-  assert.ok(appJs.includes('function newConversation({ keepPendingProject = false } = {})'), 'newConversation must clear pendingProject by default');
+  assert.ok(appJs.includes('function newConversation({ keepPendingProject = false, discard = false, deleted = null } = {})'), 'newConversation must clear pendingProject by default');
   assert.ok(appJs.includes("if (!keepPendingProject && pendingProject)"), 'newConversation must detach stale pendingProject');
 
   // 2) taskSummary includes codeWorkspace & draining; 304 crewSig includes sourceBusy
@@ -40,7 +40,7 @@ test('pass19 (!debug): static & CSS regression guards across unified workspace, 
   // 5) Live thinking box: unrestricted vertical drag-resize, Light-theme ↓ Live contrast, live elapsed timer not killed by disconnectStream
   assert.ok(wsCss.includes('.thinking-body:not([style*="height"]) { max-height: 220px; }'), 'Thinking body must allow vertical drag-resize past 220px');
   assert.ok(wsCss.includes(':root[data-theme="light"] .thinking-follow-btn'), 'Light theme must style ↓ Live pill with readable contrast');
-  assert.ok(appJs.includes('disconnectStream();\n    streamTaskId = task.id;'), 'manageStream must disconnect before starting liveElapsedTimer');
+  assert.ok(appJs.includes('disconnectStream({ keepPlace: true });\n    streamTaskId = task.id;'), 'manageStream must disconnect before starting liveElapsedTimer');
   assert.ok(appJs.includes('streamTurnStartedAt = Date.now();\n    streamTextStartedAt = 0;\n    syncLiveElapsedTimer(isActive);'), 'liveElapsedTimer must start after disconnectStream');
 
   // 6) .terminal-live-block taskId scoping + fileJumpTarget cleanup + Save-as-Skill inline validation

@@ -278,7 +278,7 @@ test('v0.3.1 Wave 2: compileGlob is linear-time (immune to ReDoS), createGitPatc
   assert.equal(compileGlob('src/**/*.{js,mjs}')('src/a/b/c.mjs'), true);
   assert.equal(compileGlob('src/**/*.{js,mjs}')('src/c.js'), true);
 
-  assert.throws(() => createGitPatch([{ path: 'bin.dat', before: 'old', after: null, binary: true }]), /UTF-8 text changes only/);
+  assert.throws(() => createGitPatch([{ path: 'bin.dat', before: 'old', after: null, binary: true }]), /only hold text, and bin\.dat is not/);
   assert.throws(() => createGitPatch([{ path: '.GIT/config', before: null, after: 'x' }]), /cannot be exported/);
   assert.throws(() => createGitPatch([{ path: '.g0dc0d3/hooks.json', before: null, after: '{}' }]), /cannot be exported/);
 

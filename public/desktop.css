@@ -936,7 +936,8 @@ body:not(:has(#task-workspace.hidden)) .app-header .header-context {
 .app-header .task-meta-strip {
   display: inline-flex;
   align-items: center;
-  flex: 0 1 auto;
+  /* The details give way before the chat's name does. */
+  flex: 0 1000 auto;
   flex-wrap: nowrap;
   min-width: 0;
   min-height: 30px;

@@ -1386,6 +1386,11 @@ export class RuntimeOverseerOpsMixin {
           tasksSkipped += 1;
         }
       }
+      await attempt('files of a damaged chat', () => {
+        const damaged = this.store.purgeDamagedTasks();
+        tasksPurged += damaged;
+        if (damaged) throw fault('FILES_MAY_REMAIN', 'A damaged chat was deleted, but the place of its files is not known.');
+      });
       tasksSkipped = this.store.listTaskSummaries().length;
       if (tasksSkipped) failures.push({ area: 'saved chats', code: 'TASKS_REMAIN' });
       await attempt('database compaction', () => {
@@ -1566,11 +1571,11 @@ export class RuntimeOverseerOpsMixin {
     this._autoPermissionCache?.delete(id);
     const { fullAccess, sshAgent, githubAccess, projectApi, ...execution } = task.execution;
     if (fullAccess) execution.network = false;
-    return this.store.updateTask(id, current => {
+    return this._stopJobsIfNarrowed(task, this.store.updateTask(id, current => {
       current.execution = execution;
       current.extraDirectories = (current.extraDirectories || []).filter(grant => !grant?.automatic);
       return current;
-    }, 'execution.updated', { execution, source: 'permissions', reason: 'Full access ended with its permission mode.' });
+    }, 'execution.updated', { execution, source: 'permissions', reason: 'Full access ended with its permission mode.' }));
   }
   async _screenFolder(task, call, probe, signal) {
     const overseer = this._resolveOverseer();

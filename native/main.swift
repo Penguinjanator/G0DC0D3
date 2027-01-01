@@ -536,8 +536,23 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
               let pidNum = json["pid"] as? NSNumber else { return nil }
         let pid = pid_t(pidNum.int32Value)
         guard pid > 0, pid != excludedPid else { return nil }
-        if kill(pid, 0) == 0 || errno == EPERM { return pid }
-        return nil
+        guard kill(pid, 0) == 0 || errno == EPERM else { return nil }
+        // After a crash or power cut another program can get the same number. If it started long after the lock was written, it is not the owner.
+        // The runtime makes the exact check when it starts.
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let text = json["createdAt"] as? String, let locked = iso.date(from: text), let began = processStart(pid),
+           began.timeIntervalSince(locked) > 600 { return nil }
+        return pid
+    }
+
+    private func processStart(_ pid: pid_t) -> Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var query: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&query, UInt32(query.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let start = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(start.tv_sec))
     }
 
     private enum Probe { case healthy, absent, versionMismatch(String), legacy, incompatible }

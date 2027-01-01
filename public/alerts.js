@@ -682,9 +682,10 @@
         seenScheduleRunIds.delete(first);
       }
       const failed = ['failed', 'error', 'blocked', 'interrupted'].includes(r.status);
-      const title = r.status === 'blocked' ? 'Scheduled job blocked' : failed ? 'Scheduled job failed' : 'Scheduled job finished';
-      const body = r.jobName ? `${r.jobName} (${r.status || 'completed'})` : 'A scheduled automation completed.';
-      notifyEvent(failed ? 'error' : 'schedule', {
+      const waiting = ['waiting_input', 'paused', 'paused_budget'].includes(r.status);
+      const title = waiting ? 'Scheduled job needs you' : r.status === 'blocked' ? 'Scheduled job blocked' : failed ? 'Scheduled job failed' : 'Scheduled job finished';
+      const body = r.jobName ? `${r.jobName} (${String(r.status || 'completed').replaceAll('_', ' ')})` : 'A scheduled automation completed.';
+      notifyEvent(failed || waiting ? 'error' : 'schedule', {
         title,
         body,
         taskId: r.taskId || null,

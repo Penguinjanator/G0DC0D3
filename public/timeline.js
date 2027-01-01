@@ -289,6 +289,7 @@ function humanizeToolStep(event) {
     const count = data.alternativesTried;
     const tried = Number.isInteger(count) ? ` · ${count} fallback${count === 1 ? '' : 's'} tried` : '';
     const reason = limited ? 'Rate limited (429)' + tried : String(data.reason || 'Provider cooldown').replace(/_/g, ' ');
+    if (data.reason === 'Waiting for the connection') return { verb: 'No answer', target: 'The model server does not answer. Trying again', badge: secs, badgeKind: 'recovery', isErr: false, isRecovery: true };
     return { verb: 'Waiting', target: reason, badge: secs, badgeKind: 'recovery', isErr: false, isRecovery: true };
   }
   if (event?.type === 'recovery.attempt') {
@@ -1008,6 +1009,8 @@ function renderTimeline(events, total, task) {
                 ? 'Continuing output'
                 : recent?.type === 'tool.started'
                   ? toolPhaseLabel(recent.data?.name || 'tool', lookupOperationArgs(recent.data)).replace(/…$/, '')
+                  : recent?.type === 'routing.retry_scheduled' && recent.data?.reason === 'Waiting for the connection'
+                    ? 'Waiting for the model server'
                   : task.status === 'recovering'
                     ? `Recovering${activeProvLabel ? ` · ${activeProvLabel}` : ''}`
                     : 'Thinking';
@@ -1510,30 +1513,50 @@ function renderTimeline(events, total, task) {
   }
 }
 
-function computeHunks(beforeText, afterText, context = 3) {
-  if (beforeText == null && afterText == null) return [];
-  if (beforeText == null) return [{ oldStart: 0, newStart: 1, lines: afterText.split('\n').map((t, i) => ({ type: 'add', text: t, newLine: i + 1 })) }];
-  if (afterText == null) return [{ oldStart: 1, newStart: 0, lines: beforeText.split('\n').map((t, i) => ({ type: 'remove', text: t, oldLine: i + 1 })) }];
+/** Every line of both versions in order, as equal, added or removed. Null when there is too much to compare. */
+function lineOperations(beforeText, afterText) {
   const a = beforeText.split('\n'), b = afterText.split('\n');
-  if (a.length * b.length > 800000) return null;
-  const m = a.length, n = b.length;
+  // Comparing every line with every line is too slow for a large file. Skip what is the same at the start and the end.
+  const head = [], tail = [];
+  if (a.length * b.length > 800000) {
+    let start = 0, end = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) start++;
+    while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+    for (let k = 0; k < start; k++) head.push({ type: 'equal', text: a[k], oldLine: k + 1, newLine: k + 1 });
+    for (let k = end; k > 0; k--) tail.push({ type: 'equal', text: a[a.length - k], oldLine: a.length - k + 1, newLine: b.length - k + 1 });
+    a.splice(a.length - end, end); a.splice(0, start); b.splice(b.length - end, end); b.splice(0, start);
+    if (a.length * b.length > 800000) return null;
+  }
+  const m = a.length, n = b.length, skipped = head.length;
   const dp = new Uint16Array((m + 1) * (n + 1));
   for (let i = m - 1; i >= 0; i--)
     for (let j = n - 1; j >= 0; j--)
       dp[i * (n + 1) + j] = a[i] === b[j] ? dp[(i + 1) * (n + 1) + j + 1] + 1 : Math.max(dp[(i + 1) * (n + 1) + j], dp[i * (n + 1) + j + 1]);
-  const ops = [];
+  const ops = head;
   let i = 0, j = 0;
   while (i < m || j < n) {
-    if (i < m && j < n && a[i] === b[j]) { ops.push({ type: 'equal', text: a[i], oldLine: i + 1, newLine: j + 1 }); i++; j++; }
-    else if (j < n && (i >= m || dp[i * (n + 1) + j + 1] >= dp[(i + 1) * (n + 1) + j])) { ops.push({ type: 'add', text: b[j], newLine: j + 1 }); j++; }
-    else { ops.push({ type: 'remove', text: a[i], oldLine: i + 1 }); i++; }
+    if (i < m && j < n && a[i] === b[j]) { ops.push({ type: 'equal', text: a[i], oldLine: skipped + i + 1, newLine: skipped + j + 1 }); i++; j++; }
+    else if (j < n && (i >= m || dp[i * (n + 1) + j + 1] >= dp[(i + 1) * (n + 1) + j])) { ops.push({ type: 'add', text: b[j], newLine: skipped + j + 1 }); j++; }
+    else { ops.push({ type: 'remove', text: a[i], oldLine: skipped + i + 1 }); i++; }
   }
+  for (const line of tail) ops.push(line);
+  return ops;
+}
+
+function computeHunks(beforeText, afterText, context = 3) {
+  if (beforeText == null && afterText == null) return [];
+  // The break after the last line ends that line. It is not one more line.
+  const whole = text => text.replace(/\n$/, '').split('\n');
+  if (beforeText == null) return [{ oldStart: 0, newStart: afterText ? 1 : 0, changedAt: 1, lines: afterText ? whole(afterText).map((t, i) => ({ type: 'add', text: t, newLine: i + 1 })) : [] }];
+  if (afterText == null) return [{ oldStart: beforeText ? 1 : 0, newStart: 0, changedAt: 1, lines: beforeText ? whole(beforeText).map((t, i) => ({ type: 'remove', text: t, oldLine: i + 1 })) : [] }];
+  const ops = lineOperations(beforeText, afterText);
+  if (!ops) return null;
   const hunks = [];
   let hi = -1, lastChange = -1;
   for (let k = 0; k < ops.length; k++) {
     if (ops[k].type !== 'equal') {
       if (hi < 0 || k - lastChange > context * 2 + 1) {
-        hunks.push({ lines: [], oldStart: ops[k].oldLine || (ops[k - 1]?.oldLine ?? 1), newStart: ops[k].newLine || (ops[k - 1]?.newLine ?? 1) });
+        hunks.push({ lines: [], oldStart: 0, newStart: 0, changedAt: ops[k].newLine || (ops[k - 1]?.newLine ?? 1) });
         hi = hunks.length - 1;
         for (let c = Math.max(0, k - context); c < k; c++) hunks[hi].lines.push(ops[c]);
       } else { for (let c = lastChange + 1; c < k; c++) hunks[hi].lines.push(ops[c]); }
@@ -1545,6 +1568,12 @@ function computeHunks(beforeText, afterText, context = 3) {
     const li = hunk.lines.at(-1);
     const afterIdx = ops.indexOf(li);
     for (let c = afterIdx + 1; c < Math.min(ops.length, afterIdx + 1 + context); c++) if (ops[c].type === 'equal') hunk.lines.push(ops[c]); else break;
+    const end = hunk.lines.at(-1);
+    if (end.type === 'equal' && end.text === '' && end === ops.at(-1)) hunk.lines.pop();
+    // As in every patch: the header names the first line shown on each side, or the line before when that side has none.
+    const first = ops.indexOf(hunk.lines[0]), before = side => ops.slice(0, first).findLast(op => op[side])?.[side] ?? 0;
+    hunk.oldStart = hunk.lines.find(line => line.oldLine)?.oldLine ?? before('oldLine');
+    hunk.newStart = hunk.lines.find(line => line.newLine)?.newLine ?? before('newLine');
   }
   return hunks;
 }
@@ -1552,19 +1581,7 @@ function computeHunks(beforeText, afterText, context = 3) {
 function reconstructFileWithHunkAction(beforeText, afterText, targetHunkIndex, action) {
   const hunks = computeHunks(beforeText, afterText);
   if (!hunks || targetHunkIndex < 0 || targetHunkIndex >= hunks.length) return null;
-  const a = beforeText.split('\n'), b = afterText.split('\n');
-  const m = a.length, n = b.length;
-  const dp = new Uint16Array((m + 1) * (n + 1));
-  for (let i = m - 1; i >= 0; i--)
-    for (let j = n - 1; j >= 0; j--)
-      dp[i * (n + 1) + j] = a[i] === b[j] ? dp[(i + 1) * (n + 1) + j + 1] + 1 : Math.max(dp[(i + 1) * (n + 1) + j], dp[i * (n + 1) + j + 1]);
-  const ops = [];
-  let i = 0, j = 0;
-  while (i < m || j < n) {
-    if (i < m && j < n && a[i] === b[j]) { ops.push({ type: 'equal', text: a[i], oldLine: i + 1, newLine: j + 1 }); i++; j++; }
-    else if (j < n && (i >= m || dp[i * (n + 1) + j + 1] >= dp[(i + 1) * (n + 1) + j])) { ops.push({ type: 'add', text: b[j], newLine: j + 1 }); j++; }
-    else { ops.push({ type: 'remove', text: a[i], oldLine: i + 1 }); i++; }
-  }
+  const ops = lineOperations(beforeText, afterText);
   const hunkLineSets = [];
   let hi = -1, lastChange = -1;
   for (let k = 0; k < ops.length; k++) {
@@ -1735,6 +1752,12 @@ function renderSplitDiff(hunks, file) {
   }).join('');
 }
 
+/** For a file that is not text, both sides are null. Its sizes say whether it existed. */
+function changeKind(item) {
+  const [before, after] = item.binary && (item.beforeBytes != null || item.afterBytes != null) ? [item.beforeBytes, item.afterBytes] : [item.before, item.after];
+  return before == null ? 'Added' : after == null ? 'Deleted' : 'Modified';
+}
+
 function diffFileStats(item) {
   const hunks = computeHunks(item.before, item.after);
   if (hunks) {
@@ -1742,9 +1765,12 @@ function diffFileStats(item) {
     const removed = hunks.reduce((n, h) => n + h.lines.filter(l => l.type === 'remove').length, 0);
     return { hunks, added, removed };
   }
-  const beforeLines = item.before == null ? 0 : item.before.split('\n').length;
-  const afterLines = item.after == null ? 0 : item.after.split('\n').length;
-  return { hunks: null, added: Math.max(0, afterLines - beforeLines), removed: Math.max(0, beforeLines - afterLines) };
+  // Too large to line up. Count the lines that only one side has.
+  const left = new Map();
+  for (const line of String(item.before ?? '').split('\n')) left.set(line, (left.get(line) || 0) + 1);
+  let added = 0;
+  for (const line of String(item.after ?? '').split('\n')) { const count = left.get(line) || 0; if (count) left.set(line, count - 1); else added++; }
+  return { hunks: null, added, removed: [...left.values()].reduce((sum, count) => sum + count, 0) };
 }
 
 let diffFileFilter = '';
@@ -1760,7 +1786,7 @@ function formatPrSummaryMarkdown(task, diff, statsByPath) {
     '',
     `### Changed files (${diff.length} ${diff.length === 1 ? 'file' : 'files'}, +${totalAdded} / -${totalRemoved})`,
     ...diff.map(item => {
-      const tag = item.before == null ? 'Added' : item.after == null ? 'Deleted' : 'Modified';
+      const tag = changeKind(item);
       const st = statsByPath.get(item.path) || { added: 0, removed: 0 };
       return `- \`${item.path}\` (${tag}: +${st.added} / -${st.removed})`;
     }),
@@ -1805,7 +1831,7 @@ function renderChanges(diff) {
   const file = diff.find(file => file.path === changeSelections.get(selectedId));
   const selectedStats = statsByPath.get(file.path) || { hunks: null, added: 0, removed: 0 };
   const hunks = selectedStats.hunks;
-  const fileLabel = file.before == null ? 'Added' : file.after == null ? 'Deleted' : 'Modified';
+  const fileLabel = changeKind(file);
   const totalStatsHtml = `<span class="diff-stat-add">+${totalAdded}</span><span class="diff-stat-remove">-${totalRemoved}</span>`;
   const fileStatsHtml = `<span class="diff-stat-add">+${selectedStats.added}</span><span class="diff-stat-remove">-${selectedStats.removed}</span>`;
   const filterQuery = diffFileFilter.trim().toLowerCase();
@@ -1815,8 +1841,8 @@ function renderChanges(diff) {
     : '';
   const fileListHtml = filterInputHtml + (visibleDiff.length
     ? visibleDiff.map(item => {
-        const label = item.before == null ? 'A' : item.after == null ? 'D' : 'M';
-        const cls = item.before == null ? 'added' : item.after == null ? 'deleted' : 'modified';
+        const label = changeKind(item)[0];
+        const cls = changeKind(item).toLowerCase();
         const st = statsByPath.get(item.path) || { added: 0, removed: 0 };
         return `<button type="button" class="diff-file-item ${item.path === file.path ? 'selected' : ''}" data-select-diff="${escapeHTML(item.path)}" title="${escapeHTML(item.path)} (+${st.added} -${st.removed})"><span class="diff-file-badge ${cls}">${label}</span><span class="diff-file-name">${escapeHTML(item.path)}</span><span class="diff-file-stats"><span class="diff-stat-add">+${st.added}</span><span class="diff-stat-remove">-${st.removed}</span></span></button>`;
       }).join('')
@@ -1833,7 +1859,7 @@ function renderChanges(diff) {
   const prevCommitDraft = $('#changes-commit-message', panel)?.value ?? null;
   const prevCommentDraft = $('.diff-comment-input', panel)?.value ?? null;
   const renderedDiff = hunks ? (diffViewMode === 'split' ? renderSplitDiff(hunks, file) : renderUnifiedDiff(hunks, file)) : (file.binary ? renderUnifiedDiff([], file) : `<div class="diff-grid"><div class="diff-side before"><div class="diff-label">Before</div><pre tabindex="0">${escapeHTML(file.before ?? 'File did not exist')}</pre></div><div class="diff-side after"><div class="diff-label">After</div><pre tabindex="0">${escapeHTML(file.after ?? 'File deleted')}</pre></div></div>`);
-  panel.innerHTML = sourceControls + `<div class="changes-toolbar"><span class="change-summary">${diff.length} changed ${diff.length === 1 ? 'file' : 'files'} ${totalStatsHtml}</span>${patchActions}</div>${commitBar}<div class="diff-layout"><aside class="diff-file-list" aria-label="Changed files" ${diff.length === 1 ? 'hidden' : ''}>${fileListHtml}</aside><section class="diff-viewer" tabindex="0" role="region" aria-label="Diff for ${escapeHTML(file.path)}"><h3 class="diff-viewer-header"><span>${escapeHTML(file.path)}</span><span class="diff-header-right">${file.after != null ? `${selectedData?.task?.workspaceMode === 'copy' && !selectedData.task.planMode && selectedData.files.some(f=>f.path===file.path) ? `<button type="button" class="button button-quiet" data-copy-edit="${escapeHTML(file.path)}">Edit</button>` : ''}<button type="button" class="button button-quiet" data-editor-line="${hunks?.[0]?.newStart || 1}" data-editor-path="${escapeHTML(file.path)}">${codingPane.editorLabel()}</button>` : ''}${diffModeSwitch}<span class="file-size">${fileLabel} ${fileStatsHtml}</span></span></h3>${renderedDiff}</section></div>`;
+  panel.innerHTML = sourceControls + `<div class="changes-toolbar"><span class="change-summary">${diff.length} changed ${diff.length === 1 ? 'file' : 'files'} ${totalStatsHtml}</span>${patchActions}</div>${commitBar}<div class="diff-layout"><aside class="diff-file-list" aria-label="Changed files" ${diff.length === 1 ? 'hidden' : ''}>${fileListHtml}</aside><section class="diff-viewer" tabindex="0" role="region" aria-label="Diff for ${escapeHTML(file.path)}"><h3 class="diff-viewer-header"><span>${escapeHTML(file.path)}</span><span class="diff-header-right">${file.after != null ? `${selectedData?.task?.workspaceMode === 'copy' && !selectedData.task.planMode && selectedData.files.some(f=>f.path===file.path) ? `<button type="button" class="button button-quiet" data-copy-edit="${escapeHTML(file.path)}">Edit</button>` : ''}<button type="button" class="button button-quiet" data-editor-line="${hunks?.[0]?.changedAt || 1}" data-editor-path="${escapeHTML(file.path)}">${codingPane.editorLabel()}</button>` : ''}${diffModeSwitch}<span class="file-size">${fileLabel} ${fileStatsHtml}</span></span></h3>${renderedDiff}</section></div>`;
   const nextViewer = $('.diff-viewer', panel);
   const nextList = $('.diff-file-list', panel);
   if (nextViewer && prevViewerScroll > 0) nextViewer.scrollTop = prevViewerScroll;

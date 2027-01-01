@@ -2,6 +2,56 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
+## Unreleased
+
+**Lost work**
+
+- Keep every message when you send two while a stopped run is still ending. The first one disappeared.
+- Keep a helper's finished edits until they are merged, or until the app restarts. They were deleted when the reply ended.
+- Let background helpers and commands go on after the reply, as promised. Stop, a deleted chat or less access still ends them.
+- Never write `[redacted secret]` over a real key. A model that sees a hidden key and saves the file is now refused.
+- Never offer to delete project files only because a very large copy could not be compared in full.
+- Never replace a file with a few lines that a local model quoted from it.
+- Reject in **Changes** refuses when the file changed since you opened the review. Changes looks at the files again when you come back to the window.
+- `/undo` takes back edits that have no checkpoint yet before it touches finished steps. It keeps line endings.
+- Keep unsent text when the app is open in two windows, when you return to **New chat**, and when a message fails while you type the next one. Attached files stay with their chat.
+- Keep the terminal's chats outside the installed app, so an update no longer removes them. Old ones are brought along.
+- Import every chat of an export with more than 200. Choose the file again for the next ones.
+- Say in **Delete saved data** that files made in chats and unapplied project changes are deleted too.
+
+**Limits, access and privacy**
+
+- A spending limit now also counts automatic continuation, continued replies, and helpers of a Dream.
+- Honor `--calls`, `--max-cost`, `--timeout` and `--recoveries` in the terminal while the app is open.
+- Stop background jobs when you turn off Shell, network or Full access, leave YOLO or Overseer, or take a folder back.
+- A Deny rule for a folder holds for `./folder/file` and the full path too.
+- Show the whole command in the first-command question, where a file moves to, which folder a command runs in, and what an integration sends. Say **Allow for this chat** where the yes lasts.
+- Keep `.ssh`, `.gnupg`, `.aws` and `.kube` closed inside a shared folder, for commands too.
+- Pass values to sandboxed programs on Linux only through the environment. Other users of the computer could read them.
+- Stop a deleted or corrected memory from coming back after the next message, and delete the older note it replaced.
+
+**Local models**
+
+- Let models with 32K of context or less see what they read. Tool descriptions filled their budget.
+- Use the context size that llama.cpp or Ollama has loaded, not the size the model was trained for.
+- Keep the reply limit when a picture is attached, and keep the picture when a long reply continues.
+- Keep two local servers that offer the same model apart.
+- Show an answer whole when it mentions a `<think>` tag.
+
+**Everything else**
+
+- Arm chat timers again after a restart. They stayed on screen and never fired. One that came due more than ten minutes ago is called missed instead of starting old work.
+- Call a scheduled job that waits for you **needs your answer**, not completed.
+- Start again after a crash when another program has the old process number, and open the other chats when one is damaged.
+- Recover a chat that said it was running after the disk had been full.
+- Fix Send after a slash command, light-theme colors in code strings, JSON numbers in the file viewer, and maths in `\(…\)` and `\[…\]`.
+- Count changed lines in large files. Label edited and deleted images correctly. Keep the run permission in patches and pull requests. Make patches work for a project inside a larger repository.
+- Answer with more than six windows open on running chats. Four get live text at a time, and the others refresh every second.
+- Let a slow update download finish. It stopped after three minutes.
+- Start Autopilot from the terminal. `godmode auto` always failed. `list`, `inspect` and `resume` find chats in the open app and in the terminal, and `--json` prints only JSON.
+- Keep two copies of the app in one browser signed in.
+- Undo and restore show the restored files at once. Alt Y and Alt N work from an empty message box, and Esc in an empty box stops the run. Long chat titles are readable again. A failed try no longer makes the next request larger.
+
 ## 0.5.5 (unreleased)
 
 - Keep a conversation click from getting lost when the sidebar refreshes. Switching chats updates the selection in place.

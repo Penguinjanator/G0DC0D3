@@ -94,7 +94,9 @@ export async function handleImportRoutes({ req, res, url, readBody, send, runtim
         ok: true,
         filename,
         totalFound: parsedChats.length,
-        sessions: parsedChats.slice(0, 200).map(c => ({
+        remaining: Math.max(0, parsedChats.length - 200),
+        // New chats first, so that a second upload of a long file shows the next ones.
+        sessions: [...parsedChats].sort((a, b) => Number(existingMap.has(a.importKey)) - Number(existingMap.has(b.importKey))).slice(0, 200).map(c => ({
           importKey: c.importKey,
           harness: c.harness,
           harnessLabel: c.harnessLabel,
@@ -132,7 +134,8 @@ export async function handleImportRoutes({ req, res, url, readBody, send, runtim
       }
       selectedSet = new Set(cleanKeys);
     }
-    const targets = selectedSet ? parsedChats.filter(c => selectedSet.has(c.importKey)) : parsedChats;
+    const targets = selectedSet ? parsedChats.filter(c => selectedSet.has(c.importKey))
+      : body.allowDuplicates ? parsedChats : [...parsedChats].sort((a, b) => Number(existingMap.has(a.importKey)) - Number(existingMap.has(b.importKey)));
 
     const results = [];
     let importedCount = 0;
@@ -173,6 +176,7 @@ export async function handleImportRoutes({ req, res, url, readBody, send, runtim
       skippedCount,
       failedCount,
       totalMemories,
+      remaining: parsedChats.filter(chat => !existingMap.has(chat.importKey)).length - results.filter(row => row.status === 'imported' && !existingMap.has(row.importKey)).length,
       results,
     });
     return true;

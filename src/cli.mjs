@@ -2,7 +2,8 @@
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { promises as fs, cpSync, existsSync, readFileSync, renameSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Runtime } from './runtime.mjs';
@@ -75,6 +76,9 @@ const KNOWN_OPTIONS = new Set([...BOOLEAN_FLAGS,
   'add-dir', 'apply', 'at', 'auto', 'calls', 'cron', 'data', 'dir', 'effort', 'expr', 'fixture', 'for', 'max-cost', 'mode', 'model', 'name', 'objective', 'on-approval', 'output', 'patch', 'preset', 'prompt', 'providers', 'recoveries', 'scenario', 'source', 'sync', 'timeout', 'undo', 'workflow', 'workspace-mode']);
 const unknownOption = [...parsedOptions.keys(), ...parsedFlags].find(name => !KNOWN_OPTIONS.has(name));
 if (unknownOption !== undefined && !parsedFlags.has('help')) throw new Error(`Unknown option --${unknownOption}. Run \`godmode --help\` to see the options.`);
+/** Questions whose yes lasts for the whole chat. */
+const lastingGrant = approval => ['helper_access', 'folder_grant', 'command_grant', 'project_connection'].includes(approval?.kind);
+let openApp = null;
 const option = name => parsedOptions.get(name);
 const hasFlag = name => parsedFlags.has(name) || parsedOptions.has(name);
 function defaultDirectory() {
@@ -83,7 +87,26 @@ function defaultDirectory() {
     if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'G0DM0D3');
     return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'g0dc0d3');
   }
-  return fileURLToPath(new URL('../.g0dc0d3', import.meta.url));
+  const beside = fileURLToPath(new URL('../.g0dc0d3', import.meta.url));
+  if (!packaged()) return beside;
+  // Replacing or updating an installed app deletes its own folder, so chats must live outside it.
+  const own = `${defaultDesktopDataDir()}-cli`;
+  if (existsSync(path.join(own, 'state.sqlite')) || !existsSync(path.join(beside, 'state.sqlite'))) return own;
+  if (existsSync(path.join(beside, 'owner.lock'))) return beside; // In use, or not closed cleanly. Move it another time.
+  try {
+    cpSync(beside, `${own}.moving`, { recursive: true, force: true });
+    // Every chat names the folder of its files. Point it at the new place.
+    const inJson = folder => JSON.stringify(folder + path.sep).slice(1, -1);
+    const db = new DatabaseSync(path.join(`${own}.moving`, 'state.sqlite'));
+    try { db.prepare('UPDATE tasks SET data = replace(data, ?, ?)').run(inJson(path.resolve(beside)), inJson(own)); } finally { db.close(); }
+    renameSync(`${own}.moving`, own);
+    process.stderr.write(`Your command-line chats now live in ${own}, so updates to the app keep them.\n`);
+    return own;
+  } catch { return beside; }
+}
+/** The packaging scripts add buildCommit. A source checkout does not have it. */
+function packaged() {
+  try { return Boolean(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).buildCommit); } catch { return false; }
 }
 const dataDir = path.resolve(option('data') || process.env.G0D_DATA_DIR || defaultDirectory());
 const print = value => process.stdout.write(JSON.stringify(value, null, 2) + '\n');
@@ -113,6 +136,45 @@ function buildCliPolicy(workflow) {
   base.explicitRequestTimeout = option('timeout') !== undefined;
   if (option('max-cost') !== undefined) base.maxCostUsd = Number(option('max-cost'));
   return base;
+}
+
+/** list, inspect and resume while the app is open: its chats are there, and chats from `godmode run` and `exec` are here. Returns false when the chat is here. */
+async function inOpenApp(app) {
+  const client = createDaemonClient(app), tasks = (await client.listTasks()).map(task => ({ ...task, place: 'app' }));
+  let here = [];
+  if (existsSync(path.join(dataDir, 'state.sqlite'))) {
+    try {
+      const { Store } = await import('./store.mjs'), store = new Store(dataDir);
+      try { here = store.listTaskSummaries().filter(task => !task.crewMember).map(task => ({ ...task, place: 'terminal' })); } finally { store.close(); }
+    } catch (error) { if (error.code !== 'STORE_LOCKED') throw error; } // The app itself uses this folder.
+  }
+  const when = task => Date.parse(task.lastMessageAt || task.updatedAt || task.createdAt) || 0;
+  const all = [...tasks, ...here].sort((a, b) => when(b) - when(a));
+  if (command === 'list') { print(all); return true; }
+  const chosen = positionals[0] ? all.find(task => task.id === positionals[0]) : command === 'resume' ? all[0] : null;
+  if (!chosen || chosen.place === 'terminal') return false;
+  if (command === 'inspect') { print(await client.getTask(chosen.id)); return true; }
+  await client.resume(chosen.id, typedLimits());
+  let task;
+  do { await new Promise(done => setTimeout(done, 500)); task = (await client.getTask(chosen.id))?.task; } while (['running', 'queued', 'recovering', 'verifying'].includes(task?.status));
+  print(task);
+  process.exitCode = task?.status === 'completed' || (task?.planMode && task?.blocker?.code === 'PLAN_READY') ? 0 : 1;
+  return true;
+}
+
+/** The limits the person typed, for a chat that the open app runs. What the app cannot honour stops here, never silently. */
+function typedLimits() {
+  for (const name of ['workflow', 'workspace-mode', 'add-dir']) {
+    if (option(name) !== undefined) throw new Error(`--${name} does not work while the app is open. Add --standalone to run without it.`);
+  }
+  const limits = {};
+  for (const [name, key] of [['calls', 'maxCalls'], ['recoveries', 'maxAttempts'], ['timeout', 'requestTimeoutMs'], ['max-cost', 'maxCostUsd']]) {
+    if (option(name) === undefined) continue;
+    limits[key] = Number(option(name));
+    if (!Number.isFinite(limits[key])) throw new Error(`--${name} needs a number.`);
+  }
+  if (limits.requestTimeoutMs !== undefined) limits.explicitRequestTimeout = true;
+  return limits;
 }
 
 function chatHelpText() {
@@ -232,8 +294,8 @@ async function runDaemonChat(session, pipedInput = '') {
         }
         if (isTTY && !jsonMode) {
           const ap = t.pendingApproval;
-          const ans = (await rl.question(c.yellow(`Approve ${ap.tool} (${ap.target || ''})? [y] once / [a] always / [n] deny: `))).trim().toLowerCase();
-          const decision = (ans === 'y' || ans === 'yes') ? 'once' : ans === 'a' ? 'always' : 'deny';
+          const ans = (await rl.question(c.yellow(lastingGrant(ap) ? `${ap.kind === 'command_grant' ? `${ap.display || ap.target}\n` : ''}${ap.reason} [y] allow for this chat / [n] deny: ` : `Approve ${ap.tool} (${ap.display || ap.target || ''})? [y] once / [a] always / [n] deny: `))).trim().toLowerCase();
+          const decision = (ans === 'y' || ans === 'yes') ? 'once' : ans === 'a' && !lastingGrant(ap) ? 'always' : 'deny';
           await client.resolveApproval(id, { decision, approvalId: ap.id, argsHash: ap.argsHash, resume: decision !== 'deny' });
           if (decision === 'deny') return { task: t, text: printedText, lastSeq };
           continue;
@@ -305,6 +367,7 @@ async function runDaemonChat(session, pipedInput = '') {
           policy: {
             mode: godmodeOn ? 'adaptive' : 'ask',
             ...(yolo ? { permissionPreset: 'yolo' } : {}),
+            ...typedLimits(),
           },
           autoRun: true,
         });
@@ -316,12 +379,12 @@ async function runDaemonChat(session, pipedInput = '') {
       }
       const { task: finished, text, lastSeq } = await waitForDaemonTurn(taskId, seenSeq);
       seenSeq = lastSeq;
+      if (oneShotPrompt && unfinished(finished)) process.exitCode = 1;
       if (jsonMode) {
         emitJsonEvent({ type: 'done', taskId, status: finished?.status, provider: finished?.providerId, text });
       } else {
         if (text) out(oneShotPrompt ? text : `\n${text}\n`);
         statusOut(c.dim(`[${finished?.status || 'done'} · ${finished?.providerId || providerIds[0]} · calls ${finished?.calls ?? 0}]`));
-        if (oneShotPrompt && unfinished(finished)) process.exitCode = 1;
         if (finished?.finishWarning) statusOut(c.yellow(finished.finishWarning));
         if (finished?.blocker?.message) statusOut(c.yellow(`Note: ${finished.blocker.message}`));
       }
@@ -589,7 +652,8 @@ async function runChat(runtime, providers, pipedInput = '') {
               persona: workflow?.persona, checks: [], acceptance: { mode: 'owner' }, planMode
             });
           }
-          out(`Task ${task.id} · workspace ${task.workspace}`);
+          if (jsonMode) out(JSON.stringify({ type: 'task', taskId: task.id, workspace: task.workspace }));
+          else statusOut(`Task ${task.id} · workspace ${task.workspace}`);
         } else {
           await runtime.submitMessage(task.id, line);
         }
@@ -605,13 +669,15 @@ async function runChat(runtime, providers, pipedInput = '') {
           } else if (delta.type === 'tool.start') {
             if (streamedAny) { process.stdout.write('\n'); streamedAny = false; }
             const target = delta.args?.path || delta.args?.command || delta.args?.query || '';
-            process.stdout.write(cyan(`  ⌁ ${delta.name}${target ? ' ' + target : ''}\n`));
+            if (jsonMode) out(JSON.stringify({ type: 'tool', name: delta.name, target: String(target) }));
+            else statusOut(cyan(`  ⌁ ${delta.name}${target ? ' ' + target : ''}`));
           } else if (delta.type === 'command.chunk' && delta.text) {
-            process.stdout.write(dim(delta.text));
+            if (!jsonMode) (oneShotPrompt ? process.stderr : process.stdout).write(dim(delta.text));
           } else if (delta.type === 'connection.wait') {
             process.stderr.write(yellow('  Waiting for the connection to ' + task.providerId + '. Check that the model server is running. Retrying for up to 30 minutes.\n'));
           } else if (delta.type === 'hook.blocked') {
-            process.stdout.write(yellow(`  [hook blocked] ${delta.reason || delta.tool}\n`));
+            if (jsonMode) out(JSON.stringify({ type: 'hook.blocked', tool: delta.tool, reason: delta.reason || '' }));
+            else statusOut(yellow(`  [hook blocked] ${delta.reason || delta.tool}`));
           }
         });
         try {
@@ -637,9 +703,9 @@ async function runChat(runtime, providers, pipedInput = '') {
           const ap = task.pendingApproval;
           let rawAns;
           try {
-            rawAns = await rl.question(yellow(ap.kind === 'helper_access'
-              ? `${ap.reason} [y] allow for this chat / [n] deny: `
-              : `Approve ${ap.tool} (${ap.target || ''})? [y] once / [p] pattern / [a] always / [n] deny: `));
+            rawAns = await rl.question(yellow(lastingGrant(ap)
+              ? `${ap.kind === 'command_grant' ? `${ap.display || ap.target}\n` : ''}${ap.reason} [y] allow for this chat / [n] deny: `
+              : `Approve ${ap.tool} (${ap.display || ap.target || ''})? [y] once / [p] pattern / [a] always / [n] deny: `));
           } catch (qErr) {
             if (qErr?.code === 'ABORT_ERR' || qErr?.code === 'ERR_USE_AFTER_CLOSE') {
               runtime.resolveApproval(task.id, { decision: 'deny', approvalId: ap.id, argsHash: ap.argsHash, resume: false });
@@ -648,7 +714,7 @@ async function runChat(runtime, providers, pipedInput = '') {
             throw qErr;
           }
           const ans = rawAns.trim().toLowerCase();
-          const decision = (ans === 'y' || ans === 'yes') ? 'once' : ap.kind === 'helper_access' ? 'deny' : ans === 'p' ? 'always_pattern' : ans === 'a' ? 'always' : 'deny';
+          const decision = (ans === 'y' || ans === 'yes') ? 'once' : lastingGrant(ap) ? 'deny' : ans === 'p' ? 'always_pattern' : ans === 'a' ? 'always' : 'deny';
           const resolved = runtime.resolveApproval(task.id, { decision, approvalId: ap.id, argsHash: ap.argsHash, resume: false });
           task = resolved.task;
           if (decision === 'deny') break;
@@ -716,7 +782,7 @@ if (command === 'help' || command === '--help' || command === '-h' || hasFlag('h
       `Live models    : ${connectedModels.length ? connectedModels.slice(0, 8).join(', ') + (connectedModels.length > 8 ? ` (+${connectedModels.length - 8} more)` : '') : 'none detected via daemon'}`,
     ].join('\n') + '\n');
   }
-} else if (command === 'auto') {
+} else if (command === 'auto' || ((command === 'chat' || command === 'tui') && (option('auto') !== undefined || hasFlag('auto')))) {
   const piped = await readPipedStdin();
   const maybeDur = positionals.length > 1 ? parseDurationMinutes(positionals[positionals.length - 1], null) : null;
   const durationMinutes = parseDurationMinutes(option('auto') || option('for') || (maybeDur ? positionals.pop() : null), 30);
@@ -743,14 +809,13 @@ if (command === 'help' || command === '--help' || command === '-h' || hasFlag('h
     ...(sourcePath ? { sourcePath } : { workspaceKind: 'conversation' }),
     providerIds,
     planMode: hasFlag('plan'),
+    policy: { ...((hasFlag('yolo') || hasFlag('yes')) ? { permissionPreset: 'yolo' } : {}), ...typedLimits() },
     autoRun: false,
   });
   const taskId = created?.task?.id || created?.id;
   const started = await client.startAutopilot(taskId, {
-    goal,
     durationMinutes,
-    providerIds,
-    permissionPreset: (hasFlag('yolo') || hasFlag('yes')) ? 'yolo' : undefined,
+    milestone: goal,
   });
   if (hasFlag('json')) print({ taskId, durationMinutes, autopilot: started });
   else process.stdout.write(`Autopilot started on task ${taskId} for ${durationMinutes}m (goal: "${goal.slice(0, 80)}").\nRun \`godmode open\` to watch live in G0DM0D3.app.\n`);
@@ -787,6 +852,8 @@ if (command === 'help' || command === '--help' || command === '-h' || hasFlag('h
       await runtime.close();
     }
   }
+} else if (['list', 'inspect', 'resume'].includes(command) && !hasFlag('standalone') && !option('data') && !process.env.G0D_DATA_DIR && (openApp = await discoverDesktopSession()) && await inOpenApp(openApp)) {
+  // Done by inOpenApp.
 } else if (command === 'migrate') {
   const source = positionals[0];
   const { previewWorkspace, migrateWorkspace, supportedSource } = await import('./workspace-import.mjs');

@@ -1087,7 +1087,8 @@ export class DreamManager {
                   const eventsForCheck = delta.type === 'usage_checkpoint' && delta.usage
                     ? [...liveEvents, { type: 'model.response', data: { providerId: delta.providerId || task.providerId || dream.providerId, response: { usage: delta.usage } } }]
                     : liveEvents;
-                  const { costUsd } = computeTaskSpendUsd(eventsForCheck, activeProvider, task.providerId || dream.providerId, provMap);
+                  // Helpers are charged to the chat itself, not to the lead's replies.
+                  const costUsd = Math.max(computeTaskSpendUsd(eventsForCheck, activeProvider, task.providerId || dream.providerId, provMap).costUsd, Number(this.runtime.store?.getTask?.(task.id)?.spend?.usd) || 0);
                   if ((Number(dream.spentUsd || 0) + costUsd) >= Number(dream.maxBudgetUsd)) {
                     midRunBudgetHit = true;
                     try { this.runtime.pause(task.id); } catch {}
@@ -1118,6 +1119,7 @@ export class DreamManager {
               cycleCostUsd = computed.costUsd;
             }
           }
+          if (!dream.localOnly) cycleCostUsd = Math.max(Number(cycleCostUsd) || 0, Number(this.runtime.store?.getTask?.(task.id)?.spend?.usd) || 0);
           if (Number.isFinite(cycleCostUsd) && cycleCostUsd > 0) {
             dream.spentUsd = Math.round(((Number(dream.spentUsd) || 0) + cycleCostUsd) * 100000) / 100000;
           }

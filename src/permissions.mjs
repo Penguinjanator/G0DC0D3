@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { homedir } from 'node:os';
+import { redactOutboundText } from './privacy.mjs';
 import { sha256, stableJson } from './stable-json.mjs';
 const VALID_ACTIONS = new Set(['allow', 'ask', 'deny', 'auto']);
 const ALLOWED_KEYS = new Set(['tool', 'pattern', 'action', 'reason', 'argsHash', 'routine']);
@@ -435,6 +437,19 @@ export function validatePermissionRules(rules) {
   return normalized;
 }
 
+/** What a question shows when the rule target alone leaves something out: where a file goes, where a command runs, what an integration is sent.
+ * @param {string} toolName @param {Record<string, any>} [args] */
+export function questionText(toolName, args = {}) {
+  const long = (text, max) => text.length > max ? `${text.slice(0, max)}… (${text.length - max} more characters not shown)` : text;
+  if ((toolName === 'repo.move' || toolName === 'repo.copy') && args?.from && args?.to) return `${args.from} → ${args.to}`;
+  if (toolName === 'process.run' || toolName === 'process.start') return args?.cwd && args.cwd !== '.' ? `${args.command || ''}\n(in folder ${args.cwd})` : null;
+  if (toolName === 'mcp.call') {
+    const sent = args?.arguments ?? args?.args ?? args?.input;
+    return sent && Object.keys(sent).length ? `${args.server || ''}:${args.tool || ''}\n${long(redactOutboundText(JSON.stringify(sent, null, 1)).text, 4000)}` : null;
+  }
+  return null;
+}
+
 /** @param {string} toolName @param {Record<string, any>} [args] */
 export function toolTarget(toolName, args = {}) {
   if (!args || typeof args !== 'object') return '';
@@ -657,13 +672,46 @@ export function isToolUnconditionallyDenied(rules, toolName) {
   return false;
 }
 
-export function evaluatePermission(rules, toolName, args = {}) {
-  const permission = matchPermission(rules, toolName, args);
+/** The same file, as a short path in the project or shared folder and as a full path.
+ * @param {string} raw @param {any} task */
+function spellings(raw, task) {
+  const tidy = path.posix.normalize(raw.replace(/^(?:\.\/+)+/, '')), short = new Set(), full = new Set();
+  const roots = [[task?.workspace, ''], ...(Array.isArray(task?.extraDirectories) ? task.extraDirectories : []).map(grant => [grant?.path, `@extra/${grant?.alias}/`])].filter(([root]) => typeof root === 'string' && root);
+  const given = raw.startsWith('~/') ? path.join(homedir(), raw.slice(2)) : path.isAbsolute(raw) ? path.normalize(raw) : null;
+  if (given) full.add(given); else short.add(tidy);
+  for (const [root, prefix] of roots) {
+    if (given) {
+      const inside = path.relative(root, given);
+      if (inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) short.add(prefix + inside.split(path.sep).join('/'));
+    } else if (!prefix ? !tidy.startsWith('@') : tidy.startsWith(prefix)) full.add(path.join(root, tidy.slice(prefix.length)));
+  }
+  return { short: [...short], full: [...full] };
+}
+
+/** Does a path rule cover this file? A rule such as "*test*" is about the files in the project. Where the project itself lies must not count.
+ * @param {any} rule @param {any} value @param {any} task */
+function pathRuleMatches(rule, value, task) {
+  const raw = String(value || ''), allowing = rule.action === 'allow';
+  // Names that differ only in case are the same file on most Macs and on Windows.
+  const same = (pattern, name) => globMatch(pattern, name) || (!allowing && process.platform !== 'linux' && globMatch(pattern.toLowerCase(), name.toLowerCase()));
+  if (!raw) return same(rule.pattern, raw);
+  const { short, full } = spellings(raw, task), home = rule.pattern.startsWith('~/');
+  if (home || /^(?:\/|[A-Za-z]:[\\/])/.test(rule.pattern)) {
+    const pattern = home ? path.join(homedir(), rule.pattern.slice(2)) : rule.pattern;
+    return full.some(name => same(pattern, name));
+  }
+  const pattern = rule.pattern.replace(/^(?:\.\/+)+/, '');
+  // An Allow counts only for the tidied name. Anything stricter may also match the path as it was written.
+  return [...(short.length ? short : full), ...(allowing ? [] : [raw])].some(name => same(pattern, name));
+}
+
+export function evaluatePermission(rules, toolName, args = {}, task = null) {
+  const permission = matchPermission(rules, toolName, args, task);
   // The offline shortcut must respect an owner override on either npm spelling.
   if (toolName === 'process.run' && permission.rule?.routine) {
     const command = args.command === 'npm test' ? 'npm run test' : args.command === 'npm run test' ? 'npm test' : null;
     if (command) {
-      const other = matchPermission(rules, toolName, { ...args, command });
+      const other = matchPermission(rules, toolName, { ...args, command }, task);
       if (!other.rule?.routine && ['deny', 'ask'].includes(other.action)) return { ...other, target: permission.target };
     }
   }
@@ -698,7 +746,7 @@ export function hasEffectOption(command) {
   return false;
 }
 
-function matchPermission(rules, toolName, args) {
+function matchPermission(rules, toolName, args, task) {
   const target = toolTarget(toolName, args);
   const riskClass = toolRiskClass(toolName);
   const hasHardShellDeny = toolName === 'process.run' || toolName === 'process.start';
@@ -727,7 +775,9 @@ function matchPermission(rules, toolName, args) {
       const isShellTool = toolName === 'process.run' || toolName === 'process.start';
       const isWildcardShellAllow = isShellTool && rule.action === 'allow' && /[*?]/.test(rule.pattern);
       const caseInsensitive = isShellTool && rule.action === 'deny';
+      const isFileTool = toolName.startsWith('repo.') && typeof (args.path ?? args.from ?? args.to ?? (toolName === 'repo.glob' ? args.pattern : undefined)) === 'string';
       const matches = targets.map(value => {
+        if (isFileTool) return pathRuleMatches(rule, value, task);
         if (isWildcardShellAllow && (/[;&|`$<>()\r\n]/.test(value) || hasEffectOption(value))) return false;
         if (isWildcardShellAllow && rule.pattern.endsWith('*') && !rule.pattern.endsWith(' *')) {
           const base = rule.pattern.slice(0, -1);

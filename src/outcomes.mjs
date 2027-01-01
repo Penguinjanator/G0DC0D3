@@ -117,6 +117,7 @@ export function taskOutcome(task) {
   if (declineIncident(blocker.lastIncident || blocker) || legacyPolicy)
     return { kind: 'declined', label: 'Request declined', detail: task.status === 'waiting_input' ? 'The model declined. Waiting for your input.' : 'The model declined. ' + (blocker.lastIncident ? blocker.message : 'This run has stopped.') };
   if (code === 'HTTP_402') return { kind: 'billing', label: 'Provider credit limit', detail: 'The request to ' + (blocker.providerId || task.providerId) + ' stopped with HTTP 402. Choose another connection in Models to continue.' };
+  if (blocker.httpStatus === 401) return { kind: 'authentication', label: 'Key not accepted', detail: 'The model service refused the key or sign-in. Check the key for this connection in Models, then resume.' };
   if (/AUTH|CREDENTIAL/.test(code)) return { kind: 'authentication', label: 'Sign-in required', detail: 'Automatic recovery stopped. Check the model connection and account access.' };
   if (code === 'PROVIDER_FAILURE') return { kind: 'provider_failure', label: 'Provider stopped', detail: 'Automatic recovery stopped because the provider failure was not identified as temporary.' };
   if (code === 'PROVIDER_CONFIGURATION') return { kind: 'configuration', label: 'Connection issue', detail: "Automatic recovery stopped. Check the provider’s installation and configuration." };

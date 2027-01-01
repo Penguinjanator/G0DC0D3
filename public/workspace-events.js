@@ -1075,10 +1075,14 @@ document.addEventListener('click', event => {
     const taskId = selectedId;
     hunkBtn.disabled = true;
     api(`/api/tasks/${encodeURIComponent(taskId)}/hunk`, {
-      method: 'POST', body: JSON.stringify({ path: filePath, content: newContent })
+      // The text below is built from the version on screen. The hash lets the app refuse when the file has changed since.
+      method: 'POST', body: JSON.stringify({ path: filePath, content: newContent, expectedHash: selectedData.files?.find(f => f.path === filePath)?.sha256 })
     }).then(result => {
-      if (result.diff && selectedId === taskId && selectedData) { selectedData.diff = result.diff; changesSignature = ''; renderChanges(result.diff); }
-    }).catch(err => { toast(err.message || 'Hunk edit failed'); })
+      if (result.diff && selectedId === taskId && selectedData) { selectedData.diff = result.diff; const file = selectedData.files?.find(f => f.path === filePath); if (file && result.sha256) Object.assign(file, { sha256: result.sha256, content: newContent }); changesSignature = ''; renderChanges(result.diff); }
+    }).catch(err => {
+      toast(err.message || 'Hunk edit failed');
+      if (selectedId === taskId && selectedData?.task) { selectedData.task = { ...selectedData.task, version: -1 }; refresh(); }
+    })
     .finally(() => { hunkBtn.disabled = false; });
     return;
   }
@@ -1087,6 +1091,8 @@ let fileFilterTimer = null;
 $('#panel-files').addEventListener('input',event=>{if(event.target.id==='file-filter'){fileQueries.set(selectedId,event.target.value);if(fileFilterTimer)clearTimeout(fileFilterTimer);fileFilterTimer=setTimeout(()=>{fileFilterTimer=null;renderFileTree();},80);}});
 let composerAttachments = [];
 let composerFileAttachments = [];
+// Files that wait in other chats. In memory only, for the last few chats.
+const stashedAttachments = new Map();
 let attachmentReads = 0;
 let videoPreparation = null;
 
@@ -1182,6 +1188,24 @@ function clearComposerAttachments() {
   composerAttachments = [];
   composerFileAttachments = [];
   renderComposerAttachments();
+}
+
+function switchComposerAttachments(from, to) {
+  videoPreparation?.abort();
+  stashedAttachments.delete(from);
+  if (from && (composerAttachments.length || composerFileAttachments.length)) stashedAttachments.set(from, { media: composerAttachments, files: composerFileAttachments });
+  while (stashedAttachments.size > 4) stashedAttachments.delete(stashedAttachments.keys().next().value);
+  const waiting = stashedAttachments.get(to);
+  stashedAttachments.delete(to);
+  composerAttachments = waiting?.media || [];
+  composerFileAttachments = waiting?.files || [];
+  renderComposerAttachments();
+}
+
+/** The message with these files has been sent. */
+function sentComposerAttachments(key) {
+  if (composerScope === key) clearComposerAttachments();
+  else stashedAttachments.delete(key);
 }
 
 function renderComposerAttachments() {

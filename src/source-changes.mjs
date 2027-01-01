@@ -110,6 +110,10 @@ export class SourceChanges {
     if (!pathsEqual(await fs.realpath(target), target)) throw fail('SOURCE_IDENTITY_CHANGED', 'Source path changed during capture.');
     return { content: decoded.text, ...legacy, hash: sha256(bytes), mode: stat.mode & 0o777, identity: identity(stat), parents };
   }
+  // A copy with too many files is listed only in part. A file that is missing from the list may still be there.
+  async stillThere(task, relative) {
+    return fs.lstat(path.join(task.workspace, relative)).then(() => true, cause => cause.code !== 'ENOENT' && cause.code !== 'ENOTDIR');
+  }
   base(task) {
     const files = new Map(requireInitialFiles(task).map(file => [file.path, { content: file.content, encoding: file.encoding, hash: file.sha256 || hash(file.content) }]));
     const put = (path, content, encoding, digest) => content === null ? files.delete(path) : files.set(path, { content, encoding, hash: digest });
@@ -131,8 +135,10 @@ export class SourceChanges {
     for (const name of [...new Set([...before.keys(), ...after.keys()])].sort()) {
       const a = before.get(name), b = after.get(name);
       if (a && b && a.sha256 === b.sha256) continue;
+      if (a && !b && await this.stillThere(task, name)) throw fail('SHIP_PROJECT', `This copy has too many files to compare, for example ${name}. Remove generated files first.`);
       const unsupported = !publishablePath(name) || [a,b].some(f => f && (f.encoding || typeof f.content !== 'string' || f.content.includes('\0')));
-      files.push({ path: name, before: a?.content ?? null, after: b?.content ?? null, unsupported });
+      const executable = !a && b && process.platform !== 'win32' && Boolean(((await fs.lstat(path.join(task.workspace, name)).catch(() => null))?.mode ?? 0) & 0o111);
+      files.push({ path: name, before: a?.content ?? null, after: b?.content ?? null, unsupported, ...(executable ? { executable } : {}) });
     }
     this.assertSettled(id, task);
     return review({ task, files, after, snapshotHash: snapshot.snapshotHash });
@@ -148,6 +154,7 @@ export class SourceChanges {
       const row = { path: relative, before: old?.content ?? null, after: next?.content ?? null, beforeHash: old?.hash ?? null, afterHash: next?.sha256 ?? null, kind: !old ? 'add' : !next ? 'delete' : 'modify', state: 'pending' };
       try {
         row.observed = await this.observe(task, relative);
+        if (old && !next && await this.stillThere(task, relative)) throw fail('SNAPSHOT_LIMIT', 'This file was not deleted. The copy has too many files to list them all. Remove generated files and review again.');
         // Snapshots do not hold text in an older encoding, so read it from the files.
         if (old?.encoding) { row.beforeEncoding = old.encoding; if (row.observed.hash === old.hash) row.before = row.observed.content; }
         if (next?.encoding) {

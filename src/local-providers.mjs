@@ -189,6 +189,11 @@ function sanitizeContextWindow(value) {
   return Number.isFinite(n) && n >= 2048 && n <= 2000000 ? Math.round(n) : null;
 }
 
+/** @param {string} url */
+const sameUrl = url => String(url || '').replace(/\/+$/, '').replace('://localhost', '://127.0.0.1');
+const sameServedModel = (a, b) => a.model === b.model && sameUrl(a.baseUrl) === sameUrl(b.baseUrl);
+const servedId = entry => `${entry.id.slice(0, 120)}-${createHash('sha256').update(`${sameUrl(entry.baseUrl)}\n${entry.model}`).digest('hex').slice(0, 6)}`;
+
 function extractContextWindow(obj) {
   if (!obj || typeof obj !== 'object') return null;
   const direct = [
@@ -199,13 +204,21 @@ function extractContextWindow(obj) {
     obj.max_context_length,
     obj.context_window,
     obj.default_generation_settings?.n_ctx,
-    obj.meta?.n_ctx_train,
-    obj.details?.context_length,
   ];
   for (const cand of direct) {
     const valid = sanitizeContextWindow(cand);
     if (valid) return valid;
   }
+  // Ollama's own setting for this model, as text.
+  const set = typeof obj.parameters === 'string' ? sanitizeContextWindow(/^\s*num_ctx\s+(\d+)/m.exec(obj.parameters)?.[1]) : null;
+  return set || null;
+}
+
+/** What the model was trained for. A server often loads less, so this is only for when nothing tells the loaded size. */
+function extractTrainedWindow(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const trained = sanitizeContextWindow(obj.meta?.n_ctx_train) || sanitizeContextWindow(obj.details?.context_length);
+  if (trained) return trained;
   if (obj.model_info && typeof obj.model_info === 'object') {
     for (const [k, v] of Object.entries(obj.model_info)) {
       if (k.endsWith('.context_length') || k === 'context_length') {
@@ -890,6 +903,13 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
 
     register(input, engineAlive) { return serialize(async () => {
       const entry = normalizeLocalInput(input);
+      // The id comes from the model name alone, so the same model on a second server would replace the first.
+      const taken = entries.get(entry.id);
+      // The app's own engine starts on a new port each time and keeps its entry.
+      const ownEngine = typeof engineAlive === 'function' && taken?.model === entry.model && taken.stack === 'llamacpp' && isLoopbackUrl(taken.baseUrl);
+      if (taken && !ownEngine && !sameServedModel(taken, entry)) {
+        entry.id = [...entries.values()].find(other => sameServedModel(other, entry))?.id || servedId(entry);
+      }
       // Only carry over existing saved apiKey when updating the EXACT SAME baseUrl (prevents cross-origin token leak!)
       const existing = entries.get(entry.id);
       if (existing?.baseUrl === entry.baseUrl) {
@@ -904,9 +924,6 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
         entry.apiKey = existing.apiKey;
       }
       if (!entry.recommendedParameters && input.recommendedParameters === undefined && input.defaultParameters === undefined && existing?.baseUrl === entry.baseUrl && existing.recommendedParameters) entry.recommendedParameters = existing.recommendedParameters;
-      if (!entry.contextWindow && existing?.contextWindow && existing.baseUrl === entry.baseUrl) {
-        entry.contextWindow = existing.contextWindow;
-      }
       if (existing?.baseUrl === entry.baseUrl && existing.remoteInference) entry.remoteInference = true;
       // Best-effort auto-detect loaded n_ctx / max_model_len / num_ctx for loopback/LAN servers when not explicitly provided
       if ((!entry.contextWindow || entry.stack === 'ollama') && (isLoopbackUrl(entry.baseUrl) || isPrivateLanUrl(entry.baseUrl))) {
@@ -914,9 +931,10 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
         const origin = cleanBase.replace(/\/v1$/i, '');
         const hdrs = { accept: 'application/json', ...(entry.apiKey ? { authorization: `Bearer ${entry.apiKey}` } : {}) };
         const probeUrls = [
-          ...(entry.stack === 'ollama' ? [{ url: `${origin}/api/show`, method: 'POST', body: JSON.stringify({ name: entry.model }) }] : []),
+          ...(entry.stack === 'ollama' ? [{ url: `${origin}/api/show`, method: 'POST', body: JSON.stringify({ name: entry.model }) }, { url: `${origin}/api/ps`, method: 'GET' }] : []),
           ...(!entry.contextWindow ? [{ url: `${cleanBase}/models`, method: 'GET' }, { url: `${origin}/props`, method: 'GET' }] : []),
         ];
+        let trained = null;
         for (const p of probeUrls) {
           const ac = new AbortController();
           const t = setTimeout(() => ac.abort(), 1200);
@@ -935,10 +953,14 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
             if (j.remote_model || j.remote_host || matched?.remote_model || matched?.remote_host) entry.remoteInference = true;
             const detected = extractContextWindow(matched) || extractContextWindow(j);
             if (detected && !entry.contextWindow) entry.contextWindow = detected;
+            trained ||= extractTrainedWindow(matched) || extractTrainedWindow(j);
             if (entry.contextWindow) break;
           } catch {} finally { clearTimeout(t); }
         }
+        if (!entry.contextWindow && trained) entry.contextWindow = trained;
       }
+      // The server says nothing now: keep what was known.
+      if (!entry.contextWindow && existing?.contextWindow && existing.baseUrl === entry.baseUrl) entry.contextWindow = existing.contextWindow;
       if (!entries.has(entry.id) && entries.size >= MAX_LOCAL_MODELS) {
         throw fault(`At most ${MAX_LOCAL_MODELS} local models can be saved.`);
       }
@@ -1067,11 +1089,12 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
           if (seen.has(key)) continue;
           seen.add(key);
           const slug = m.model.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'model';
-          const candidateId = `local:${slug}`;
+          const saved = [...entries.values()].find(other => sameServedModel(other, m)), plain = `local:${slug}`;
+          const candidateId = saved?.id || (entries.has(plain) ? servedId({ id: plain, ...m }) : plain);
           discovered.push({
             ...m,
             candidateId,
-            alreadyRegistered: entries.has(candidateId) || providers.has(candidateId),
+            alreadyRegistered: [...entries.values()].some(saved => sameServedModel(saved, m)) || (!entries.has(candidateId) && providers.has(candidateId)),
           });
         }
       }
